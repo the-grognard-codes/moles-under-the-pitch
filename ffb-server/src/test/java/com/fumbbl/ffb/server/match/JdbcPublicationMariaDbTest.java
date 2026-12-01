@@ -189,7 +189,7 @@ class JdbcPublicationMariaDbTest {
 		SetupApplication setup = mock(SetupApplication.class);
 		when(setup.spectatorView(MATCH)).thenReturn(socketState("spectator").get("state").asObject());
 		when(setup.publishedState(anyString(), anyString(), anyBoolean())).thenAnswer(call -> socketState(call.getArgument(1)));
-		when(setup.handleWithOutcome(anyString(), any(JsonObject.class))).thenAnswer(call -> {
+		when(setup.handlePlayerWithOutcome(anyString(), any(JsonObject.class), anyString())).thenAnswer(call -> {
 			SetupApplication.HandleOutcome outcome = mock(SetupApplication.HandleOutcome.class);
 			when(outcome.response()).thenReturn(socketState(call.getArgument(0)).add("requestId", call.<JsonObject>getArgument(1).getString("requestId", null)));
 			when(outcome.publish()).thenReturn(!"load".equals(call.<JsonObject>getArgument(1).getString("operation", ""))); return outcome;

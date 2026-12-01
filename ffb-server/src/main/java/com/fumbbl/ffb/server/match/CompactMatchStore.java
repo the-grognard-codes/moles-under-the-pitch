@@ -1,0 +1,211 @@
+package com.fumbbl.ffb.server.match;
+
+import com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted;
+
+import com.eclipsesource.json.JsonObject;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.HexFormat;
+import java.util.function.LongSupplier;
+
+/** Test-activated format-4 persistence. No production schema or activation selects this store. */
+final class CompactMatchStore {
+    static final int RECEIPT_LIMIT = 64 * 1024;
+    // Snapshot, record, keyframe and private receipt, including its indexed identity.
+    static final long RESERVATION_BYTES = CompletedMatch.MAX_BYTES + 2L * Format4Json.MAX_BYTES + RECEIPT_LIMIT;
+    private final JdbcRecoveryRepository.Connections connections;
+    private final JsonDigest hash = new JsonDigest();
+
+    private final LongSupplier availableBytes;
+    private long reservedBytes;
+
+    CompactMatchStore(JdbcRecoveryRepository.Connections connections, LongSupplier availableBytes) {
+        this.availableBytes = availableBytes;
+        this.connections = connections;
+    }
+
+    /** A shared store can have several engine workers preparing candidates at the same time. */
+    synchronized Reservation reserve() {
+        long available = availableBytes.getAsLong();
+        if (available < reservedBytes || available - reservedBytes < RESERVATION_BYTES)
+            throw new MatchService.Failure("STORAGE_UNAVAILABLE");
+        reservedBytes += RESERVATION_BYTES;
+        return new Reservation();
+    }
+
+    final class Reservation implements AutoCloseable {
+        private boolean closed;
+        @Override public void close() {
+            synchronized (CompactMatchStore.this) {
+                if (!closed) reservedBytes -= RESERVATION_BYTES;
+                closed = true;
+            }
+        }
+    }
+
+    record Receipt(String actor, String requestId, String fingerprint, int revision, String code, String errors) { }
+    record State(long generation, int revision, String snapshot, Receipt receipt) { }
+
+    CompactMatchWrite.Result commit(String id, long expected, SetupSession session, Receipt receipt, Runnable release) {
+        CompactMatchWrite.History previous = session.compactHistory();
+        CompactMatchWrite.Capture capture = session.compactCapture();
+        String digest = previous == null ? "0".repeat(64) : previous.digest();
+        if (capture != null) digest = advanceDigest(digest, capture.record());
+        var boundary = new CompactMatchWrite.History(session.revision() + 1, previous == null ? 0 : previous.chatCount(), digest);
+        return session.writeCompactSnapshot(boundary, candidate ->
+            write(id, expected, candidate, boundary, receipt, session.browseSummary().toString(), session.computerWorkUntil(), session.isComplete()), release);
+    }
+
+    private CompactMatchWrite.Result write(String id, long expected, CompactMatchWrite candidate,
+        CompactMatchWrite.History history, Receipt receipt, String summary, long workUntil, boolean terminal) {
+        boolean committing = false;
+        boolean committed = false;
+        try (Connection db = connections.open()) {
+            db.setAutoCommit(false);
+            try {
+                int revision = history.recordCount() - 1;
+                long generation = Math.incrementExact(expected);
+                String checksum = checksum(id, generation, revision, history.digest(), candidate.snapshot());
+                if (receipt != null) {
+                    long receiptBytes = new Utf8Size().bytes(id + receipt.actor() + receipt.requestId() + receipt.fingerprint()
+                        + receipt.code() + (receipt.errors() == null ? "" : receipt.errors())) + Integer.BYTES;
+                    if (receipt.revision() != revision || receiptBytes > RECEIPT_LIMIT)
+                        throw new IllegalArgumentException("Invalid receipt boundary");
+                }
+                if (expected == 0) {
+                    if (revision != 0 || candidate.capture() == null) throw new IllegalArgumentException("Invalid seed");
+                    execute(db, "INSERT INTO compact_state VALUES (?,4,?,?,?,?,?,?,?,?)",
+                        id, generation, revision, bytes(candidate.snapshot()), checksum, history.digest(), summary, workUntil, terminal);
+                } else {
+                    int priorRevision = candidate.capture() == null ? revision : revision - 1;
+                    if (execute(db, "UPDATE compact_state SET generation=?,revision=?,snapshot=?,checksum=?,digest=?,summary=?,computer_work_until=?,terminal=? "
+                        + "WHERE match_id=? AND storage_version=4 AND generation=? AND revision=?",
+                        generation, revision, bytes(candidate.snapshot()), checksum, history.digest(), summary, workUntil, terminal, id, expected, priorRevision) != 1) {
+                        db.rollback();
+                        return CompactMatchWrite.Result.CONFLICT;
+                    }
+                }
+                if (candidate.capture() != null) {
+                    var item = candidate.capture();
+                    execute(db, "INSERT INTO compact_record VALUES (?,?,?,?,?)",
+                        id, revision, generation, bytes(item.record()), bytes(item.keyframe()));
+                }
+                if (receipt != null) execute(db, "INSERT INTO compact_receipt VALUES (?,?,?,?,?,?,?)",
+                    id, receipt.actor(), receipt.requestId(), receipt.fingerprint(), revision, receipt.code(), bytes(receipt.errors()));
+                committing = true;
+                db.commit();
+                committed = true;
+                return CompactMatchWrite.Result.DURABLE;
+            } catch (SQLException | RuntimeException error) {
+                if (!committing || error instanceof CommitNotStarted) db.rollback();
+                throw error;
+            }
+        } catch (SQLException failure) {
+            if (committed) return CompactMatchWrite.Result.DURABLE;
+            return committing && !(failure instanceof CommitNotStarted) ? CompactMatchWrite.Result.UNKNOWN : CompactMatchWrite.Result.FAILED;
+        }
+    }
+
+    private String advanceDigest(String prior, String record) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(HexFormat.of().parseHex(prior));
+            return HexFormat.of().formatHex(digest.digest(bytes(record)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private byte[] bytes(String value) {
+        return value == null ? null : value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private String checksum(String id, long generation, int revision, String digest, String snapshot) {
+        return hash.sha256(id + "\n" + generation + "\n" + revision + "\n" + digest + "\n" + snapshot);
+    }
+
+    private int execute(Connection db, String sql, Object... values) throws SQLException {
+        try (PreparedStatement query = db.prepareStatement(sql)) {
+            for (int index = 0; index < values.length; index++) query.setObject(index + 1, values[index]);
+            return query.executeUpdate();
+        }
+    }
+
+    Receipt receipt(String id, String actor, String requestId) throws SQLException {
+        try (Connection db = connections.open()) {
+            return receipt(db, id, actor, requestId);
+        }
+    }
+
+    private Receipt receipt(Connection db, String id, String actor, String requestId) throws SQLException {
+        if (actor == null) return null;
+        try (PreparedStatement query = db.prepareStatement("SELECT fingerprint,revision,code,errors FROM compact_receipt "
+            + "WHERE match_id=? AND actor=? AND request_id=?")) {
+            query.setString(1, id);
+            query.setString(2, actor);
+            query.setString(3, requestId);
+            try (ResultSet row = query.executeQuery()) {
+                return row.next() ? new Receipt(actor, requestId, row.getString(1), row.getInt(2), row.getString(3), row.getString(4)) : null;
+            }
+        }
+    }
+
+    /** A lock timeout propagates to the worker, which must keep the outcome unknown. */
+    State load(String id, String actor, String requestId) throws SQLException {
+        try (Connection db = connections.open()) {
+            db.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            db.setAutoCommit(false);
+            try (PreparedStatement query = db.prepareStatement("SELECT generation,revision,IF(OCTET_LENGTH(snapshot)<=?,snapshot,NULL),checksum,digest,storage_version "
+                + "FROM compact_state WHERE match_id=? FOR UPDATE WAIT 1")) {
+                query.setInt(1, CompletedMatch.MAX_BYTES);
+                query.setString(2, id);
+                try (ResultSet row = query.executeQuery()) {
+                    if (!row.next()) { db.rollback(); return null; }
+                    long generation = row.getLong(1);
+                    int revision = row.getInt(2);
+                    byte[] stored = row.getBytes(3);
+                    if (stored == null) throw new RecoveryRepository.CorruptRecord(id, generation);
+                    String snapshot = new String(stored, StandardCharsets.UTF_8);
+                    String digest = row.getString(5);
+                    if (row.getInt(6) != 4 || revision < 0 || generation <= revision
+                        || !checksum(id, generation, revision, digest, snapshot).equals(row.getString(4)))
+                        throw new RecoveryRepository.CorruptRecord(id, generation);
+                    JsonObject data = new MatchJson().parse(snapshot, CompletedMatch.MAX_BYTES, 96);
+                    if (!id.equals(data.getString("matchId", null)) || revision != data.getInt("revision", -1)
+                        || !digest.equals(data.get("historyBoundary").asObject().getString("digest", null)))
+                        throw new RecoveryRepository.CorruptRecord(id, generation);
+                    validateTail(db, id, revision, generation);
+                    State state = new State(generation, revision, snapshot, receipt(db, id, actor, requestId));
+                    db.commit();
+                    return state;
+                }
+            } catch (SQLException | RuntimeException error) {
+                db.rollback();
+                throw error;
+            }
+        }
+    }
+
+    private void validateTail(Connection db, String id, int revision, long generation) throws SQLException {
+        try (PreparedStatement query = db.prepareStatement("SELECT revision,generation FROM compact_record "
+            + "WHERE match_id=? AND revision>=? ORDER BY revision DESC LIMIT 32")) {
+            query.setString(1, id);
+            query.setInt(2, Math.max(0, revision - 31));
+            try (ResultSet rows = query.executeQuery()) {
+                long upperGeneration = generation;
+                for (int offset = 0; offset < 32 && offset <= revision; offset++) {
+                    if (!rows.next() || rows.getInt(1) != revision - offset
+                        || rows.getLong(2) > upperGeneration || rows.getLong(2) <= revision - offset)
+                        throw new RecoveryRepository.CorruptRecord(id, generation);
+                    upperGeneration = rows.getLong(2) - 1;
+                }
+            }
+        }
+    }
+}

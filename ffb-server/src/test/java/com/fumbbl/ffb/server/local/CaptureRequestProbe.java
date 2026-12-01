@@ -1,5 +1,9 @@
 package com.fumbbl.ffb.server.local;
 
+import com.fumbbl.ffb.server.match.AuthenticatedPrincipal;
+import com.fumbbl.ffb.server.match.SetupApplication;
+import com.fumbbl.ffb.server.match.V2MatchAccess;
+
 import com.eclipsesource.json.JsonObject;
 
 import java.time.Clock;
@@ -27,6 +31,19 @@ public final class CaptureRequestProbe {
 		}, principal, matchId, "synthetic-watch");
 		return new Publication(state -> publisher.publish(matchId, null, state), accepted::get);
 	}
+	/** Existing socket enrollments when a coach loses the acknowledgement and disconnects. */
+	public java.util.function.Consumer<JsonObject> repairAudience(SetupApplication setup, String matchId,
+		java.util.function.Consumer<String> opponentFrame, java.util.function.Consumer<String> revokedFrame) throws Exception {
+		var access = org.mockito.Mockito.mock(V2MatchAccess.class);
+		var opponent = org.mockito.Mockito.mock(AuthenticatedPrincipal.class);
+		var revoked = org.mockito.Mockito.mock(AuthenticatedPrincipal.class);
+		new PublicationTestGrants().allow(access, target -> target.principal() == opponent ? "away" : null);
+		var publisher = new ActiveMatchPublisher(access, setup);
+		publisher.enrollPlayer(opponentFrame::accept, opponent, matchId);
+		publisher.watch(revokedFrame::accept, revoked, matchId, "watch");
+		return state -> publisher.publish(matchId, null, state);
+	}
+
 	/** Diagnostics-off bridge for real worker-budget acceptance, including checked JDBC failures. */
 	public <T> T within(java.util.concurrent.Callable<T> action) throws Exception {
 		BrowserRequestTiming timing = new BrowserRequestTiming();

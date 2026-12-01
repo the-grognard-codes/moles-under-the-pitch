@@ -1,0 +1,493 @@
+package com.fumbbl.ffb.server.match;
+
+import com.fumbbl.ffb.server.local.CaptureRequestProbe;
+
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.Random;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class CompactMatchStoreTest {
+    private static final String URL = System.getenv("COMPACT_MATCH_TEST_JDBC_URL");
+    private static final String PASSWORD = System.getenv("COMPACT_MATCH_TEST_JDBC_PASSWORD");
+    private final AtomicReference<String> fault = new AtomicReference<>();
+    private final AtomicReference<Connection> held = new AtomicReference<>();
+    private final AtomicBoolean admit = new AtomicBoolean(true);
+    private BogrukEngineFixture fixture;
+    private MatchService matches;
+    private String id;
+    private boolean schema;
+    private final CompactMatchStore store = new CompactMatchStore(this::connection, () -> admit.get() ? CompactMatchStore.RESERVATION_BYTES : 0);
+
+    private static Connection direct() throws SQLException {
+        return DriverManager.getConnection(URL, "root", PASSWORD);
+    }
+
+    // Interpose at the driver's acknowledgement boundary. All SQL runs on real InnoDB connections.
+    private Connection connection() throws SQLException {
+        Connection db = direct();
+        return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Connection.class},
+            (proxy, method, args) -> {
+                if ("close".equals(method.getName()) && held.get() == db) return null;
+                if ("commit".equals(method.getName())) {
+                    String mode = fault.getAndSet(null);
+                    if ("hold".equals(mode)) {
+                        held.set(db);
+                        throw new SQLException("Lost acknowledgement while writer is still active");
+                    }
+                    if ("die-before".equals(mode)) Runtime.getRuntime().halt(41);
+                    if ("die-after".equals(mode)) { db.commit(); Runtime.getRuntime().halt(42); }
+                }
+                try { return method.invoke(db, args); }
+                catch (InvocationTargetException e) { throw e.getCause(); }
+            });
+    }
+
+    @BeforeAll static void requireTestDatabase() {
+        assumeTrue(URL != null && PASSWORD != null, "Dedicated compact match schema required");
+        assertTrue(URL.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/(mutp_compact_match|ffb_compact_match_test)"));
+    }
+
+    @BeforeEach void setup() throws Exception {
+        try (Connection db = direct(); var sql = db.createStatement(); var rows = sql.executeQuery("SHOW TABLES")) {
+            assertFalse(rows.next(), "An empty dedicated compact-match schema is required");
+        }
+        schema = true;
+        try (var ddl = getClass().getResourceAsStream("/compact-match/schema.sql")) {
+            for (String statement : new String(ddl.readAllBytes(), StandardCharsets.UTF_8).split(";"))
+                if (!statement.isBlank()) execute(statement);
+        }
+        initEngine();
+        assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 0, fixture.session, null, () -> {}));
+    }
+
+    private void initEngine() throws Exception {
+        fixture = new BogrukEngineFixture("Human", "Orc", 43, true, BogrukEngineFixture.Mode.FORMAT4);
+        id = fixture.document.matchId;
+        matches = mock(MatchService.class);
+        var activated = new MatchService.Result(fixture.document, false);
+        when(matches.loadForSetup(anyString(), anyString())).thenReturn(activated);
+        when(matches.load(anyString(), anyString())).thenReturn(activated);
+    }
+
+    private void execute(String sql) throws SQLException {
+        try (Connection db = direct(); var statement = db.createStatement()) { statement.execute(sql); }
+    }
+
+    @AfterEach void cleanup() throws Exception {
+        if (held.get() != null) held.getAndSet(null).close();
+        if (fixture != null) fixture.close();
+        if (schema) execute("DROP TABLE IF EXISTS compact_receipt, compact_record, compact_state");
+    }
+
+    private SetupApplication worker() {
+        return SetupApplication.compactForTests(fixture.server, matches, Clock.systemUTC(), store);
+    }
+
+    private JsonObject request(String key, String operation) {
+        JsonObject request = new JsonObject().add("version", 1).add("type", "setup").add("matchId", id)
+            .add("requestId", key).add("operation", operation);
+        if (!"load".equals(operation)) request.add("expectedRevision", 0);
+        return request;
+    }
+
+    @Test void activationStagesTheFormatAndSeedBeforePublishingThePreparedMatch() throws Exception {
+        String fresh = "00000000-0000-0000-0000-000000000022";
+        var base = fixture.document;
+        var pending = new MatchDocument(fresh, 2, "away", MatchDocument.Lifecycle.AWAITING_SETUP, base.home, base.away);
+        when(matches.load("home", fresh)).thenReturn(new MatchService.Result(pending, false));
+        when(matches.activate("home", "activate", fresh, 2)).thenAnswer(invocation -> {
+            assertEquals(1, store.load(fresh, null, null).generation());
+            return new MatchService.Result(pending.activated("home\nactivate", "activate|" + fresh + "|2"), false);
+        });
+        var activate = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
+            .add("requestId", "activate").add("matchId", fresh).add("expectedRevision", 2);
+        assertEquals("ACCEPTED", worker().activate("home", activate.toString()).getString("code", null));
+        try (var db = direct(); var q = db.prepareStatement("SELECT storage_version,revision,keyframe IS NOT NULL "
+            + "FROM compact_state JOIN compact_record USING(match_id,revision) WHERE match_id=?")) {
+            q.setString(1, fresh);
+            try (var row = q.executeQuery()) {
+                assertTrue(row.next());
+                assertEquals(4, row.getInt(1));
+                assertEquals(0, row.getInt(2));
+                assertTrue(row.getBoolean(3));
+            }
+        }
+    }
+
+    @Test void saveAndResumeAdvanceGenerationAtOneRevision() throws Exception {
+        var app = worker();
+        int generation = 1;
+        for (String operation : new String[]{"saveRequest", "saveAccept", "resumeRequest", "resumeAccept"}) {
+            String role = operation.endsWith("Accept") ? "away" : "home";
+            JsonObject req = request(operation, operation);
+            if (operation.endsWith("Accept")) {
+                var state = app.handle(role, request("load", "load")).get("state").asObject();
+                req.add("proposalId", state.get("saveResume").asObject().get("proposalId"));
+            }
+            JsonObject reply = app.handle(role, req);
+            assertEquals("ACCEPTED", reply.getString("code", null), reply::toString);
+            assertEquals(++generation, reply.get("status").asObject().getLong("generation", 0));
+            assertEquals(0, reply.getInt("acceptedRevision", -1));
+            assertEquals(generation, app.handle(role, req).get("status").asObject().getLong("generation", 0));
+            assertEquals(generation, worker().handle(role, request("load", "load")).get("status").asObject().getLong("generation", 0));
+        }
+        assertEquals(5, store.load(id, null, null).generation());
+    }
+
+    @Test void twoDevicesAndColdRetryUseOnePrivateReceipt() throws Exception {
+        var app = worker();
+        var req = request("decision", "concede");
+        String role = "home";
+        admit.set(false);
+        assertEquals("STORAGE_UNAVAILABLE", app.handle(role, req).getString("code", null));
+        admit.set(true);
+        String account = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        assertTrue(app.handlePlayerWithOutcome(role, req, account).publish());
+        assertTrue(worker().handlePlayerWithOutcome(role, req, account).response().getBoolean("duplicate", false));
+        assertEquals("REQUEST_ID_REUSED", worker().handlePlayerWithOutcome(role, request("decision", "confirm"), account)
+            .response().getString("code", null));
+        var otherAccount = worker().handlePlayerWithOutcome(role, req, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        assertEquals("MATCH_COMPLETED", otherAccount.response().getString("code", null));
+        assertFalse(otherAccount.response().getBoolean("duplicate", false));
+        assertNotNull(store.receipt(id, account, "decision"));
+        assertNull(store.receipt(id, role, "decision"));
+        assertNull(store.receipt(id, "away", "decision"));
+        assertEquals(2, store.load(id, role, "decision").generation());
+    }
+
+    @Test void repairsAfterCommit() throws Exception { reconciliationWaitsForTheOriginalWriterWithoutAnotherCoachRequest(true); }
+    @Test void repairsAfterRollback() throws Exception { reconciliationWaitsForTheOriginalWriterWithoutAnotherCoachRequest(false); }
+
+    void reconciliationWaitsForTheOriginalWriterWithoutAnotherCoachRequest(boolean commit) throws Exception {
+        var app = worker();
+        app.handle("home", request("load", "load"));
+        var opponent = new ArrayList<String>();
+        var revoked = new ArrayList<String>();
+        var publish = new CaptureRequestProbe().repairAudience(app, id, opponent::add, revoked::add);
+        fault.set("hold");
+        var outcome = app.handleWithOutcome("home", request("pending", "concede"));
+        assertFalse(outcome.publish());
+        assertEquals("MATCH_OUTCOME_UNKNOWN", outcome.response().getString("code", null));
+        assertNotNull(held.get());
+        var first = CompletableFuture.supplyAsync(app::expireDecisions);
+        assertTrue(first.get(4, TimeUnit.SECONDS).isEmpty(), "Lock timeout keeps the outcome unknown");
+        Connection original = held.getAndSet(null);
+        try (original) { if (commit) original.commit(); else original.rollback(); }
+        Thread.sleep(250);
+        assertTrue(opponent.isEmpty());
+        publish.accept(app.expireDecisions().get(id).state());
+        assertEquals(1, opponent.size());
+        var repaired = JsonObject.readFrom(opponent.getFirst()).get("state").asObject();
+        assertEquals(commit ? 1 : 0, repaired.getInt("revision", -1));
+        assertEquals("away", repaired.getString("callerRole", null));
+        assertEquals(1, revoked.size());
+        assertEquals("VIEW_UNAVAILABLE", JsonObject.readFrom(revoked.getFirst()).getString("code", null));
+        assertNull(JsonObject.readFrom(revoked.getFirst()).get("state"));
+        var state = store.load(id, "home", "pending");
+        assertEquals(commit ? 2 : 1, state.generation());
+        assertEquals(commit, state.receipt() != null);
+        assertEquals(commit ? 1 : 0, state.revision());
+    }
+
+    @Test void processDeathBeforeCommit() throws Exception { processDeathAtCommitBoundary("die-before"); }
+    @Test void processDeathAfterCommit() throws Exception { processDeathAtCommitBoundary("die-after"); }
+
+    void processDeathAtCommitBoundary(String mode) throws Exception {
+        Process child = new ProcessBuilder(System.getProperty("java.home") + "/bin/java", "-cp",
+            System.getProperty("java.class.path"), getClass().getName(), mode).inheritIO().start();
+        assertTrue(child.waitFor(60, TimeUnit.SECONDS));
+        boolean committed = "die-after".equals(mode);
+        assertEquals(committed ? 42 : 41, child.exitValue());
+        var state = store.load(id, "home", "death");
+        assertEquals(committed ? 2 : 1, state.generation());
+        assertEquals(committed, state.receipt() != null);
+        assertEquals(committed ? 1 : 0, state.revision());
+    }
+
+    public static void main(String[] args) throws Exception {
+        var test = new CompactMatchStoreTest();
+        test.initEngine();
+        var app = test.worker();
+        app.handle("home", test.request("load", "load"));
+        test.fault.set(args[0]);
+        app.handle("home", test.request("death", "concede"));
+        throw new AssertionError("Commit was never reached");
+    }
+
+    @Test void aTimedReactionAdvancesOnceBesideAReceiptForTheSameRole() throws Exception {
+        var session = fixture.session;
+        var choices = new Random(43);
+        for (int n = 0; n < 500 && !session.isComplete(); n++) {
+            var view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
+            String role = view.getString("actor", null);
+            if ("away".equals(role)) view = session.reply("load", "ACCEPTED", false, role).get("state").asObject();
+            if (session.hasPendingReactiveDecision()) {
+                var reaction = session.decorateSaveResumeState(view).get("reaction").asObject();
+                String key = "timeout-" + reaction.getString("id", null) + "-" + session.revision();
+                var request = request(key, "saveRequest").set("expectedRevision", session.revision());
+                assertTrue(worker().handleWithOutcome(role, request).publish());
+                var clock = Clock.fixed(Instant.ofEpochMilli(reaction.getLong("expiresAt", 0)), ZoneOffset.UTC);
+                var app = SetupApplication.compactForTests(fixture.server, matches, clock, store);
+                app.handle(role, request("view", "load"));
+                assertNotNull(app.expireDecisions().get(id));
+                var state = store.load(id, role, key);
+                assertEquals(session.revision() + 1, state.revision());
+                assertEquals(session.revision(), state.receipt().revision());
+                assertTrue(app.handle(role, request).getBoolean("duplicate", false));
+                return;
+            }
+            var decision = fixture.choose(view, n, n % 40, choices, false);
+            assertEquals("ACCEPTED", session.apply(role, decision).getString("code", null));
+            assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, n + 1, session, null, () -> {}));
+        }
+        throw new AssertionError("Seeded workload must exercise a timed reaction");
+    }
+
+    @Test void coldComputerRetryReturnsStoredDecisionAndPolicy() throws Exception {
+        var app = worker();
+        var state = app.handleComputerWithOutcome("away", request("load", "load")).response().get("state").asObject();
+        var req = fixture.recordedDecision(state, "computer", 0);
+        var policy = new JsonObject().add("version", 1)
+            .add("turnKey", state.get("computer").asObject().get("progress").asObject().get("turnKey"))
+            .add("actions", 1).add("mistakeUsed", true).add("plan", JsonValue.NULL);
+        req.add("computerDecision", new JsonObject().add("policyVersion", "bogruk-v1")
+            .add("reason", "Pursue the ball").add("nextPolicyState", policy));
+        var accepted = app.handleComputerWithOutcome("away", req);
+        assertTrue(accepted.publish(), accepted.response()::toString);
+        var duplicate = worker().handleComputerWithOutcome("away", req);
+        assertFalse(duplicate.publish());
+        assertTrue(duplicate.response().getBoolean("duplicate", false));
+        var saved = duplicate.response().get("state").asObject().get("computer").asObject().get("policyState").asObject();
+        for (String field : policy.names()) assertEquals(policy.get(field), saved.get(field));
+        var durable = store.load(id, "computer:" + fixture.document.computer.opponentId, "computer");
+        assertNotNull(durable.receipt());
+        assertEquals(2, durable.generation());
+    }
+
+    @Test void losingDeviceDiscardsCandidateAndFindsWinnerBeforeStaleRefusal() throws Exception {
+        var first = worker();
+        var second = worker();
+        second.handle("home", request("load", "load"));
+        var winner = request("wins", "concede");
+        assertTrue(first.handleWithOutcome("home", winner).publish());
+        var loser = second.handleWithOutcome("home", request("loses", "saveRequest"));
+        assertFalse(loser.publish());
+        assertEquals("STALE_REVISION", loser.response().getString("code", null));
+        assertTrue(second.handle("home", winner).getBoolean("duplicate", false));
+        assertNull(store.receipt(id, "home", "loses"));
+        assertEquals(2, store.load(id, null, null).generation());
+    }
+
+    @Test void retainedMoveRollsBackThenAdvancesExactlyOnceWithinColdRequestBudget() throws Exception {
+        var app = worker();
+        for (int n = 0; n < 100; n++) {
+            JsonObject view = app.handle("home", request("load", "load")).get("state").asObject();
+            String role = view.getString("actor", null);
+            if ("away".equals(role)) view = app.handle(role, request("load", "load")).get("state").asObject();
+            int revision = view.getInt("revision", -1);
+            for (var value : view.get("actions").asArray()) {
+                JsonObject action = value.asObject();
+                if (!"move".equals(action.getString("kind", null))) continue;
+                JsonObject move = request("retained", "movement").set("expectedRevision", revision)
+                    .add("kind", "move").add("playerId", view.get("activePlayerId"))
+                    .add("targetPlayerId", JsonValue.NULL)
+                    .add("waypoints", new JsonArray().add(action.get("target")));
+                execute("CREATE TRIGGER reject_move BEFORE INSERT ON compact_record FOR EACH ROW "
+                    + "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected failure'");
+                var failed = app.handleWithOutcome(role, move);
+                assertFalse(failed.publish());
+                assertEquals("PERSISTENCE_FAILED", failed.response().getString("code", null), failed.response()::toString);
+                assertEquals(revision, store.load(id, role, "retained").revision());
+                assertNull(store.receipt(id, role, "retained"));
+                execute("DROP TRIGGER reject_move");
+                long start = System.nanoTime();
+                var accepted = worker().handleWithOutcome(role, move);
+                long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                assertTrue(accepted.publish(), accepted.response()::toString);
+                assertTrue(millis < 2000, "cold retry took " + millis + " ms");
+                assertEquals(revision + 1, store.load(id, role, "retained").receipt().revision());
+                assertTrue(worker().handle(role, move).getBoolean("duplicate", false));
+                assertEquals(revision + 1, store.load(id, null, null).revision());
+                System.out.println("Retained move cold retry " + millis + " ms at revision " + revision);
+                return;
+            }
+            var next = fixture.recordedDecision(view, "play-" + n, n);
+            JsonObject reply = app.handle(role, next);
+            assertEquals("ACCEPTED", reply.getString("code", null), reply::toString);
+        }
+        throw new AssertionError("No ordinary move reached");
+    }
+
+    @Test void boundedTailIgnoresOlderHistoryAndRejectsMissingLastOrGap() throws Exception {
+        var session = fixture.session;
+        for (int n = 0; n < 40; n++) {
+            var view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
+            String role = view.getString("actor", null);
+            if ("away".equals(role)) view = session.reply("load", "ACCEPTED", false, role).get("state").asObject();
+            var req = fixture.recordedDecision(view, "turn-" + n, n);
+            assertEquals("ACCEPTED", session.apply(role, req).getString("code", null));
+            assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, n + 1, session, null, () -> {}));
+        }
+        execute("DELETE FROM compact_record WHERE revision=0");
+        assertEquals(40, store.load(id, null, null).revision());
+        execute("DELETE FROM compact_record WHERE revision=30");
+        assertThrows(RecoveryRepository.CorruptRecord.class, () -> store.load(id, null, null));
+    }
+
+    @Test void measuresDecisionWriteAndNativeRestoreEarlyAndLate() throws Exception {
+        SetupSession session = fixture.session;
+        long[][] writes = new long[2][100], restores = new long[2][10], tasks = new long[2][100];
+        var choices = new Random(43);
+        long maxSnapshot = 0;
+        String period = "";
+        int decisions = 0;
+        for (int index = 0; index < 320; index++) {
+            var view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
+            String role = view.getString("actor", null);
+            if ("away".equals(role)) view = session.reply("load", "ACCEPTED", false, role).get("state").asObject();
+            String turn = view.get("half") + ":" + view.get("homeTurn") + ":" + view.get("awayTurn");
+            if (!turn.equals(period)) { decisions = 0; period = turn; }
+            assertFalse(session.isComplete(), "Workload reached full time at " + index);
+            var req = fixture.choose(view, index, decisions++, choices, false);
+            long start = System.nanoTime();
+            String key = req.getString("requestId", null);
+            assertNull(store.receipt(id, role, key));
+            var reply = session.apply(role, req);
+            assertEquals("ACCEPTED", reply.getString("code", null));
+            var receipt = new CompactMatchStore.Receipt(role, key,
+                new JsonDigest().sha256(new CanonicalJson().encode(req, 1024 * 1024)), session.revision(), "ACCEPTED", null);
+            long beforeCommit = System.nanoTime();
+            assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, index + 1, session, receipt, () -> {}));
+            long afterCommit = System.nanoTime();
+            // Two local coach projections and a public projection shared by three spectators.
+            session.reply("broadcast", "ACCEPTED", false, "home").toString();
+            session.reply("broadcast", "ACCEPTED", false, "away").toString();
+            session.spectatorView().toString();
+            long finished = System.nanoTime();
+            int stage = index >= 220 ? 1 : 0;
+            int sample = index - (stage == 1 ? 220 : 50);
+            if (sample < 0 || sample >= 100) continue;
+            writes[stage][sample] = afterCommit - beforeCommit;
+            tasks[stage][sample] = finished - start;
+            if (sample % 10 == 0) {
+                long beforeRestore = System.nanoTime();
+                var row = store.load(id, null, null);
+                var restored = SetupSession.restoreCompactSnapshot(fixture.server, row.snapshot());
+                restores[stage][sample / 10] = System.nanoTime() - beforeRestore;
+                assertEquals(session.revision(), restored.revision());
+                maxSnapshot = Math.max(maxSnapshot, new Utf8Size().bytes(row.snapshot()));
+            }
+        }
+        try (Connection db = direct(); var sql = db.createStatement(); var rows = sql.executeQuery(
+            "SELECT MAX(OCTET_LENGTH(record_json)), MAX(OCTET_LENGTH(keyframe)) FROM compact_record")) {
+            assertTrue(rows.next());
+            System.out.printf("Compact workload maxima in bytes: record=%d keyframe=%d sampled snapshot=%d%n",
+                rows.getInt(1), rows.getInt(2), maxSnapshot);
+        }
+        for (int stage = 0; stage < 2; stage++) {
+            Arrays.sort(writes[stage]);
+            Arrays.sort(tasks[stage]);
+            Arrays.sort(restores[stage]);
+            System.out.printf("COMPACT_DB %s write-p99=%.2f ms restore-p90=%.2f ms worker-p99=%.2f ms%n",
+                stage == 0 ? "early" : "late", writes[stage][98] / 1e6, restores[stage][8] / 1e6, tasks[stage][98] / 1e6);
+        }
+    }
+
+    @Test void digestCommitsCanonicalRecordBytesInOrderAndSkipsSameRevisionWrites() throws Exception {
+        var app = worker();
+        app.handle("home", request("save", "saveRequest"));
+        app.handle("home", request("terminal", "concede"));
+        byte[] running = new byte[32];
+        int count = 0;
+        try (var db = direct(); var sql = db.createStatement(); var rows = sql.executeQuery(
+            "SELECT revision,record_json FROM compact_record ORDER BY revision")) {
+            while (rows.next()) {
+                assertEquals(count++, rows.getInt(1));
+                var hash = MessageDigest.getInstance("SHA-256");
+                hash.update(running);
+                running = hash.digest(rows.getBytes(2));
+            }
+        }
+        assertEquals(2, count);
+        var snapshot = JsonObject.readFrom(store.load(id, null, null).snapshot());
+        assertEquals(HexFormat.of().formatHex(running), snapshot.get("historyBoundary").asObject().getString("digest", null));
+    }
+
+    @Test void sameRevisionReceiptRestoresPrivateSetupErrors() throws Exception {
+        JsonObject req = request("refused", "confirm");
+        String fingerprint = new JsonDigest().sha256(new CanonicalJson().encode(req, 1024 * 1024));
+        var errors = new JsonArray().add("Place a player on the line of scrimmage");
+        var receipt = new CompactMatchStore.Receipt("home", "refused", fingerprint, 0, "ILLEGAL_SETUP", errors.toString());
+        assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 1, fixture.session, receipt, () -> {}));
+        var retry = worker().handleWithOutcome("home", req);
+        assertFalse(retry.publish());
+        assertTrue(retry.response().getBoolean("duplicate", false));
+        assertEquals("ILLEGAL_SETUP", retry.response().getString("code", null));
+        assertEquals(errors, retry.response().get("setupErrors"));
+        assertNull(store.receipt(id, "away", "refused"));
+        assertEquals(2, store.load(id, null, null).generation());
+    }
+
+    @Test void overlappingReservationsRefuseBeforeNativeWorkAndReleaseAfterward() {
+        try (var first = store.reserve()) {
+            assertEquals("STORAGE_UNAVAILABLE", assertThrows(MatchService.Failure.class, store::reserve).code);
+        }
+        try (var next = store.reserve()) {
+            assertNotNull(next);
+        }
+    }
+
+    @Test void independentlyChangedGenerationOrSnapshotFailsChecksumValidation() throws Exception {
+        execute("UPDATE compact_state SET generation=generation+1");
+        assertThrows(RecoveryRepository.CorruptRecord.class, () -> store.load(id, null, null));
+        execute("UPDATE compact_state SET generation=generation-1, snapshot=CONCAT(snapshot, ' ')");
+        assertThrows(RecoveryRepository.CorruptRecord.class, () -> store.load(id, null, null));
+    }
+
+    @Test void missingFinalRecordWithAnIntactPrefixRejectsRestore() throws Exception {
+        assertTrue(worker().handleWithOutcome("home", request("last", "concede")).publish());
+        execute("DELETE FROM compact_record WHERE revision=1");
+        assertThrows(RecoveryRepository.CorruptRecord.class, () -> store.load(id, null, null));
+    }
+
+    @Test void missingTailRejectsRestore() throws Exception {
+        execute("DELETE FROM compact_record");
+        assertThrows(RecoveryRepository.CorruptRecord.class, () -> store.load(id, null, null));
+    }
+}

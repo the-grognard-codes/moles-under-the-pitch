@@ -330,6 +330,7 @@ class RecoveryJournalMariaDbTest {
 	private RecoveryRepository.Record next(SetupSessionMovementTest.Fixture engine, RecoveryJournal journal,
 		RecoveryJournal.Cursor cursor, long generation, String requestId) {
 		JsonObject ready = engine.session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
+		ready = SetupSessionMovementTest.Fixture.actingView(engine.session, ready);
 		JsonObject endTurn = null;
 		for (JsonValue value : ready.get("actions").asArray()) if ("endTurn".equals(value.asObject().getString("kind", null))) endTurn = value.asObject();
 		JsonObject request = engine.request("action", requestId, ready).add("actionId", endTurn.get("id"));

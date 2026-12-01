@@ -72,13 +72,13 @@ class BrowserV2ProjectionTest {
 			when(memberships.find(MATCH, ACCOUNT)).thenReturn(new MatchMembership(MATCH, ACCOUNT, role));
 			SetupApplication.HandleOutcome outcome = mock(SetupApplication.HandleOutcome.class);
 			when(outcome.response()).thenReturn(new JsonObject().add("code", "NOT_ACTIVATED"));
-			when(setup.handleWithOutcome(any(String.class), any(JsonObject.class))).thenReturn(outcome);
+			when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenReturn(outcome);
 			send(request("setup").add("operation", "load").add("matchId", MATCH));
-			verify(setup).handleWithOutcome(org.mockito.ArgumentMatchers.eq(role), any(JsonObject.class));
+			verify(setup).handlePlayerWithOutcome(org.mockito.ArgumentMatchers.eq(role), any(JsonObject.class), any(String.class));
 		}
 		JsonObject foreign = request("setup").add("operation", "action").add("matchId", FOREIGN);
 		for (int retry = 0; retry < 2; retry++) { send(foreign); denial("NOT_FOUND"); }
-		verify(setup, never()).handleWithOutcome(any(String.class), org.mockito.ArgumentMatchers.argThat(value -> FOREIGN.equals(value.getString("matchId", null))));
+		verify(setup, never()).handlePlayerWithOutcome(any(String.class), org.mockito.ArgumentMatchers.argThat(value -> FOREIGN.equals(value.getString("matchId", null))), any(String.class));
 	}
 
 	@Test void spectatorWithBothDefaultScopesCannotReadPreparationOrExecuteOrRetryPlayerOperations() throws Exception {
@@ -94,7 +94,7 @@ class BrowserV2ProjectionTest {
 		for (String operation : Arrays.asList("load", "activate", "release")) {
 			send(request("preparedMatch").add("operation", operation).add("matchId", MATCH)); denial("NOT_FOUND");
 		}
-		verify(setup, never()).handleWithOutcome(any(String.class), any(JsonObject.class)); verifyNoInteractions(preparation);
+		verify(setup, never()).handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class)); verifyNoInteractions(preparation);
 	}
 
 	@Test void revokedIdentityDeniesEveryProtocolFamilyBeforePrivateApplicationReads() throws Exception {

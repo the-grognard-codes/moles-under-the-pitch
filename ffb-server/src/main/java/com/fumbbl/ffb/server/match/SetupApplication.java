@@ -164,6 +164,7 @@ public final class SetupApplication {
 
 	private void releaseEngine(String id) {
 		sessions.remove(id);
+		compactClockChecks.remove(id);
 		residentSizes.remove(id);
 		generations.remove(id);
 		committedFingerprints.remove(id);
@@ -230,6 +231,202 @@ public final class SetupApplication {
 		this.server = server; this.matches = matches; this.recovery = recovery;
 	}
 
+	/** Package-only activation for the format-4 integration harness. */
+	static SetupApplication compactForTests(FantasyFootballServer server, MatchService matches, Clock clock,
+		CompactMatchStore store) {
+		SetupApplication application = new SetupApplication(server, matches, null, false, clock, false);
+		application.compactStore = Objects.requireNonNull(store);
+		return application;
+	}
+
+	private CompactMatchStore compactStore;
+	private record Probe(String actor, String requestId, long due, long delay) { }
+	private final Map<String, Probe> compactProbes = new LinkedHashMap<>();
+	private final Set<String> compactClockChecks = new HashSet<>();
+
+	private JsonObject activateCompact(String owner, String text, JsonObject request, String id) {
+		try {
+			MatchDocument document = matches.load(owner, id).document;
+			if (document.lifecycle == MatchDocument.Lifecycle.AWAITING_SETUP
+				&& document.documentVersion == request.getInt("expectedRevision", -1)
+				&& request.get("requestId").asString().matches("[A-Za-z0-9_-]{1,100}")
+				&& document.request(owner, request.get("requestId").asString()) == null) {
+				var staged = compactStore.load(id, null, null);
+				if (staged != null) {
+					installCompact(id, staged);
+					release(id);
+				} else try (var reserved = compactStore.reserve()) {
+					SetupSession seed = SetupSession.startCompact(server, document, engineId--, true, true);
+					seed.startSaveResumeRetention(clock.millis());
+					commitCompact(id, seed, null);
+					release(id);
+				}
+			}
+			return new MatchJson().handle(matches, owner, text);
+		} catch (SQLException failure) {
+			return preparedFailure(request, "PERSISTENCE_FAILED");
+		} catch (RecoveryRepository.CorruptRecord invalid) {
+			return preparedFailure(request, "RECOVERY_CORRUPT");
+		} catch (MatchService.Failure failure) {
+			return preparedFailure(request, failure.code);
+		}
+	}
+
+	private void commitCompact(String id, SetupSession session, CompactMatchStore.Receipt receipt) throws SQLException {
+		long expected = generations.getOrDefault(id, 0L);
+		var result = compactStore.commit(id, expected, session, receipt, () -> release(id));
+		if (result == CompactMatchWrite.Result.DURABLE) {
+			sessions.put(id, session);
+			generations.put(id, expected + 1);
+			return;
+		}
+		if (result == CompactMatchWrite.Result.FAILED) throw new MatchService.Failure("PERSISTENCE_FAILED");
+		String actor = receipt == null ? null : receipt.actor();
+		String requestId = receipt == null ? null : receipt.requestId();
+		compactProbes.put(id, new Probe(actor, requestId, clock.millis(), 100));
+		if (result == CompactMatchWrite.Result.CONFLICT) throw new MatchService.Failure("RECOVERY_CONFLICT");
+		throw new MatchService.Failure("MATCH_OUTCOME_UNKNOWN");
+	}
+
+	private SetupSession installCompact(String id, CompactMatchStore.State state) {
+		if (state == null) throw new MatchService.Failure("SESSION_UNAVAILABLE");
+		SetupSession session;
+		try { session = SetupSession.restoreCompactSnapshot(server, state.snapshot()); }
+		catch (IllegalArgumentException invalid) { throw new RecoveryRepository.CorruptRecord(id, state.generation()); }
+		sessions.put(id, session);
+		generations.put(id, state.generation());
+		compactClockChecks.add(id);
+		return session;
+	}
+
+	private SetupSession compactSession(String id) throws SQLException {
+		SetupSession resident = sessions.get(id);
+		if (resident != null) return resident;
+		try {
+			return installCompact(id, compactStore.load(id, null, null));
+		} catch (SQLException unavailable) {
+			if (compactProbes.containsKey(id)) throw new MatchService.Failure("MATCH_OUTCOME_UNKNOWN");
+			throw unavailable;
+		}
+	}
+
+	private HandleOutcome compactRequest(MatchDocument document, String role, String actor, JsonObject request) throws SQLException {
+		String id = document.matchId, operation = request.getString("operation", null), key = request.getString("requestId", null);
+		if (document.lifecycle != MatchDocument.Lifecycle.ACTIVATED && document.lifecycle != MatchDocument.Lifecycle.COMPLETED)
+			throw new MatchService.Failure("NOT_ACTIVATED");
+		boolean read = "load".equals(operation) || "concessionStatus".equals(operation);
+		long now = clock.millis();
+		String fingerprint = read ? null : new JsonDigest().sha256(new CanonicalJson().encode(request, 1024 * 1024));
+		CompactMatchStore.Receipt previous = read ? null : compactStore.receipt(id, actor, key);
+		if (previous != null) return compactRetry(id, role, actor, key, fingerprint, "STALE_REVISION");
+		if (read) {
+			SetupSession session = compactSession(id);
+			JsonObject reply = session.reply(key, "ACCEPTED", false, role);
+			return outcome(compactReply(id, session, reply, now), false);
+		}
+		if (document.lifecycle == MatchDocument.Lifecycle.COMPLETED) return compactRetry(id, role, actor, key, fingerprint, "MATCH_COMPLETED");
+		var reservation = compactStore.reserve();
+		try (reservation) {
+			SetupSession session = compactSession(id);
+			refreshSkillUsePreferences(id, session);
+			if (session.reactiveDecisionDue(now) && session.expireReactiveDecision(now)) {
+				commitCompact(id, session, null);
+				return outcome(session.reply(key, "STALE_REVISION", false, role), true);
+			}
+			boolean staged = session.isStagedRequest(request);
+			boolean save = isSaveResumeOperation(operation);
+			if (request.get("computerDecision") != null) session.validateComputerDecision(request);
+			JsonObject reply = save ? session.saveResume(role, request, now) : session.apply(role, request, now);
+			if (staged) {
+				boolean accepted = "ACCEPTED".equals(reply.getString("code", null)) && !reply.getBoolean("duplicate", false);
+				return new HandleOutcome(session.decorateSaveResume(reply), false, true, accepted ? session.stagedPlacement() : null);
+			}
+			String code = reply.getString("code", null);
+			if (reply.getBoolean("duplicate", false) || "ILLEGAL_SETUP".equals(code) && session.usesStagedPlacements())
+				return outcome(session.decorateSaveResume(reply), false);
+			if (request.get("computerDecision") != null) session.acceptComputerDecision(request);
+			if (!save && "ACCEPTED".equals(code)) session.recordPlayerActivity(role, now);
+			JsonValue errors = reply.get("setupErrors");
+			var receipt = new CompactMatchStore.Receipt(actor, key, fingerprint, session.revision(), code,
+				errors == null ? null : errors.toString());
+			commitCompact(id, session, receipt);
+			reply.add("acceptedRevision", session.revision());
+			return outcome(compactReply(id, session, reply, now), "ACCEPTED".equals(code));
+		} catch (MatchService.Failure refused) {
+			release(id);
+			// A concurrent winner can commit between the initial receipt lookup and a cold load.
+			if ("RECOVERY_CONFLICT".equals(refused.code)) return compactRetry(id, role, actor, key, fingerprint, "STALE_REVISION");
+			if ("MATCH_COMPLETED".equals(refused.code) || "STALE_REVISION".equals(refused.code))
+				return compactRetry(id, role, actor, key, fingerprint, refused.code);
+			throw refused;
+		} catch (RuntimeException error) {
+			release(id);
+			throw error;
+		}
+	}
+
+	private HandleOutcome compactRetry(String id, String role, String actor, String key, String fingerprint, String missingCode) throws SQLException {
+		var state = compactStore.load(id, actor, key);
+		SetupSession current = state != null && Objects.equals(generations.get(id), state.generation())
+			? sessions.get(id) : installCompact(id, state);
+		var receipt = state.receipt();
+		if (receipt == null) throw new MatchService.Failure(missingCode);
+		if (!fingerprint.equals(receipt.fingerprint())) throw new MatchService.Failure("REQUEST_ID_REUSED");
+		JsonObject reply = current.reply(key, receipt.code(), true, role).add("acceptedRevision", receipt.revision());
+		if (receipt.errors() != null) reply.add("setupErrors", com.eclipsesource.json.JsonArray.readFrom(receipt.errors()));
+		return outcome(compactReply(id, current, reply, clock.millis()), false);
+	}
+
+	private JsonObject compactReply(String id, SetupSession session, JsonObject reply, long now) {
+		reply.add("status", JsonObject.readFrom(session.format4Status(generations.get(id), now)));
+		return session.decorateSaveResume(reply);
+	}
+
+	private Map<String, DeadlinePublication> compactDeadlines() {
+		Map<String, DeadlinePublication> changed = new LinkedHashMap<>();
+		long now = clock.millis();
+		for (var entry : new ArrayList<>(compactProbes.entrySet())) {
+			String id = entry.getKey();
+			Probe probe = entry.getValue();
+			if (probe.due() > now) continue;
+			try {
+				var state = compactStore.load(id, probe.actor(), probe.requestId());
+				if (state != null && matches.load("home", id).document.lifecycle == MatchDocument.Lifecycle.ACTIVATED) {
+					var session = installCompact(id, state);
+					changed.put(id, new DeadlinePublication(publishedState(session, "repair"), true, Optional.empty()));
+				}
+				compactProbes.remove(id);
+			} catch (MatchService.Failure denied) {
+				release(id);
+				compactProbes.remove(id);
+			} catch (SQLException unavailable) {
+				long delay = Math.min(5000, probe.delay() * 2);
+				compactProbes.put(id, new Probe(probe.actor(), probe.requestId(), now + delay, delay));
+			}
+			return changed;
+		}
+		for (var entry : new ArrayList<>(sessions.entrySet())) {
+			String id = entry.getKey();
+			SetupSession session = entry.getValue();
+			if (session.isComplete() || !compactClockChecks.contains(id) && !session.reactiveDecisionDue(now)
+				&& !session.saveResumeProposalDue(now) && !session.abandonmentDue(now)) continue;
+			try (var reserved = compactStore.reserve()) {
+				boolean initialized = compactClockChecks.remove(id) && session.initializeHumanDecisionClock(now);
+				boolean save = session.expireSaveResumeProposal(now);
+				boolean abandoned = session.abandonIfInactive(now);
+				boolean reaction = !abandoned && session.reactiveDecisionDue(now) && session.expireReactiveDecision(now);
+				if (!save && !abandoned && !reaction && !initialized) continue;
+				commitCompact(id, session, null);
+				changed.put(id, new DeadlinePublication(publishedState(session, "deadline"), save || abandoned,
+					abandoned ? Optional.of(publishedState(session, "deadline", "away")) : Optional.empty()));
+			} catch (SQLException | MatchService.Failure failed) {
+				release(id);
+				compactProbes.putIfAbsent(id, new Probe(null, null, now + 100, 100));
+			}
+		}
+		return changed;
+	}
+
 	public JsonObject activate(String owner, String text) {
 		JsonObject request = JsonObject.readFrom(text);
 		String matchId, key;
@@ -241,6 +438,7 @@ public final class SetupApplication {
 			matchId = request.get("matchId").asString();
 			key = owner + "|" + request.get("requestId").asString() + "|" + request.get("expectedRevision").asInt();
 		} catch (RuntimeException invalid) { return new MatchJson().handle(matches, owner, text); }
+		if (compactStore != null) return activateCompact(owner, text, request, matchId);
 		if (recovery != null) return activateRecoverable(owner, text, request, matchId);
 		// Keep resident engines bounded; never evict a live lifetime and permit reinitialization.
 		try {
@@ -649,6 +847,7 @@ public final class SetupApplication {
 
 	/** Timer callbacks enqueue this on the same communication worker as coach commands. */
 	public Map<String, DeadlinePublication> expireDecisions() {
+		if (compactStore != null) return compactDeadlines();
 		Map<String, DeadlinePublication> changed = new LinkedHashMap<>();
 		retryPendingCompletion(changed);
 		restorePendingTimer(changed);
@@ -848,12 +1047,17 @@ public final class SetupApplication {
 	}
 
 	public HandleOutcome handleWithOutcome(String owner, JsonObject request) {
-		return handleWithOutcome(owner, request, false);
+		return handleWithOutcome(owner, request, false, owner);
+	}
+
+	/** The V2 adapter supplies the private account identity after resolving match membership. */
+	public HandleOutcome handlePlayerWithOutcome(String role, JsonObject request, String accountId) {
+		return handleWithOutcome(role, request, false, Objects.requireNonNull(accountId));
 	}
 
 	/** The caller must already have authenticated and authorized the separate computer service. */
 	public HandleOutcome handleComputerWithOutcome(String authorizedRole, JsonObject request) {
-		HandleOutcome result = handleWithOutcome(authorizedRole, request, true);
+		HandleOutcome result = handleWithOutcome(authorizedRole, request, true, null);
 		SetupSession session = sessions.get(request.getString("matchId", null));
 		JsonValue view = result.response().get("state");
 		if (session != null && view != null && view.isObject()) {
@@ -863,7 +1067,7 @@ public final class SetupApplication {
 		return result;
 	}
 
-	private HandleOutcome handleWithOutcome(String owner, JsonObject request, boolean computerChannel) {
+	private HandleOutcome handleWithOutcome(String owner, JsonObject request, boolean computerChannel, String accountId) {
 		String requestId = request.getString("requestId", null);
 		String phase = "match-load";
 		try {
@@ -881,6 +1085,12 @@ public final class SetupApplication {
 
 			String operation = request.getString("operation", null);
 			boolean computerLoad = computerChannel && "load".equals(operation);
+			if (compactStore != null) {
+				if (computerChannel && request.get("computerDecision") == null && isComputerGameOperation(operation))
+					throw new IllegalArgumentException("Missing computer decision");
+				String actor = computerChannel ? "computer:" + document.computer.opponentId : accountId;
+				return compactRequest(document, role, actor, request);
+			}
 			phase = "retained-concession";
 			boolean completed = document.lifecycle == MatchDocument.Lifecycle.COMPLETED;
 			if (completed && computerLoad) return completedArtifactReply(document, role, requestId);
@@ -1023,6 +1233,7 @@ public final class SetupApplication {
 		} catch (RecoveryRepository.OutcomeUnknown failure) { return outcome(failure(requestId, "MATCH_OUTCOME_UNKNOWN"), false); }
 		catch (MatchService.OutcomeUnknown failure) { return outcome(failure(requestId, "MATCH_OUTCOME_UNKNOWN"), false); }
         catch (MatchService.Failure failure) { return outcome(failure(requestId, failure.code), false); }
+		catch (RecoveryRepository.CorruptRecord failure) { return outcome(failure(requestId, "RECOVERY_CORRUPT"), false); }
 		catch (SQLException failure) {
 			persistenceLog.rejected(phase, request.getString("matchId", null), requestId, failure);
 			return outcome(failure(requestId, "PERSISTENCE_FAILED"), false);
@@ -1162,13 +1373,19 @@ public final class SetupApplication {
 	public JsonObject publishedState(String matchId, String role, boolean computer) throws SQLException {
 		if (!("home".equals(role) || "away".equals(role)))
 			throw new MatchService.Failure("NOT_FOUND");
-		MatchDocument document = matches.load(role, matchId).document;
-		if (document.lifecycle != MatchDocument.Lifecycle.ACTIVATED) return null;
-		if (computer) {
-			MatchDocument.Member member = computerOpponents.member(document);
-			if (member == null || !role.equals(member.role)) throw new MatchService.Failure("NOT_FOUND");
-		}
 		SetupSession session = sessions.get(matchId);
+		if (compactStore != null) {
+			// ActiveMatchPublisher already obtained the batch authorization for this recipient.
+			if (session == null || !generations.containsKey(matchId)) throw new MatchService.Failure("SESSION_UNAVAILABLE");
+			if (computer && !session.computerMemberIs(role)) throw new MatchService.Failure("NOT_FOUND");
+		} else {
+			MatchDocument document = matches.load(role, matchId).document;
+			if (document.lifecycle != MatchDocument.Lifecycle.ACTIVATED) return null;
+			if (computer) {
+				MatchDocument.Member member = computerOpponents.member(document);
+				if (member == null || !role.equals(member.role)) throw new MatchService.Failure("NOT_FOUND");
+			}
+		}
 		PendingCompletion pending = pendingCompletions.get(matchId);
 		if (session == null && pending != null && pending.terminalState() != null) {
 			JsonObject view = JsonObject.readFrom(pending.terminalState()).set("callerRole", role);
@@ -1182,6 +1399,8 @@ public final class SetupApplication {
 		// Called on the engine worker immediately after a successful checkpoint. Publication
 		// must not expire decisions, refresh preferences or checkpoint the same state again.
 		JsonObject response = session.decorateSaveResume(session.reply("broadcast", "ACCEPTED", false, role));
+		if (compactStore != null)
+			response.add("status", JsonObject.readFrom(session.format4Status(generations.get(matchId), clock.millis())));
 		if (computer) {
 			JsonObject projection = session.computerProjection();
 			if (projection != null) response.get("state").asObject().add("computer", projection);
@@ -1194,6 +1413,7 @@ public final class SetupApplication {
 		MatchDocument document = matches.load("home", matchId).document;
 		if (document.lifecycle != MatchDocument.Lifecycle.ACTIVATED) throw new MatchService.Failure("NOT_FOUND");
 		releaseIdle();
+		if (compactStore != null) compactSession(matchId);
 		if (recovery != null && !sessions.containsKey(matchId)) restore(matchId, document);
 		SetupSession session = sessions.get(matchId);
 		if (session == null) throw new MatchService.Failure("SESSION_UNAVAILABLE");

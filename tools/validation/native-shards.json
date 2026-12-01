@@ -18,6 +18,7 @@
       "com.fumbbl.ffb.server.match.BoundedJsonStorageCodecTest",
       "com.fumbbl.ffb.server.match.CanonicalJsonTest",
       "com.fumbbl.ffb.server.match.CompactMatchSnapshotTest",
+      "com.fumbbl.ffb.server.match.CompactMatchStoreTest",
       "com.fumbbl.ffb.server.match.CompletedMatchTest",
       "com.fumbbl.ffb.server.match.ComputerCoachNativeDecisionTest",
       "com.fumbbl.ffb.server.match.ComputerPolicyStateTest",
@@ -299,6 +300,10 @@
     "com.fumbbl.ffb.server.local.JdbcPoolMariaDbTest": [
       "JDBC_BOUNDS_TEST_URL",
       "JDBC_BOUNDS_TEST_PASSWORD"
+    ],
+    "com.fumbbl.ffb.server.match.CompactMatchStoreTest": [
+      "COMPACT_MATCH_TEST_JDBC_URL",
+      "COMPACT_MATCH_TEST_JDBC_PASSWORD"
     ],
     "com.fumbbl.ffb.server.match.JdbcPublicationMariaDbTest": [
       "JDBC_BOUNDS_TEST_URL",

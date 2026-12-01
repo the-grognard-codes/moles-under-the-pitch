@@ -22,7 +22,6 @@ import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
-import com.fumbbl.ffb.server.step.bb2025.pass.StepHailMaryPass;
 import com.fumbbl.ffb.util.UtilBox;
 
 import com.eclipsesource.json.JsonArray;
@@ -67,7 +66,7 @@ class CompactMatchSnapshotTest {
             SetupSession baseline = fixture.session;
             String snapshot = commit(baseline, 0);
             JsonObject early = null, late = null;
-            int captureCount = 0, passDependencyBoundaries = 0, reactions = 0;
+            int captureCount = 0, reactions = 0;
             Map<String, Integer> reports = new HashMap<>();
             Random choices = new Random(seed);
             int decisionsInTurn = 0;
@@ -86,17 +85,10 @@ class CompactMatchSnapshotTest {
                 String period = view.get("half") + ":" + view.get("homeTurn") + ":" + view.get("awayTurn");
                 if (!turn.equals(period)) { decisionsInTurn = 0; turn = period; }
                 String role = view.getString("actor", null);
-                JsonObject request = choose(fixture, baseline, view, sequence, decisionsInTurn++, choices,
+                JsonObject request = fixture.choose(view, sequence, decisionsInTurn++, choices,
                     reports.getOrDefault("passRoll", 0) == 0);
                 if (current.get("reactiveDecision") != null) reactions++;
-                boolean awaitingPassFix = waitingForPassRecoveryFix(baseline, current);
-                if (awaitingPassFix) {
-                    passDependencyBoundaries++;
-                    IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                        () -> SetupSession.restoreCompactSnapshot(fixture.server, current.toString()));
-                    assertEquals("Compact native state did not round-trip", error.getCause().getMessage());
-                }
-                SetupSession restored = awaitingPassFix ? null : restoreAndCompare(fixture, baseline, snapshot);
+                SetupSession restored = restoreAndCompare(fixture, baseline, snapshot);
                 long now = System.currentTimeMillis();
                 if (measure && revision > 50) {
                     StateSyncMoveTiming.begin(revision, "reply");
@@ -124,15 +116,13 @@ class CompactMatchSnapshotTest {
                 } finally {
                     if (measure) StateSyncMoveTiming.clear();
                 }
-                if (restored != null) {
-                    JsonObject nextReply = restored.apply(role, request, now);
-                    eraseReplyTime(response.get("state").asObject());
-                    eraseReplyTime(nextReply.get("state").asObject());
-                    assertEquals(response, nextReply, "next reply at r" + revision);
-                    assertSameCapture(capture, restored.compactCapture());
-                    assertContinuation(snapshot, commit(restored, 0));
-                    assertViews(baseline, restored);
-                }
+                JsonObject nextReply = restored.apply(role, request, now);
+                eraseReplyTime(response.get("state").asObject());
+                eraseReplyTime(nextReply.get("state").asObject());
+                assertEquals(response, nextReply, "next reply at r" + revision);
+                assertSameCapture(capture, restored.compactCapture());
+                assertContinuation(snapshot, commit(restored, 0));
+                assertViews(baseline, restored);
             }
             assertTrue(baseline.isComplete(), "The workload must play to full time");
             assertTrue(captureCount > baseline.revision(), "Use real native commands with model syncs");
@@ -147,9 +137,9 @@ class CompactMatchSnapshotTest {
             int earlyBytes = bytes(early.toString());
             int lateBytes = bytes(late.toString());
             int terminalBytes = bytes(snapshot);
-            System.out.printf("COMPACT_SNAPSHOT seed=%d early=r50:%d late=r%d:%d fullTime=r%d:%d nativeSyncs=%d reactions=%d passDependencyBoundaries=%d reports=%s%n",
+            System.out.printf("COMPACT_SNAPSHOT seed=%d early=r50:%d late=r%d:%d fullTime=r%d:%d nativeSyncs=%d reactions=%d reports=%s%n",
                 seed, earlyBytes, late.getInt("revision", -1), lateBytes, baseline.revision(), terminalBytes, captureCount,
-                reactions, passDependencyBoundaries, new java.util.TreeMap<>(reports));
+                reactions, new java.util.TreeMap<>(reports));
             assertTrue(4L * lateBytes <= 5L * earlyBytes, "Matched PLAY/REGULAR snapshot grew more than 25%");
             assertTrue(4L * terminalBytes <= 5L * earlyBytes, "Full-time snapshot grew more than 25%");
             if (measure) {
@@ -159,68 +149,6 @@ class CompactMatchSnapshotTest {
         }
     }
 
-    private JsonObject choose(BogrukEngineFixture fixture, SetupSession session, JsonObject view,
-        int sequence, int decisionsInTurn, Random random, boolean seekPass) {
-        String id = "step-" + sequence;
-        if (!view.get("prompt").isNull() || "SETUP".equals(view.getString("phase", null)))
-            return fixture.recordedDecision(view, id, sequence);
-
-        List<JsonObject> choices = new ArrayList<>();
-        if (seekPass && decisionsInTurn < 20 && "REGULAR".equals(view.getString("turnMode", ""))) {
-            JsonObject possession = seekPass(view, random);
-            if (possession != null) return request(session, "action", id).add("actionId", possession.get("id"));
-        }
-        for (JsonValue value : view.get("actions").asArray()) {
-            JsonObject action = value.asObject();
-            JsonObject request = request(session, "action", id).add("actionId", action.get("id"));
-            if (session.isStagedRequest(request)) continue;
-            String kind = action.getString("kind", "");
-            if ("endTurn".equals(kind) && decisionsInTurn >= 20) return request;
-            int weight = switch (kind) {
-                case "block", "pass", "move", "jump", "pickup", "reroll" -> 10;
-                case "selectBlock", "declarePass", "kick" -> 4;
-                default -> 1;
-            };
-            for (int i = 0; i < weight; i++) choices.add(request);
-        }
-        if (choices.isEmpty()) return fixture.recordedDecision(view, id, sequence);
-        return choices.get(random.nextInt(choices.size()));
-    }
-
-    private JsonObject seekPass(JsonObject view, Random random) {
-        List<JsonObject> passes = offeredActions(view, "pass").toList();
-        if (!passes.isEmpty()) return passes.get(random.nextInt(passes.size()));
-        JsonValue ball = view.get("ball");
-        JsonObject state = view.get("ballState").asObject();
-        JsonValue carrier = state.get("carrierPlayerId");
-        if (carrier.isString()) {
-            return offeredActions(view, "declarePass")
-                .filter(option -> carrier.equals(option.get("sourcePlayerId"))).findFirst().orElse(null);
-        }
-        if (!ball.isObject() || !state.getBoolean("inPlay", false)) return null;
-        JsonObject position = ball.asObject();
-        List<JsonObject> players = view.get("players").asArray().values().stream().map(JsonValue::asObject).toList();
-        JsonValue active = view.get("activePlayerId");
-        JsonObject mover = players.stream().filter(player -> active.equals(player.get("id"))).findFirst().orElse(null);
-        if (mover != null && mover.get("x").isNumber()) {
-            int current = distance(mover, position);
-            JsonObject toward = offeredActions(view, "move").filter(option -> option.get("target").isObject())
-                .filter(option -> distance(option.get("target").asObject(), position) < current)
-                .min(Comparator.comparingInt(option -> distance(option.get("target").asObject(), position))).orElse(null);
-            if (toward != null) return toward;
-        }
-        return offeredActions(view, "select")
-            .filter(option -> option.get("sourcePlayerId") != null && !active.equals(option.get("sourcePlayerId")))
-            .min(Comparator.comparingInt(option -> players.stream()
-                .filter(player -> player.get("id").equals(option.get("sourcePlayerId")) && player.get("x").isNumber())
-                .mapToInt(player -> distance(player, position)).findFirst().orElse(Integer.MAX_VALUE))).orElse(null);
-    }
-
-    private int distance(JsonObject from, JsonObject to) {
-        return Math.max(Math.abs(from.getInt("x", 0) - to.getInt("x", 0)),
-            Math.abs(from.getInt("y", 0) - to.getInt("y", 0)));
-    }
-
     private void countReports(JsonArray outcomes, Map<String, Integer> counts) {
         for (JsonValue value : outcomes) {
             JsonValue list = value.asObject().get("reportList");
@@ -228,21 +156,6 @@ class CompactMatchSnapshotTest {
             for (JsonValue report : list.asObject().get("reports").asArray())
                 counts.merge(report.asObject().getString("reportId", ""), 1, Integer::sum);
         }
-    }
-
-    private boolean waitingForPassRecoveryFix(SetupSession baseline, JsonObject snapshot) throws Exception {
-        // #691 owns the shared native pass codec. Exercise these exact boundaries as soon as it lands.
-        JsonObject state = snapshot.get("native").asObject();
-        List<JsonValue> steps = new ArrayList<>(state.get("stepStack").asObject().get("steps").asArray().values());
-        if (state.get("currentStep") != null) steps.add(state.get("currentStep"));
-        for (JsonValue value : steps) {
-            JsonObject step = value.asObject();
-            if (!StepId.HAIL_MARY_PASS.getName().equals(step.getString("stepId", "")) || !step.get("passResult").isNull()) continue;
-            GameState engine = nativeState(baseline);
-            return !new StepHailMaryPass(engine).initFrom(engine.getGame().getRules(), step)
-                .toJsonValue().get("passResult").isNull();
-        }
-        return false;
     }
 
     @Test

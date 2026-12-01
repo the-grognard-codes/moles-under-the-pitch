@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 /** Strict JSON boundary for records, keyframes and status. The browser reads the same field definitions. */
 final class Format4Json {
     private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;
-    private static final int MAX_BYTES = 8 * 1024 * 1024;
+    static final int MAX_BYTES = 8 * 1024 * 1024;
     private static final int MAX_DEPTH = 24;
     private static final Pattern MATCH_ID = Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final JsonObject CONTRACT = loadContract();

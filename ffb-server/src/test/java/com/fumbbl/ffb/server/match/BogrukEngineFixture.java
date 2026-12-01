@@ -23,6 +23,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -155,6 +156,77 @@ final class BogrukEngineFixture implements AutoCloseable {
 		}
 		return request.add("operation", "action").add("actionId", action.get("id"));
 	}
+
+    JsonObject choose(JsonObject view, int sequence, int decisionsInTurn, Random random, boolean seekPass) {
+        String id = "step-" + sequence;
+        if (!view.get("prompt").isNull() || "SETUP".equals(view.getString("phase", null)))
+            return recordedDecision(view, id, sequence);
+
+        List<JsonObject> choices = new ArrayList<>();
+        if (seekPass && decisionsInTurn < 20 && "REGULAR".equals(view.getString("turnMode", ""))) {
+            JsonObject possession = seekPass(view, random);
+            if (possession != null) return actionRequest(id, possession);
+        }
+        for (JsonValue value : view.get("actions").asArray()) {
+            JsonObject action = value.asObject();
+            JsonObject request = actionRequest(id, action);
+            if (session.isStagedRequest(request)) continue;
+            String kind = action.getString("kind", "");
+            if ("endTurn".equals(kind) && decisionsInTurn >= 20) return request;
+            int weight = switch (kind) {
+                case "block", "pass", "move", "jump", "pickup", "reroll" -> 10;
+                case "selectBlock", "declarePass", "kick" -> 4;
+                default -> 1;
+            };
+            for (int i = 0; i < weight; i++) choices.add(request);
+        }
+        if (choices.isEmpty()) return recordedDecision(view, id, sequence);
+        return choices.get(random.nextInt(choices.size()));
+    }
+
+    private JsonObject actionRequest(String id, JsonObject action) {
+        return new JsonObject().add("expectedRevision", session.revision()).add("requestId", id)
+            .add("operation", "action").add("actionId", action.get("id"));
+    }
+
+    private JsonObject seekPass(JsonObject view, Random random) {
+        List<JsonObject> passes = offeredActions(view, "pass").toList();
+        if (!passes.isEmpty()) return passes.get(random.nextInt(passes.size()));
+        JsonValue ball = view.get("ball");
+        JsonObject state = view.get("ballState").asObject();
+        JsonValue carrier = state.get("carrierPlayerId");
+        if (carrier.isString()) {
+            return offeredActions(view, "declarePass")
+                .filter(option -> carrier.equals(option.get("sourcePlayerId"))).findFirst().orElse(null);
+        }
+        if (!ball.isObject() || !state.getBoolean("inPlay", false)) return null;
+        JsonObject position = ball.asObject();
+        List<JsonObject> players = view.get("players").asArray().values().stream().map(JsonValue::asObject).toList();
+        JsonValue active = view.get("activePlayerId");
+        JsonObject mover = players.stream().filter(player -> active.equals(player.get("id"))).findFirst().orElse(null);
+        if (mover != null && mover.get("x").isNumber()) {
+            int current = distance(mover, position);
+            JsonObject toward = offeredActions(view, "move").filter(option -> option.get("target").isObject())
+                .filter(option -> distance(option.get("target").asObject(), position) < current)
+                .min(Comparator.comparingInt(option -> distance(option.get("target").asObject(), position))).orElse(null);
+            if (toward != null) return toward;
+        }
+        return offeredActions(view, "select")
+            .filter(option -> option.get("sourcePlayerId") != null && !active.equals(option.get("sourcePlayerId")))
+            .min(Comparator.comparingInt(option -> players.stream()
+                .filter(player -> player.get("id").equals(option.get("sourcePlayerId")) && player.get("x").isNumber())
+                .mapToInt(player -> distance(player, position)).findFirst().orElse(Integer.MAX_VALUE))).orElse(null);
+    }
+
+    private int distance(JsonObject from, JsonObject to) {
+        return Math.max(Math.abs(from.getInt("x", 0) - to.getInt("x", 0)),
+            Math.abs(from.getInt("y", 0) - to.getInt("y", 0)));
+    }
+
+    private java.util.stream.Stream<JsonObject> offeredActions(JsonObject view, String kind) {
+        return view.get("actions").asArray().values().stream().map(JsonValue::asObject)
+            .filter(action -> kind.equals(action.getString("kind", null)));
+    }
 
 	private void pinDice() throws Exception {
 		gameState = nativeState();
