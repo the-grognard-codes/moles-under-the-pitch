@@ -170,6 +170,38 @@ class CompactMatchStoreTest {
         assertEquals(5, store.load(id, null, null).generation());
     }
 
+    @Test void confirmationCommitsTheStagedSwapAfterRefusedCommands() throws Exception {
+        var app = worker();
+        JsonObject view = app.handle("home", request("load", "load")).get("state").asObject();
+        for (int index = 0; index < 8 && !"SETUP".equals(view.getString("phase", null)); index++) {
+            String role = view.getString("actor", null);
+            view = app.handle(role, request("load", "load")).get("state").asObject();
+            var reply = app.handle(role, fixture.recordedDecision(view, "pre-" + index, index));
+            assertEquals("ACCEPTED", reply.getString("code", null));
+            view = reply.get("state").asObject();
+        }
+        assertEquals("SETUP", view.getString("phase", null));
+        String role = view.getString("actor", null);
+        int revision = view.getInt("revision", -1);
+        var players = view.get("players").asArray().values().stream().map(JsonValue::asObject)
+            .filter(player -> role.equals(player.getString("role", null)) && player.get("x").isNumber()).toList();
+        var playerId = players.get(0).get("id");
+        var target = players.get(1);
+        var place = request("swap", "place").set("expectedRevision", revision).add("playerId", playerId)
+            .add("to", new JsonObject().add("x", target.get("x")).add("y", target.get("y")));
+        assertEquals("ACCEPTED", app.handle(role, place).getString("code", null));
+        var unrelated = request("unrelated", "action").set("expectedRevision", revision).add("actionId", revision + ":endTurn");
+        assertEquals("INVALID_OPTION", app.handle(role, unrelated).getString("code", null));
+        assertEquals("STALE_REVISION", app.handle(role, request("stale", "confirm")).getString("code", null));
+        var confirm = request("confirm", "confirm").set("expectedRevision", revision);
+        assertEquals("ACCEPTED", app.handle(role, confirm).getString("code", null));
+        var restored = worker().handle(role, request("cold", "load")).get("state").asObject();
+        var swapped = restored.get("players").asArray().values().stream().map(JsonValue::asObject)
+            .filter(player -> playerId.equals(player.get("id"))).findFirst().orElseThrow();
+        assertEquals(target.get("x"), swapped.get("x"));
+        assertEquals(target.get("y"), swapped.get("y"));
+    }
+
     @Test void twoDevicesAndColdRetryUseOnePrivateReceipt() throws Exception {
         var app = worker();
         var req = request("decision", "concede");
@@ -250,7 +282,15 @@ class CompactMatchStoreTest {
         throw new AssertionError("Commit was never reached");
     }
 
-    @Test void aTimedReactionAdvancesOnceBesideAReceiptForTheSameRole() throws Exception {
+    @Test void corruptProbeDoesNotBlockAnotherMatchsDueReaction() throws Exception {
+        exerciseDueReaction(true);
+    }
+
+    @Test void commandAtReactionExpiryReturnsTheGenerationOfTheTimeout() throws Exception {
+        exerciseDueReaction(false);
+    }
+
+    private void exerciseDueReaction(boolean timer) throws Exception {
         var session = fixture.session;
         var choices = new Random(43);
         for (int n = 0; n < 500 && !session.isComplete(); n++) {
@@ -265,7 +305,14 @@ class CompactMatchStoreTest {
                 var clock = Clock.fixed(Instant.ofEpochMilli(reaction.getLong("expiresAt", 0)), ZoneOffset.UTC);
                 var app = SetupApplication.compactForTests(fixture.server, matches, clock, store);
                 app.handle(role, request("view", "load"));
-                assertNotNull(app.expireDecisions().get(id));
+                if (timer) expireBesideCorruptProbe(app);
+                else {
+                    var late = app.handleWithOutcome(role, request("late", "confirm").set("expectedRevision", session.revision()));
+                    assertTrue(late.publish());
+                    assertEquals("STALE_REVISION", late.response().getString("code", null));
+                    assertEquals(store.load(id, null, null).generation(),
+                        late.response().get("status").asObject().getLong("generation", -1));
+                }
                 var state = store.load(id, role, key);
                 assertEquals(session.revision() + 1, state.revision());
                 assertEquals(session.revision(), state.receipt().revision());
@@ -277,6 +324,27 @@ class CompactMatchStoreTest {
             assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, n + 1, session, null, () -> {}));
         }
         throw new AssertionError("Seeded workload must exercise a timed reaction");
+    }
+
+    private void expireBesideCorruptProbe(SetupApplication app) throws Exception {
+        String other = "00000000-0000-0000-0000-000000000022";
+        var document = new MatchDocument(other, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
+            fixture.document.home, fixture.document.away);
+        when(matches.loadForSetup("home", other)).thenReturn(new MatchService.Result(document, false));
+        var seed = SetupSession.startCompact(fixture.server, document, -3, true, true);
+        assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(other, 0, seed, null, () -> {}));
+        app.handle("home", request("other-load", "load").set("matchId", other));
+        fault.set("hold");
+        assertEquals("MATCH_OUTCOME_UNKNOWN", app.handle("home", request("other", "concede")
+            .set("matchId", other)).getString("code", null));
+        try (var writer = held.getAndSet(null)) { writer.rollback(); }
+        execute("UPDATE compact_state SET generation=generation+1 WHERE match_id='" + other + "'");
+        var deadlines = app.expireDecisions();
+        assertNull(deadlines.get(other));
+        assertNotNull(deadlines.get(id));
+        // Make the row readable again. A retired corrupt probe must not publish a repair.
+        execute("UPDATE compact_state SET generation=generation-1 WHERE match_id='" + other + "'");
+        assertNull(app.expireDecisions().get(other));
     }
 
     @Test void coldComputerRetryReturnsStoredDecisionAndPolicy() throws Exception {

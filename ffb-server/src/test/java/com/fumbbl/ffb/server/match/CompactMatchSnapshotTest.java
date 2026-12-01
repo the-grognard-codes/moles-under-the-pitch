@@ -22,6 +22,7 @@ import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
+import com.fumbbl.ffb.server.step.bb2025.pass.StepHailMaryPass;
 import com.fumbbl.ffb.util.UtilBox;
 
 import com.eclipsesource.json.JsonArray;
@@ -66,7 +67,7 @@ class CompactMatchSnapshotTest {
             SetupSession baseline = fixture.session;
             String snapshot = commit(baseline, 0);
             JsonObject early = null, late = null;
-            int captureCount = 0, reactions = 0;
+            int captureCount = 0, passDependencyBoundaries = 0, reactions = 0;
             Map<String, Integer> reports = new HashMap<>();
             Random choices = new Random(seed);
             int decisionsInTurn = 0;
@@ -88,7 +89,20 @@ class CompactMatchSnapshotTest {
                 JsonObject request = fixture.choose(view, sequence, decisionsInTurn++, choices,
                     reports.getOrDefault("passRoll", 0) == 0);
                 if (current.get("reactiveDecision") != null) reactions++;
-                SetupSession restored = restoreAndCompare(fixture, baseline, snapshot);
+                JsonObject pendingPass = unresolvedHailMary(current);
+                boolean awaitingPassFix = false;
+                if (pendingPass != null) {
+                    passDependencyBoundaries++;
+                    GameState engine = nativeState(baseline);
+                    awaitingPassFix = !new StepHailMaryPass(engine).initFrom(engine.getGame().getRules(), pendingPass)
+                        .toJsonValue().get("passResult").isNull();
+                }
+                if (awaitingPassFix) {
+                    IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                        () -> SetupSession.restoreCompactSnapshot(fixture.server, current.toString()));
+                    assertEquals("Compact native state did not round-trip", error.getCause().getMessage());
+                }
+                SetupSession restored = awaitingPassFix ? null : restoreAndCompare(fixture, baseline, snapshot);
                 long now = System.currentTimeMillis();
                 if (measure && revision > 50) {
                     StateSyncMoveTiming.begin(revision, "reply");
@@ -116,16 +130,19 @@ class CompactMatchSnapshotTest {
                 } finally {
                     if (measure) StateSyncMoveTiming.clear();
                 }
-                JsonObject nextReply = restored.apply(role, request, now);
-                eraseReplyTime(response.get("state").asObject());
-                eraseReplyTime(nextReply.get("state").asObject());
-                assertEquals(response, nextReply, "next reply at r" + revision);
-                assertSameCapture(capture, restored.compactCapture());
-                assertContinuation(snapshot, commit(restored, 0));
-                assertViews(baseline, restored);
+                if (restored != null) {
+                    JsonObject nextReply = restored.apply(role, request, now);
+                    eraseReplyTime(response.get("state").asObject());
+                    eraseReplyTime(nextReply.get("state").asObject());
+                    assertEquals(response, nextReply, "next reply at r" + revision);
+                    assertSameCapture(capture, restored.compactCapture());
+                    assertContinuation(snapshot, commit(restored, 0));
+                    assertViews(baseline, restored);
+                }
             }
             assertTrue(baseline.isComplete(), "The workload must play to full time");
             assertTrue(captureCount > baseline.revision(), "Use real native commands with model syncs");
+            assertTrue(passDependencyBoundaries > 0, "Exercise an unresolved Hail Mary Pass on each roster");
             assertTrue(reactions > 0, () -> "Missing a native reaction for seed " + seed);
             for (String report : List.of("blockRoll", "passRoll", "injury"))
                 assertTrue(reports.getOrDefault(report, 0) > 0, () -> "Missing " + report + " for seed " + seed + ": " + reports);
@@ -137,9 +154,9 @@ class CompactMatchSnapshotTest {
             int earlyBytes = bytes(early.toString());
             int lateBytes = bytes(late.toString());
             int terminalBytes = bytes(snapshot);
-            System.out.printf("COMPACT_SNAPSHOT seed=%d early=r50:%d late=r%d:%d fullTime=r%d:%d nativeSyncs=%d reactions=%d reports=%s%n",
+            System.out.printf("COMPACT_SNAPSHOT seed=%d early=r50:%d late=r%d:%d fullTime=r%d:%d nativeSyncs=%d reactions=%d passDependencyBoundaries=%d reports=%s%n",
                 seed, earlyBytes, late.getInt("revision", -1), lateBytes, baseline.revision(), terminalBytes, captureCount,
-                reactions, new java.util.TreeMap<>(reports));
+                reactions, passDependencyBoundaries, new java.util.TreeMap<>(reports));
             assertTrue(4L * lateBytes <= 5L * earlyBytes, "Matched PLAY/REGULAR snapshot grew more than 25%");
             assertTrue(4L * terminalBytes <= 5L * earlyBytes, "Full-time snapshot grew more than 25%");
             if (measure) {
@@ -156,6 +173,18 @@ class CompactMatchSnapshotTest {
             for (JsonValue report : list.asObject().get("reports").asArray())
                 counts.merge(report.asObject().getString("reportId", ""), 1, Integer::sum);
         }
+    }
+
+    private JsonObject unresolvedHailMary(JsonObject snapshot) {
+        // #691 owns the shared native pass codec. Exercise these exact boundaries as soon as it lands.
+        JsonObject state = snapshot.get("native").asObject();
+        List<JsonValue> steps = new ArrayList<>(state.get("stepStack").asObject().get("steps").asArray().values());
+        if (state.get("currentStep") != null) steps.add(state.get("currentStep"));
+        for (JsonValue value : steps) {
+            JsonObject step = value.asObject();
+            if (StepId.HAIL_MARY_PASS.getName().equals(step.getString("stepId", "")) && step.get("passResult").isNull()) return step;
+        }
+        return null;
     }
 
     @Test

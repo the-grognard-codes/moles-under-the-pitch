@@ -240,7 +240,7 @@ public final class SetupApplication {
 	}
 
 	private CompactMatchStore compactStore;
-	private record Probe(String actor, String requestId, long due, long delay) { }
+	private record Probe(long due, long delay) { }
 	private final Map<String, Probe> compactProbes = new LinkedHashMap<>();
 	private final Set<String> compactClockChecks = new HashSet<>();
 
@@ -281,9 +281,7 @@ public final class SetupApplication {
 			return;
 		}
 		if (result == CompactMatchWrite.Result.FAILED) throw new MatchService.Failure("PERSISTENCE_FAILED");
-		String actor = receipt == null ? null : receipt.actor();
-		String requestId = receipt == null ? null : receipt.requestId();
-		compactProbes.put(id, new Probe(actor, requestId, clock.millis(), 100));
+		compactProbes.put(id, new Probe(clock.millis(), 100));
 		if (result == CompactMatchWrite.Result.CONFLICT) throw new MatchService.Failure("RECOVERY_CONFLICT");
 		throw new MatchService.Failure("MATCH_OUTCOME_UNKNOWN");
 	}
@@ -331,21 +329,18 @@ public final class SetupApplication {
 			refreshSkillUsePreferences(id, session);
 			if (session.reactiveDecisionDue(now) && session.expireReactiveDecision(now)) {
 				commitCompact(id, session, null);
-				return outcome(session.reply(key, "STALE_REVISION", false, role), true);
+				return outcome(compactReply(id, session, session.reply(key, "STALE_REVISION", false, role), now), true);
 			}
 			boolean staged = session.isStagedRequest(request);
 			boolean save = isSaveResumeOperation(operation);
+			if (save && session.expireSaveResumeProposal(now)) commitCompact(id, session, null);
 			if (request.get("computerDecision") != null) session.validateComputerDecision(request);
 			JsonObject reply = save ? session.saveResume(role, request, now) : session.apply(role, request, now);
-			if (staged) {
-				boolean accepted = "ACCEPTED".equals(reply.getString("code", null)) && !reply.getBoolean("duplicate", false);
-				return new HandleOutcome(session.decorateSaveResume(reply), false, true, accepted ? session.stagedPlacement() : null);
-			}
+			if (staged) return stagedOutcome(session, reply);
 			String code = reply.getString("code", null);
 			if (reply.getBoolean("duplicate", false) || "ILLEGAL_SETUP".equals(code) && session.usesStagedPlacements())
 				return outcome(session.decorateSaveResume(reply), false);
-			if (request.get("computerDecision") != null) session.acceptComputerDecision(request);
-			if (!save && "ACCEPTED".equals(code)) session.recordPlayerActivity(role, now);
+			recordAcceptedDecision(session, role, request, reply, now);
 			JsonValue errors = reply.get("setupErrors");
 			var receipt = new CompactMatchStore.Receipt(actor, key, fingerprint, session.revision(), code,
 				errors == null ? null : errors.toString());
@@ -353,7 +348,8 @@ public final class SetupApplication {
 			reply.add("acceptedRevision", session.revision());
 			return outcome(compactReply(id, session, reply, now), "ACCEPTED".equals(code));
 		} catch (MatchService.Failure refused) {
-			release(id);
+			SetupSession resident = sessions.get(id);
+			if (resident != null && (resident.isFailed() || resident.compactCapture() != null)) release(id);
 			// A concurrent winner can commit between the initial receipt lookup and a cold load.
 			if ("RECOVERY_CONFLICT".equals(refused.code)) return compactRetry(id, role, actor, key, fingerprint, "STALE_REVISION");
 			if ("MATCH_COMPLETED".equals(refused.code) || "STALE_REVISION".equals(refused.code))
@@ -363,6 +359,19 @@ public final class SetupApplication {
 			release(id);
 			throw error;
 		}
+	}
+
+	private HandleOutcome stagedOutcome(SetupSession session, JsonObject reply) {
+		boolean accepted = "ACCEPTED".equals(reply.getString("code", null)) && !reply.getBoolean("duplicate", false);
+		return new HandleOutcome(session.decorateSaveResume(reply), false, true, accepted ? session.stagedPlacement() : null);
+	}
+
+	private void recordAcceptedDecision(SetupSession session, String role, JsonObject request, JsonObject reply, long now) {
+		if (!"ACCEPTED".equals(reply.getString("code", null)) || reply.getBoolean("duplicate", false)) return;
+		if (request.get("computerDecision") != null) session.acceptComputerDecision(request);
+		String operation = request.getString("operation", null);
+		if (!"load".equals(operation) && !"concessionStatus".equals(operation) && !isSaveResumeOperation(operation))
+			session.recordPlayerActivity(role, now);
 	}
 
 	private HandleOutcome compactRetry(String id, String role, String actor, String key, String fingerprint, String missingCode) throws SQLException {
@@ -390,38 +399,43 @@ public final class SetupApplication {
 			Probe probe = entry.getValue();
 			if (probe.due() > now) continue;
 			try {
-				var state = compactStore.load(id, probe.actor(), probe.requestId());
+				var state = compactStore.load(id, null, null);
 				if (state != null && matches.load("home", id).document.lifecycle == MatchDocument.Lifecycle.ACTIVATED) {
 					var session = installCompact(id, state);
 					changed.put(id, new DeadlinePublication(publishedState(session, "repair"), true, Optional.empty()));
 				}
 				compactProbes.remove(id);
-			} catch (MatchService.Failure denied) {
+			} catch (RuntimeException invalid) {
 				release(id);
 				compactProbes.remove(id);
 			} catch (SQLException unavailable) {
 				long delay = Math.min(5000, probe.delay() * 2);
-				compactProbes.put(id, new Probe(probe.actor(), probe.requestId(), now + delay, delay));
+				// Give other matches priority on the next tick after a lock timeout.
+				compactProbes.remove(id);
+				compactProbes.put(id, new Probe(now + delay, delay));
+				break;
 			}
-			return changed;
 		}
 		for (var entry : new ArrayList<>(sessions.entrySet())) {
 			String id = entry.getKey();
 			SetupSession session = entry.getValue();
-			if (session.isComplete() || !compactClockChecks.contains(id) && !session.reactiveDecisionDue(now)
-				&& !session.saveResumeProposalDue(now) && !session.abandonmentDue(now)) continue;
-			try (var reserved = compactStore.reserve()) {
-				boolean initialized = compactClockChecks.remove(id) && session.initializeHumanDecisionClock(now);
-				boolean save = session.expireSaveResumeProposal(now);
-				boolean abandoned = session.abandonIfInactive(now);
-				boolean reaction = !abandoned && session.reactiveDecisionDue(now) && session.expireReactiveDecision(now);
-				if (!save && !abandoned && !reaction && !initialized) continue;
-				commitCompact(id, session, null);
-				changed.put(id, new DeadlinePublication(publishedState(session, "deadline"), save || abandoned,
-					abandoned ? Optional.of(publishedState(session, "deadline", "away")) : Optional.empty()));
-			} catch (SQLException | MatchService.Failure failed) {
+			if (changed.containsKey(id) || compactProbes.containsKey(id)) continue;
+			try {
+				if (session.isComplete() || !compactClockChecks.contains(id) && !session.reactiveDecisionDue(now)
+					&& !session.saveResumeProposalDue(now) && !session.abandonmentDue(now)) continue;
+				try (var reserved = compactStore.reserve()) {
+					boolean initialized = compactClockChecks.remove(id) && session.initializeHumanDecisionClock(now);
+					boolean save = session.expireSaveResumeProposal(now);
+					boolean abandoned = session.abandonIfInactive(now);
+					boolean reaction = !abandoned && session.reactiveDecisionDue(now) && session.expireReactiveDecision(now);
+					if (!save && !abandoned && !reaction && !initialized) continue;
+					commitCompact(id, session, null);
+					changed.put(id, new DeadlinePublication(publishedState(session, "deadline"), save || abandoned,
+						abandoned ? Optional.of(publishedState(session, "deadline", "away")) : Optional.empty()));
+				}
+			} catch (SQLException | RuntimeException failed) {
 				release(id);
-				compactProbes.putIfAbsent(id, new Probe(null, null, now + 100, 100));
+				compactProbes.putIfAbsent(id, new Probe(now + 100, 100));
 			}
 		}
 		return changed;
@@ -1195,14 +1209,8 @@ public final class SetupApplication {
 				else try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.SESSION_APPLY)) {
 					response = isSaveResumeOperation(operation) ? session.saveResume(role, request, clock.millis()) : session.apply(role, request, decisionTime);
 				}
-				if (staging) {
-					boolean accepted = "ACCEPTED".equals(response.getString("code", null)) && !response.getBoolean("duplicate", false);
-					return new HandleOutcome(session.decorateSaveResume(response), false, true, accepted ? session.stagedPlacement() : null);
-				}
-				if (request.get("computerDecision") != null && "ACCEPTED".equals(response.getString("code", null))
-					&& !response.getBoolean("duplicate", false)) session.acceptComputerDecision(request);
-				if ("ACCEPTED".equals(response.getString("code", null)) && !response.getBoolean("duplicate", false)
-					&& !"load".equals(operation) && !"concessionStatus".equals(operation) && !isSaveResumeOperation(operation)) session.recordPlayerActivity(role, clock.millis());
+				if (staging) return stagedOutcome(session, response);
+				recordAcceptedDecision(session, role, request, response, clock.millis());
 			} catch (RuntimeException failure) {
 				if (!staging) checkpoint(owner, id, session);
 				throw failure;
