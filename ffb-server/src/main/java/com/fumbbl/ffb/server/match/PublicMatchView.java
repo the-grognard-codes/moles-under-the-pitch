@@ -10,6 +10,8 @@ public final class PublicMatchView {
 
     public JsonObject live(JsonObject source, String role) {
         JsonObject result = recorded(source, role);
+        JsonValue chatWatermark = source.get("chatWatermark");
+        if (chatWatermark != null && chatWatermark.isNumber()) result.add("chatWatermark", chatWatermark);
         for (String field : new String[] {"stageSeq", "setupAdjustmentsExhausted"}) {
             JsonValue value = source.get(field);
             if (value != null && (value.isNumber() || value.isBoolean())) result.add(field, value);

@@ -423,7 +423,8 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					String content = request.get("text").asString();
 					MatchChat.Outcome outcome = setup.sendChat(id, principal.accountId(), role, requestId, content);
 					duplicate = outcome.duplicate;
-					page = setup.chatPage(id, outcome.message.getInt("index", -1), 1);
+					page = outcome.replyPage();
+					if (page == null) page = setup.chatPage(id, outcome.message.getInt("index", -1), 1);
 				}
 				send(connection, new JsonObject().add("type", "matchChat").add("requestId", requestId)
 					.add("code", "ACCEPTED").add("matchId", id).add("duplicate", duplicate).add("page", page));

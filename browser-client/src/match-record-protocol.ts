@@ -226,7 +226,10 @@ export function decodeMatchKeyframe(json: string): MatchKeyframe {
 }
 
 export function decodeMatchStatus(json: string): MatchStatus {
-  const source = parse(json);
+  return validateMatchStatus(parse(json));
+}
+
+export function validateMatchStatus(source: unknown): MatchStatus {
   checked(source, schemas.status, 'status');
   const status = source as MatchStatus;
   const save = status.saveResume;

@@ -13,6 +13,7 @@ import java.util.Map;
 /** Public match conversation stored in the same recoverable checkpoint as native play. */
 public final class MatchChat {
 	static final int MAX_MESSAGES = 512;
+	static final int MAX_PAGE_SIZE = 32;
 	private final JsonArray messages = new JsonArray();
 	private final Map<String, Entry> requests = new LinkedHashMap<>();
 	private final Map<String, Integer> spectatorNumbers = new LinkedHashMap<>();
@@ -53,18 +54,18 @@ public final class MatchChat {
 	}
 
 	public Outcome append(String authorId, String authorRole, String id, String text, int revision, long now) {
-		identity(authorId); role(authorRole); requestId(id); content(text);
+		validateSend(authorId, authorRole, id, text);
 		if (revision < 0 || now < 0) throw new IllegalArgumentException("Invalid chat boundary");
 		Entry prior = requests.get(authorId + "\n" + id);
 		if (prior != null) {
-			if (!prior.text.equals(text)) throw new MatchService.Failure("REQUEST_ID_REUSED");
+			checkRetry(prior.text, text);
 			return new Outcome(messages.get(prior.index).asObject(), true);
 		}
 		if (messages.size() >= MAX_MESSAGES) throw new MatchService.Failure("CHAT_LIMIT");
 		for (int index = messages.size() - 1; index >= 0; index--) {
 			JsonObject previous = messages.get(index).asObject();
 			if (authorId.equals(previous.getString("authorId", null))) {
-				if (now - previous.get("at").asLong() < 1000L) throw new MatchService.Failure("CHAT_RATE_LIMIT");
+				checkRate(now, previous.get("at").asLong());
 				break;
 			}
 		}
@@ -81,16 +82,36 @@ public final class MatchChat {
 		identity(authorId); requestId(id); content(text);
 		Entry prior = requests.get(authorId + "\n" + id);
 		if (prior == null) throw new MatchService.Failure("MATCH_COMPLETED");
-		if (!prior.text.equals(text)) throw new MatchService.Failure("REQUEST_ID_REUSED");
+		checkRetry(prior.text, text);
 		return new Outcome(messages.get(prior.index).asObject(), true);
 	}
 
 	public JsonObject page(int from, int limit) {
-		if (from < 0 || from > messages.size() || limit < 1 || limit > 32) throw new MatchService.Failure("INVALID_REQUEST");
+		validatePage(from, limit, messages.size());
 		JsonArray selected = new JsonArray();
 		for (int index = from; index < messages.size() && selected.size() < limit; index++) selected.add(publicMessage(messages.get(index).asObject()));
+		return page(from, messages.size(), selected);
+	}
+
+	static JsonObject page(int from, int total, JsonArray selected) {
 		return new JsonObject().add("formatVersion", 2).add("from", from).add("next", from + selected.size())
-			.add("total", messages.size()).add("messages", selected);
+			.add("total", total).add("messages", selected);
+	}
+
+	static void validatePage(int from, int limit, int total) {
+		if (from < 0 || from > total || limit < 1 || limit > MAX_PAGE_SIZE) throw new MatchService.Failure("INVALID_REQUEST");
+	}
+
+	static void validateSend(String authorId, String authorRole, String id, String text) {
+		identity(authorId); role(authorRole); requestId(id); content(text);
+	}
+
+	static void checkRetry(String stored, String text) {
+		if (!stored.equals(text)) throw new MatchService.Failure("REQUEST_ID_REUSED");
+	}
+
+	static void checkRate(long now, long previous) {
+		if (now - previous < 1000L) throw new MatchService.Failure("CHAT_RATE_LIMIT");
 	}
 
 	private void registerSpectator(JsonObject message) {
@@ -141,6 +162,19 @@ public final class MatchChat {
 	public static final class Outcome {
 		public final JsonObject message;
 		public final boolean duplicate;
-		Outcome(JsonObject message, boolean duplicate) { this.message = message; this.duplicate = duplicate; }
+		private final JsonObject replyPage;
+
+		Outcome(JsonObject message, boolean duplicate) {
+			this(message, duplicate, null);
+		}
+
+		Outcome(JsonObject message, boolean duplicate, JsonObject replyPage) {
+			this.message = message;
+			this.duplicate = duplicate;
+			this.replyPage = replyPage;
+		}
+
+		/** The row store returns its page from the same transaction. Legacy callers read it separately. */
+		public JsonObject replyPage() { return replyPage; }
 	}
 }

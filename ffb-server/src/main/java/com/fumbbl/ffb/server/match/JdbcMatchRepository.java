@@ -44,6 +44,17 @@ public final class JdbcMatchRepository implements MatchRepository {
 	}
 
 	@Override
+	public int documentVersion(String id) throws SQLException {
+		try (Connection connection = connections.open(); PreparedStatement query = connection.prepareStatement(
+			"SELECT document_version FROM ffb_prepared_matches WHERE match_id=?")) {
+			query.setString(1, id);
+			try (ResultSet rows = query.executeQuery()) {
+				return rows.next() ? rows.getInt(1) : 0;
+			}
+		}
+	}
+
+	@Override
 	public Map<String, Record> findAll(List<String> ids, LobbyReadBudget budget) throws SQLException {
 		budget.entries(ids.size());
 		Map<String, Record> result = new LinkedHashMap<>();

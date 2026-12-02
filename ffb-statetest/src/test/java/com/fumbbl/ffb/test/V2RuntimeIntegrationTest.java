@@ -42,11 +42,14 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Current-schema MariaDB and native engine; provider authentication is an explicit test double. */
 class V2RuntimeIntegrationTest {
+	private static final int SCHEMA_VERSION = 11;
+
 	@Test void twoAccountsAndViewerShareNativeStateAndRecoverWithoutReexecuting() throws Exception {
 		String url = System.getenv("M6_TEST_JDBC_URL");
 		assumeTrue(url != null, "Opt-in isolated current-schema database required");
@@ -54,7 +57,7 @@ class V2RuntimeIntegrationTest {
 		String password = new String(Files.readAllBytes(Paths.get(System.getenv("M6_TEST_PASSWORD_FILE"))), StandardCharsets.UTF_8).trim();
 		JdbcConnections connections = () -> DriverManager.getConnection(url, "root", password);
 		try (Connection connection = connections.open(); java.sql.Statement statement = connection.createStatement(); java.sql.ResultSet rows = statement.executeQuery("SELECT version FROM ffb_local_schema")) {
-			assertTrue(rows.next()); assertEquals(9, rows.getInt(1));
+			assertTrue(rows.next()); assertEquals(SCHEMA_VERSION, rows.getInt(1));
 		}
 		String run = UUID.randomUUID().toString();
 		BrowserV2Adapter adapter = runtime(connections, run);
@@ -127,7 +130,7 @@ class V2RuntimeIntegrationTest {
 		System.out.println("V2 native integration PASS: match=" + match + ", revision=" + deployedState.getInt("revision", -1) + ", preparation-notification/default-setup/recovery/exact-retry=true");
 	}
 
-	@Test void uncertainTerminalCommitPublishesOneFinalFrameAfterExactRetry() throws Exception {
+	@Test void terminalCheckpointPublishesOnceWhenResultAcknowledgementIsLost() throws Exception {
 		String url = System.getenv("M6_TEST_JDBC_URL");
 		assumeTrue(url != null, "Opt-in isolated current-schema database required");
 		assertTrue(url.startsWith("jdbc:mariadb://127.0.0.1:"));
@@ -135,7 +138,7 @@ class V2RuntimeIntegrationTest {
 		JdbcConnections connections = () -> DriverManager.getConnection(url, "root", password);
 		try (Connection connection = connections.open(); java.sql.Statement statement = connection.createStatement();
 			java.sql.ResultSet rows = statement.executeQuery("SELECT version FROM ffb_local_schema")) {
-			assertTrue(rows.next()); assertEquals(9, rows.getInt(1));
+			assertTrue(rows.next()); assertEquals(SCHEMA_VERSION, rows.getInt(1));
 		}
 		String run = UUID.randomUUID().toString();
 		RosterCatalog catalog = new RosterCatalog(); Clock clock = Clock.systemUTC();
@@ -214,18 +217,19 @@ class V2RuntimeIntegrationTest {
 			Peer other = acting == home ? away : home;
 			int beforePeer = other.unsolicited.size(), beforeViewer = viewer.unsolicited.size();
 			JsonObject response = send(adapter, acting, next);
-			if ("MATCH_OUTCOME_UNKNOWN".equals(response.getString("code", null))) {
-				terminalRequest = next; terminalActor = acting; opponent = other;
-				peerFrames = beforePeer; viewerFrames = beforeViewer;
-				assertEquals(beforePeer, other.unsolicited.size());
-				assertEquals(beforeViewer, viewer.unsolicited.size());
-				break;
-			}
 			accepted(response);
 			view = response.get("state").asObject();
+			if ("FULL_TIME".equals(view.getString("phase", null))) {
+				terminalRequest = next; terminalActor = acting; opponent = other;
+				peerFrames = beforePeer; viewerFrames = beforeViewer;
+				assertEquals(beforePeer + 1, other.unsolicited.size());
+				assertEquals(beforeViewer + 1, viewer.unsolicited.size());
+				break;
+			}
 		}
 		assertTrue(session.isComplete(), "Native match did not reach full time");
-		assertTrue(terminalRequest != null, "The terminal commit did not lose its acknowledgement");
+		assertTrue(terminalRequest != null, "No final checkpoint was acknowledged");
+		assertFalse(loseAcknowledgement[0], "The result write must lose its acknowledgement");
 		String committedCheckpoint = recovery.find(match).json;
 		JsonObject retry = send(adapter, terminalActor, terminalRequest); accepted(retry);
 		assertTrue(retry.getBoolean("duplicate", false));

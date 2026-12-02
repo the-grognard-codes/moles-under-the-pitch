@@ -91,6 +91,16 @@ test('version-four match details are strict and role-consistent', () => {
   assert.throws(() => decodeSetupStateValue({ ...live, actions: [{ ...live.actions[0], sourcePlayerId: 'missing' }, ...live.actions.slice(1)] }));
 });
 
+test('format-4 join and repair states accept a bounded chat watermark for each viewer', () => {
+  const [frame] = JSON.parse(readFileSync(new URL('./fixtures/m5a-blitz-projections.json', import.meta.url), 'utf8'));
+  assert.equal(decodeSetupStateValue({ ...frame.actor, chatWatermark: 0 }).chatWatermark, 0);
+  const spectator = { ...frame.actor, callerRole: 'spectator', actions: [], prompt: null };
+  assert.equal(decodeSetupStateValue({ ...spectator, chatWatermark: 512 }, true).chatWatermark, 512);
+  assert.equal(decodeSetupStateValue(frame.actor).chatWatermark, undefined);
+  for (const invalid of [null, '2', -1, 1.5, 513])
+    assert.throws(() => decodeSetupStateValue({ ...frame.actor, chatWatermark: invalid }));
+});
+
 test('version-four player card fields accept authoritative subtypes and status only', () => {
   const frames = JSON.parse(readFileSync(new URL('./fixtures/m5a-blitz-projections.json', import.meta.url), 'utf8'));
   const live = frames[0].actor;

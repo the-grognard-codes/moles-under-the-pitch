@@ -189,6 +189,7 @@ final class ActiveMatchPublisher {
 		String retainedAbandonedAwayState) {
 		List<Recipient> recipients = recipients(matchId, source, false);
 		boolean terminal = "FULL_TIME".equals(publicState.getString("phase", ""));
+		JsonValue chatWatermark = publicState.get("chatWatermark");
 		PublicMatchView projection = new PublicMatchView();
 		String retainedState = recipients.stream().anyMatch(recipient -> recipient.viewer.spectator)
 			? projection.live(publicState, "spectator").toString() : "";
@@ -218,6 +219,8 @@ final class ActiveMatchPublisher {
 						JsonObject response = setup.publishedState(matchId, role, recipient.viewer.principal == null);
 						if (response == null) response = recipient.viewer.principal == null
 							? setup.handleComputerWithOutcome(role, load).response() : setup.handle(role, load);
+						if (chatWatermark != null && response.get("state") instanceof JsonObject view)
+							view.set("chatWatermark", Math.max(chatWatermark.asInt(), view.getInt("chatWatermark", 0)));
 						response.set("requestId", JsonValue.NULL);
 						sendState(recipient.connection, response, transcript, () -> access.publicationRole(authorization, target(), slot), transcriptReserved);
 					}
