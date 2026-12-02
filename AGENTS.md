@@ -47,7 +47,7 @@ Shared versions managed via root `pom.xml` include `classgraph`, JUnit 5, and Mo
 
 ### Feature specs and tickets
 
-When drafting new feature specs or implementation tickets, including with `/to-spec` or `/to-tickets`, use [the feature template](docs/agents/feature-template.md). Replace placeholders with concrete requirements and tailor constraints and validation to the feature and repository.
+When drafting new feature specs or implementation tickets, including with `/to-spec` or `/to-tickets`, use [the feature template](docs/agents/feature-template.md). Fill in the placeholders, keep the standard bullets, and add item-specific bullets after them.
 
 ### Issue tracker
 
