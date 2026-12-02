@@ -1435,6 +1435,23 @@ class SetupSessionMovementTest {
                 : session.reply("load", "ACCEPTED", false, actor).get("state").asObject();
         }
 
+        static JsonObject requireRegularEndTurn(JsonObject view) {
+            JsonArray actions = view.get("actions").asArray();
+            String turnMode = view.getString("turnMode", null);
+            if ("REGULAR".equals(turnMode)) {
+                for (JsonValue value : actions) {
+                    JsonObject action = value.asObject();
+                    if ("endTurn".equals(action.getString("kind", null))) return action;
+                }
+            }
+            List<String> kinds = actions.values().stream().map(value -> value.asObject().getString("kind", null))
+                .distinct().toList();
+            throw new AssertionError("Expected an endTurn offer in a regular team turn"
+                + ", actor=" + view.getString("actor", null) + ", callerRole=" + view.getString("callerRole", null)
+                + ", phase=" + view.getString("phase", null) + ", turnMode=" + turnMode
+                + ", decisionKind=" + view.getString("decisionKind", null) + ", actionKinds=" + kinds);
+        }
+
         JsonObject advanceToTurn(String receiveOption, Function<JsonObject, JsonObject> selectAction) {
             JsonObject view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
             for (int index = 0; index < 100; index++) {

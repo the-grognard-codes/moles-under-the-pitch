@@ -213,9 +213,9 @@ class JdbcHealthyWorkerMariaDbTest {
 		String actor = state.getString("actor", null);
 		if (!actor.equals(state.getString("callerRole", null)))
 			state = scope.within(() -> application.publishedState(id, actor, false)).get("state").asObject();
-		for (JsonValue value : state.get("actions").asArray()) if ("endTurn".equals(value.asObject().getString("kind", null)))
-			return load(id, requestId).set("operation", "action").add("expectedRevision", state.getInt("revision", -1)).add("actionId", value.asObject().get("id"));
-		throw new AssertionError("Expected regular end turn");
+		JsonObject endTurn = SetupSessionMovementTest.Fixture.requireRegularEndTurn(state);
+		return load(id, requestId).set("operation", "action")
+			.add("expectedRevision", state.getInt("revision", -1)).add("actionId", endTurn.get("id"));
 	}
 	private void resource(Statement sql, String name) throws Exception { try (InputStream input = getClass().getResourceAsStream("/local-schema/" + name + ".sql")) { for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)--[^\\r\\n]*", "").split(";")) if (!statement.isBlank()) sql.execute(statement); } }
 }
