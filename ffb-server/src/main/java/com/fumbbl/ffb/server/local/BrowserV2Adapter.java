@@ -448,7 +448,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			} else if (type == BrowserV2RequestType.SETUP) {
 				String id = request.get("matchId").asString();
 				String role = playerRole(connection, principal, id);
-				SetupApplication.HandleOutcome outcome = setup.handleWithOutcome(role, request);
+				SetupApplication.HandleOutcome outcome = setup.handlePlayerWithOutcome(role, request, principal.accountId());
 				response = outcome.response();
 				if ("ACCEPTED".equals(response.getString("code", ""))) {
 					// Retain the socket's original credential identity; publication refreshes scopes locally.

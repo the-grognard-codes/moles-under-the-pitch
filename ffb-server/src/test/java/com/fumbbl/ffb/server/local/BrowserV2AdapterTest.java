@@ -184,7 +184,7 @@ class BrowserV2AdapterTest {
 		when(directory.reauthorize(any(AuthenticatedPrincipal.class))).thenAnswer(call -> call.getArgument(0));
 		V2MatchAccess access = new V2MatchAccess(memberships, directory, Clock.systemUTC());
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.handleWithOutcome(eq("home"), any(JsonObject.class))).thenAnswer(call -> outcome(new JsonObject()
+		when(setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class))).thenAnswer(call -> outcome(new JsonObject()
 			.add("code", "ACCEPTED").add("duplicate", false).add("state", new JsonObject()
 				.add("matchId", MATCH).add("revision", 42).add("phase", "PLAY")), false));
 		BrowserV2Adapter adapter = adapter(bearer -> principal("outsider".equals(bearer) ? SECOND : FIRST,
@@ -204,9 +204,9 @@ class BrowserV2AdapterTest {
 		adapter.receive(fresh, setup("unknown-load").set("matchId", SECOND).toString());
 		assertEquals("NOT_FOUND", code(outsider, 1));
 		assertEquals("NOT_FOUND", code(fresh, 2));
-		verify(setup, times(2)).handleWithOutcome(eq("home"), any(JsonObject.class));
-		verify(setup, never()).handleWithOutcome(eq(FIRST), any(JsonObject.class));
-		verify(setup, never()).handleWithOutcome(eq("away"), any(JsonObject.class));
+		verify(setup, times(2)).handlePlayerWithOutcome(eq("home"), any(JsonObject.class), eq(FIRST));
+		verify(setup, never()).handlePlayerWithOutcome(eq(FIRST), any(JsonObject.class), any(String.class));
+		verify(setup, never()).handlePlayerWithOutcome(eq("away"), any(JsonObject.class), any(String.class));
 	}
 
 	@Test void currentMatchesExposeOnlyOwnedPublicFactsIncludingUnactivatedAndUnavailableGames() throws Exception {
@@ -232,7 +232,7 @@ class BrowserV2AdapterTest {
 		assertTrue(entries.get(0).asObject().get("awayTeamName").isNull());
 		assertEquals("UNAVAILABLE", entries.get(1).asObject().getString("lifecycle", null));
 		assertTrue(response.get("next").isNull());
-		verify(setup, never()).handleWithOutcome(any(String.class), any(JsonObject.class));
+		verify(setup, never()).handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class));
 		adapter.receive(connection, request("currentMatches", "foreign").add("after", JsonValue.NULL).add("accountId", SECOND).toString());
 		assertEquals("MALFORMED_MESSAGE", code(connection, 2));
 	}
@@ -258,7 +258,7 @@ class BrowserV2AdapterTest {
 			JsonObject entry = JsonObject.readFrom(connection.messages.get(attempt + 1)).get("matches").asArray().get(0).asObject();
 			assertEquals(attempt == 2 ? "ACTIVATED" : "UNAVAILABLE", entry.getString("lifecycle", null));
 		}
-		verify(setup, never()).handleWithOutcome(any(String.class), any(JsonObject.class));
+		verify(setup, never()).handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class));
 	}
 
 	@Test void onlyOptedInCurrentMatchesIncludeExpiryAndTheServerClock() throws Exception {
@@ -319,7 +319,7 @@ class BrowserV2AdapterTest {
 		adapter.receive(connection, request("currentMatches", "denied").add("after", MATCH).toString());
 		assertEquals("AUTHORIZATION", code(connection, 2));
 		verify(setup).browseDocuments(any(), any());
-		verify(setup, never()).handleWithOutcome(any(String.class), any(JsonObject.class));
+		verify(setup, never()).handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class));
 	}
 
 	@Test void routePreviewRequiresCoachMembershipAndKeepsTheEngineReadOnly() throws Exception {
@@ -467,7 +467,7 @@ class BrowserV2AdapterTest {
 		when(preparation.computerMembershipRole(MATCH)).thenReturn("away");
 		SetupApplication setup = mock(SetupApplication.class);
 		when(setup.activate(eq("home"), any(String.class))).thenAnswer(call -> preparedResponse());
-		when(setup.handleWithOutcome(eq("home"), any(JsonObject.class))).thenAnswer(call -> {
+		when(setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class))).thenAnswer(call -> {
 			JsonObject request = call.getArgument(1);
 			return outcome(new JsonObject().add("type", "setupState").add("requestId", request.getString("requestId", null))
 				.add("code", "ACCEPTED").add("duplicate", false).add("state", new JsonObject().add("matchId", MATCH)
@@ -558,7 +558,7 @@ class BrowserV2AdapterTest {
 		SetupApplication setup = mock(SetupApplication.class);
 		when(setup.handleComputerWithOutcome(eq("away"), any(JsonObject.class))).thenAnswer(call ->
 			savedSetupOutcome(call.getArgument(1), "away", "SUSPENDED"));
-		when(setup.handleWithOutcome(eq("home"), any(JsonObject.class))).thenAnswer(call ->
+		when(setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class))).thenAnswer(call ->
 			savedSetupOutcome(call.getArgument(1), "home", "RESUME_PENDING"));
 		BrowserV2Adapter adapter = new BrowserV2Adapter(bearer -> home, access, setup,
 			mock(MatchService.class), preparation, mock(BrowserSavedTeamJson.class), new ComputerOpponentService(SERVICE_HASH));
@@ -919,7 +919,7 @@ class BrowserV2AdapterTest {
 
 		assertEquals("NOT_FOUND", code(connection, 1));
 		assertEquals("NOT_FOUND", code(connection, 2));
-		verify(setup, never()).handleWithOutcome(any(String.class), any(JsonObject.class));
+		verify(setup, never()).handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class));
 	}
 
 	@Test void replacedConnectionCannotReauthenticateOrProcessQueuedMessages() throws Exception {
@@ -949,7 +949,7 @@ class BrowserV2AdapterTest {
 		when(setup.spectatorView(MATCH)).thenReturn(new JsonObject().add("matchId", MATCH).add("phase", "PLAY"));
 		SetupApplication.HandleOutcome change = outcome(new JsonObject().add("code", "ACCEPTED")
 			.add("state", new JsonObject().add("matchId", MATCH).add("phase", "PLAY")), true);
-		when(setup.handleWithOutcome(any(String.class), any(JsonObject.class))).thenReturn(change);
+		when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenReturn(change);
 		BrowserV2Adapter adapter = adapter(bearer -> "actor".equals(bearer) ? actor : spectator, access, setup);
 		Connection player = new Connection(), older = new Connection(), newer = new Connection();
 		adapter.receive(player, authenticate("a", "actor").toString());
@@ -973,7 +973,7 @@ class BrowserV2AdapterTest {
 		when(access.playerRole(eq(source), eq(MATCH))).thenReturn("home");
 		when(access.playerRole(eq(recipient), eq(MATCH))).thenReturn("away").thenThrow(new MatchService.Failure("AUTHENTICATION_REQUIRED"));
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.handleWithOutcome(any(String.class), any(JsonObject.class))).thenAnswer(call ->
+		when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenAnswer(call ->
 			outcome(new JsonObject().add("code", "ACCEPTED")
 				.add("state", new JsonObject().add("matchId", MATCH).add("phase", "PLAY")),
 				!"load".equals(((JsonObject) call.getArgument(1)).getString("operation", ""))));
@@ -1001,7 +1001,7 @@ class BrowserV2AdapterTest {
 		when(access.require(any(AuthenticatedPrincipal.class), eq(ApplicationScope.PLAYER))).thenAnswer(call -> call.getArgument(0));
 		when(access.playerRole(home, MATCH)).thenReturn("home"); when(access.playerRole(away, MATCH)).thenReturn("away");
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.handleWithOutcome(any(String.class), any(JsonObject.class))).thenAnswer(call -> {
+		when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenAnswer(call -> {
 			JsonObject request = call.getArgument(1);
 			return outcome(new JsonObject().add("code", "ACCEPTED").add("duplicate", true)
 				.add("state", new JsonObject().add("matchId", MATCH).add("phase", "FULL_TIME")),
@@ -1086,7 +1086,7 @@ class BrowserV2AdapterTest {
 		when(access.playerRole(actor, MATCH)).thenReturn("home");
 		SetupApplication setup = mock(SetupApplication.class);
 		when(setup.spectatorView(MATCH)).thenReturn(new JsonObject().add("matchId", MATCH).add("phase", "PLAY"));
-		when(setup.handleWithOutcome(any(String.class), any(JsonObject.class))).thenAnswer(call ->
+		when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenAnswer(call ->
 			outcome(new JsonObject().add("code", "ACCEPTED").add("duplicate", false)
 				.add("state", new JsonObject().add("matchId", MATCH).add("phase", "FULL_TIME").add("callerRole", "home")), true));
 		BrowserV2Adapter adapter = adapter(bearer -> "actor".equals(bearer) ? actor : spectator, access, setup);
@@ -1119,7 +1119,7 @@ class BrowserV2AdapterTest {
 		when(access.playerRole(peer, MATCH)).thenReturn("away");
 		SetupApplication setup = mock(SetupApplication.class);
 		when(setup.spectatorView(MATCH)).thenReturn(new JsonObject().add("matchId", MATCH).add("phase", "PLAY"));
-		when(setup.handleWithOutcome(any(String.class), any(JsonObject.class))).thenAnswer(call -> {
+		when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenAnswer(call -> {
 			JsonObject request = call.getArgument(1);
 			return outcome(new JsonObject().add("code", "ACCEPTED").add("duplicate", false)
 				.add("state", new JsonObject().add("matchId", MATCH).add("phase", "PLAY")),
@@ -1233,7 +1233,7 @@ class BrowserV2AdapterTest {
 
 	private SetupApplication stagedSetup() throws SQLException {
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.handleWithOutcome(any(String.class), any(JsonObject.class))).thenAnswer(call -> {
+		when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenAnswer(call -> {
 			JsonObject request = call.getArgument(1);
 			SetupApplication.HandleOutcome change = outcome(new JsonObject().add("type", "setupState")
 				.add("code", "ACCEPTED").add("duplicate", false).add("state", new JsonObject().add("matchId", MATCH)), false);

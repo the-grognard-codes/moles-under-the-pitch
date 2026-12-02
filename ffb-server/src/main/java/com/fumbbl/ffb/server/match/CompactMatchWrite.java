@@ -2,9 +2,9 @@ package com.fumbbl.ffb.server.match;
 
 import com.eclipsesource.json.JsonObject;
 
-/** Immutable handoff from the engine worker to a future compact snapshot store. */
+/** Immutable handoff from the engine worker to the compact snapshot store. */
 record CompactMatchWrite(String snapshot, Capture capture) {
-    enum Result { DURABLE, FAILED, UNKNOWN }
+    enum Result { DURABLE, FAILED, UNKNOWN, CONFLICT }
 
     /** Native outcomes are serialized at capture, before a later command can change referenced state. */
     record Capture(int revision, int lastCapturedCommand, String nativeOutcomes, Format4Records.Encoded format4) {

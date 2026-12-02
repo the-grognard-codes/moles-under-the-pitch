@@ -200,7 +200,7 @@ The internal account ID belongs in the private receipt. See the [implementation 
 - After an unknown commit, a bounded reconciliation runs without another request, and repairs connected, authorized viewers. It reads under the match row's lock, and a lock timeout stays unknown. Tests cover both outcomes with the acting coach gone, a first probe that starts on a second connection while the original writer still holds the row, for a commit and for a rollback, and a compare-and-swap loser across two devices. The receipt is checked before a stale or completed refusal, and the losing candidate is never published.
 - MariaDB tests cover commit, rollback, an unknown outcome, an exact retry, a stale retry, and process death before and after commit. Nothing is published before commit.
 - The [retained-move acceptance case](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/611#issuecomment-7122189387) passes, and the write and restore targets are met.
-- Limits for a record, keyframe, snapshot and receipt are defined here, with evidence that every legal outcome fits. Storage admission reserves for them and rejects before native execution.
+- A canonical record and a keyframe each have an 8 MiB UTF-8 limit. The private snapshot has 64 MiB and a receipt has 64 KiB. Admission reserves all four before native execution, for a total of 83,951,616 bytes. The 4,096-native-outcome record limit is a practical gameplay bound. BB2025 permits repeated throw-ins beyond it. [Maintainer decision](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/664#issuecomment-7302154082)
 
 ### 7b. The lobby and the computer coach work with both storages
 

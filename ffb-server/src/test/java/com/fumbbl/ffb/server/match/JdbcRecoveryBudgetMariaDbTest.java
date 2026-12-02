@@ -101,6 +101,7 @@ class JdbcRecoveryBudgetMariaDbTest {
 	}
 	private JsonObject endTurnRequest(SetupSession session, String id, String requestId) {
 		JsonObject state = session.reply("view", "ACCEPTED", false, "home").get("state").asObject();
+		state = SetupSessionMovementTest.Fixture.actingView(session, state);
 		for (JsonValue value : state.get("actions").asArray()) if ("endTurn".equals(value.asObject().getString("kind", null)))
 			return new JsonObject().add("version", 1).add("type", "setup").add("operation", "action").add("requestId", requestId)
 				.add("matchId", id).add("expectedRevision", state.getInt("revision", -1)).add("actionId", value.asObject().get("id"));

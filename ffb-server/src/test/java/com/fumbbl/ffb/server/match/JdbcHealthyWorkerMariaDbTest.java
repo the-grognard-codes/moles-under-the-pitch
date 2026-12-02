@@ -140,14 +140,14 @@ class JdbcHealthyWorkerMariaDbTest {
 					else warmupLoads.add(sample);
 				}
 				for (int index = 0; index < 10; index++) {
-					JsonObject request = action(engine.document.matchId, "healthy-action-" + index, current[0]);
+					JsonObject request = action(engine.document.matchId, "healthy-action-" + index, current[0], requestScope, application);
 					AuthenticatedPrincipal principal = "home".equals(current[0].getString("actor", null)) ? home : away;
 					JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, principal, request, current, realProvider);
 					assertEquals(publicationPeers, sample.getInt("deliveries", -1));
 					if (repeat < 0) warmup.add(sample); else actions.add(sample);
 				}
 				if (realProvider) providerNanos.addAndGet(FirebaseSessionVerification.VALIDITY_NANOS); else nextProviderDelay.set(1000);
-				JsonObject request = action(engine.document.matchId, "cold-provider-action", current[0]);
+				JsonObject request = action(engine.document.matchId, "cold-provider-action", current[0], requestScope, application);
 				AuthenticatedPrincipal principal = "home".equals(current[0].getString("actor", null)) ? home : away;
 				JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, principal, request, current, realProvider);
 				if (realProvider) assertEquals(1, sample.getInt("providerCalls", -1));
@@ -209,7 +209,10 @@ class JdbcHealthyWorkerMariaDbTest {
 	}
 	private double p99(JsonArray samples) { double[] values = new double[samples.size()]; for (int index = 0; index < values.length; index++) values[index] = samples.get(index).asObject().getDouble("executionMs", 0); Arrays.sort(values); return values[(int) Math.ceil(values.length * .99) - 1]; }
 	private JsonObject load(String id, String requestId) { return new JsonObject().add("version", 1).add("type", "setup").add("operation", "load").add("requestId", requestId).add("matchId", id); }
-	private JsonObject action(String id, String requestId, JsonObject state) {
+	private JsonObject action(String id, String requestId, JsonObject state, CaptureRequestProbe scope, SetupApplication application) throws Exception {
+		String actor = state.getString("actor", null);
+		if (!actor.equals(state.getString("callerRole", null)))
+			state = scope.within(() -> application.publishedState(id, actor, false)).get("state").asObject();
 		for (JsonValue value : state.get("actions").asArray()) if ("endTurn".equals(value.asObject().getString("kind", null)))
 			return load(id, requestId).set("operation", "action").add("expectedRevision", state.getInt("revision", -1)).add("actionId", value.asObject().get("id"));
 		throw new AssertionError("Expected regular end turn");

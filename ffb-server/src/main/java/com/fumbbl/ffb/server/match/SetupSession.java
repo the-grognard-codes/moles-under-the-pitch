@@ -983,7 +983,7 @@ public final class SetupSession {
 		if (!computerMemberIs(role)) saveResumeState.lastPlayerActivityAt = now;
 	}
 
-	private boolean computerMemberIs(String role) { return computerMember != null && computerMember.role.equals(role); }
+	boolean computerMemberIs(String role) { return computerMember != null && computerMember.role.equals(role); }
 
 	private void requestProposal(String role, String requestId, String intent, long now) {
 		if (saveResumeState.proposal != null) throw new MatchService.Failure("SAVE_PROPOSAL_PENDING");

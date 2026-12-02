@@ -48,7 +48,7 @@ class BrowserV2LiveTranscriptTest {
 		when(access.playerRole(home, MATCH)).thenReturn("home");
 		when(access.playerRole(away, MATCH)).thenReturn("away");
 		when(setup.spectatorView(MATCH)).thenReturn(state(9));
-		when(setup.handleWithOutcome(any(String.class), any(JsonObject.class))).thenAnswer(call -> {
+		when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenAnswer(call -> {
 			JsonObject request = call.getArgument(1);
 			boolean mutation = !"load".equals(request.getString("operation", ""));
 			return outcome(request.getString("requestId", ""), mutation ? 10 : 9, mutation);
@@ -142,7 +142,7 @@ class BrowserV2LiveTranscriptTest {
 		SetupApplication.HandleOutcome rejected = mock(SetupApplication.HandleOutcome.class);
 		when(rejected.response()).thenReturn(new JsonObject().add("type", "error").add("requestId", "move")
 			.add("code", "PERSISTENCE_FAILED"));
-		when(fixture.setup.handleWithOutcome(eq("home"), any(JsonObject.class))).thenReturn(rejected);
+		when(fixture.setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class))).thenReturn(rejected);
 
 		fixture.mutate(source);
 
@@ -177,7 +177,7 @@ class BrowserV2LiveTranscriptTest {
 		Connection original = fixture.connect("home", true);
 		SetupApplication.HandleOutcome duplicate = outcome("retry", 10, false);
 		duplicate.response().set("duplicate", true);
-		when(fixture.setup.handleWithOutcome(eq("home"), any(JsonObject.class))).thenReturn(duplicate);
+		when(fixture.setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class))).thenReturn(duplicate);
 		original.messages.clear();
 		fixture.load(original);
 		assertHistoryBeforeState(original, 10);
@@ -232,7 +232,7 @@ class BrowserV2LiveTranscriptTest {
 		fixture.watch(viewer);
 		SetupApplication.HandleOutcome terminal = outcome("move", 10, true);
 		terminal.response().get("state").asObject().set("phase", "FULL_TIME");
-		when(fixture.setup.handleWithOutcome(eq("home"), any(JsonObject.class))).thenReturn(terminal);
+		when(fixture.setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class))).thenReturn(terminal);
 		viewer.messages.clear();
 
 		fixture.mutate(source);
@@ -302,7 +302,7 @@ class BrowserV2LiveTranscriptTest {
 			SetupApplication.HandleOutcome mutation = outcome("move", 10, true);
 			int stateBytes = scenario == 0 ? BrowserMatchTransport.MAX_OUTBOUND_BYTES - 200 * 1024 : 30 * 1024;
 			mutation.response().get("state").asObject().add("padding", repeat('s', stateBytes));
-			when(fixture.setup.handleWithOutcome(eq("home"), any(JsonObject.class))).thenReturn(mutation);
+			when(fixture.setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class))).thenReturn(mutation);
 			if (scenario == 2) connection.send(repeat('q', BrowserMatchTransport.MAX_OUTBOUND_BYTES - 56 * 1024));
 			if (scenario == 3) for (int index = 0; index < 63; index++) connection.send("queued");
 
@@ -439,7 +439,7 @@ class BrowserV2LiveTranscriptTest {
 			when(access.require(any(AuthenticatedPrincipal.class), eq(ApplicationScope.PLAYER))).thenAnswer(call -> call.getArgument(0));
 			when(access.playerRole(home, MATCH)).thenReturn("home");
 			when(access.playerRole(away, MATCH)).thenReturn("away");
-			when(setup.handleWithOutcome(any(String.class), any(JsonObject.class))).thenAnswer(call -> {
+			when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenAnswer(call -> {
 				JsonObject request = call.getArgument(1);
 				boolean mutation = !"load".equals(request.getString("operation", ""));
 				return outcome(request.getString("requestId", ""), mutation ? 10 : 9, mutation);
