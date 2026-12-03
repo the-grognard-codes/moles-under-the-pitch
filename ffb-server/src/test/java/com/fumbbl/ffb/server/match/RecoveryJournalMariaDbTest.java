@@ -212,6 +212,12 @@ class RecoveryJournalMariaDbTest {
 			assertEquals(baseBytes, scalar(connections, baseBytesQuery));
 			assertEquals(tailBytes, scalar(connections, "SELECT record_json FROM ffb_match_recovery_journal"));
 			verifyAccountAcknowledgements(connections, id);
+			try (Connection connection = connections.open(); Statement sql = connection.createStatement()) {
+				resource(sql, "/local-schema/012-compact-match.sql");
+			}
+			assertEquals("12", scalar(connections, "SELECT version FROM ffb_local_schema"));
+			assertEquals(baseBytes, scalar(connections, baseBytesQuery));
+			assertEquals(tailBytes, scalar(connections, "SELECT record_json FROM ffb_match_recovery_journal"));
 			RecoveryJournal.Cursor paused = journal.cursor(repository.find(id));
 			JsonObject resume = consent(engine.session, "home", "resumeRequest", "resume", null, now + 21);
 			RecoveryJournal.Change proposed = journal.change(engine.session, paused, 2);
@@ -235,8 +241,8 @@ class RecoveryJournalMariaDbTest {
 			assertEquals(List.of(id, corruptId, activeId), new V2PreparationService(connections::open, null, null, atExpiry, computers).activeComputerMatches().matches());
 		} finally {
 			try (Connection connection = connections.open(); Statement sql = connection.createStatement()) {
-				for (String table : new String[] {"ffb_match_recovery_journal", "ffb_match_recovery", "ffb_local_schema",
-					"ffb_prepared_matches", "ffb_v2_match_members", "ffb_v2_identity", "ffb_v2_account_scope", "ffb_v2_account"})
+				for (String table : new String[] {"compact_receipt", "compact_record", "compact_state",
+					"ffb_match_recovery_journal", "ffb_match_recovery", "ffb_local_schema", "ffb_prepared_matches", "ffb_v2_match_members", "ffb_v2_identity", "ffb_v2_account_scope", "ffb_v2_account"})
 					sql.executeUpdate("DROP TABLE IF EXISTS " + table);
 			}
 		}

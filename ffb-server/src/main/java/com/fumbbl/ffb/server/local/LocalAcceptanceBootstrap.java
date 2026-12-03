@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Scanner;
 import java.util.Set;
-/** Explicit marker-5 through marker-11 bootstrap for the isolated acceptance profile. */
+/** Explicit marker-5 through marker-12 bootstrap for the isolated acceptance profile. */
 public final class LocalAcceptanceBootstrap {
 	private static final Set<String> MARKER5_TABLES = new HashSet<>(Arrays.asList(
 		"ffb_local_schema", "ffb_saved_teams", "ffb_prepared_matches", "ffb_match_recovery"));
@@ -53,7 +53,7 @@ public final class LocalAcceptanceBootstrap {
 		manager.setDbPassword(password);
 		manager.setDbType("mariadb");
 		bootstrap(manager);
-		System.out.println("Acceptance database schema verified at marker 11; no records were imported.");
+		System.out.println("Acceptance database schema verified at marker 12; no records were imported.");
 	}
 
 	static void validateBootstrapProfile(Properties properties) {
@@ -74,12 +74,6 @@ public final class LocalAcceptanceBootstrap {
 			tables = tableNames(manager);
 		}
 		int version = schemaVersion(manager);
-		if (version == 11) {
-			requireInventory(tables, MARKER9_TABLES);
-			schema.initialize(manager);
-			try (Connection connection = manager.openDbConnection()) { new Marker6Schema().ensureCurrentMatchIndex(connection); connection.commit(); }
-			return;
-		}
 		if (version == 5) {
 			requireInventory(tables, MARKER5_TABLES);
 			requireNoRows(manager, MARKER5_TABLES);
@@ -147,15 +141,30 @@ public final class LocalAcceptanceBootstrap {
 			}
 			version = 11;
 		}
-		if (version != 11) throw new SQLException("Acceptance bootstrap accepts only empty or marker-5-through-11 databases");
-		tables = tableNames(manager);
-		requireInventory(tables, MARKER9_TABLES);
+		if (version == 11) {
+			requireInventory(tableNames(manager), MARKER9_TABLES);
+			try (Connection connection = manager.openDbConnection(); Statement statement = connection.createStatement()) {
+				schema.verifySavedTeams(connection);
+				schema.verifyCompletedMatches(connection);
+				schema.verifyRecovery(connection, true);
+				new Marker6Schema().verifyLegacyTables(connection);
+				executeResource(statement, "/local-schema/012-compact-match.sql");
+				connection.commit();
+			}
+			version = 12;
+		}
+		if (version != 12) throw new SQLException("Acceptance bootstrap accepts only empty or marker-5-through-12 databases");
+		Set<String> current = new HashSet<>(MARKER9_TABLES);
+		current.addAll(Set.of("compact_state", "compact_record", "compact_receipt"));
+		requireInventory(tableNames(manager), current);
 		schema.initialize(manager);
 		try (Connection connection = manager.openDbConnection()) { new Marker6Schema().ensureCurrentMatchIndex(connection); connection.commit(); }
 	}
 
 	static void requireInventory(Set<String> actual, Set<String> expected) throws SQLException {
 		actual = new HashSet<>(actual);
+		// Some review copies retain the optional consent table from marker 6.
+		if (expected.contains("ffb_v2_skill_use_preferences")) actual.remove("ffb_match_spectator_consent");
 		actual.removeAll(Arrays.asList("ffb_coaches", "ffb_games_info", "ffb_games_serialized", "ffb_player_markers", "ffb_team_setups", "ffb_user_settings"));
 		if (!expected.equals(actual)) throw new SQLException("Acceptance database table inventory does not match its schema marker");
 	}

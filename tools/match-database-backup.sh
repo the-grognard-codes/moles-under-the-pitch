@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Offline whole-database backup for the marker-11 to marker-12 rollout.
+set -euo pipefail
+umask 077
+if [[ $# != 4 || ! $1 =~ ^(backup|restore|verify)$ || ! $3 =~ ^[A-Za-z0-9_]+$ ]]; then
+  echo "Usage: $0 backup|restore|verify CONNECTION.cnf DATABASE DUMP.sql" >&2
+  exit 2
+fi
+operation=$1
+connection=$2
+database=$3
+dump=$4
+client=(--defaults-file="$connection" --max-allowed-packet=1G)
+query() { mariadb "${client[@]}" --batch --skip-column-names "$database" -e "$1"; }
+check_marker() {
+  local marker tables
+  marker=$(query 'SELECT version FROM ffb_local_schema')
+  tables=$(query "SELECT CONCAT(COUNT(*), '/', COUNT(IF(ENGINE='InnoDB' AND TABLE_TYPE='BASE TABLE', 1, NULL)))
+    FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+    AND TABLE_NAME IN ('compact_record','compact_receipt','compact_state')")
+  if [[ "$marker:$tables" != '11:0/0' && "$marker:$tables" != '12:3/3' ]]; then
+    echo "Incomplete or unsupported schema" >&2
+    return 1
+  fi
+}
+snapshot() {
+  # Stable table/key order permits direct comparison of DDL and binary row values.
+  mariadb-dump "${client[@]}" --single-transaction --quick --hex-blob --order-by-primary \
+    --skip-comments --skip-add-drop-table --skip-extended-insert --default-character-set=utf8mb4 "$database"
+}
+case "$operation" in
+  backup)
+    [[ ! -e "$dump" && ! -L "$dump" ]] || { echo "Backup destination already exists" >&2; exit 1; }
+    check_marker
+    tmp=$(mktemp -- "$dump.XXXXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    snapshot > "$tmp"
+    ln -T -- "$tmp" "$dump"
+    ;;
+  restore)
+    [[ -f "$dump" && -s "$dump" ]] || { echo "Missing dump" >&2; exit 1; }
+    [[ $(query 'SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()') == 0 ]] ||
+      { echo "Restore requires an empty destination" >&2; exit 1; }
+    mariadb "${client[@]}" "$database" < "$dump"
+    check_marker
+    snapshot | cmp - "$dump"
+    ;;
+  verify)
+    check_marker
+    snapshot | cmp - "$dump"
+    ;;
+esac

@@ -89,7 +89,9 @@ class CompactMatchStoreTest {
             assertFalse(rows.next(), "An empty dedicated compact-match schema is required");
         }
         schema = true;
-        try (var ddl = getClass().getResourceAsStream("/compact-match/schema.sql")) {
+        execute("CREATE TABLE ffb_local_schema (version INT PRIMARY KEY)");
+        execute("INSERT INTO ffb_local_schema VALUES (11)");
+        try (var ddl = getClass().getResourceAsStream("/local-schema/012-compact-match.sql")) {
             for (String statement : new String(ddl.readAllBytes(), StandardCharsets.UTF_8).split(";"))
                 if (!statement.isBlank()) execute(statement);
         }
@@ -113,7 +115,7 @@ class CompactMatchStoreTest {
     @AfterEach void cleanup() throws Exception {
         if (held.get() != null) held.getAndSet(null).close();
         if (fixture != null) fixture.close();
-        if (schema) execute("DROP TABLE IF EXISTS compact_receipt, compact_record, compact_state, ffb_prepared_matches");
+        if (schema) execute("DROP TABLE IF EXISTS compact_receipt, compact_record, compact_state, ffb_prepared_matches, ffb_local_schema");
     }
 
     private SetupApplication worker() {

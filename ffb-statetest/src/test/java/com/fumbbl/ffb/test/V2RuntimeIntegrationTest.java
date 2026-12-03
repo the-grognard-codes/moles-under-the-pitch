@@ -56,7 +56,7 @@ class V2RuntimeIntegrationTest {
 		String password = new String(Files.readAllBytes(Paths.get(System.getenv("M6_TEST_PASSWORD_FILE"))), StandardCharsets.UTF_8).trim();
 		JdbcConnections connections = () -> DriverManager.getConnection(url, "root", password);
 		try (Connection connection = connections.open(); java.sql.Statement statement = connection.createStatement(); java.sql.ResultSet rows = statement.executeQuery("SELECT version FROM ffb_local_schema")) {
-			assertTrue(rows.next()); assertEquals(11, rows.getInt(1));
+			assertTrue(rows.next()); assertEquals(12, rows.getInt(1));
 		}
 		String run = UUID.randomUUID().toString();
 		BrowserV2Adapter adapter = runtime(connections, run);
@@ -137,7 +137,7 @@ class V2RuntimeIntegrationTest {
 		JdbcConnections connections = () -> DriverManager.getConnection(url, "root", password);
 		try (Connection connection = connections.open(); java.sql.Statement statement = connection.createStatement();
 			java.sql.ResultSet rows = statement.executeQuery("SELECT version FROM ffb_local_schema")) {
-			assertTrue(rows.next()); assertEquals(11, rows.getInt(1));
+			assertTrue(rows.next()); assertEquals(12, rows.getInt(1));
 		}
 		String run = UUID.randomUUID().toString();
 		RosterCatalog catalog = new RosterCatalog(); Clock clock = Clock.systemUTC();
