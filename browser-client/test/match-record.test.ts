@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fixture from './fixtures/match-format-4.json' with { type: 'json' };
 import {
-  decodeMatchKeyframe, decodeMatchRecord, decodeMatchStatus, presentationMarkerId, resolveRecordedViewNames,
+  decodeMatchKeyframe, decodeMatchRecord, decodeMatchRecordPage, decodeMatchStatus, presentationMarkerId, resolveRecordedViewNames,
 } from '../src/match-record-protocol.ts';
-import { applyMatchKeyframe, applyMatchRecord, applyMatchStatus, startMatchReduction } from '../src/match-record-reducer.ts';
+import { applyMatchKeyframe, applyMatchRecord, applyMatchRecordPage, applyMatchStatus, startMatchReduction } from '../src/match-record-reducer.ts';
 
 const encode = JSON.stringify;
 
@@ -91,4 +91,22 @@ test('an omitted patch field causes drift against the independent recorded view'
   assert.notDeepEqual(bad.view, fixture.after);
   const frame = decodeMatchKeyframe(encode({ formatVersion: 4, view: fixture.after }));
   assert.deepEqual(applyMatchKeyframe(bad, frame).driftPaths, ['ball']);
+});
+
+test('seek and continuation pages reconstruct every view and retain the latest status', () => {
+  const matchId = fixture.start.matchId;
+  const current = applyMatchStatus(startMatchReduction(matchId), decodeMatchStatus(encode(fixture.saved)));
+  const page = { formatVersion: 4, from: 1, next: 2, total: 2, records: [fixture.turn], keyframe: fixture.initialKeyframe };
+  const read = (value: unknown, seek: boolean) =>
+    decodeMatchRecordPage(encode({ matchId, page: value }), matchId, seek ? 1 : undefined, seek ? undefined : 2, 8);
+  const reduced = applyMatchRecordPage(current, read(page, true));
+  assert.deepEqual(reduced.views, [fixture.initialKeyframe.view, fixture.after]);
+  assert.equal(reduced.match.status, current.status);
+  const end = read({ formatVersion: 4, from: 2, next: 2, total: 2, records: [] }, false);
+  assert.deepEqual(applyMatchRecordPage(reduced.match, end).views, []);
+  assert.throws(() => applyMatchRecordPage(current, end), /gap/);
+  assert.throws(() => read({ ...page, next: 1, records: [] }, true));
+  assert.throws(() => read({ ...page, records: [fixture.start] }, true));
+  assert.throws(() => read({ ...page, result: {} }, true));
+  assert.throws(() => read({ ...page, keyframe: { ...page.keyframe, offer: {} } }, true));
 });

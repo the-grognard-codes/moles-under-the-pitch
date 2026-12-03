@@ -1,4 +1,5 @@
 {
+  "keyframeInterval": 32,
   "schemas": {
     "square": {"required":{"x":"column","y":"row"},"optional":{}},
     "player": {

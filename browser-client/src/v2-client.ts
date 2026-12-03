@@ -4,6 +4,9 @@ import { decodeSavedTeam } from './saved-team-protocol.ts';
 import { parseV2Response } from './v2-response.ts';
 import { decodePreparedMatch } from './prepared-match-protocol.ts';
 import { decodeMatchResult } from './result-protocol.ts';
+import { applyMatchRecordPage } from './match-record-reducer.ts';
+import type { ReducedMatch } from './match-record-reducer.ts';
+import { decodeMatchRecordPage } from './match-record-protocol.ts';
 import { decodeTranscript } from './transcript-protocol.ts';
 import { decodeRoutePreview } from './route-protocol.ts';
 import { decodeMovementRange, decodeMovementPreview } from './movement-protocol.ts';
@@ -39,6 +42,7 @@ const lobbyRequestKey = (request: V2Message) => JSON.stringify(Object.keys(reque
 export class V2Client {
   private socket: WebSocket | null = null;
   private requests = new Map<string, V2Message>();
+  private historyBases = new WeakMap<V2Message, ReducedMatch>();
   private selection: { matchId: string; watch: boolean } | null = null;
   private preparationMatchId: string | null = null;
   private authenticationId = '';
@@ -164,8 +168,16 @@ export class V2Client {
     return this.requestWithId(type, fields, mutation, crypto.randomUUID());
   }
 
-  private requestWithId(type: string, fields: V2Message, mutation: boolean, requestId: string) {
+  /** Seek from a stored keyframe, or continue immediately after the supplied recorded view. */
+  readMatchRecords(current: ReducedMatch, target?: number, limit = 8) {
+    const cursor = target === undefined ? { from: (current.view?.revision ?? -1) + 1 } : { target };
+    return this.requestWithId('matchRecordPage', { matchId: current.matchId, ...cursor, limit },
+      false, crypto.randomUUID(), current);
+  }
+
+  private requestWithId(type: string, fields: V2Message, mutation: boolean, requestId: string, historyBase?: ReducedMatch) {
     if (!this.accountId || this.socket?.readyState !== 1) throw Error('Reconnect before continuing.');
+    if (type === 'matchRecordPage' && this.expectsRecordPage()) throw Error('A match history read is already in progress.');
     const browseFields = type === 'browse' && this.options.browseOnly && this.includeBrowseDetails ? { includeDetails: true } : {};
     const request = { ...fields, ...browseFields, version: 2, type, requestId };
     if (isLobbyRead(type)) {
@@ -184,6 +196,7 @@ export class V2Client {
       this.options.storage.setItem(v2PendingKey, JSON.stringify(pending));
       this.pending = pending;
     }
+    if (historyBase) this.historyBases.set(request, historyBase);
     this.requests.set(request.requestId, request);
     const socket = this.socket;
     const send = () => {
@@ -330,10 +343,15 @@ export class V2Client {
     try { return action(); }
     finally { diagnostics.processing(this.processingId, phase, at, diagnostics.now() - at, revision); }
   }
+  private expectsRecordPage() {
+    return [...this.requests.values()].some(request => request.type === 'matchRecordPage');
+  }
+
   private receive(raw: string) {
     const diagnostics = this.options.diagnostics;
     const at = diagnostics?.detailsEnabled ? diagnostics.now() : undefined;
-    const message = parseV2Response(raw, diagnostics?.enabled ? bytes => diagnostics.payload('in', bytes) : undefined) as V2Message;
+    const message = parseV2Response(raw, diagnostics?.enabled ? bytes => diagnostics.payload('in', bytes) : undefined,
+      () => this.expectsRecordPage()) as V2Message;
     const previous = this.processingId, optional = this.processingOptional; this.processingId = message.requestId;
     this.processingOptional = ['diagnosticsTrace','diagnosticsTiming','diagnostics'].includes(message.type) || this.diagnosticRequests.has(message.requestId);
     if (at !== undefined && !this.processingOptional) diagnostics?.processing(message.requestId, 'parse', at, diagnostics.now() - at);
@@ -510,6 +528,13 @@ export class V2Client {
       const decoded = this.observe('validate', () => decodeMatchResult(JSON.stringify({ ...message, version: 1 })));
       if (!request || request.type !== 'matchResult' || (decoded.result && decoded.result.matchId !== request.matchId)) throw Error('Foreign result');
       message.result = decoded.result; message.event = decoded.event;
+    }
+    if (message.type === 'matchRecordPage') {
+      if (!request || message.code !== 'ACCEPTED' || message.matchId !== request.matchId
+        || this.selection && this.selection.matchId !== message.matchId) throw Error('Foreign match record page');
+      message.page = decodeMatchRecordPage(raw, message.matchId, request.target, request.from, request.limit);
+      const base = this.historyBases.get(request);
+      if (base) message.history = applyMatchRecordPage(base, message.page);
     }
     if (message.type === 'matchTranscript') {
       const decoded = this.observe('validate', () => decodeTranscript(raw, this.liveTranscript));

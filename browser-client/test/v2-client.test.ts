@@ -950,3 +950,27 @@ test('staged selection ignores local stage mismatches and rejects malformed fram
   assert.throws(() => applyStagedPlacement(movement, { ...stage, selectedPlayerIds: [home],
     players: [{ playerId: home, x: 100, y: 2 }] }));
 });
+
+test('a correlated history read seeks and continues with the shared reducer', async () => {
+  const { client, connect, events } = fixture();
+  const socket = await connect();
+  const source = JSON.parse(readFileSync(new URL('./fixtures/match-format-4.json', import.meta.url), 'utf8'));
+  const matchId = source.start.matchId;
+  const initial = { matchId, view: null, status: null };
+  const seek = client.readMatchRecords(initial, 1, 1);
+  assert.throws(() => client.readMatchRecords(initial, 0), /already in progress/);
+  assert.equal(socket.sent.at(-1).requestId, seek);
+  assert.equal(socket.sent.at(-1).target, 1);
+  const reply = { type: 'matchRecordPage', code: 'ACCEPTED', matchId };
+  socket.reply({ ...reply, requestId: seek, page: { formatVersion: 4, from: 1, next: 2, total: 2,
+    keyframe: source.initialKeyframe, records: [source.turn] } });
+  const history = events.at(-1).history;
+  assert.deepEqual(history.views, [source.initialKeyframe.view, source.after]);
+  const next = client.readMatchRecords(history.match);
+  assert.equal(socket.sent.at(-1).from, 2);
+  socket.reply({ ...reply, requestId: next, page: { formatVersion: 4, from: 2, next: 2, total: 2, records: [] } });
+  assert.deepEqual(events.at(-1).history.views, []);
+  const wrong = client.readMatchRecords(initial, 0);
+  socket.reply({ ...reply, requestId: wrong, matchId: match, page: {} });
+  assert.equal(events.at(-1).code, 'INVALID_RESPONSE');
+});

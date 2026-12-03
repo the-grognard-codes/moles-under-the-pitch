@@ -54,7 +54,8 @@ try {
             // The transport envelope is synthetic; current snapshots and dice reports are exported by the native engine.
             const from = request.from, total = transport.state.revision + 1, next = Math.min(total, from + request.limit);
             const frozen = { ...transport.state, actions: [], prompt: null };
-            delete frozen.movementForecast; // Mirror native frozen snapshots: live choices are absent.
+            // A recorded transcript has no coach-only offers, including on an away decision.
+            for (const field of ['playerActionMenu', 'movementForecast', 'blockPreview', 'threats']) delete frozen[field];
             const records = Array.from({ length: next - from }, (_, offset) => {
               const index = from + offset;
               const reports = index === journey.offered.revision ? journey.offeredReports : index === journey.accepted.revision ? journey.acceptedReports : [];

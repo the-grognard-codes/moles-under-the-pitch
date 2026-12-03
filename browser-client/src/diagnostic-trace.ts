@@ -2,7 +2,7 @@
 export const serverPhases = ['SESSION_APPLY','CHECKPOINT','AUTHORIZATION','FIREBASE_LOOKUP','RECOVERY_SERIALIZE','CHECKPOINT_STORE','STORAGE_ENCODE','CHECKPOINT_SQL','PUBLICATION','RECOVERY_RESTORE','LOCAL_AUTHORIZATION','FIREBASE_REUSE','RECOVERY_CURSOR','RECOVERY_FINGERPRINT','DB_CONNECT','DB_READ','DB_WRITE','DB_COMMIT','DB_ROLLBACK','STORAGE_DECODE','STORAGE_COMPRESSION','STORAGE_DECOMPRESSION','RESPONSE_SERIALIZE'] as const;
 export const traceValues = ['revision','half','turn','historyRequests','events','nativeCommands','transcriptRecords','journalEntries','journalBytes','checkpointPath','storageInputBytes','storageOutputBytes','storageReadBytes','storageDecodedBytes','responseBytes','predecessorBytes','predecessorDropped','actionKind','responseAccepted','duplicate'] as const;
 export const clientPhases = ['parse','validate','notify','transcript','receive','responseToCommit'] as const;
-export const traceRequests = ['setup','routePreview','movementPreview','movementRange','matchTranscript','watch','currentMatches','browse','catalog','diagnostics'];
+export const traceRequests = ['setup','routePreview','movementPreview','movementRange','matchRecordPage', 'matchTranscript','watch','currentMatches','browse','catalog','diagnostics'];
 const traceOperations = ['load','action','choice','place','formation','confirm','route','movement','concede','saveRequest','saveAccept','saveReject','saveCancel','resumeRequest','resumeAccept','resumeReject','resumeCancel','read','probe'];
 export type ClientPhase = typeof clientPhases[number];
 export type ClientSpan = { at: number; phase: ClientPhase; durationMs: number; trace?: number; revision?: number };

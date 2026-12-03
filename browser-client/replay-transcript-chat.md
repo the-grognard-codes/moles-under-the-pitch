@@ -102,3 +102,11 @@ mutation, public deployment or credential changes. The reviewed format-1
 replacement is authorized to remove obsolete replay artifacts only; it does not
 permit deletion or compaction of recovery artifacts, backups, database volumes or
 retained synthetic evidence.
+
+## Format-4 record ranges
+
+A V2 `matchRecordPage` request carries `requestId`, `matchId`, `limit` (1–8), and one of two revision cursors. Use `target` to seek. The reply includes the closest recorded keyframe at or before that revision and starts its records at the following revision. Follow `next` with a `from` request until the desired revision is present. A continuation carries records only. Each page reports an exclusive `next` and the committed record count in `total`. Reading at `total` returns an empty page. Each request rechecks current access.
+
+Ordinary pages contain up to 512 KiB of records. A larger record travels alone, up to the storage limit of 8 MiB. A seek can also include an 8 MiB keyframe. A missing expected revision or keyframe fails the read. Pages contain the recorded public view. Player result and replay requests continue to require match membership.
+
+`V2Client.readMatchRecords(current, target?, limit?)` supplies the decoded page and the reconstructed views in the reply event. The client allows one outstanding record read per connection. Wait for its reply before requesting a different cursor. A seek includes the starting view. A continuation begins after the supplied view. The compact store is enabled through test activation until cutover. Legacy matches use the existing transcript and result readers.
