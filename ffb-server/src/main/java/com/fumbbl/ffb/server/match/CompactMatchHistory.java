@@ -28,9 +28,9 @@ final class CompactMatchHistory implements MatchRecordHistory {
     @Override
     public MatchHistory.Keyframe keyframeAtOrBefore(int target) throws SQLException {
         if (target < 0 || target >= total) throw new IllegalArgumentException("Invalid seek revision");
-        int revision = target - target % Format4Records.KEYFRAME_INTERVAL;
+        int revision = target - target % Format4Json.KEYFRAME_INTERVAL;
         try (Connection db = connections.open(); PreparedStatement query = db.prepareStatement(
-            "SELECT IF(OCTET_LENGTH(keyframe)<=?,keyframe,NULL) FROM compact_record WHERE match_id=? AND revision=?")) {
+            "SELECT CASE WHEN OCTET_LENGTH(keyframe)<=? THEN keyframe END FROM compact_record WHERE match_id=? AND revision=?")) {
             query.setInt(1, Format4Json.MAX_BYTES);
             query.setString(2, matchId);
             query.setInt(3, revision);
@@ -49,33 +49,14 @@ final class CompactMatchHistory implements MatchRecordHistory {
             throw new IllegalArgumentException("Invalid record page");
         int count = Math.min(total - from, limit);
         JsonArray records = new JsonArray();
-        try (Connection db = connections.open(); PreparedStatement query = db.prepareStatement(
-            """
-            SELECT sizes.revision, sizes.length,
-                IF(sizes.length <= ? AND (sizes.revision = ? OR sizes.running_bytes <= ?), r.record_json, NULL)
-            FROM (
-                SELECT match_id, revision, OCTET_LENGTH(record_json) AS length,
-                    SUM(OCTET_LENGTH(record_json)) OVER (ORDER BY revision) AS running_bytes
-                FROM compact_record WHERE match_id=? AND revision>=? AND revision<?
-            ) sizes STRAIGHT_JOIN compact_record r USING (match_id, revision)
-            ORDER BY sizes.revision
-            """)) {
-            query.setInt(1, Format4Json.MAX_BYTES);
-            query.setInt(2, from);
-            query.setInt(3, PAGE_BYTES);
-            query.setString(4, matchId);
-            query.setInt(5, from);
-            query.setInt(6, from + count);
-            try (ResultSet rows = query.executeQuery()) {
-                for (int offset = 0; offset < count; offset++) {
-                    int revision = from + offset;
-                    if (!rows.next() || rows.getInt(1) != revision) throw corrupt();
-                    int length = rows.getInt(2);
-                    if (length > Format4Json.MAX_BYTES) throw corrupt();
-                    byte[] payload = rows.getBytes(3);
-                    // Once the SQL byte budget is exhausted, still check the remaining revision numbers.
-                    if (payload != null) {
-                        JsonObject record = decode(payload, false);
+        if (count > 0) {
+            try (Connection db = connections.open()) {
+                int end = payloadEnd(db, from, from + count);
+                try (PreparedStatement query = range(db, "record_json", from, end);
+                     ResultSet rows = query.executeQuery()) {
+                    for (int revision = from; revision < end; revision++) {
+                        if (!rows.next() || rows.getInt(1) != revision) throw corrupt();
+                        JsonObject record = decode(rows.getBytes(2), false);
                         requireIdentity(record, revision);
                         records.add(record);
                     }
@@ -84,6 +65,32 @@ final class CompactMatchHistory implements MatchRecordHistory {
         }
         return new JsonObject().add("formatVersion", 4).add("from", from)
             .add("next", from + records.size()).add("total", total).add("records", records);
+    }
+
+    // Check every expected revision, including those deferred to the next page.
+    private int payloadEnd(Connection db, int from, int end) throws SQLException {
+        int bytes = 0;
+        int next = from;
+        try (PreparedStatement query = range(db, "OCTET_LENGTH(record_json)", from, end);
+             ResultSet rows = query.executeQuery()) {
+            for (int revision = from; revision < end; revision++) {
+                if (!rows.next() || rows.getInt(1) != revision) throw corrupt();
+                long length = rows.getLong(2);
+                if (length <= 0 || length > Format4Json.MAX_BYTES) throw corrupt();
+                bytes += (int) length;
+                if (revision == from || bytes <= PAGE_BYTES) next = revision + 1;
+            }
+        }
+        return next;
+    }
+
+    private PreparedStatement range(Connection db, String column, int from, int end) throws SQLException {
+        PreparedStatement query = db.prepareStatement("SELECT revision," + column
+            + " FROM compact_record WHERE match_id=? AND revision>=? AND revision<? ORDER BY revision");
+        query.setString(1, matchId);
+        query.setInt(2, from);
+        query.setInt(3, end);
+        return query;
     }
 
     private JsonObject decode(byte[] bytes, boolean keyframe) {

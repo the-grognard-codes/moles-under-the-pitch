@@ -11,7 +11,6 @@ import java.util.Set;
 
 /** Builds a record and optional keyframe from the worker's committed public projection. */
 final class Format4Records {
-    static final int KEYFRAME_INTERVAL = 32;
     private static final Set<String> VIEW_IDENTITY = Set.of("matchId", "revision", "players");
 
 
@@ -78,7 +77,7 @@ final class Format4Records {
             .add("revision", revision).add("kind", kind).add("actor", actor).add("at", at)
             .add("decision", accepted).add("outcomes", outcomes).add("presentation", new JsonArray())
             .add("patch", patch(previous == null ? null : previous.view(), current));
-        String keyframe = revision % KEYFRAME_INTERVAL == 0
+        String keyframe = revision % Format4Json.KEYFRAME_INTERVAL == 0
             ? codec.encode(codec.validateKeyframe(new JsonObject().add("formatVersion", 4).add("view", current))) : null;
         Encoded encoded = new Encoded(codec.encode(codec.validateRecord(record)), keyframe);
         return new Captured(new Baseline(current, at), encoded);

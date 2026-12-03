@@ -282,7 +282,7 @@ export function decodeMatchRecordPage(raw: string, id: string, target: number | 
   const frame = seek ? validateMatchKeyframe(page.keyframe) : undefined;
   const from = frame ? frame.view.revision + 1 : cursor;
   if (frame && (frame.view.matchId !== id || target === undefined || !integer(target, 0, total - 1)
-    || frame.view.revision !== target - target % 32)) throw invalid('page keyframe');
+    || frame.view.revision !== target - target % contract.keyframeInterval)) throw invalid('page keyframe');
   if (from === undefined || !integer(from, 0, total) || page.from !== from
     || page.next !== from + page.records.length || from + page.records.length > total
     || from < total && !page.records.length) throw invalid('page bounds');

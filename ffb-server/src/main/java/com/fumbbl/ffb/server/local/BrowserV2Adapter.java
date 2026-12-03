@@ -337,14 +337,17 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				fields(request, "version", "type", "requestId", "matchId", seek ? "target" : "from", "limit");
 				String id = request.get("matchId").asString();
 				if (!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) throw new IllegalArgumentException();
-				int from = request.get(seek ? "target" : "from").asInt(), limit = request.get("limit").asInt();
-				if (from < 0 || (!compact && from > 8193) || limit < 1 || limit > 8) throw new IllegalArgumentException();
+				int revision = request.get(seek ? "target" : "from").asInt(), limit = request.get("limit").asInt();
+				if (revision < 0 || (!compact && revision > 8193) || limit < 1 || limit > 8) throw new IllegalArgumentException();
 				try { if (playerRole(connection, principal, id) == null) throw new MatchService.Failure("NOT_FOUND"); }
 				catch (MatchService.Failure membership) {
 					if (!"NOT_FOUND".equals(membership.code) && !"AUTHORIZATION".equals(membership.code)) throw membership;
 					spectatorTranscript(connection, principal, id);
 				}
-				JsonObject page = compact ? setup.matchRecordPage(id, from, limit, seek) : setup.transcriptPage(id, from, limit);
+				JsonObject page;
+				if (seek) page = setup.seekMatchRecords(id, revision, limit);
+				else if (compact) page = setup.matchRecordPage(id, revision, limit);
+				else page = setup.transcriptPage(id, revision, limit);
 				send(connection, new JsonObject().add("type", type.wireName()).add("requestId", requestId)
 					.add("code", "ACCEPTED").add("matchId", id).add("page", page));
 				return;

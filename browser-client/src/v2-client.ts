@@ -177,6 +177,7 @@ export class V2Client {
 
   private requestWithId(type: string, fields: V2Message, mutation: boolean, requestId: string, historyBase?: ReducedMatch) {
     if (!this.accountId || this.socket?.readyState !== 1) throw Error('Reconnect before continuing.');
+    if (type === 'matchRecordPage' && this.expectsRecordPage()) throw Error('A match history read is already in progress.');
     const browseFields = type === 'browse' && this.options.browseOnly && this.includeBrowseDetails ? { includeDetails: true } : {};
     const request = { ...fields, ...browseFields, version: 2, type, requestId };
     if (isLobbyRead(type)) {
@@ -342,11 +343,15 @@ export class V2Client {
     try { return action(); }
     finally { diagnostics.processing(this.processingId, phase, at, diagnostics.now() - at, revision); }
   }
+  private expectsRecordPage() {
+    return [...this.requests.values()].some(request => request.type === 'matchRecordPage');
+  }
+
   private receive(raw: string) {
     const diagnostics = this.options.diagnostics;
     const at = diagnostics?.detailsEnabled ? diagnostics.now() : undefined;
     const message = parseV2Response(raw, diagnostics?.enabled ? bytes => diagnostics.payload('in', bytes) : undefined,
-      () => [...this.requests.values()].some(request => request.type === 'matchRecordPage')) as V2Message;
+      () => this.expectsRecordPage()) as V2Message;
     const previous = this.processingId, optional = this.processingOptional; this.processingId = message.requestId;
     this.processingOptional = ['diagnosticsTrace','diagnosticsTiming','diagnostics'].includes(message.type) || this.diagnosticRequests.has(message.requestId);
     if (at !== undefined && !this.processingOptional) diagnostics?.processing(message.requestId, 'parse', at, diagnostics.now() - at);

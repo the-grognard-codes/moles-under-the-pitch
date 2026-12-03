@@ -411,7 +411,7 @@ class BrowserV2AdapterTest {
 		var access = mock(V2MatchAccess.class);
 		when(access.playerRole(coach, MATCH)).thenReturn("home");
 		var setup = mock(SetupApplication.class);
-		when(setup.matchRecordPage(MATCH, 16384, 4, true)).thenReturn(new JsonObject().add("formatVersion", 4));
+		when(setup.seekMatchRecords(MATCH, 16384, 4)).thenReturn(new JsonObject().add("formatVersion", 4));
 		var adapter = adapter(bearer -> coach, access, setup);
 		var connection = new Connection();
 		adapter.receive(connection, authenticate("auth", "coach").toString());
@@ -420,7 +420,7 @@ class BrowserV2AdapterTest {
 		assertEquals("ACCEPTED", code(connection, 1));
 		adapter.receive(connection, seek.add("from", 0).toString());
 		assertEquals("MALFORMED_MESSAGE", code(connection, 2));
-		verify(setup).matchRecordPage(MATCH, 16384, 4, true);
+		verify(setup).seekMatchRecords(MATCH, 16384, 4);
 		verify(access, never()).spectatorTranscript(coach, MATCH);
 	}
 
@@ -442,7 +442,7 @@ class BrowserV2AdapterTest {
 		when(memberships.isActive(MATCH)).thenReturn(false);
 		var page = new JsonObject().add("formatVersion", 4).add("total", 2).add("next", 2)
 			.add("from", 1).add("records", new JsonArray().add(new JsonObject().add("revision", 1)));
-		when(setup.matchRecordPage(MATCH, 1, 1, false)).thenReturn(page);
+		when(setup.matchRecordPage(MATCH, 1, 1)).thenReturn(page);
 		var read = request("matchRecordPage", "catch-up").add("matchId", MATCH).add("from", 1).add("limit", 1);
 		adapter.receive(connection, read.toString());
 		JsonObject reply = JsonObject.readFrom(connection.messages.get(2));
@@ -458,7 +458,7 @@ class BrowserV2AdapterTest {
 		when(memberships.hasMatch(MATCH)).thenReturn(false);
 		adapter.receive(connection, read.set("requestId", "revoked").toString());
 		assertEquals("NOT_FOUND", code(connection, connection.messages.size() - 1));
-		verify(setup, times(1)).matchRecordPage(MATCH, 1, 1, false);
+		verify(setup, times(1)).matchRecordPage(MATCH, 1, 1);
 	}
 
 	@Test void computerServiceHasSeparateAuthenticationAndCanServeConcurrentMatches() throws Exception {

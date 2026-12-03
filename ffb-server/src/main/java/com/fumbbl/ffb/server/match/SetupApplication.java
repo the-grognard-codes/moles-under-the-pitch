@@ -1506,16 +1506,31 @@ public final class SetupApplication {
 		return transcriptPage(matchId, from, limit, true);
 	}
 
-	/** Opens a format-4 seek at its recorded baseline. Subsequent requests use the returned next cursor. */
-	public JsonObject matchRecordPage(String matchId, int cursor, int limit, boolean seek) throws SQLException {
+	/** Reads the keyframe at or before the target and the first page after that keyframe.
+	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, REPLAY_UNSUPPORTED when
+	 * compact history is unavailable, or RECOVERY_CORRUPT for missing or invalid stored history
+	 */
+	public JsonObject seekMatchRecords(String matchId, int target, int limit) throws SQLException {
+		MatchRecordHistory history = openRecordHistory(matchId);
+		var frame = history.keyframeAtOrBefore(target);
+		return history.recordPage(frame.revision() + 1, limit).add("keyframe",
+			new JsonObject().add("formatVersion", 4).add("view", frame.state()));
+	}
+
+	/** Reads the next page starting at the supplied revision.
+	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, REPLAY_UNSUPPORTED when
+	 * compact history is unavailable, or RECOVERY_CORRUPT for missing or invalid stored history
+	 */
+	public JsonObject matchRecordPage(String matchId, int from, int limit) throws SQLException {
+		return openRecordHistory(matchId).recordPage(from, limit);
+	}
+
+	private MatchRecordHistory openRecordHistory(String matchId) throws SQLException {
 		if (compactStore == null) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
 		matches.requirePublishedHistory(matchId);
 		MatchRecordHistory history = compactStore.openHistory(matchId);
 		if (history == null) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
-		if (!seek) return history.recordPage(cursor, limit);
-		var frame = history.keyframeAtOrBefore(cursor);
-		return history.recordPage(frame.revision() + 1, limit).add("keyframe",
-			new JsonObject().add("formatVersion", 4).add("view", frame.state()));
+		return history;
 	}
 
 	/** Best-effort history accompanying an authorized durable state; never restores or executes a native session. */

@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.db.JdbcRequestConnections;
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
 
 import com.eclipsesource.json.JsonArray;
@@ -514,10 +515,10 @@ class CompactMatchStoreTest {
     @Test void aStagedSeedCannotBeReadUntilThePreparationPublishesIt() throws Exception {
         var app = historyReader(2);
         assertEquals("NOT_FOUND", assertThrows(MatchService.Failure.class,
-            () -> app.matchRecordPage(id, 0, 1, true)).code);
+            () -> app.seekMatchRecords(id, 0, 1)).code);
         for (int published : new int[]{3, 4}) {
             execute("UPDATE ffb_prepared_matches SET document_version=" + published);
-            assertEquals(1, app.matchRecordPage(id, 0, 1, false).getInt("next", -1));
+            assertEquals(1, app.matchRecordPage(id, 0, 1).getInt("next", -1));
         }
     }
 
@@ -526,7 +527,7 @@ class CompactMatchStoreTest {
         var app = historyReader(4);
         // The terminal state and records exist, without ticket 10's completed artifact.
         execute("UPDATE compact_state SET terminal=TRUE, snapshot='unreadable private snapshot'");
-        JsonObject page = app.matchRecordPage(id, 1, 8, true);
+        JsonObject page = app.seekMatchRecords(id, 1, 8);
         assertEquals(2, page.getInt("total", -1));
         assertEquals(1, page.getInt("from", -1));
         assertEquals(2, page.getInt("next", -1));
@@ -536,20 +537,20 @@ class CompactMatchStoreTest {
         JsonObject record = new Format4Json().readRecord(page.get("records").asArray().get(0).toString());
         assertEquals(1, record.getInt("revision", -1));
         assertEquals("FULL_TIME", record.getString("kind", null));
-        assertTrue(app.matchRecordPage(id, 2, 8, false).get("records").asArray().isEmpty());
-        assertThrows(IllegalArgumentException.class, () -> app.matchRecordPage(id, 2, 1, true));
-        assertThrows(IllegalArgumentException.class, () -> app.matchRecordPage(id, 3, 1, false));
+        assertTrue(app.matchRecordPage(id, 2, 8).get("records").asArray().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> app.seekMatchRecords(id, 2, 1));
+        assertThrows(IllegalArgumentException.class, () -> app.matchRecordPage(id, 3, 1));
         execute("UPDATE compact_record SET record_json=JSON_SET(record_json,'$.offer','private') WHERE revision=1");
         assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
-            () -> app.matchRecordPage(id, 1, 1, false)).code);
+            () -> app.matchRecordPage(id, 1, 1)).code);
         execute("UPDATE compact_record SET keyframe=NULL WHERE revision=0");
-        assertThrows(MatchService.Failure.class, () -> app.matchRecordPage(id, 1, 1, true));
+        assertThrows(MatchService.Failure.class, () -> app.seekMatchRecords(id, 1, 1));
     }
 
     @Test void aLargeStoredRecordTravelsAloneAndTheCursorStillAdvances() throws Exception {
         worker().handle("home", request("finish", "concede"));
         var app = historyReader(4);
-        JsonObject record = app.matchRecordPage(id, 1, 1, false).get("records").asArray().get(0).asObject();
+        JsonObject record = app.matchRecordPage(id, 1, 1).get("records").asArray().get(0).asObject();
         execute("INSERT INTO compact_record SELECT match_id,2,3,JSON_SET(record_json,'$.revision',2,"
             + "'$.patch.baseRevision',1),NULL FROM compact_record WHERE revision=1");
         execute("UPDATE compact_state SET revision=2,generation=3");
@@ -566,13 +567,22 @@ class CompactMatchStoreTest {
             assertEquals(1, update.executeUpdate());
         }
         for (int from = 0; from < 3; from++) {
-            JsonObject page = app.matchRecordPage(id, from, 8, false);
+            JsonObject page = app.matchRecordPage(id, from, 8);
             assertEquals(from + 1, page.getInt("next", -1));
             assertEquals(from, page.get("records").asArray().get(0).asObject().getInt("revision", -1));
         }
         execute("DELETE FROM compact_record WHERE revision=2");
         assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
-            () -> app.matchRecordPage(id, 0, 8, false)).code);
+            () -> app.matchRecordPage(id, 0, 8)).code);
+    }
+
+    private long handlerReads(JdbcRequestConnections pool) throws SQLException {
+        long reads = 0;
+        try (var db = pool.open(); var sql = db.createStatement();
+             var rows = sql.executeQuery("SHOW SESSION STATUS LIKE 'Handler_read%'")) {
+            while (rows.next()) reads += rows.getLong(2);
+        }
+        return reads;
     }
 
     @Test void longMatchReadsHaveBoundedIndexedWindowsAndRefuseMissingRevisions() throws Exception {
@@ -597,11 +607,24 @@ class CompactMatchStoreTest {
         int[] anchors = {0, 8192, 16384};
         long[][] timings = new long[anchors.length][101];
         var reader = historyReader(4);
+        String pooledUrl = URL + "?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1";
+        try (var pool = new JdbcRequestConnections(pooledUrl, "root", PASSWORD, true)) {
+            var history = new CompactMatchHistory(pool::open, id, last + 1);
+            for (int anchor : anchors) {
+                long before = handlerReads(pool);
+                var frame = history.keyframeAtOrBefore(anchor + 8);
+                history.recordPage(frame.revision() + 1, 8);
+                long reads = handlerReads(pool) - before;
+                // One keyframe lookup and two eight-row index ranges, each with an end probe.
+                assertTrue(reads > 0 && reads <= 19, "Handler reads at revision " + anchor + ": " + reads);
+                assertEquals(1, pool.connectionAttempts(), "History queries must reuse the pooled session");
+            }
+        }
         for (int sample = -3; sample < timings[0].length; sample++) {
             for (int index = 0; index < anchors.length; index++) {
                 int anchor = anchors[index];
                 long start = System.nanoTime();
-                JsonObject page = reader.matchRecordPage(id, anchor + 8, 8, true);
+                JsonObject page = reader.seekMatchRecords(id, anchor + 8, 8);
                 if (sample >= 0) timings[index][sample] = System.nanoTime() - start;
                 assertEquals(anchor, page.get("keyframe").asObject().get("view").asObject().getInt("revision", -1));
                 assertEquals(anchor + 1, page.getInt("from", -1));
@@ -615,8 +638,8 @@ class CompactMatchStoreTest {
                 anchors[index], timings[index][50] / 1e6, timings[index][99] / 1e6);
         }
         execute("DELETE FROM compact_record WHERE revision IN (8196,16392)");
-        assertThrows(MatchService.Failure.class, () -> reader.matchRecordPage(id, 8200, 8, true));
-        assertThrows(MatchService.Failure.class, () -> reader.matchRecordPage(id, 16385, 8, false));
+        assertThrows(MatchService.Failure.class, () -> reader.seekMatchRecords(id, 8200, 8));
+        assertThrows(MatchService.Failure.class, () -> reader.matchRecordPage(id, 16385, 8));
     }
 
     @Test void digestCommitsCanonicalRecordBytesInOrderAndSkipsSameRevisionWrites() throws Exception {
