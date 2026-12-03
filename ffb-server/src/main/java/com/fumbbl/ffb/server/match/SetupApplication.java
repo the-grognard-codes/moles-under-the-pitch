@@ -1506,6 +1506,18 @@ public final class SetupApplication {
 		return transcriptPage(matchId, from, limit, true);
 	}
 
+	/** Opens a format-4 seek at its recorded baseline. Subsequent requests use the returned next cursor. */
+	public JsonObject matchRecordPage(String matchId, int cursor, int limit, boolean seek) throws SQLException {
+		if (compactStore == null) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
+		matches.requirePublishedHistory(matchId);
+		MatchRecordHistory history = compactStore.openHistory(matchId);
+		if (history == null) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
+		if (!seek) return history.recordPage(cursor, limit);
+		var frame = history.keyframeAtOrBefore(cursor);
+		return history.recordPage(frame.revision() + 1, limit).add("keyframe",
+			new JsonObject().add("formatVersion", 4).add("view", frame.state()));
+	}
+
 	/** Best-effort history accompanying an authorized durable state; never restores or executes a native session. */
 	public JsonObject liveTranscriptPage(String matchId, int revision) throws SQLException {
 		return transcriptPage(matchId, revision, 1, false);

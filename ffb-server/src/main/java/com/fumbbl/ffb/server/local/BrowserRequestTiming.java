@@ -128,7 +128,7 @@ public final class BrowserRequestTiming {
 			if (operationValue == null || !operationValue.isString() || !"probe".equals(operationValue.asString())) return;
 			operation = "probe";
 		} else {
-			if (!Arrays.asList("routePreview", "movementPreview", "movementRange", "matchTranscript", "watch", "currentMatches", "browse", "catalog").contains(type)) return;
+			if (!Arrays.asList("routePreview", "movementPreview", "movementRange", "matchRecordPage", "matchTranscript", "watch", "currentMatches", "browse", "catalog").contains(type)) return;
 			operation = "read";
 		}
 		current.requestId = id;

@@ -137,6 +137,21 @@ final class CompactMatchStore {
         }
     }
 
+    /** Capture the high-water mark without loading the private restore snapshot. */
+    MatchRecordHistory openHistory(String id) throws SQLException {
+        try (Connection db = connections.open();
+             PreparedStatement query = db.prepareStatement("SELECT storage_version,revision FROM compact_state WHERE match_id=?")) {
+            query.setString(1, id);
+            try (ResultSet row = query.executeQuery()) {
+                if (!row.next()) return null;
+                int revision = row.getInt(2);
+                if (row.getInt(1) != 4 || revision < 0 || revision == Integer.MAX_VALUE)
+                    throw new MatchService.Failure("RECOVERY_CORRUPT");
+                return new CompactMatchHistory(connections, id, revision + 1);
+            }
+        }
+    }
+
     Receipt receipt(String id, String actor, String requestId) throws SQLException {
         try (Connection db = connections.open()) {
             return receipt(db, id, actor, requestId);

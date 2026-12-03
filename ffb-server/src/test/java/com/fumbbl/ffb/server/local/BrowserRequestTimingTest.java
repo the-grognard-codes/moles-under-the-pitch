@@ -150,7 +150,7 @@ class BrowserRequestTimingTest {
 	}
 
 	@Test void readOnlyRequestsEmitOnlyBoundedCorrelationFields() {
-		for (String type : new String[] { "routePreview", "movementPreview", "movementRange", "matchTranscript", "watch", "currentMatches", "browse", "catalog", "setup" }) {
+		for (String type : new String[] { "routePreview", "movementPreview", "movementRange", "matchRecordPage", "matchTranscript", "watch", "currentMatches", "browse", "catalog", "setup" }) {
 			lines.clear();
 			JsonObject request = action().set("type", type).set("operation", "load")
 				.add("bearer", "private-token").add("playerId", "private-player").add("payload", "private-payload");

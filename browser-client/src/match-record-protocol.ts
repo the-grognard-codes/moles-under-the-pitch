@@ -165,7 +165,10 @@ export const presentationMarkerId = (record: MatchRecord, marker: PresentationMa
   [record.matchId, record.revision, marker.commandNr ?? '-', marker.ordinal].join(':');
 
 export function decodeMatchRecord(json: string): MatchRecord {
-  const source = parse(json);
+  return validateMatchRecord(parse(json));
+}
+
+function validateMatchRecord(source: unknown): MatchRecord {
   checked(source, schemas.record, 'record');
   const record = source as MatchRecord;
   const { actor, decision, patch, revision } = record;
@@ -218,7 +221,10 @@ function checkOutcomeTeams(outcome: MatchRecord['outcomes'][number], match: stri
 }
 
 export function decodeMatchKeyframe(json: string): MatchKeyframe {
-  const source = parse(json);
+  return validateMatchKeyframe(parse(json));
+}
+
+function validateMatchKeyframe(source: unknown): MatchKeyframe {
   checked(source, schemas.keyframe, 'keyframe');
   const frame = source as MatchKeyframe;
   validateRecordedView(frame.view);
@@ -251,4 +257,43 @@ export function resolveRecordedViewNames(view: RecordedView, names: RecordedMatc
     ball: (view.ball as Square | null | undefined) ?? null,
     players: view.players.map(player => ({ ...player, name: names.player(player.id) })),
   };
+}
+
+export type MatchRecordPage = {
+  formatVersion: 4; from: number; next: number; total: number; records: MatchRecord[]; keyframe?: MatchKeyframe;
+};
+
+/** Verify the page against its request before exposing any records to a reducer. */
+export function decodeMatchRecordPage(raw: string, id: string, target: number | undefined,
+  cursor: number | undefined, limit: number): MatchRecordPage {
+  const envelopeLimit = 2 * maxBytes + 1024;
+  if (raw.length > envelopeLimit || utf8.encode(raw).byteLength > envelopeLimit) throw invalid('page size');
+  const response = parseUniqueJson(raw, { integersOnly: true, maxDepth: maxDepth + 4 });
+  if (!object(response) || response.matchId !== id || !object(response.page)) throw invalid('page envelope');
+  const page = response.page;
+  const seek = target !== undefined;
+  const keys = ['formatVersion', 'from', 'next', 'total', 'records', ...(seek ? ['keyframe'] : [])];
+  if (Object.keys(page).length !== keys.length || keys.some(key => !Object.hasOwn(page, key))
+    || page.formatVersion !== 4 || !integer(page.total, 1, 2147483647) || !Array.isArray(page.records)
+    || !integer(limit, 1, 8) || page.records.length > limit) throw invalid('page');
+  const total = page.total as number;
+  const byteSize = (value: unknown) => utf8.encode(JSON.stringify(value)).byteLength;
+  if (seek && byteSize(page.keyframe) > maxBytes) throw invalid('page keyframe size');
+  const frame = seek ? validateMatchKeyframe(page.keyframe) : undefined;
+  const from = frame ? frame.view.revision + 1 : cursor;
+  if (frame && (frame.view.matchId !== id || target === undefined || !integer(target, 0, total - 1)
+    || frame.view.revision !== target - target % 32)) throw invalid('page keyframe');
+  if (from === undefined || !integer(from, 0, total) || page.from !== from
+    || page.next !== from + page.records.length || from + page.records.length > total
+    || from < total && !page.records.length) throw invalid('page bounds');
+  const recordBudget = page.records.length === 1 ? maxBytes : 512 * 1024;
+  let bytes = 0;
+  const records = page.records.map((item, offset) => {
+    bytes += byteSize(item);
+    if (bytes > recordBudget) throw invalid('page record size');
+    const record = validateMatchRecord(item);
+    if (record.matchId !== id || record.revision !== from + offset) throw invalid('page record identity');
+    return record;
+  });
+  return { formatVersion: 4, from, next: from + records.length, total, records, ...(frame && { keyframe: frame }) };
 }

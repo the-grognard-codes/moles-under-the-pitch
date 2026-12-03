@@ -406,6 +406,61 @@ class BrowserV2AdapterTest {
 		verify(setup, times(1)).transcriptPage(MATCH, 0, 4);
 	}
 
+	@Test void participantSeeksBeyondTheLegacyCursorLimit() throws Exception {
+		var coach = principal(FIRST, ApplicationScope.PLAYER);
+		var access = mock(V2MatchAccess.class);
+		when(access.playerRole(coach, MATCH)).thenReturn("home");
+		var setup = mock(SetupApplication.class);
+		when(setup.matchRecordPage(MATCH, 16384, 4, true)).thenReturn(new JsonObject().add("formatVersion", 4));
+		var adapter = adapter(bearer -> coach, access, setup);
+		var connection = new Connection();
+		adapter.receive(connection, authenticate("auth", "coach").toString());
+		var seek = request("matchRecordPage", "seek").add("matchId", MATCH).add("target", 16384).add("limit", 4);
+		adapter.receive(connection, seek.toString());
+		assertEquals("ACCEPTED", code(connection, 1));
+		adapter.receive(connection, seek.add("from", 0).toString());
+		assertEquals("MALFORMED_MESSAGE", code(connection, 2));
+		verify(setup).matchRecordPage(MATCH, 16384, 4, true);
+		verify(access, never()).spectatorTranscript(coach, MATCH);
+	}
+
+	@Test void connectedSpectatorCanFinishReadingASealedHistoryUntilAccessIsRevoked() throws Exception {
+		var viewer = principal(SECOND, ApplicationScope.SPECTATOR);
+		var directory = mock(V2PrincipalDirectory.class);
+		when(directory.reauthorize(viewer)).thenReturn(viewer);
+		var memberships = mock(MatchMembershipRepository.class);
+		when(memberships.isActive(MATCH)).thenReturn(true);
+		when(memberships.hasMatch(MATCH)).thenReturn(true);
+		var setup = mock(SetupApplication.class);
+		when(setup.spectatorView(MATCH)).thenReturn(new JsonObject().add("revision", 0));
+		var access = new V2MatchAccess(memberships, directory, Clock.systemUTC());
+		var adapter = adapter(bearer -> viewer, access, setup);
+		var connection = new Connection();
+		adapter.receive(connection, authenticate("auth", "viewer").toString());
+		adapter.receive(connection, request("watch", "watch").add("matchId", MATCH).toString());
+		assertEquals("ACCEPTED", code(connection, 1));
+		when(memberships.isActive(MATCH)).thenReturn(false);
+		var page = new JsonObject().add("formatVersion", 4).add("total", 2).add("next", 2)
+			.add("from", 1).add("records", new JsonArray().add(new JsonObject().add("revision", 1)));
+		when(setup.matchRecordPage(MATCH, 1, 1, false)).thenReturn(page);
+		var read = request("matchRecordPage", "catch-up").add("matchId", MATCH).add("from", 1).add("limit", 1);
+		adapter.receive(connection, read.toString());
+		JsonObject reply = JsonObject.readFrom(connection.messages.get(2));
+		assertEquals("ACCEPTED", reply.getString("code", null));
+		assertEquals(page, reply.get("page"));
+		assertEquals(Set.of("version", "type", "requestId", "code", "matchId", "page"), Set.copyOf(reply.names()));
+		for (String operation : List.of("load", "replay")) {
+			var result = request("matchResult", operation).add("matchId", MATCH).add("operation", operation);
+			if ("replay".equals(operation)) result.add("index", 1);
+			adapter.receive(connection, result.toString());
+			assertEquals("AUTHORIZATION", code(connection, connection.messages.size() - 1));
+		}
+		when(memberships.hasMatch(MATCH)).thenReturn(false);
+		adapter.receive(connection, read.set("requestId", "revoked").toString());
+		assertEquals("NOT_FOUND", code(connection, connection.messages.size() - 1));
+		verify(setup, times(1)).matchRecordPage(MATCH, 1, 1, false);
+	}
+
 	@Test void computerServiceHasSeparateAuthenticationAndCanServeConcurrentMatches() throws Exception {
 		AuthenticatedPrincipal home = principal(FIRST, ApplicationScope.PLAYER);
 		V2MatchAccess access = mock(V2MatchAccess.class);

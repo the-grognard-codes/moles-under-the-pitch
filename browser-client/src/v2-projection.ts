@@ -19,6 +19,7 @@ const fields: Record<string, string[]> = {
   stagedPlacement: ['code', 'matchId', 'baseRevision', 'stageSeq', 'players', 'selectedPlayerIds'],
   preparationChanged: ['code', 'matchId'], setupState: ['code', 'duplicate', 'state'],
   matchResult: ['code', 'result', 'event'],
+  matchRecordPage: ['code', 'matchId', 'page'],
   matchTranscript: ['code', 'matchId', 'page'],
   routePreview: ['code', 'matchId', 'route'],
   movementRange: ['code', 'matchId', 'range'],

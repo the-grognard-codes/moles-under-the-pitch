@@ -11,7 +11,7 @@ import java.util.Set;
 
 /** Builds a record and optional keyframe from the worker's committed public projection. */
 final class Format4Records {
-    private static final int KEYFRAME_INTERVAL = 32;
+    static final int KEYFRAME_INTERVAL = 32;
     private static final Set<String> VIEW_IDENTITY = Set.of("matchId", "revision", "players");
 
 

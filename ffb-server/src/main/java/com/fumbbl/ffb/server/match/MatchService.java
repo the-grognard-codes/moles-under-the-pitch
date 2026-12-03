@@ -113,6 +113,10 @@ public final class MatchService {
 		return new Result(required(owner, matchId), false);
 	}
 
+	void requirePublishedHistory(String matchId) throws SQLException {
+		if (!matches.historyPublished(matchId)) throw new Failure("NOT_FOUND");
+	}
+
 	public Result loadForSetup(String owner, String matchId) throws SQLException {
 		identity(owner); selection(matchId, 1);
 		return new Result(required(owner, matchId, true), false);

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read format-4 match history from the nearest keyframe and page through recorded moves, including spectator catch-up after full time.
+
 - Give the Star of the Show re-roll to the scoring team when it scores during the opponent's turn.
 
 - Keep match decisions private to the coach who can act. Waiting coaches and spectators see the normal waiting message, and the shared pitch and replay retain revealed match facts. Both Multiple Block dice pools appear for both coaches and spectators.

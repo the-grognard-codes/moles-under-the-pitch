@@ -331,19 +331,21 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				preparationSubscriptions.remove(connection);
 				publisher.sendState(connection, state, publisher.transcript(id, state.get("state").asObject())); return;
 			}
-			if (type == BrowserV2RequestType.MATCH_TRANSCRIPT) {
-				fields(request, "version", "type", "requestId", "matchId", "from", "limit");
+			if (type == BrowserV2RequestType.MATCH_TRANSCRIPT || type == BrowserV2RequestType.MATCH_RECORD_PAGE) {
+				boolean compact = type == BrowserV2RequestType.MATCH_RECORD_PAGE;
+				boolean seek = compact && request.get("target") != null;
+				fields(request, "version", "type", "requestId", "matchId", seek ? "target" : "from", "limit");
 				String id = request.get("matchId").asString();
 				if (!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) throw new IllegalArgumentException();
-				int from = request.get("from").asInt(), limit = request.get("limit").asInt();
-				if (from < 0 || from > 8193 || limit < 1 || limit > 8) throw new IllegalArgumentException();
+				int from = request.get(seek ? "target" : "from").asInt(), limit = request.get("limit").asInt();
+				if (from < 0 || (!compact && from > 8193) || limit < 1 || limit > 8) throw new IllegalArgumentException();
 				try { if (playerRole(connection, principal, id) == null) throw new MatchService.Failure("NOT_FOUND"); }
 				catch (MatchService.Failure membership) {
 					if (!"NOT_FOUND".equals(membership.code) && !"AUTHORIZATION".equals(membership.code)) throw membership;
 					spectatorTranscript(connection, principal, id);
 				}
-				JsonObject page = setup.transcriptPage(id, from, limit);
-				send(connection, new JsonObject().add("type", "matchTranscript").add("requestId", requestId)
+				JsonObject page = compact ? setup.matchRecordPage(id, from, limit, seek) : setup.transcriptPage(id, from, limit);
+				send(connection, new JsonObject().add("type", type.wireName()).add("requestId", requestId)
 					.add("code", "ACCEPTED").add("matchId", id).add("page", page));
 				return;
 			}
@@ -767,7 +769,11 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 	private void send(BrowserConnection connection, JsonObject response, Runnable admission) {
 		String message;
 		try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.RESPONSE_SERIALIZE)) { message = response.set("version", 2).toString(); }
-		timing.reply(connection, response, () -> { admission.run(); connection.send(message); });
+		timing.reply(connection, response, () -> {
+			admission.run();
+			if ("matchRecordPage".equals(response.getString("type", null))) connection.sendRecordPage(message);
+			else connection.send(message);
+		});
 	}
 	private void enableDiagnosticsReplies(BrowserConnection connection) {
 		try {

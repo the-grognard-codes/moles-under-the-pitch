@@ -11,6 +11,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Bounded, ordered asynchronous delivery for one browser connection. */
 public class BrowserMatchDelivery {
+	// One explicit read can contain both an 8 MiB record and an 8 MiB keyframe.
+	static final int MAX_RECORD_PAGE_BYTES = 16 * 1024 * 1024 + 1024;
 	static final int TRACE_BYTES = 8192;
 	public interface WriteObserver {
 		void completed(String status, long queueMillis, long writeMillis, int bytes);
@@ -39,6 +41,7 @@ public class BrowserMatchDelivery {
 	private final LongSupplier clock;
 	private final Deque<QueuedMessage> messages = new ArrayDeque<>();
 	private int bytes;
+	private int largePageBytes;
 	private boolean writing;
 	private boolean closed;
 	private long writeStartedAt;
@@ -101,6 +104,10 @@ public class BrowserMatchDelivery {
 		return sendWithOptionalPredecessor(optional, mandatory, null);
 	}
 	boolean sendWithOptionalPredecessor(String optional, String mandatory, WriteObserver observer) {
+		return sendWithOptionalPredecessor(optional, mandatory, observer, false);
+	}
+
+	boolean sendWithOptionalPredecessor(String optional, String mandatory, WriteObserver observer, boolean recordPage) {
 		String next = null;
 		boolean close = false;
 		boolean accepted = false;
@@ -115,8 +122,13 @@ public class BrowserMatchDelivery {
 				queuedTiming = null;
 			}
 			int messageBytes = mandatory.getBytes(StandardCharsets.UTF_8).length;
+			// Allow one oversized range response alongside the normal queue. A live state
+			// arriving while that response is in flight must still fit the ordinary budget.
+			boolean largePage = recordPage && messageBytes > maximumBytes;
+			int available = largePage ? (largePageBytes == 0 ? MAX_RECORD_PAGE_BYTES : 0)
+				: maximumBytes - (bytes - largePageBytes);
 			if (closed || !sink.isOpen()) { /* Reject outside the lock below. */ }
-			else if (messages.size() >= maximumMessages || messageBytes > maximumBytes - bytes) {
+			else if (messages.size() >= maximumMessages || messageBytes > available) {
 				closed = true;
 				writing = false;
 				metrics.outboundOverload();
@@ -138,6 +150,7 @@ public class BrowserMatchDelivery {
 				}
 				messages.addLast(new QueuedMessage(mandatory, messageBytes, clock.getAsLong(), observer));
 				accepted = true;
+				if (largePage) largePageBytes = messageBytes;
 				bytes += messageBytes;
 				metrics.deliveryQueued(messageBytes);
 				if (!writing) {
@@ -226,6 +239,7 @@ public class BrowserMatchDelivery {
 			}
 			if (completed == queuedTiming) queuedTiming = null;
 			if (completed != null) {
+				if (completed.bytes > maximumBytes) largePageBytes = 0;
 				bytes -= completed.bytes;
 				metrics.deliveryCompleted(completed.bytes);
 			}
