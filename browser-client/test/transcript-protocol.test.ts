@@ -58,6 +58,21 @@ test('live history and delayed recovery pages merge without loss across duplicat
   assert.equal(history.records[1].decision?.actionId, 'move:1');
 });
 
+test('a replay log window opens at a later page without a prefix and still checks overlaps', () => {
+  const history = new TranscriptHistory(4096);
+  const read = (revision: number, commandNr: number) => decodeTranscript(JSON.stringify({ ...response,
+    page: { ...page, from: revision, next: revision + 1, total: 5000, records: [{ ...start,
+      index: revision, revision, kind: 'ACTION', actor: 'home', decision: {}, at: 100 + revision,
+      native: [{ commandNr }], state: { ...state, revision },
+    }] } })).page;
+  assert.equal(history.accept(read(4097, 130)), false);
+  assert.equal(history.accept(read(4096, 129)), true);
+  assert.equal(history.accept(read(4096, 129)), true);
+  assert.throws(() => history.accept(read(4097, 128)), /backward/);
+  assert.equal(history.accept(read(4097, 130)), true);
+  assert.deepEqual(history.records.map(record => record.revision), [4096, 4097]);
+});
+
 test('recovery pages cannot move public command order or time backward across a page boundary', () => {
   for (const backwards of ['command', 'time']) {
     const history = new TranscriptHistory();

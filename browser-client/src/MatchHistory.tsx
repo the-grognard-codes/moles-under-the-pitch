@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
+import type { MatchLogRange } from './MatchEventLog.tsx';
 import { MatchEventLog } from './MatchEventLog.tsx';
 import { MatchWindowControls } from './MatchWindowControls.tsx';
 import { readMatchWindowSize, saveMatchWindowSize } from './match-window-size.ts';
@@ -17,6 +18,7 @@ type Props = {
   stacked?: boolean;
   overlay?: boolean;
   matchId: string; records: TranscriptRecord[]; logLoading: boolean; logUnavailable: boolean;
+  logRange?: MatchLogRange;
   homeTeamName?: string; awayTeamName?: string;
   messages: ChatMessage[]; chatLoading: boolean; chatUnavailable: boolean;
   connected: boolean; sending: boolean; canSend: boolean; onSend: (text: string) => void;
@@ -44,7 +46,7 @@ export function MatchHistory(props: Props) {
     else if (props.messages.length > seen.current) setUnread(props.messages.length - seen.current);
   }, [props.messages.length, props.chatLoading, props.stacked, tab]);
   if (props.stacked) return <div ref={dock} className="match-history" aria-label="Match history">
-    <section className="match-history-log" data-window-size={docked ? sizes.log : undefined} aria-label="Game log"><MatchEventLog records={props.records} loading={props.logLoading} unavailable={props.logUnavailable} showSettings={!props.overlay}
+    <section className="match-history-log" data-window-size={docked ? sizes.log : undefined} aria-label="Game log"><MatchEventLog records={props.records} loading={props.logLoading} unavailable={props.logUnavailable} range={props.logRange} showSettings={!props.overlay}
       minimized={docked && sizes.log === 'minimized'} headerControls={docked && <MatchWindowControls subject="game log" size={sizes.log} onChange={size => changeSize('log', size)}/>}/></section>
     <section className="match-history-chat" data-window-size={docked ? sizes.chat : undefined} aria-label="Chat"><MatchChatPanel key={props.matchId} {...props} active={!docked || sizes.chat !== 'minimized'} overlay={Boolean(props.overlay)}
       windowSize={docked ? sizes.chat : undefined} onWindowSize={size => changeSize('chat', size)}/></section>
@@ -60,7 +62,7 @@ export function MatchHistory(props: Props) {
       <button ref={chatTab} type="button" role="tab" id="match-chat-tab" aria-controls="match-chat-panel" aria-selected={tab === 'chat'} tabIndex={tab === 'chat' ? 0 : -1} onClick={() => setTab('chat')}>Chat{unread ? ` (${unread} new)` : ''}</button>
     </div>
     <div id="match-log-panel" role="tabpanel" aria-labelledby="match-log-tab" hidden={tab !== 'log'}>
-      <MatchEventLog records={props.records} loading={props.logLoading} unavailable={props.logUnavailable}/>
+      <MatchEventLog records={props.records} loading={props.logLoading} unavailable={props.logUnavailable} range={props.logRange}/>
     </div>
     <div id="match-chat-panel" role="tabpanel" aria-labelledby="match-chat-tab" hidden={tab !== 'chat'}>
       <MatchChatPanel {...props} active={tab === 'chat'} overlay={false}/>

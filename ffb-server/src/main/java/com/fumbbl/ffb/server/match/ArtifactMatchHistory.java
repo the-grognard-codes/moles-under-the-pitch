@@ -4,11 +4,8 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalLong;
-import java.util.Set;
 
 /** Reads validated formats 1–3 through the bounded match history interface. */
 final class ArtifactMatchHistory implements MatchHistory {
@@ -58,20 +55,12 @@ final class ArtifactMatchHistory implements MatchHistory {
     @Override
     public List<TurnIndexEntry> turnIndex() {
         if (transcript == null) return List.of();
-        // Same first occurrence per half/coach/turn as the current result page. The
-        // validated match state has two halves and turns 0–8, so at most 36 stops.
-        List<TurnIndexEntry> entries = new ArrayList<>();
-        Set<Turn> seen = new HashSet<>();
+        MatchTurnIndex index = new MatchTurnIndex();
         for (int revision = 1; revision < frames.size(); revision++) {
             JsonObject record = frames.get(revision).asObject();
-            String actor = record.get("actor").asString();
-            JsonObject board = record.get("state").asObject();
-            if ("system".equals(actor) || !"PLAY".equals(board.get("phase").asString())) continue;
-            int turn = board.get("home".equals(actor) ? "homeTurn" : "awayTurn").asInt();
-            Turn key = new Turn(board.get("half").asInt(), actor, turn);
-            if (seen.add(key)) entries.add(new TurnIndexEntry(revision, key));
+            index.add(index.entry(record.get("state").asObject(), record.get("actor").asString()));
         }
-        return List.copyOf(entries);
+        return index.entries();
     }
 
     @Override

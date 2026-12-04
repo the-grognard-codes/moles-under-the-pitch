@@ -26,10 +26,12 @@ import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.StreamSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -548,6 +550,15 @@ class MatchServiceTest {
 			assertEquals("ACCEPTED", result.getString("code", null));
 			assertEquals(metadata, result.get("result"));
 			assertEquals(JsonValue.NULL, result.get("event"));
+			JsonObject navigation = endpoint.handle(service, "home", new JsonObject(request).add("includeHistory", true));
+			assertEquals(metadata, navigation.get("result"));
+			if (format == 1) assertNull(navigation.get("history"));
+			else {
+				JsonObject index = navigation.get("history").asObject();
+				assertEquals(3, index.size());
+				assertEquals(List.of(1, 3, 4, 5), StreamSupport.stream(index.get("turns").asArray().spliterator(), false)
+					.map(value -> value.asObject().getInt("revision", -1)).toList());
+			}
 			request.set("operation", "replay").add("index", 0);
 			PublicMatchView projection = new PublicMatchView();
 			for (int index = 0; index <= finalRevision; index++) {

@@ -10,19 +10,24 @@ function sameValue(left: unknown, right: unknown): boolean {
     && keys.every(key => Object.hasOwn(b, key) && sameValue(a[key], b[key]));
 }
 
-/** Contiguous immutable public history shared by live delivery and recovery reads. */
+/** A contiguous immutable window of public history, starting at any revision. */
 export class TranscriptHistory {
   private entries: TranscriptRecord[] = [];
   private lastCommand = 0;
+
+  private readonly from: number;
+
+  constructor(from = 0) { this.from = from; }
 
   get records(): TranscriptRecord[] { return this.entries; }
 
   /** A future page requires a catch-up read; duplicate/overlapping pages are safe. */
   accept(page: TranscriptPage): boolean {
-    if (page.from > this.entries.length) return false;
-    const overlap = Math.max(0, Math.min(page.next, this.entries.length) - page.from);
+    const offset = page.from - this.from;
+    if (offset < 0 || offset > this.entries.length) return false;
+    const overlap = Math.min(page.records.length, this.entries.length - offset);
     for (let index = 0; index < overlap; index++) {
-      if (!sameValue(this.entries[page.from + index], page.records[index])) throw Error('Conflicting public history');
+      if (!sameValue(this.entries[offset + index], page.records[index])) throw Error('Conflicting public history');
     }
     const appended = page.records.slice(overlap);
     let time = this.entries.at(-1)?.at ?? 0, command = this.lastCommand;

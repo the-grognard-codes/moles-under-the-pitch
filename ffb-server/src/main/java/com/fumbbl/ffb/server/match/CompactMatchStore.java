@@ -2,6 +2,7 @@ package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted;
 
+import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 
 import java.nio.charset.StandardCharsets;
@@ -100,16 +101,34 @@ final class CompactMatchStore {
                     if (receipt.revision() != revision || receiptBytes > RECEIPT_LIMIT)
                         throw new IllegalArgumentException("Invalid receipt boundary");
                 }
+                int priorRevision = candidate.capture() == null ? revision : revision - 1;
+                MatchTurnIndex turns = new MatchTurnIndex();
+                if (expected != 0) {
+                    String priorSummary;
+                    try (PreparedStatement query = db.prepareStatement(
+                        "SELECT CASE WHEN OCTET_LENGTH(summary)<=4096 THEN summary END FROM compact_state "
+                            + "WHERE match_id=? AND storage_version=4 AND generation=? AND revision=?")) {
+                        query.setString(1, id);
+                        query.setLong(2, expected);
+                        query.setInt(3, priorRevision);
+                        try (ResultSet row = query.executeQuery()) {
+                            if (!row.next()) { db.rollback(); return CompactMatchWrite.Result.CONFLICT; }
+                            priorSummary = row.getString(1);
+                        }
+                    }
+                    turns = turnIndex(db, id, JsonObject.readFrom(priorSummary), priorRevision);
+                }
+                if (candidate.capture() != null) turns.add(candidate.capture().turn());
+                String indexedSummary = summary.json().add("turns", turns.json()).toString();
                 if (expected == 0) {
                     if (revision != 0 || candidate.capture() == null) throw new IllegalArgumentException("Invalid seed");
                     execute(db, "INSERT INTO compact_state(match_id,storage_version,generation,revision,snapshot,checksum,digest,summary,"
                         + "computer_work_until,terminal,playable_until) VALUES (?,4,?,?,?,?,?,?,?,?,?)",
-                        id, generation, revision, bytes(candidate.snapshot()), checksum, history.digest(), summary.encode(), workUntil, terminal, summary.playableUntil());
+                        id, generation, revision, bytes(candidate.snapshot()), checksum, history.digest(), indexedSummary, workUntil, terminal, summary.playableUntil());
                 } else {
-                    int priorRevision = candidate.capture() == null ? revision : revision - 1;
                     if (execute(db, "UPDATE compact_state SET generation=?,revision=?,snapshot=?,checksum=?,digest=?,summary=?,computer_work_until=?,terminal=?,playable_until=? "
                         + "WHERE match_id=? AND storage_version=4 AND generation=? AND revision=?",
-                        generation, revision, bytes(candidate.snapshot()), checksum, history.digest(), summary.encode(), workUntil, terminal, summary.playableUntil(), id, expected, priorRevision) != 1) {
+                        generation, revision, bytes(candidate.snapshot()), checksum, history.digest(), indexedSummary, workUntil, terminal, summary.playableUntil(), id, expected, priorRevision) != 1) {
                         db.rollback();
                         return CompactMatchWrite.Result.CONFLICT;
                     }
@@ -189,6 +208,69 @@ final class CompactMatchStore {
             }
         }
     }
+
+    /** Participant result facts from the sealed boundary, without opening the recovery snapshot. */
+    ResultSummary resultSummary(String id) throws SQLException {
+        try (Connection db = connections.open(); PreparedStatement query = db.prepareStatement(
+            "SELECT storage_version,revision,terminal,CASE WHEN OCTET_LENGTH(summary)<=4096 THEN summary END FROM compact_state WHERE match_id=?")) {
+            query.setString(1, id);
+            try (ResultSet row = query.executeQuery()) {
+                if (!row.next()) return null;
+                int revision = row.getInt(2);
+                if (row.getInt(1) != 4 || revision < 0 || revision == Integer.MAX_VALUE || row.getString(4) == null)
+                    throw new MatchService.Failure("RECOVERY_CORRUPT");
+                if (!row.getBoolean(3)) throw new MatchService.Failure("NOT_COMPLETED");
+                try {
+                    JsonObject summary = JsonObject.readFrom(row.getString(4));
+                    JsonObject board = summary.get("board") == null ? summary : summary.get("board").asObject();
+                    int home = board.get("homeScore").asInt(), away = board.get("awayScore").asInt();
+                    if (!"FULL_TIME".equals(board.getString("phase", null)) || home < 0 || home > 100 || away < 0 || away > 100)
+                        throw new IllegalArgumentException("Invalid terminal summary");
+                    return new ResultSummary(revision, home, away, turnIndex(db, id, summary, revision).json());
+                } catch (RuntimeException failure) {
+                    throw new MatchService.Failure("RECOVERY_CORRUPT");
+                }
+            }
+        }
+    }
+
+    private MatchTurnIndex turnIndex(Connection db, String id, JsonObject summary, int revision) throws SQLException {
+        MatchTurnIndex index = new MatchTurnIndex();
+        if (summary.get("turns") != null) {
+            index.read(summary.get("turns").asArray(), revision);
+            return index;
+        }
+        // Older format-4 summaries lack the index. Read only the changing turn facts
+        // through the captured boundary. The next successful write stores the index.
+        try (PreparedStatement query = db.prepareStatement("SELECT revision, JSON_VALUE(record_json,'$.actor.side'), "
+            + "JSON_VALUE(record_json,'$.patch.sections.phase'), JSON_VALUE(record_json,'$.patch.sections.half'), "
+            + "JSON_VALUE(record_json,'$.patch.sections.homeTurn'), JSON_VALUE(record_json,'$.patch.sections.awayTurn') "
+            + "FROM compact_record WHERE match_id=? AND revision<=? ORDER BY revision")) {
+            query.setString(1, id);
+            query.setInt(2, revision);
+            query.setFetchSize(128);
+            try (ResultSet rows = query.executeQuery()) {
+                JsonObject board = new JsonObject();
+                int expected = 0;
+                String[] fields = {"phase", "half", "homeTurn", "awayTurn"};
+                while (rows.next()) {
+                    if (rows.getInt(1) != expected) throw new MatchService.Failure("RECOVERY_CORRUPT");
+                    board.set("revision", expected++);
+                    for (int field = 0; field < fields.length; field++) {
+                        String value = rows.getString(field + 3);
+                        if (value == null) continue;
+                        if (field == 0) board.set(fields[field], value);
+                        else board.set(fields[field], Integer.parseInt(value));
+                    }
+                    index.add(index.entry(board, rows.getString(2)));
+                }
+                if (expected != revision + 1) throw new MatchService.Failure("RECOVERY_CORRUPT");
+            }
+        }
+        return index;
+    }
+
+    record ResultSummary(int revision, int home, int away, JsonArray turns) { }
 
     Receipt receipt(String id, String actor, String requestId) throws SQLException {
         try (Connection db = connections.open()) {

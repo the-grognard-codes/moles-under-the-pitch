@@ -36,9 +36,10 @@ function reportLine(report: Record<string, unknown>, state: SetupState, preferen
   const subject = playerName(actors?.actorId ?? report.playerId ?? report.defenderId, players);
   const defender = report.playerId && report.defenderId ? playerName(report.defenderId, players) : '';
   const teamId = report.teamId ?? report.choosingTeamId;
-  // Native team IDs are the frozen team prefix of every projected player ID.
-  const teamRole = teamId === 'home' || teamId === 'away' ? teamId : typeof teamId === 'string'
-    ? players.find(player => player.id.startsWith(`${teamId}:`))?.role : undefined;
+  // Compact records use match-side IDs. Older reports use the frozen roster prefix.
+  const teamRole = teamId === 'home' || teamId === `${state.matchId}:home` ? 'home'
+    : teamId === 'away' || teamId === `${state.matchId}:away` ? 'away'
+    : typeof teamId === 'string' ? players.find(player => player.id.startsWith(`${teamId}:`))?.role : undefined;
   const team = teamRole ? matchTeamName(state, teamRole) : '';
   if (id === 'fanFactor') {
     const fans = Number(report.dedicatedFans ?? 0), roll = Number(report.dedicatedFansRoll ?? 0);

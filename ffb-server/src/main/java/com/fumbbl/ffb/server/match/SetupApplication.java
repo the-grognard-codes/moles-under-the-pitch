@@ -1616,6 +1616,25 @@ public final class SetupApplication {
 		return transcriptPage(matchId, from, limit, true);
 	}
 
+	/** Reads a participant's compact result and bounded navigation facts from the committed boundary. */
+	JsonObject compactResult(String owner, String matchId) throws SQLException {
+		if (compactStore == null) return null;
+		MatchDocument document = matches.load(owner, matchId).document;
+		if (document.documentVersion < 3) return null;
+		var summary = compactStore.resultSummary(matchId);
+		if (summary == null) return null;
+		FrozenTeam home = document.home.team, away = document.away.team;
+		JsonObject metadata = new JsonObject().add("formatVersion", 4).add("engineVersion", CompletedMatch.ENGINE_VERSION)
+			.add("ruleset", home.ruleset).add("catalogVersion", home.catalogVersion).add("presetId", home.presetId)
+			.add("presetVersion", home.presetVersion).add("matchId", matchId).add("homeScore", summary.home())
+			.add("awayScore", summary.away()).add("finalRevision", summary.revision()).add("eventCount", summary.revision() + 1);
+		JsonObject players = new JsonObject();
+		for (FrozenTeam team : List.of(home, away)) for (FrozenTeam.Player player : team.players)
+			players.add(team.sourceTeamId + ":" + player.id, player.playerName.isEmpty() ? player.id : player.playerName);
+		return new JsonObject().add("result", metadata).add("history", new JsonObject().add("turns", summary.turns())
+			.add("homeName", home.teamName).add("awayName", away.teamName).add("players", players));
+	}
+
 	/** Reads the keyframe at or before the target and the first page after that keyframe.
 	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, REPLAY_UNSUPPORTED when
 	 * compact history is unavailable, or RECOVERY_CORRUPT for missing or invalid stored history

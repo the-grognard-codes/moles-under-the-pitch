@@ -36,3 +36,18 @@ test('accepts the maximum recorded history and reports unsupported formats expli
   assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, result: { ...result, engineVersion: 'future' } })));
   assert.equal(decodeMatchResult(JSON.stringify({ ...response, code: 'REPLAY_UNSUPPORTED', result: null })).code, 'REPLAY_UNSUPPORTED');
 });
+
+test('compact results carry only a bounded, ordered first-play index and a bounded name lookup', () => {
+  const total = 50_000;
+  const compact = { ...result, formatVersion: 4, finalRevision: total - 1, eventCount: total };
+  const turns = [1, 2].flatMap(half => ['home', 'away'].flatMap(actor =>
+    Array.from({ length: 9 }, (_, number) => ({ half, actor, number })))).map((turn, index) => ({ ...turn, revision: index + 1 }));
+  const history = { homeName: 'Home Eleven', awayName: 'Away Eleven', players: { 'home-player': 'Ada' }, turns };
+  const read = (index: unknown) => decodeMatchResult(JSON.stringify({ ...response, result: compact, history: index }));
+  assert.deepEqual(read(history).history?.turns, turns);
+  assert.throws(() => read({ ...history, turns: [...turns, turns[0]] }), /turn index/);
+  assert.throws(() => read({ ...history, turns: [turns[0], { ...turns[0], revision: 2 }] }), /turn boundary/);
+  assert.throws(() => read({ ...history, turns: [turns[1], turns[0]] }), /turn boundary/);
+  assert.throws(() => read({ ...history, turns: [{ ...turns[0], revision: total }] }), /Invalid integer/);
+  assert.throws(() => read({ ...history, privateRoster: {} }), /Unexpected fields/);
+});

@@ -711,3 +711,120 @@ test('observer correlates wire data and changed DOM while ignoring stale dice', 
     assert.deepEqual(errors, [], 'Instrumentation also initializes on non-secure blank/auth frames');
   } finally { await browser.close(); }
 });
+
+test('hosted replay seeks, steps and pages the same match through legacy and compact ranges', async t => {
+  const fixture = JSON.parse(await readFile(new URL('../../browser-client/test/fixtures/match-format-4.json', import.meta.url)));
+  const { revision: _revision, matchId: _id, players, passing, kickoff, blockContext, kickPreview, ...facts } = fixture.initialKeyframe.view;
+  const names = { homeName: 'Home Eleven', awayName: 'Away Eleven', players: { 'home-player': 'Ada', 'away-player': 'Bert' } };
+  const turns = [{ revision: 1, half: 1, actor: 'home', number: 1 }, { revision: 32, half: 1, actor: 'away', number: 1 }];
+  const finalRevision = 95, total = finalRevision + 1;
+  const views = Array.from({ length: total }, (_, revision) => ({ ...facts, matchId, revision,
+    players: players.map(player => player.role === 'home' ? { ...player, x: 9 + revision % 2 } : player),
+    awayTurn: revision < 32 ? 0 : 1,
+    ...(revision === finalRevision && { phase: 'FULL_TIME', decisionKind: 'none', homeScore: 1 }) }));
+  const kind = revision => revision === 0 ? 'START' : revision === finalRevision ? 'FULL_TIME' : 'ACTION';
+  const actor = revision => revision < 32 ? 'home' : 'away';
+  const decision = revision => revision === 0 ? null : { operation: revision === finalRevision ? 'concede' : 'action' };
+  const outcomes = revision => revision === 32 || revision === 39 || revision === 40 ? [{ commandNr: revision,
+    reportList: { reports: [{ reportId: 'dodgeRoll', playerId: 'home-player', roll: 4, minimumRoll: 3, successful: true }] } }] : [];
+  const compactRecords = views.map(({ matchId, revision, players, ...sections }) => ({
+    formatVersion: 4, matchId, revision, kind: kind(revision),
+    actor: revision ? { side: actor(revision), teamId: `${matchId}:${actor(revision)}` } : null,
+    at: 100 + revision, decision: decision(revision), outcomes: outcomes(revision), presentation: [],
+    patch: { baseRevision: revision ? revision - 1 : null, sections, removeSections: [], players, removePlayers: [],
+      ...(!revision && { playerOrder: players.map(player => player.id) }) },
+  }));
+  const transcript = views.map(view => ({ index: view.revision, revision: view.revision, kind: kind(view.revision),
+    actor: view.revision ? actor(view.revision) : 'system', at: 100 + view.revision, decision: decision(view.revision), native: outcomes(view.revision),
+    state: { ...view, projectionVersion: 4, callerRole: 'home', homeTeamName: names.homeName, awayTeamName: names.awayName,
+      actions: [], prompt: null, players: view.players.map(player => ({ ...player, name: names.players[player.id] })) } }));
+
+  const server = createServer(async (request, response) => {
+    const path = new URL(request.url, 'http://local').pathname;
+    if (path === '/firebase-web-config.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(configurationScript(resolveEnvironment(['--environment', 'local-dev']))); return; }
+    const file = resolve(root, `.${path === '/play/result' ? '/play/index.html' : path}`);
+    if (!file.startsWith(root.endsWith(sep) ? root : root + sep)) { response.writeHead(404).end(); return; }
+    try { response.setHeader('Content-Type', ({ '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' })[extname(file)] ?? 'application/octet-stream'); response.end(await readFile(file)); }
+    catch { response.writeHead(404).end(); }
+  });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+    || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined) });
+  const parity = [];
+  try {
+    for (const formatVersion of [3, 4]) await t.test(`format ${formatVersion}`, async () => {
+      const context = await browser.newContext({ reducedMotion: 'reduce' });
+      const requests = [], errors = [];
+      const historyRequests = () => requests.filter(request => ['matchRecordPage', 'matchTranscript'].includes(request.type));
+      try {
+        await context.route('https://fonts.googleapis.com/**', route => route.abort());
+        await context.route('**/assets/auth-client.js', route => route.fulfill({ contentType: 'text/javascript', body: 'export const authentication=()=>({auth:{},config:window.MOLES_FIREBASE_CONFIG});' }));
+        await context.route('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js', route => route.fulfill({ contentType: 'text/javascript', body: 'export function onAuthStateChanged(auth,callback){queueMicrotask(()=>callback({getIdToken:async()=>"synthetic-replay"}));return()=>{};}' }));
+        await context.routeWebSocket('**/browser/v2', socket => socket.onMessage(raw => {
+          const request = JSON.parse(raw); requests.push(request);
+          const send = message => socket.send(JSON.stringify({ version: 2, type: request.type, requestId: request.requestId, code: 'ACCEPTED', ...message }));
+          if (request.type === 'authenticate') send({ type: 'authentication', accountId: accounts[0] });
+          if (request.type === 'matchResult') {
+            assert.equal(request.operation, 'load');
+            assert.equal(request.includeHistory, true);
+            const catalog = 'bb2025-exhibition-2026-09-25.1';
+            send({ event: null, result: { formatVersion, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: catalog,
+              presetId: 'exhibition-1150', presetVersion: catalog, matchId, homeScore: 1, awayScore: 0, finalRevision, eventCount: total },
+            history: { turns, homeName: names.homeName, awayName: names.awayName, ...(formatVersion === 4 && { players: names.players }) } });
+          }
+          if (request.type === 'matchChat') send({ matchId, duplicate: false, page: { formatVersion: 1, from: 0, next: 0, total: 0, messages: [] } });
+          if (request.type === 'matchTranscript' || request.type === 'matchRecordPage') {
+            const anchor = request.target === undefined ? undefined : request.target - request.target % 32;
+            const from = anchor === undefined ? request.from : anchor + 1;
+            // Deliberately shorten compact responses to exercise continuation across the byte cap.
+            const next = Math.min(total, from + Math.min(request.limit, formatVersion === 4 ? 4 : 8));
+            send({ matchId, page: { formatVersion: formatVersion === 4 ? 4 : 2, from, next, total,
+              records: (formatVersion === 4 ? compactRecords : transcript).slice(from, next),
+              ...(anchor !== undefined && { keyframe: { formatVersion: 4, view: views[anchor] } }) } });
+          }
+        }));
+        const page = await context.newPage();
+        page.on('pageerror', error => errors.push(error.message));
+        await page.goto(`http://127.0.0.1:${server.address().port}/play/result?matchId=${matchId}`);
+        await page.getByLabel('Final score').waitFor();
+        const turnOptions = await page.locator('.replay-seek select').first().locator('option').allTextContents();
+        assert.deepEqual(turnOptions, ['Match start', 'Half 1 · Home Eleven turn 1', 'Half 1 · Away Eleven turn 1']);
+        assert.equal(historyRequests().length, 0, 'opening shows every turn without reading records');
+        await page.getByLabel('Event', { exact: true }).fill('40');
+        await page.getByRole('button', { name: 'Seek', exact: true }).click();
+        await page.getByRole('heading', { name: 'Event 40 of 96: ACTION' }).waitFor();
+        assert.ok(historyRequests().every(request => (request.from ?? request.target) >= 32));
+        const log = page.getByRole('log', { name: 'Authoritative match events' });
+        await log.getByText(/Ada dodges/).first().waitFor();
+        const dice = page.locator('.live-dice-overlay .pitch-dice-lifetime');
+        await dice.first().waitFor();
+        const observed = { log: await log.locator('p').allTextContents(),
+          player: await page.locator('.live-marker[data-player-id="home-player"]').getAttribute('data-x'),
+          dice: await dice.allTextContents() };
+        const readCount = historyRequests().length;
+        await page.getByRole('button', { name: 'Next', exact: true }).click();
+        await page.getByRole('heading', { name: 'Event 41 of 96: ACTION' }).waitFor();
+        assert.equal(historyRequests().length, readCount, 'forward stepping uses the prefetched window');
+        await page.getByRole('button', { name: 'Earlier log events' }).click();
+        await page.getByText('25 to 32 of 41').waitFor();
+        assert.equal(await log.getByText(/Ada dodges/).count(), 0);
+        await page.getByRole('button', { name: 'Later log events' }).click();
+        await page.getByText('33 to 40 of 41').waitFor();
+        await log.getByText(/Ada dodges/).first().waitFor();
+        await page.getByRole('button', { name: 'Latest log events' }).click();
+        await page.getByText('34 to 41 of 41').waitFor();
+        await page.getByRole('button', { name: 'Last', exact: true }).click();
+        await page.getByRole('heading', { name: 'Event 96 of 96: FULL_TIME' }).waitFor();
+        await page.locator('.replay-seek select').first().selectOption('32');
+        await page.getByRole('heading', { name: 'Event 33 of 96: ACTION' }).waitFor();
+        await log.getByText(/Ada dodges/).first().waitFor();
+        await page.getByRole('button', { name: 'First', exact: true }).click();
+        await page.getByRole('heading', { name: 'Event 1 of 96: START' }).waitFor();
+        await log.getByText('Match started').waitFor();
+        assert.deepEqual(errors, []);
+        parity.push(observed);
+      } finally { await context.close(); }
+    });
+    assert.deepEqual(parity[0], parity[1]);
+  } finally { await browser.close(); await new Promise(done => server.close(done)); }
+});

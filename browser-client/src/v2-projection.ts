@@ -73,6 +73,7 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
       allowed.push('acceptedRevision');
     }
   }
+  if (message.type === 'matchResult' && Object.hasOwn(message, 'history')) allowed.push('history');
   if (message.type === 'preparedMatch' && Object.hasOwn(message, 'invitationCode')) allowed.push('invitationCode');
   if (message.type === 'diagnostics' && Object.hasOwn(message, 'detailVersion')) {
     if (message.detailVersion !== 1) throw Error('Unsupported diagnostic detail version');

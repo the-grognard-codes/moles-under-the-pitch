@@ -1983,7 +1983,7 @@ public final class SetupSession {
                     System.currentTimeMillis(), kind, role, decision, nativeOutcomes, sides);
                 pendingFormat4 = captured.baseline();
                 compactCapture = new CompactMatchWrite.Capture(revision, lastCapturedCommand,
-                    ordered(nativeOutcomes).toString(), captured.encoded());
+                    ordered(nativeOutcomes).toString(), captured.encoded(), new MatchTurnIndex().entry(snapshot, role));
             } else {
                 JsonValue accepted = JsonValue.NULL;
                 if (decision.isObject()) {

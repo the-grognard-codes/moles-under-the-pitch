@@ -6,9 +6,11 @@ import { V2Client } from './v2-client.ts';
 import { DiagnosticsBoundary, useDiagnostics } from './PerformanceDiagnostics.tsx';
 import type { V2Message } from './v2-client.ts';
 import type { SavedTeamSummary } from './saved-team-protocol.ts';
-import type { MatchResultMetadata, ReplayEvent } from './result-protocol.ts';
+import type { MatchResultMetadata, ReplayEvent, ReplayHistoryInfo } from './result-protocol.ts';
 import type { TranscriptPage, TranscriptRecord } from './transcript-protocol.ts';
 import { TranscriptHistory } from './transcript-history.ts';
+import type { MatchRecordPage } from './match-record-protocol.ts';
+import { readReplayRange, replayPageSize } from './replay-range.ts';
 import type { ChatMessage } from './chat-protocol.ts';
 import type { RoutePoint, RoutePreview } from './route-protocol.ts';
 import type { MovementPlan, MovementRange } from './movement-protocol.ts';
@@ -25,6 +27,8 @@ import { ComputerCoachPicker } from './ComputerCoachPicker.tsx';
 import type { ConcessionStatus } from './lobby-concession.ts';
 import './play-brand.css';
 import './play-lobby.css';
+
+type ReplaySession = { metadata: MatchResultMetadata; history: ReplayHistoryInfo; records: TranscriptRecord[] };
 
 type LobbyMatch = CurrentMatch & { resumeCutoff?: number };
 const checkingMatchStatus = (match: LobbyMatch, now: number) => match.resumeCutoff !== undefined && match.resumeCutoff <= now;
@@ -102,6 +106,9 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
   const [replayEvent, setReplayEvent] = useState<ReplayEvent | null>(null);
   const [replayIndex, setReplayIndex] = useState<number | null>(null);
   const [resultPending, setResultPending] = useState(false);
+  const [replayHistory, setReplayHistory] = useState<ReplayHistoryInfo>();
+  const [replayRecords, setReplayRecords] = useState<TranscriptRecord[]>([]);
+  const resultActions = useRef<{ load: () => void; replay: (index: number) => void; log: (from: number, end: number) => void } | null>(null);
   const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement);
   const [logRecords, setLogRecords] = useState<TranscriptRecord[]>([]);
   const [logLoading, setLogLoading] = useState(false);
@@ -139,6 +146,75 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
     return () => document.removeEventListener('fullscreenchange', updateFullscreen);
   }, []);
   useEffect(() => {
+    let resultRequest: { id: string; indexed: boolean } | null = null;
+    let rangeReadRequest: { id: string; receive: (message: V2Message) => void; reject: (error: Error) => void } | null = null;
+    let replaySession: ReplaySession | null = null;
+    let readingReplay = false;
+    const loadResult = (indexed = true) => {
+      if (readingReplay || resultRequest) return;
+      const id = connection.request('matchResult', { operation: 'load', matchId, ...(indexed && { includeHistory: true }) });
+      resultRequest = { id, indexed };
+      setResultPending(true);
+    };
+    const requestReplayPage = <T,>(type: string, fields: object) => new Promise<T>((resolve, reject) => {
+      const id = connection.request(type, { matchId, ...fields });
+      rangeReadRequest = { id, receive: message => resolve(message.page as T), reject };
+    });
+    const readWindow = (session: ReplaySession, from: number, end: number) => readReplayRange({
+      transcript: (from, limit) => requestReplayPage<TranscriptPage>('matchTranscript', { from, limit }),
+      records: (cursor, limit) => requestReplayPage<MatchRecordPage>('matchRecordPage', { ...cursor, limit }),
+    }, session.metadata.eventCount, from, end, session.history, session.metadata.formatVersion === 4);
+    const replay = async (index: number) => {
+      if (readingReplay || resultRequest) return;
+      const session = replaySession;
+      if (!session) {
+        try {
+          resultRequest = { id: connection.request('matchResult', { operation: 'replay', matchId, index }), indexed: false };
+          setResultPending(true);
+        } catch (failure) { setError(failure instanceof Error ? failure.message : 'Replay could not be read.'); }
+        return;
+      }
+      readingReplay = true;
+      setResultPending(true);
+      try {
+        let records = session.records;
+        if (!records.some(record => record.revision === index)) {
+          const from = Math.max(0, index - replayPageSize + 1);
+          const end = Math.min(index + replayPageSize, session.metadata.eventCount);
+          records = await readWindow(session, from, end);
+        }
+        if (replaySession !== session) return;
+        const record = records.find(record => record.revision === index);
+        if (!record) throw Error('Incomplete replay history');
+        session.records = records;
+        setReplayRecords(records);
+        setLogRecords(records.filter(record => record.revision <= index));
+        setReplayEvent({ revision: index, kind: record.kind, state: record.state });
+        setReplayIndex(index);
+        setLogUnavailable(false);
+      } catch (failure) {
+        if (replaySession === session) setError(failure instanceof Error ? failure.message : 'Replay could not be read.');
+      } finally {
+        if (replaySession === session) { readingReplay = false; setResultPending(false); }
+      }
+    };
+    const pageReplayLog = async (from: number, end: number) => {
+      if (!replaySession || readingReplay || resultRequest) return;
+      const session = replaySession;
+      readingReplay = true;
+      setLogLoading(true);
+      try {
+        const records = await readWindow(session, from, end);
+        if (replaySession === session) { setLogRecords(records); setLogUnavailable(false); }
+      } catch (failure) {
+        if (replaySession === session) {
+          setLogUnavailable(true);
+          setError(failure instanceof Error ? failure.message : 'Recorded history could not be read.');
+        }
+      } finally {
+        if (replaySession === session) { readingReplay = false; setLogLoading(false); }
+      }
+    };
     let includeResumeDetails = true;
     let currentMatchesRequest: string | null = null;
     let matchesInProgress: LobbyMatch[] = [];
@@ -203,6 +279,13 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
     const connection = new V2Client({ ...options, diagnostics, storage: sessionStorage, purpose: matchRoute || resultRoute ? 'play' : 'preparation',
       initialMatch: matchRoute && matchIdPattern.test(matchId) ? { matchId, watch: watchRoute } : undefined,
       onChange: message => {
+      if (rangeReadRequest && message.requestId === rangeReadRequest.id) {
+        const request = rangeReadRequest;
+        rangeReadRequest = null;
+        if (message.type === 'error') request.reject(Error(message.code.replaceAll('_', ' ')));
+        else request.receive(message);
+        return;
+      }
       if (concessionRef.current?.receive(message)) requestCurrentMatches();
       // Older servers need a queued read; negotiated live history arrives before
       // the state on the same socket, without a second per-action request.
@@ -210,6 +293,11 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         && ['action', 'route', 'movement'].includes(message.operation)
         && !connection.liveTranscript && connection.state?.matchId === matchId) requestLog(logHistory.current.records.length);
       if (message.type === 'status') {
+        resultRequest = null;
+        replaySession = null; readingReplay = false;
+        rangeReadRequest?.reject(Error('Replay connection closed.'));
+        rangeReadRequest = null;
+        if (resultRoute) { setReplayHistory(undefined); setReplayRecords([]); setLogRecords([]); }
         currentMatchesRequest = null; refreshQueued = false;
         includeResumeDetails = true;
         shownMatches = []; window.clearTimeout(countdownTimer);
@@ -223,7 +311,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       }
       if (message.type === 'authentication') { setStatus('Connected'); setError(''); logUnavailableRef.current = false; setLogUnavailable(false);
         requestCurrentMatches();
-        if (resultRoute && matchIdPattern.test(matchId)) { connection.request('matchResult', { operation: 'load', matchId }); setResultPending(true); }
+        if (resultRoute && matchIdPattern.test(matchId)) loadResult();
         if (!matchRoute && !resultRoute) connection.request('computer', { operation: 'status' }); }
       if (message.type === 'expiredAcknowledgement') {
         if (message.accepted) {
@@ -347,6 +435,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       if (message.type === 'matchTranscript' && message.requestId !== null && message.requestId === logRequestRef.current) {
         logRequestRef.current = null;
         const page = message.page;
+        if (resultRoute) { setLogRecords(page.records); setLogLoading(false); return; }
         if (!appendLog(page) || page.next <= page.from && page.next < page.total) throw Error('Transcript page gap');
         setLogLoading(false);
         if (logHistory.current.records.length < Math.max(page.total, (connection.state?.revision ?? -1) + 1))
@@ -357,17 +446,27 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       }
       const failedLaunch = message.type === 'error' && activationWindow.current?.requestId === message.requestId ? activationWindow.current : null;
       if (failedLaunch) { failedLaunch.popup?.close(); activationWindow.current = null; }
-      if (resultRoute && message.type === 'error') setResultPending(false);
-      if (message.type === 'matchResult') {
+      if (resultRequest && message.requestId === resultRequest.id && (message.type === 'matchResult' || message.type === 'error')) {
+        const request = resultRequest;
+        resultRequest = null;
         setResultPending(false);
-        if (message.code === 'ACCEPTED') {
-          if (message.result?.formatVersion >= 2 && !logRequestRef.current
-          && logHistory.current.records.length < message.result.eventCount) requestLog(logHistory.current.records.length);
-          if (message.result?.formatVersion === 3 && !chatInitializedRef.current) requestChat();
-          else if (message.result?.formatVersion < 3) { chatUnavailableRef.current = true; setChatUnavailable(true); setChatLoading(false); }
+        if (request.indexed && ['INVALID_REQUEST', 'MALFORMED_MESSAGE', 'UNSUPPORTED_MESSAGE'].includes(message.code)) {
+          loadResult(false);
+          return;
+        }
+        if (message.type === 'matchResult' && message.code === 'ACCEPTED') {
+          if (message.result.formatVersion >= 3 && !chatInitializedRef.current) requestChat();
+          else if (message.result.formatVersion < 3) { chatUnavailableRef.current = true; setChatUnavailable(true); setChatLoading(false); }
           setResult(message.result);
-          if (message.event) { setReplayEvent(message.event); setReplayIndex(message.event.revision); }
-          else { setReplayEvent(null); setReplayIndex(null); }
+          if (message.event) {
+            setReplayEvent(message.event); setReplayIndex(message.event.revision);
+            // A legacy server can supply a single board and a page around it.
+            if (message.result.formatVersion >= 2) requestLog(Math.max(0, message.event.revision - replayPageSize + 1));
+          } else {
+            replaySession = message.history ? { metadata: message.result, history: message.history, records: [] } : null;
+            setReplayHistory(message.history);
+            setReplayRecords([]); setLogRecords([]); setReplayEvent(null); setReplayIndex(null);
+          }
           setError('');
         }
       }
@@ -417,6 +516,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
           : message.code.replaceAll('_', ' '));
       redraw(value => value + 1);
     } });
+    resultActions.current = { load: loadResult, replay: index => { void replay(index); }, log: (from, end) => { void pageReplayLog(from, end); } };
     rangeQueue.current = new MovementRangeQueue(() => connection.pending ? null : connection.state, (state, playerId) => {
       try {
         const id = connection.request('movementRange', { matchId: state.matchId, expectedRevision: state.revision, playerId });
@@ -663,8 +763,10 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
     {resultRoute && <HostedResult matchId={matchId} result={result} event={replayEvent} index={replayIndex} pending={resultPending} connected={connected}
       logRecords={logRecords} logLoading={logLoading} logUnavailable={logUnavailable}
       chatMessages={chatMessages} chatLoading={chatLoading} chatUnavailable={chatUnavailable}
-      onLoad={() => run(() => { connection!.request('matchResult', { operation: 'load', matchId }); setResultPending(true); })}
-      onReplay={index => run(() => { connection!.request('matchResult', { operation: 'replay', matchId, index }); setResultPending(true); })}/>}
+      error={error} history={replayHistory} playbackRecords={replayHistory ? replayRecords : logRecords}
+      onLogPage={(from, end) => run(() => resultActions.current?.log(from, end))}
+      onLoad={() => run(() => resultActions.current?.load())}
+      onReplay={index => run(() => resultActions.current?.replay(index))}/>}
   </main>;
 }
 

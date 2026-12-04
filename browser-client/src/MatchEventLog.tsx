@@ -9,7 +9,12 @@ import type { MatchLogPreferences } from './match-log-preferences.ts';
 import type { TranscriptRecord } from './transcript-protocol.ts';
 import { MatchTextSizeControls, matchTextPixels, readMatchTextSize, saveMatchTextSize } from './MatchTextSizeControls.tsx';
 import type { MatchTextSize } from './MatchTextSizeControls.tsx';
+import { replayPageSize } from './replay-range.ts';
 import './match-log.css';
+
+export type MatchLogRange = {
+  from: number; end: number; latest: number; busy: boolean; onPage: (from: number, end: number) => void;
+};
 
 const fontKey = 'ffb.match.log.font-size';
 const mountedLogLimit = 100;
@@ -35,9 +40,9 @@ function LogText({ line }: { line: MatchLogLine }) {
   return <>{parts.map((part, index) => <Fragment key={index}>{part}</Fragment>)}</>;
 }
 
-export function MatchEventLog({ records, loading, unavailable, showSettings = true, minimized = false, headerControls }: {
+export function MatchEventLog({ records, loading, unavailable, showSettings = true, minimized = false, headerControls, range }: {
   records: TranscriptRecord[]; loading: boolean; unavailable: boolean; showSettings?: boolean;
-  minimized?: boolean; headerControls?: ReactNode;
+  minimized?: boolean; headerControls?: ReactNode; range?: MatchLogRange;
 }) {
   const [preferences, setPreferences] = useState(readMatchLogPreferences);
   const signature = JSON.stringify(preferences);
@@ -116,6 +121,12 @@ export function MatchEventLog({ records, loading, unavailable, showSettings = tr
     rememberPosition();
     setPreferences(next);
   }), [signature, lines, historyEnd]);
+  const hasEarlier = !!range && range.from > 0;
+  const hasLater = !!range && range.end < range.latest;
+  const selectRange = (from: number, end: number) => {
+    showHistory(lines.length);
+    range?.onPage(from, end);
+  };
   const choosePreference = (name: keyof MatchLogPreferences, value: boolean) =>
     saveMatchLogPreferences({ ...preferences, [name]: value });
   return <section className="match-event-log" data-font-size={fontSize} aria-label="Match log">
@@ -128,14 +139,17 @@ export function MatchEventLog({ records, loading, unavailable, showSettings = tr
           onChange={event => choosePreference(name, event.target.checked)}/>{label}</label>)}
     </div>}
     {!lines.length && <p>{loading ? 'Loading recorded history…' : unavailable ? 'Recorded history is unavailable for this match.' : 'No recorded events yet.'}</p>}
-    {!minimized && lines.length > mountedLogLimit && <nav className="match-log-history" aria-label="Game Log history">
-      <button type="button" aria-label="Earlier log events" disabled={windowStart === 0}
-        onClick={() => showHistory(windowStart)}>Earlier</button>
-      <span>{windowStart + 1} to {windowEnd} of {lines.length}</span>
-      <button type="button" aria-label="Later log events" disabled={windowEnd === lines.length}
-        onClick={() => showHistory(windowEnd + mountedLogLimit)}>Later</button>
-      <button type="button" aria-label="Latest log events" disabled={!retainedEnd}
-        onClick={() => showHistory(lines.length)}>Latest</button>
+    {!minimized && (lines.length > mountedLogLimit || hasEarlier || hasLater) && <nav className="match-log-history" aria-label="Game Log history">
+      <button type="button" aria-label="Earlier log events" disabled={range?.busy || windowStart === 0 && !hasEarlier}
+        onClick={() => { if (windowStart > 0) showHistory(windowStart);
+          else if (range) selectRange(Math.max(0, range.from - replayPageSize), range.from); }}>Earlier</button>
+      <span>{range && lines.length <= mountedLogLimit ? `${range.from + 1} to ${range.end} of ${range.latest}` : `${windowStart + 1} to ${windowEnd} of ${lines.length}`}</span>
+      <button type="button" aria-label="Later log events" disabled={range?.busy || windowEnd === lines.length && !hasLater}
+        onClick={() => { if (windowEnd < lines.length) showHistory(windowEnd + mountedLogLimit);
+          else if (range) selectRange(range.end, Math.min(range.end + replayPageSize, range.latest)); }}>Later</button>
+      <button type="button" aria-label="Latest log events" disabled={range?.busy || !retainedEnd && !hasLater}
+        onClick={() => { if (range && hasLater) selectRange(Math.max(0, range.latest - replayPageSize), range.latest);
+          else showHistory(lines.length); }}>Latest</button>
     </nav>}
     <div ref={pane} tabIndex={0} role="log" aria-label="Authoritative match events" aria-live={retainedEnd ? 'off' : 'polite'} className="match-event-scroll"
       style={{ fontSize: `${matchTextPixels[fontSize]}px`, lineHeight: 1.5 }}
