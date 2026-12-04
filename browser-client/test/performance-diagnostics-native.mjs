@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
 const origin = 'http://localhost:5000';
 assert.match(await (await fetch(`${origin}/firebase-web-config.js`)).text(), /"environment":\s*"local-dev"/);
 const tokens = JSON.parse(await readFile(process.env.COACH_ACCEPTANCE_TOKENS_FILE, 'utf8'));
@@ -11,7 +12,7 @@ const retained = JSON.parse(await readFile(process.env.COACH_ACCEPTANCE_RESUME_F
 assert.match(retained.matchId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
 for (const role of ['home', 'away']) assert.match(tokens[role].uid, /^acceptance-(home|away)-[0-9a-f-]{36}$/);
 const output = resolve(process.env.COACH_ACCEPTANCE_EVIDENCE ?? '../.tools/debug-performance/native-focused'); await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await chromium.launch({ ...chromiumLaunchOptions(), headless: true });
 const errors = [], clients = [];
 try {
   for (const role of ['home', 'away']) {

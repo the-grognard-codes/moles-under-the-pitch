@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { assertPitchWithoutStadium } from './pitch-appearance-helper.mjs';
 import { setCameraAngle } from './camera-controls.mjs';
 import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
 import { createServer } from './browser-test-server.mjs';
 import { squarePosition } from './projected-pitch-helper.mjs';
 
@@ -22,7 +23,7 @@ const frame = { before: { version: 2, type: 'setupState', code: 'ACCEPTED', dupl
       skillMarkers: { version: 1, entries: [{ id: 'dodge', category: 'AGILITY', origin: 'acquired' }], details: ['Dodge'] } })) } } };
 const server = await createServer({ root, configFile: false, server: { host: '127.0.0.1', port: 0 } });
 await server.listen();
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await chromium.launch({ ...chromiumLaunchOptions(), headless: true });
 try {
   const page = await browser.newPage();
   const errors = [];

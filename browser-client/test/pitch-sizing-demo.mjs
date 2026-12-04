@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import {chromium} from 'playwright';
-const browser=await chromium.launch({channel:'chrome',headless:true});
+import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
+const browser = await chromium.launch({ ...chromiumLaunchOptions(), headless: true });
 try {
  const page=await browser.newPage({viewport:{width:1920,height:1080}});
  await page.goto('http://127.0.0.1:5173/pitch-preview');await page.locator('.pitch-player').first().waitFor();
