@@ -70,11 +70,21 @@ final class Marker6Schema {
 				"request_id|varbinary(256)|NO|null|null", "fingerprint|char(64)|NO|ascii|ascii_bin",
 				"revision|int|NO|null|null", "code|varchar(64)|NO|utf8mb4|utf8mb4_bin", "errors|blob|YES|null|null"},
 			set("PRIMARY|0|match_id|1", "PRIMARY|0|actor|2", "PRIMARY|0|request_id|3"), set(), set("match_id|compact_state|match_id"));
+		verifyTable(connection, "compact_chat",
+			new String[] {"match_id|varbinary(128)|NO|null|null", "chat_index|smallint unsigned|NO|null|null",
+				"at_ms|bigint|NO|null|null", "revision|int|NO|null|null", "author_id|varbinary(36)|NO|null|null",
+				"author_role|varchar(9)|NO|ascii|ascii_bin", "request_id|varbinary(100)|NO|null|null",
+				"message_text|varchar(300)|NO|utf8mb4|utf8mb4_bin", "spectator_number|smallint unsigned|YES|null|null"},
+			set("PRIMARY|0|match_id|1", "PRIMARY|0|chat_index|2",
+				"chat_request|0|match_id|1", "chat_request|0|author_id|2", "chat_request|0|request_id|3",
+				"chat_author_index|1|match_id|1", "chat_author_index|1|author_id|2", "chat_author_index|1|chat_index|3",
+				"chat_author_number|1|match_id|1", "chat_author_number|1|author_id|2", "chat_author_number|1|spectator_number|3",
+				"chat_number|1|match_id|1", "chat_number|1|spectator_number|2"), set(), set("match_id|compact_state|match_id"));
 		try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(
 			"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() "
-				+ "AND TABLE_NAME IN ('compact_record','compact_receipt') AND UNIQUE_CONSTRAINT_SCHEMA=DATABASE() "
+				+ "AND TABLE_NAME IN ('compact_record','compact_receipt','compact_chat') AND UNIQUE_CONSTRAINT_SCHEMA=DATABASE() "
 				+ "AND UPDATE_RULE='RESTRICT' AND DELETE_RULE='RESTRICT'")) {
-			if (!rows.next() || rows.getInt(1) != 2) throw new SQLException("Compact match foreign-key rules mismatch");
+			if (!rows.next() || rows.getInt(1) != 3) throw new SQLException("Compact match foreign-key rules mismatch");
 		}
 	}
 
@@ -158,7 +168,7 @@ final class Marker6Schema {
 		verify(connection);
 	}
 
-	private String normalizeType(String value) { return value.replace("tinyint(4)", "tinyint").replace("int(11)", "int").replace("bigint(20)", "bigint"); }
+	private String normalizeType(String value) { return value.replace("smallint(5) unsigned", "smallint unsigned").replace("tinyint(4)", "tinyint").replace("int(11)", "int").replace("bigint(20)", "bigint"); }
 	private String normalizeCheck(String value) { return value.toLowerCase(Locale.ROOT).replaceAll("[\\s`()]+", ""); }
 	private Set<String> set(String... values) { return new HashSet<>(Arrays.asList(values)); }
 }

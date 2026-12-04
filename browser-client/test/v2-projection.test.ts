@@ -38,6 +38,20 @@ test('browse rejects nested identities; unknown future response families require
     assert.throws(() => assertV2Projection({ version: 2, type, requestId: 'future', code: 'ACCEPTED' }));
 });
 
+test('format-4 coach joins and repairs accept status only for the same match and revision', () => {
+  const matchId = '12345678-1234-1234-1234-123456789abc';
+  const status = { formatVersion: 4, matchId, revision: 8, generation: 10, sampledAt: 1000, saveResume: null,
+    clock: { activeRole: null, turnElapsedMs: 0, homeReserveMs: 0, awayReserveMs: 0, running: false }, reaction: null };
+  const joined = { version: 2, type: 'setupState', requestId: 'join', code: 'ACCEPTED', duplicate: false,
+    state: { matchId, revision: 8 }, status };
+  assert.doesNotThrow(() => assertV2Projection(joined));
+  assert.doesNotThrow(() => assertV2Projection({ ...joined, requestId: null }));
+  assert.doesNotThrow(() => assertV2Projection({ ...joined, duplicate: true, acceptedRevision: 7 }));
+  for (const invalid of [{ status: { ...status, revision: 7 } }, { status: { ...status, dice: [] } },
+    { state: null }, { acceptedRevision: 9 }, { acceptedRevision: 8, requestId: null }])
+    assert.throws(() => assertV2Projection({ ...joined, ...invalid }));
+});
+
 test('computer job changes are unsolicited notices with a match revision and no state payload', () => {
   const notice = { version: 2, type: 'computerJobChanged', requestId: null, matchId: '12345678-1234-1234-1234-123456789abc',
     revision: 7, saveResumeChanged: false };

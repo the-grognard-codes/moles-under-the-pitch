@@ -10,6 +10,7 @@ public final class PublicMatchView {
 
     public JsonObject live(JsonObject source, String role) {
         JsonObject result = recorded(source, role);
+        carryChatWatermark(source, result);
         for (String field : new String[] {"stageSeq", "setupAdjustmentsExhausted"}) {
             JsonValue value = source.get(field);
             if (value != null && (value.isNumber() || value.isBoolean())) result.add(field, value);
@@ -25,6 +26,17 @@ public final class PublicMatchView {
             return status;
         });
         return result;
+    }
+
+    /** Reuses a publication's watermark across projections without lowering a newer count. */
+    public void carryChatWatermark(JsonObject source, JsonObject state) {
+        JsonValue watermark = source.get("chatWatermark");
+        if (watermark != null && watermark.isNumber()) withChatWatermark(state, watermark.asInt());
+    }
+
+    JsonObject withChatWatermark(JsonObject state, Integer count) {
+        if (count != null) state.set("chatWatermark", Math.max(count, state.getInt("chatWatermark", 0)));
+        return state;
     }
 
     JsonObject recorded(JsonObject source, String role) {

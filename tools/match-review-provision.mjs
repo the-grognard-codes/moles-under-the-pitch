@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFileSync } from 'node:fs';
-import { clearReviewSql, externalReferenceQuery, gameTriggerQuery, parseReviewInventory, reviewInventoryQuery, reviewMatchInventory, reviewMigrations, reviewSchemaMarker } from './match-review-schema.mjs';
+import { clearReviewSql, compactTables, externalReferenceQuery, gameTriggerQuery, parseReviewInventory, reviewInventoryQuery, reviewMatchInventory, reviewMigrations, reviewSchemaMarker } from './match-review-schema.mjs';
 
 const run = promisify(execFile);
 const source = 'ffb-current-dev-database-1';
@@ -50,7 +50,7 @@ assert.equal(await query(target, 'SELECT version FROM ffb_local_schema'), source
 
 // Only the verified new volume is changed. Keep identities/scopes and saved teams;
 // old match documents and checkpoints stay solely in the retained source database.
-const { selected } = reviewMatchInventory(sourceMarker, parseReviewInventory(await query(target, reviewInventoryQuery)));
+const { selected } = reviewMatchInventory(sourceMarker, parseReviewInventory(await query(target, reviewInventoryQuery)), { provision: true });
 assert.equal(await query(target, externalReferenceQuery(selected)), '0', 'Foreign key from retained storage');
 assert.equal(await query(target, gameTriggerQuery(selected)), '0', 'Unexpected game table trigger');
 await query(target, clearReviewSql(selected));
@@ -66,6 +66,6 @@ for (const file of migrations) {
 }
 assert.equal(await query(target, 'SELECT version FROM ffb_local_schema'), reviewSchemaMarker, 'Review schema marker mismatch');
 assert.equal(await query(target, 'SELECT COUNT(*) FROM ffb_match_recovery_journal'), '0');
-for (const table of ['compact_state', 'compact_record', 'compact_receipt'])
+for (const table of compactTables)
   assert.equal(await query(target, `SELECT COUNT(*) FROM ${table}`), '0');
 console.log('Isolated review schema verified at marker 12; match tables empty; accounts, teams and skill use preferences retained.');

@@ -74,3 +74,50 @@ journal and transcript.
   archived R5 live browser check attempted localhost:5000 and received a
   connection refusal because the restored R5 stack was absent. The live R5
   restore-continuation and fixture checks also require that stack and did not run.
+
+## PR #713 review follow-up, December 4
+
+The merged migration creates the chat table from #667 alongside state, records
+and receipts. Marker 12 advances after all four tables exist. Startup verifies
+the chat columns, indexes and foreign key. Provisioning removes memberships for
+the matches it strips from a copy. Clearing keeps memberships and their expiry
+acknowledgements. Acceptance bootstrap requires the optional legacy consent
+table to be empty at markers 8–12.
+
+On a disposable native MariaDB instance, marker-11 and marker-12 sources both
+provisioned clean marker-12 review copies. The provisioner and clear tool ran
+through a local transport adapter. Clearing deleted a populated chat and its
+parent state, preserved the retained-table dump byte for byte, and refused a
+partial marker-11 migration. The separate backup rehearsal restored a 64 MiB
+snapshot with chat and detected a one-byte record change. All 26 focused tool
+tests passed.
+
+All four Maven verification shards and the native coverage gate passed for 210
+suites. The shards used the CI opt-in defaults and ran directly with Java 21 and
+Maven 3.9.9. The database-enabled `mvn clean install` passed all modules with 1,428 tests
+reported, 16 opt-in skips and zero failures or errors. It exercised all 32
+compact-store cases and all three V2 runtime integration cases. Whole-worker p99 was 52.14 ms early
+and 71.62 ms late with a bounded heap. An earlier concurrent run measured 124.56
+ms and 105.25 ms, and its reactor test JVM later exited with code 137.
+
+The game-service build and 29 tests, 614 browser unit tests, 13 site tests,
+98 computer-player tests and all 40 hosted browser tests passed. The browser and
+site builds, static delivery gate, asset and BB2025 checks, both Hosting
+artifacts, offline review tools, archived backup and restore unit tests, eight
+marker-6 provisioning tests, Firebase trust fixtures, shell syntax and secret
+scan passed. Both JSON schema fixture sets passed with Ajv. Local workflow lint
+reported existing Node 20 action deprecations and passed with those diagnostics
+excluded.
+
+After retries with npm-packaged Chromium 152, 74 of 76 interaction suites
+passed. Movement alignment reproduced the frame-sampling failure and Roundup 6
+showed the drive tracker during the touchdown splash. Both are tracked in #711
+and keep the browser coverage gate red. Chromium used local fonts.
+
+Both Compose files parsed with the expected 256 MiB packet limit. Docker Compose
+configuration, startup and pinned container workflow lint could not run without
+Docker. The mount check requires Windows Docker Desktop. PowerShell was absent
+for bootstrap, tooling, shard-wrapper tests, cloud-cleanup wrapper tests and the
+PowerShell schema scripts. Live Firebase acceptance requires credentials. The
+archived R5 live browser probe received a connection refusal on port 5000. Its
+continuation and fixture checks require the restored stack.

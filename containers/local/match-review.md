@@ -71,8 +71,8 @@ paths before creating anything.
 2. Once, run `node tools/match-review-provision.mjs`. It checks the exact source
    and target containers, distinct volumes, empty destination, and schema
    marker 7 through 12. It streams a consistent database snapshot directly into the
-   review container, retains accounts, teams, memberships, acknowledgements and settings,
-   and clears match documents, invitations, consent, recovery and compact match rows
+   review container, retains accounts, teams and settings,
+   and clears match documents, memberships, invitations, consent, recovery and compact match rows
    from the copy. It then upgrades the review copy to marker 12.
    If import or cleanup is interrupted, inspect the target and provision
    a fresh empty review volume; the script refuses to overwrite populated data.

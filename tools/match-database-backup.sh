@@ -17,8 +17,8 @@ check_marker() {
   marker=$(query 'SELECT version FROM ffb_local_schema')
   tables=$(query "SELECT CONCAT(COUNT(*), '/', COUNT(IF(ENGINE='InnoDB' AND TABLE_TYPE='BASE TABLE', 1, NULL)))
     FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
-    AND TABLE_NAME IN ('compact_record','compact_receipt','compact_state')")
-  if [[ "$marker:$tables" != '11:0/0' && "$marker:$tables" != '12:3/3' ]]; then
+    AND TABLE_NAME IN ('compact_chat','compact_record','compact_receipt','compact_state')")
+  if [[ "$marker:$tables" != '11:0/0' && "$marker:$tables" != '12:4/4' ]]; then
     echo "Incomplete or unsupported schema" >&2
     return 1
   fi

@@ -17,23 +17,33 @@ export function reviewMigrations(sourceMarker) {
   return migrations.filter(([version]) => version > Number(sourceMarker)).map(([, file]) => file);
 }
 
+export const compactTables = Object.freeze(['compact_chat', 'compact_receipt', 'compact_record', 'compact_state']);
+
 const gameTables = [
   'ffb_match_recovery', 'ffb_match_spectator_consent', 'ffb_v2_preparation_requests',
   'ffb_v2_preparation_invites', 'ffb_prepared_matches',
 ];
 const retainedTables = [
-  'ffb_v2_match_members', 'ffb_local_schema', 'ffb_saved_teams', 'ffb_v2_account', 'ffb_v2_identity',
+  'ffb_local_schema', 'ffb_saved_teams', 'ffb_v2_account', 'ffb_v2_identity',
   'ffb_v2_account_scope', 'ffb_v2_saved_teams',
 ];
 const optionalTable = 'ffb_match_spectator_consent';
 const historicalTables = ['ffb_coaches', 'ffb_player_markers', 'ffb_team_setups', 'ffb_user_settings', 'ffb_games_info', 'ffb_games_serialized'];
 
-// Both review maintenance paths use the same child-first deletion and retention lists.
-export function reviewMatchInventory(marker, inventory) {
+export function reviewMatchInventory(marker, inventory, { provision = false } = {}) {
   if (!supportedMarkers.includes(marker)) throw Error('REVIEW_SCHEMA_MISMATCH');
-  const retainedForSchema = marker !== '7' ? [...retainedTables, 'ffb_v2_skill_use_preferences'] : retainedTables;
-  const gamesForSchema = Number(marker) >= 9 ? ['ffb_match_recovery_journal', ...gameTables] : gameTables;
-  if (marker === '12') gamesForSchema.unshift('compact_receipt', 'compact_record', 'compact_state');
+  const version = Number(marker);
+  const retainedForSchema = [
+    ...retainedTables,
+    ...(provision ? [] : ['ffb_v2_match_members']),
+    ...(version >= 8 ? ['ffb_v2_skill_use_preferences'] : []),
+  ];
+  const gamesForSchema = [
+    ...(version >= 12 ? compactTables : []),
+    ...(version >= 9 ? ['ffb_match_recovery_journal'] : []),
+    ...(provision ? ['ffb_v2_match_members'] : []),
+    ...gameTables,
+  ];
   const expected = [...gamesForSchema, ...retainedForSchema];
   const names = inventory.map(([name]) => name);
   if (new Set(names).size !== names.length || names.some(name => !expected.includes(name) && !historicalTables.includes(name))

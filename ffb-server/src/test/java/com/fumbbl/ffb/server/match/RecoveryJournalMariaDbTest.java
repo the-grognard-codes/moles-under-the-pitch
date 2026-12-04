@@ -241,7 +241,7 @@ class RecoveryJournalMariaDbTest {
 			assertEquals(List.of(id, corruptId, activeId), new V2PreparationService(connections::open, null, null, atExpiry, computers).activeComputerMatches().matches());
 		} finally {
 			try (Connection connection = connections.open(); Statement sql = connection.createStatement()) {
-				for (String table : new String[] {"compact_receipt", "compact_record", "compact_state",
+				for (String table : new String[] {"compact_chat", "compact_receipt", "compact_record", "compact_state",
 					"ffb_match_recovery_journal", "ffb_match_recovery", "ffb_local_schema", "ffb_prepared_matches", "ffb_v2_match_members", "ffb_v2_identity", "ffb_v2_account_scope", "ffb_v2_account"})
 					sql.executeUpdate("DROP TABLE IF EXISTS " + table);
 			}

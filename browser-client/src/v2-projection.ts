@@ -3,6 +3,7 @@ import { decodeCurrentMatches } from './current-matches-protocol.ts';
 import { decodeSkillUsePreferences } from './skill-use-preferences.ts';
 import { decodeServerTiming } from './performance-diagnostics.ts';
 import { decodeServerTrace } from './diagnostic-trace.ts';
+import { validateMatchStatus } from './match-record-protocol.ts';
 
 /** New response fields/families require a recipient projection test before rendering. */
 const fields: Record<string, string[]> = {
@@ -48,6 +49,20 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
     if (!Array.isArray(message.setupErrors) || message.setupErrors.length > 32 || message.setupErrors.some(reason => typeof reason !== 'string' || !reason || reason.length > 1000))
       throw Error('Invalid setup diagnostics');
     allowed.push('setupErrors');
+  }
+  // Format-4 status and retry receipts are part of ticket #664.
+  if (message.type === 'setupState' && Object.hasOwn(message, 'status')) {
+    const status = validateMatchStatus(message.status);
+    const state = message.state as Record<string, unknown> | null | undefined;
+    if (state?.matchId !== status.matchId || state.revision !== status.revision)
+      throw Error('Status does not match the snapshot');
+    allowed.push('status');
+    if (Object.hasOwn(message, 'acceptedRevision')) {
+      const revision = message.acceptedRevision;
+      if (message.requestId === null || typeof revision !== 'number' || !Number.isSafeInteger(revision)
+        || revision < 0 || revision > status.revision) throw Error('Invalid accepted revision');
+      allowed.push('acceptedRevision');
+    }
   }
   if (message.type === 'preparedMatch' && Object.hasOwn(message, 'invitationCode')) allowed.push('invitationCode');
   if (message.type === 'diagnostics' && Object.hasOwn(message, 'detailVersion')) {

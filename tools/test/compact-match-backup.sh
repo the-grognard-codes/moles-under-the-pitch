@@ -36,6 +36,7 @@ sql source_db < "$migration"
 sql source_db <<'SQL'
 INSERT INTO compact_state VALUES ('game',4,1,1,REPEAT(UNHEX('DEAD0000'),16777216),REPEAT('a',64),REPEAT('b',64),'{}',0,0);
 INSERT INTO compact_record VALUES ('game',1,1,0x00FF,0xFE00);
+INSERT INTO compact_chat VALUES ('game',1,100,1,'actor','home','request','hello',NULL);
 INSERT INTO compact_receipt VALUES ('game','actor',0x01,REPEAT('a',64),1,'OK',NULL);
 SQL
 backup backup source_db marker12

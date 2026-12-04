@@ -43,7 +43,7 @@ class LocalAcceptanceBootstrapTest {
 
 	@Test
 	void onlyExactMarkerInventoriesAreAccepted() {
-		assertDoesNotThrow(() -> LocalAcceptanceBootstrap.requireInventory(
+		assertThrows(SQLException.class, () -> LocalAcceptanceBootstrap.requireInventory(
 			new HashSet<>(Arrays.asList("ffb_v2_skill_use_preferences", "ffb_match_spectator_consent")),
 			new HashSet<>(Arrays.asList("ffb_v2_skill_use_preferences"))));
 		assertDoesNotThrow(() -> LocalAcceptanceBootstrap.requireInventory(

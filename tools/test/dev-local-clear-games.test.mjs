@@ -55,7 +55,7 @@ function fixture({ running = true, consent = true, historical = false } = {}) {
       assert.match(sql, /\nCOMMIT;$/);
       if (state.sqlFailure) throw Error('SQL_FAILED');
       for (const match of sql.matchAll(/DELETE FROM `([^`]+)`;/g)) {
-        assert.ok(games.includes(match[1]) || ['ffb_match_recovery_journal', 'compact_record', 'compact_receipt', 'compact_state'].includes(match[1]), 'only game data may be deleted');
+        assert.ok(games.includes(match[1]) || ['ffb_match_recovery_journal', 'compact_chat', 'compact_record', 'compact_receipt', 'compact_state'].includes(match[1]), 'only game data may be deleted');
         rows[match[1]] = state.unexpectedRows ? '1' : '0';
       }
       if (state.retainedChanged) rows.ffb_v2_saved_teams = '0';
@@ -121,7 +121,6 @@ test('rejects wrong targets and unsupported schemas before stopping or deleting'
     f => { f.database.State.Running = false; },
     f => { f.database.Config.Env = ['MARIADB_DATABASE=prod']; },
     f => { f.state.marker = '6'; },
-    f => { f.state.marker = '12'; },
     f => { f.state.inventory += '\nffb_new_match_table\tInnoDB'; },
     f => { f.state.inventory = f.state.inventory.replace('ffb_match_recovery\tInnoDB', 'ffb_match_recovery\tMyISAM'); },
     f => { f.state.inventory = f.state.inventory.split('\n').filter(line => !line.startsWith('ffb_v2_match_members\t')).join('\n'); },
@@ -141,7 +140,7 @@ for (const marker of ['9', '10', '11', '12']) {
     f.state.inventory += '\nffb_v2_skill_use_preferences\tInnoDB\nffb_match_recovery_journal\tInnoDB';
     f.rows.ffb_v2_skill_use_preferences = '18'; f.rows.ffb_match_recovery_journal = '12';
     if (marker === '12') {
-      for (const name of ['compact_record', 'compact_receipt', 'compact_state']) {
+      for (const name of ['compact_chat', 'compact_record', 'compact_receipt', 'compact_state']) {
         f.state.inventory += `\n${name}\tInnoDB`;
         f.rows[name] = '1';
       }
@@ -151,7 +150,7 @@ for (const marker of ['9', '10', '11', '12']) {
     assert.equal(result.ffb_match_recovery_journal, '0');
     assert.equal(f.rows.ffb_v2_skill_use_preferences, '18');
     const deletion = f.operations.find(({ input }) => input?.includes('DELETE FROM')).input;
-    if (marker === '12') assert.match(deletion, /DELETE FROM `compact_receipt`;\s*DELETE FROM `compact_record`;\s*DELETE FROM `compact_state`;/);
+    if (marker === '12') assert.match(deletion, /DELETE FROM `compact_chat`;\s*DELETE FROM `compact_receipt`;\s*DELETE FROM `compact_record`;\s*DELETE FROM `compact_state`;/);
     assert.match(deletion, /DELETE FROM `ffb_match_recovery_journal`;[\s\S]*DELETE FROM `ffb_match_recovery`;/);
     const missing = fixture(); missing.state.marker = marker;
     missing.state.inventory += '\nffb_v2_skill_use_preferences\tInnoDB';
@@ -214,7 +213,8 @@ test('inert historical client tables are preserved without being game-cleanup ta
 test('interrupted compact DDL refuses cleanup before the server is stopped', () => {
   for (const [marker, compact] of [
     ['11', ['compact_state']], ['11', ['compact_state', 'compact_record', 'compact_receipt']],
-    ['12', ['compact_state', 'compact_receipt']],
+    ['11', ['compact_state', 'compact_record', 'compact_receipt', 'compact_chat']],
+    ['12', ['compact_state', 'compact_record', 'compact_receipt']], ['12', ['compact_state', 'compact_receipt']],
   ]) {
     const f = fixture();
     f.state.marker = marker;
@@ -223,4 +223,11 @@ test('interrupted compact DDL refuses cleanup before the server is stopped', () 
     assert.throws(() => f.invoke(true), /REVIEW_TABLES_MISMATCH/);
     assert.ok(f.operations.every(({ args, input }) => args[0] !== 'stop' && !input?.includes('DELETE')));
   }
+});
+
+test('rejects a future marker before stopping the server or deleting rows', () => {
+  const f = fixture();
+  f.state.marker = '13';
+  assert.throws(() => f.invoke(true), /REVIEW_SCHEMA_MISMATCH/);
+  assert.ok(f.operations.every(({ args, input }) => args[0] !== 'stop' && !input?.includes('DELETE')));
 });
