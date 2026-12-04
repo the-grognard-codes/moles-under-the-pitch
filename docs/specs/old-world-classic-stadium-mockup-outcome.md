@@ -114,7 +114,7 @@ exactly. No historical screenshots are relabelled as a later implementation.
 
 Windows Chromium was exercised. Android is viewport emulation; physical Android
 and Linux execution are unverified. Shared `CHANGELOG.md` and unrelated main
-checkout edits were preserved. No deployment, merge or ready-for-review action.
+checkout edits were preserved. No deployment, merge or change to PR review status.
 
 ## Exact remaining art and open decisions
 
