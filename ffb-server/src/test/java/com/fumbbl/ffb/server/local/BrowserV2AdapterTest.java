@@ -473,7 +473,7 @@ class BrowserV2AdapterTest {
 		when(setup.handleComputerWithOutcome(eq("away"), any(JsonObject.class))).thenAnswer(call -> {
 			JsonObject request = call.getArgument(1);
 			return outcome(new JsonObject().add("type", "setupState").add("requestId", request.getString("requestId", null))
-				.add("code", "ACCEPTED").add("duplicate", false)
+				.add("code", "ACCEPTED").add("duplicate", false).add("storageGeneration", 7)
 				.add("state", new JsonObject().add("matchId", MATCH).add("callerRole", "away")), false);
 		});
 		BrowserV2Adapter adapter = new BrowserV2Adapter(bearer -> home, access, setup,
@@ -489,8 +489,9 @@ class BrowserV2AdapterTest {
 		adapter.receive(player, request("computer", "ready").add("operation", "status").toString());
 		adapter.receive(workerOne, request("authenticateComputer", "worker-1").add("serviceToken", SERVICE_TOKEN).toString());
 		adapter.receive(workerTwo, request("authenticateComputer", "worker-2").add("serviceToken", SERVICE_TOKEN).toString());
-		adapter.receive(workerOne, setup("load-1").toString());
+		adapter.receive(workerOne, setup("load-1").add("seenGeneration", 0).add("seenRevision", -1).toString());
 		adapter.receive(workerTwo, setup("load-2").toString());
+		adapter.receive(workerOne, setup("save").set("operation", "saveRequest").add("expectedRevision", 0).toString());
 		adapter.receive(workerOne, setup("human-match").set("matchId", SECOND).toString());
 		assertEquals("UNAVAILABLE", code(player, 1));
 		assertEquals("MALFORMED_MESSAGE", code(player, 2));
@@ -502,7 +503,10 @@ class BrowserV2AdapterTest {
 		assertEquals(MATCH, JsonObject.readFrom(dispatcher.messages.get(3)).get("matches").asArray().get(0).asString());
 		assertEquals("READY", code(player, 3));
 		assertEquals("ACCEPTED", code(workerOne, 1));
-		assertEquals("NOT_FOUND", code(workerOne, 2));
+		assertEquals(7, JsonObject.readFrom(workerOne.messages.get(1)).getLong("storageGeneration", -1));
+		assertEquals(7, JsonObject.readFrom(workerOne.messages.get(2)).getLong("storageGeneration", -1));
+		assertNull(JsonObject.readFrom(workerTwo.messages.get(1)).get("storageGeneration"));
+		assertEquals("NOT_FOUND", code(workerOne, 3));
 		assertEquals("ACCEPTED", code(workerTwo, 1));
 		assertEquals(0, workerOne.closeStatusCode);
 		assertEquals(0, workerTwo.closeStatusCode);

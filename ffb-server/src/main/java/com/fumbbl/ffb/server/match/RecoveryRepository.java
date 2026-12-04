@@ -21,6 +21,14 @@ public interface RecoveryRepository {
 		Record record = find(matchId);
 		return record == null ? null : record.generation;
 	}
+	/** Prefer the derived projection. Rows predating it carry their authoritative legacy artifact. */
+	default Map<String, Record> findLobbyStates(List<String> ids, LobbyReadBudget budget) throws SQLException {
+		return findAll(ids, budget);
+	}
+
+	default Map<String, MatchRowSummary.Stored> summaries(List<String> ids, LobbyReadBudget budget) throws SQLException {
+		return Map.of();
+	}
 	boolean save(Record record, long expectedGeneration) throws SQLException;
 	default boolean supportsJournal() { return false; }
 	default boolean append(Record record, long expectedGeneration) throws SQLException {
@@ -46,22 +54,36 @@ public interface RecoveryRepository {
 		public final long journalBytes;
 		final long storedCheckpointBytes;
 		final Long computerWorkUntil;
+		final MatchRowSummary summary;
 
 		public Record(String matchId, long generation, String json) {
-			this(matchId, generation, json, null, 0, 0, 0, null);
+			this(matchId, generation, json, null, 0, 0, 0, null, null);
+		}
+
+		Record(String matchId, long generation, MatchRowSummary summary) {
+			this(matchId, generation, null, null, 0, 0, 0, null, summary);
+		}
+
+		Record(String matchId, long generation, String json, SetupSession session) {
+			this(matchId, generation, json, null, 0, 0, 0, session.computerWorkUntil(), session.rowSummary());
+		}
+
+		Record(String matchId, long generation, String json, long computerWorkUntil, MatchRowSummary summary) {
+			this(matchId, generation, json, null, 0, 0, 0, computerWorkUntil, summary);
 		}
 
 		Record(String matchId, long generation, String json, long computerWorkUntil) {
-			this(matchId, generation, json, null, 0, 0, 0, computerWorkUntil);
+			this(matchId, generation, json, null, 0, 0, 0, computerWorkUntil, null);
 		}
 
 		Record(String matchId, long generation, String json, String journalHash, int journalEntries, long journalBytes,
 			long storedCheckpointBytes) {
-			this(matchId, generation, json, journalHash, journalEntries, journalBytes, storedCheckpointBytes, null);
+			this(matchId, generation, json, journalHash, journalEntries, journalBytes, storedCheckpointBytes, null, null);
 		}
 
 		private Record(String matchId, long generation, String json, String journalHash, int journalEntries, long journalBytes,
-			long storedCheckpointBytes, Long computerWorkUntil) {
+			long storedCheckpointBytes, Long computerWorkUntil, MatchRowSummary summary) {
+			this.summary = summary;
 			this.matchId = matchId;
 			this.generation = generation;
 			this.json = json;

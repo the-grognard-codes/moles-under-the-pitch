@@ -86,6 +86,15 @@ final class RetainedConcession {
         return accepted;
     }
 
+    MatchRowSummary summary() {
+        JsonObject completion = payload.get("concession").asObject().get("completion").asObject();
+        JsonArray events = completion.get("events").asArray();
+        JsonObject terminal = events.get(events.size() - 1).asObject().get("state").asObject();
+        var computer = new ComputerOpponentService(null).member(document);
+        return new MatchRowSummary(document.matchId, completion.get("finalRevision").asInt(), new LobbyScoreboard().scoreboard(terminal),
+            computer == null ? null : computer.role, terminal.get("actor").asString(), null, true, false, null, -1);
+    }
+
     boolean duplicate(String role, JsonObject request) {
         JsonObject closure = payload.get("concession").asObject();
         JsonObject original = JsonObject.readFrom(closure.getString("request", ""));

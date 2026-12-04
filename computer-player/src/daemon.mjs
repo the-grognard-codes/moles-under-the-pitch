@@ -73,12 +73,12 @@ function markFailure(matchId, reason) {
   failures.set(matchId, { attempts, retryAt: Date.now() + delay });
   log(`${reason}; retrying active match ${matchId} after ${delay} ms.`);
 }
-function parkWorker(matchId, revision, observedGeneration) {
+function parkWorker(matchId, revision, observedGeneration, storageGeneration) {
   const previous = waiting.get(matchId);
   const attempts = previous?.revision === revision ? previous.attempts + 1 : 1;
   const delay = Math.round(retryBackoff(attempts, 60000) * (0.8 + Math.random() * 0.2));
   // The next inventory refresh checks this deadline, so fallback retries have refreshMs granularity.
-  waiting.set(matchId, { revision, attempts, retryAt: Date.now() + delay, generation: observedGeneration });
+  waiting.set(matchId, { revision, storageGeneration, attempts, retryAt: Date.now() + delay, generation: observedGeneration });
   log(`Match ${matchId} yielded its idle worker; waiting for a change or retry after ${delay} ms.`);
 }
 function withdrawSuspendedMatch(matchId) {
@@ -112,6 +112,8 @@ function startQueued() {
       || (failures.get(matchId)?.retryAt ?? 0) > Date.now()) continue;
     const args = [fileURLToPath(new URL('./main.mjs', import.meta.url)), '--match', matchId,
       '--url', url, '--origin', origin, '--idle-timeout-ms', String(idleTimeoutMs)];
+    const parked = waiting.get(matchId);
+    if (parked?.storageGeneration > 0) args.push('--seen-generation', String(parked.storageGeneration), '--seen-revision', String(parked.revision));
     if (tokenFile) args.push('--service-token-file', tokenFile);
     const child = spawn(process.execPath, args, { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: process.env, windowsHide: true });
     const worker = { child, connectionGeneration, changedRevision: -1, saveResumeRevision: -1, withdrawn: false, readvertised: false };
@@ -122,7 +124,7 @@ function startQueued() {
       markFailure(matchId, `Could not start match ${matchId}: ${error.message}`);
       startQueued();
     });
-    observeWorkerClose(child, (code, idleRevision) => {
+    observeWorkerClose(child, (code, idleRevision, storageGeneration) => {
       if (children.get(matchId) !== worker) return;
       children.delete(matchId);
       if (worker.withdrawn || code === suspendedWorkerExitCode && watchSuspension && watchesChanges) {
@@ -136,7 +138,7 @@ function startQueued() {
             waiting.delete(matchId);
             queued.add(matchId);
           } else {
-            parkWorker(matchId, idleRevision, worker.connectionGeneration);
+            parkWorker(matchId, idleRevision, worker.connectionGeneration, storageGeneration);
             // Older inventories include saved matches. A change-capable server will announce resume.
             if (code === suspendedWorkerExitCode && watchesChanges) waiting.get(matchId).retryAt = Infinity;
             if (ready) queueAvailableMatches([matchId]);

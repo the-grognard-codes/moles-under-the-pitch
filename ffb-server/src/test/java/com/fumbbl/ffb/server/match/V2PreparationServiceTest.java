@@ -47,7 +47,9 @@ class V2PreparationServiceTest {
 		Connection connection = mock(Connection.class);
 		PreparedStatement snapshot = mock(PreparedStatement.class);
 		ResultSet rows = mock(ResultSet.class);
-		when(connection.prepareStatement(startsWith("SELECT p.match_id"))).thenReturn(snapshot);
+		when(connection.prepareStatement(startsWith("SELECT p.match_id,computer.role"))).thenReturn(snapshot);
+		when(connection.prepareStatement(startsWith("SELECT p.match_id FROM compact_state")))
+			.thenThrow(new SQLException("Table absent on marker 11", "42S02", 1146));
 		when(snapshot.executeQuery()).thenReturn(rows);
 		when(rows.next()).thenReturn(true, false, true, false, true, false);
 		when(rows.getString(1)).thenReturn(matchId);

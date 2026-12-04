@@ -9,14 +9,27 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class SetupBrowseSummaryTest {
 	private static final String MATCH = "12345678-1234-1234-1234-123456789abc";
+
+	@Test void suspendedRowCannotCertifyAWaitEvenWithAnActiveHumanClock() {
+		long now = 1000;
+		var retention = new SetupSession.SaveResumeState(now);
+		retention.humanDecisionSince = now;
+		var row = new MatchRowSummary(MATCH, 2, new JsonObject().add("phase", "PLAY"), "away", "home",
+			null, false, false, retention, -1);
+		assertTrue(row.waitingForHuman("away", now));
+		retention.suspendedAt = now;
+		assertFalse(row.waitingForHuman("away", now));
+	}
 
 	@Test void readsOnlyPublicScalarsFromCheckpointWithoutRecoveringEngine() throws Exception {
 		RecoveryRepository recovery = mock(RecoveryRepository.class);
@@ -32,7 +45,7 @@ class SetupBrowseSummaryTest {
 			BoundedJsonStorageCodec.RECOVERY_ENCODED_LIMIT, BoundedJsonStorageCodec.RECOVERY_DECODED_LIMIT);
 		String stored = codec.encode(artifact.toString());
 		assertNotEquals(artifact.toString(), stored);
-		when(recovery.findAll(any(), any())).thenReturn(Map.of(MATCH, new RecoveryRepository.Record(MATCH, 1, codec.decode(stored))));
+		when(recovery.findLobbyStates(any(), any())).thenReturn(Map.of(MATCH, new RecoveryRepository.Record(MATCH, 1, codec.decode(stored))));
 
 		JsonObject summary = setup.browseStates(List.of(MATCH), new LobbyReadBudget()).get(MATCH);
 		assertEquals(5, summary.size());
@@ -45,7 +58,7 @@ class SetupBrowseSummaryTest {
 		RecoveryRepository recovery = mock(RecoveryRepository.class);
 		SetupApplication setup = new SetupApplication(null, mock(MatchService.class), recovery);
 		String healthy = "22345678-1234-1234-1234-123456789abc";
-		when(recovery.findAll(any(), any())).thenReturn(Map.of(
+		when(recovery.findLobbyStates(any(), any())).thenReturn(Map.of(
 			MATCH, new RecoveryRepository.Record(MATCH, 1, new JsonObject().add("payload", new JsonObject().add("matchId", MATCH)).toString()),
 			healthy, new RecoveryRepository.Record(healthy, 1, new JsonObject().add("payload", new JsonObject().add("matchId", healthy)
 				.add("homeView", new JsonObject().add("matchId", healthy).add("callerRole", "home").add("phase", "PLAY"))).toString())));
@@ -56,11 +69,11 @@ class SetupBrowseSummaryTest {
 	@Test void mismatchedOrCorruptCheckpointHasNoBrowseState() throws Exception {
 		RecoveryRepository recovery = mock(RecoveryRepository.class);
 		SetupApplication setup = new SetupApplication(null, mock(MatchService.class), recovery);
-		when(recovery.findAll(any(), any())).thenReturn(Map.of(MATCH, new RecoveryRepository.Record(MATCH, 1,
+		when(recovery.findLobbyStates(any(), any())).thenReturn(Map.of(MATCH, new RecoveryRepository.Record(MATCH, 1,
 			new JsonObject().add("payload", new JsonObject().add("matchId", "other")
 				.add("homeView", new JsonObject().add("matchId", MATCH))).toString())));
 		assertNull(setup.browseStates(List.of(MATCH), new LobbyReadBudget()).get(MATCH));
-		when(recovery.findAll(any(), any())).thenReturn(Map.of(MATCH, new RecoveryRepository.Record(MATCH, 1, "bad-json")));
+		when(recovery.findLobbyStates(any(), any())).thenReturn(Map.of(MATCH, new RecoveryRepository.Record(MATCH, 1, "bad-json")));
 		assertNull(setup.browseStates(List.of(MATCH), new LobbyReadBudget()).get(MATCH));
 	}
 }

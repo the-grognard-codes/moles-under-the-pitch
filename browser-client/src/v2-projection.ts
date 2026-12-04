@@ -33,7 +33,7 @@ const fields: Record<string, string[]> = {
   teamValidation: ['catalogVersion', 'ruleset', 'draftVersion', 'valid', 'budget', 'skillPoints', 'messages', 'total'],
 };
 
-export function assertV2Projection(message: Record<string, unknown>, includeResumeDetails = false) {
+export function assertV2Projection(message: Record<string, unknown>, includeResumeDetails = false, computer = false) {
   const specific = typeof message.type === 'string' && Object.hasOwn(fields, message.type) ? fields[message.type] : null;
   if (!specific) throw Error('Unknown recipient projection');
   const allowed = ['version', 'type', 'requestId', ...specific];
@@ -44,6 +44,15 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
   if (message.type === 'computer' && Object.hasOwn(message, 'inventoryPending')) {
     if (message.code !== 'READY' || message.inventoryPending !== true) throw Error('Invalid computer inventory continuation');
     allowed.push('inventoryPending');
+  }
+  if (computer && message.type === 'setupState' && Object.hasOwn(message, 'storageGeneration')) {
+    if (!Number.isSafeInteger(message.storageGeneration) || Number(message.storageGeneration) < 1) throw Error('Invalid storage generation');
+    allowed.push('storageGeneration');
+    if (message.code === 'UNCHANGED') {
+      if (!Number.isSafeInteger(message.revision) || Number(message.revision) < 0 || message.state !== null
+          || message.duplicate !== false || message.requestId === null) throw Error('Invalid unchanged probe');
+      allowed.push('revision');
+    }
   }
   if (message.type === 'setupState' && message.code === 'ILLEGAL_SETUP' && Object.hasOwn(message, 'setupErrors')) {
     if (!Array.isArray(message.setupErrors) || message.setupErrors.length > 32 || message.setupErrors.some(reason => typeof reason !== 'string' || !reason || reason.length > 1000))

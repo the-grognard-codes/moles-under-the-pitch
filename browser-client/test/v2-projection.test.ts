@@ -38,6 +38,15 @@ test('browse rejects nested identities; unknown future response families require
     assert.throws(() => assertV2Projection({ version: 2, type, requestId: 'future', code: 'ACCEPTED' }));
 });
 
+test('only computer replies admit a generation-bound unchanged probe', () => {
+  const message = { version: 2, type: 'setupState', requestId: 'probe', code: 'UNCHANGED',
+    duplicate: false, state: null, revision: 0, storageGeneration: 4 };
+  assert.doesNotThrow(() => assertV2Projection(message, false, true));
+  assert.throws(() => assertV2Projection(message));
+  for (const change of [{ storageGeneration: 0 }, { revision: -1 }, { state: {} }, { requestId: null }])
+    assert.throws(() => assertV2Projection({ ...message, ...change }, false, true));
+});
+
 test('format-4 coach joins and repairs accept status only for the same match and revision', () => {
   const matchId = '12345678-1234-1234-1234-123456789abc';
   const status = { formatVersion: 4, matchId, revision: 8, generation: 10, sampledAt: 1000, saveResume: null,

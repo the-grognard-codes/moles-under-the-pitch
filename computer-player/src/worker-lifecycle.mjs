@@ -8,8 +8,12 @@ export const suspendedWorkerExitCode = 78;
 // can arrive after exit, so take the final revision only when close fires.
 export function observeWorkerClose(child, onClose) {
   let idleRevision = -1;
+  let storageGeneration;
   child.on('message', message => {
-    if (message?.type === 'idle' && Number.isSafeInteger(message.revision)) idleRevision = message.revision;
+    if (message?.type === 'idle' && Number.isSafeInteger(message.revision)) {
+      idleRevision = message.revision;
+      storageGeneration = Number.isSafeInteger(message.storageGeneration) ? message.storageGeneration : undefined;
+    }
   });
-  child.once('close', code => onClose(code, idleRevision));
+  child.once('close', code => onClose(code, idleRevision, storageGeneration));
 }

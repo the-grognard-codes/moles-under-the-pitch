@@ -27,6 +27,8 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -111,6 +113,8 @@ class CompactMatchStoreTest {
             for (String statement : new String(ddl.readAllBytes(), StandardCharsets.UTF_8).split(";"))
                 if (!statement.isBlank()) execute(statement);
         }
+        // The format-4 lobby remains opt-in while marker 12 serves existing installations.
+        execute("ALTER TABLE compact_state ADD COLUMN playable_until BIGINT NOT NULL, ADD INDEX (playable_until)");
         initEngine();
         assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 0, fixture.session, null, () -> {}));
     }
@@ -131,7 +135,7 @@ class CompactMatchStoreTest {
     @AfterEach void cleanup() throws Exception {
         if (held.get() != null) held.getAndSet(null).close();
         if (fixture != null) fixture.close();
-        if (schema) execute("DROP TABLE IF EXISTS compact_chat, compact_receipt, compact_record, compact_state, ffb_prepared_matches, ffb_local_schema");
+        if (schema) execute("DROP TABLE IF EXISTS compact_chat, compact_receipt, compact_record, compact_state, ffb_prepared_matches, ffb_v2_match_members, ffb_recovery_summary, ffb_match_recovery_journal, ffb_match_recovery, ffb_local_schema");
     }
 
     private SetupApplication worker() {
@@ -191,6 +195,185 @@ class CompactMatchStoreTest {
             assertEquals(generation, worker().handle(role, request("load", "load")).get("status").asObject().getLong("generation", 0));
         }
         assertEquals(5, store.load(id, null, null).generation());
+    }
+
+    private void schemaResource(String path) throws Exception {
+        try (var input = getClass().getResourceAsStream(path)) {
+            for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)--[^\r\n]*", "").split(";"))
+                if (!statement.isBlank()) execute(statement);
+        }
+    }
+
+    @Test void indexedCutoffUsesTheEarlierDeadlineOnlyForActiveComputerTimeouts() {
+        long start = 12345;
+        for (boolean suspended : List.of(false, true)) {
+            long retention = start + (suspended ? SetupSession.SaveResumeState.RETENTION_MILLIS
+                : SetupSession.SaveResumeState.COMPUTER_RETENTION_MILLIS);
+            for (long due : List.of(retention - 1, retention, retention + 1)) {
+                for (boolean proposal : List.of(false, true)) {
+                    var state = new SetupSession.SaveResumeState(start);
+                    state.humanDecisionSince = start;
+                    if (suspended) state.suspendedAt = start;
+                    long reaction = proposal ? -1 : due;
+                    if (proposal) {
+                        var saved = state.json().set("proposal", new JsonObject().add("id", id).add("revision", 0)
+                            .add("intent", suspended ? "RESUME" : "SAVE").add("proposer", "home")
+                            .add("createdAt", due - SetupSession.SaveResumeState.PROPOSAL_MILLIS).add("expiresAt", due));
+                        state = new SetupSession.SaveResumeState(saved);
+                    }
+                    boolean resolveFirst = due < retention && (proposal || !suspended);
+                    assertEquals(resolveFirst ? Long.MAX_VALUE : retention, state.playableUntil(true, reaction));
+                    for (long sample : List.of(retention - 1, retention, retention + 1)) {
+                        var lobby = new JsonObject();
+                        state.addResumeDetails(lobby, true, sample, reaction);
+                        assertEquals(!resolveFirst && sample >= retention, lobby.getBoolean("expired", false));
+                    }
+                    assertEquals(start + SetupSession.SaveResumeState.RETENTION_MILLIS, state.playableUntil(false, reaction));
+                }
+            }
+        }
+    }
+
+    private JdbcRecoveryRepository provisionLegacyRecovery() throws Exception {
+        schemaResource("/local-schema/005-match-recovery.sql");
+        schemaResource("/local-schema/009-recovery-journal.sql");
+        schemaResource("/local-schema/010-computer-job-availability.sql");
+        schemaResource("/compact-match/legacy-summary.sql");
+        return new JdbcRecoveryRepository(this::connection, true, true);
+    }
+
+    @Test void mixedWorkerKeepsChatInEachMatchStorage() throws Exception {
+        var recovery = provisionLegacyRecovery();
+        String oldId = "00000000-0000-0000-0000-000000000023";
+        try (var legacy = new BogrukEngineFixture("Human", "Orc", 43, oldId)) {
+            var document = new MatchService.Result(legacy.document, false);
+            when(matches.load("home", oldId)).thenReturn(document);
+            assertTrue(recovery.save(new RecoveryRepository.Record(oldId, 1, legacy.session.recoveryArtifact(), legacy.session), 0));
+            var app = SetupApplication.compactForTests(fixture.server, matches, Clock.systemUTC(), store, recovery);
+            app.sendChat(oldId, COACH, "home", "chat", "Legacy");
+            app.sendChat(id, COACH, "home", "chat", "Compact");
+
+            var cold = SetupApplication.compactForTests(fixture.server, matches, Clock.systemUTC(), store, recovery);
+            for (String match : List.of(oldId, id)) {
+                var message = cold.chatPage(match, 0, 1).get("messages").asArray().get(0).asObject();
+                assertEquals(match.equals(oldId) ? "Legacy" : "Compact", message.getString("text", null));
+            }
+            assertNull(cold.spectatorView(oldId).get("chatWatermark"));
+            assertEquals(1, cold.spectatorView(id).getInt("chatWatermark", -1));
+        }
+    }
+
+    @Test void mixedColdLobbyAndComputerProbesReadOnlyCommittedSummaries() throws Exception {
+        var recovery = provisionLegacyRecovery();
+        String oldId = "00000000-0000-0000-0000-000000000023";
+        long now = System.currentTimeMillis();
+        try (var legacy = new BogrukEngineFixture("Human", "Orc", 43, oldId)) {
+            var app = SetupApplication.compactForTests(fixture.server, matches, Clock.fixed(Instant.ofEpochMilli(now), ZoneOffset.UTC), store, recovery);
+            when(matches.loadForSetup(anyString(), org.mockito.ArgumentMatchers.eq(oldId))).thenReturn(new MatchService.Result(legacy.document, false));
+            long generation = 1;
+            for (var game : List.of(fixture, legacy)) {
+                var session = game.session;
+                boolean compact = game == fixture;
+                if (!compact) assertTrue(recovery.save(new RecoveryRepository.Record(oldId, 1, session.recoveryArtifact(), session), 0));
+                long current = advanceToHumanDecision(game, now, recovery);
+                session.startSaveResumeRetention(now);
+                if (compact) {
+                    assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, current, session, null, () -> {}));
+                    generation = current + 1;
+                    execute("UPDATE compact_state SET snapshot='unreadable'");
+                } else {
+                    assertTrue(recovery.append(new RecoveryRepository.Record(oldId, current + 1, "unreadable", session), current));
+                    execute("UPDATE ffb_match_recovery SET artifact_json='unreadable'");
+                }
+                var probe = request("parked", "load").set("matchId", game.document.matchId)
+                    .add("seenRevision", session.revision()).add("seenGeneration", current + 1);
+                assertEquals("UNCHANGED", app.handleComputerWithOutcome("away", probe).response().getString("code", null));
+                if (!compact) {
+                    probe.set("seenGeneration", current);
+                    assertEquals("RECOVERY_CORRUPT", app.handleComputerWithOutcome("away", probe).response().getString("code", null));
+                }
+            }
+            var ids = List.of(id, oldId);
+            var docs = Map.of(id, fixture.document, oldId, legacy.document);
+            long deadline = now + SetupSession.SaveResumeState.COMPUTER_RETENTION_MILLIS;
+            for (long time : new long[]{deadline - 1, deadline, deadline + 1}) {
+                var page = app.currentMatchStates(ids, docs, time, new LobbyReadBudget());
+                assertEquals(2, page.size());
+                for (String key : ids) {
+                    assertEquals(time >= deadline, page.get(key).getBoolean("expired", false));
+                    if (time < deadline) assertEquals(deadline, page.get(key).getLong("resumeUntil", -1));
+                }
+            }
+            for (String table : List.of("ffb_recovery_summary", "compact_state")) {
+                try (var db = direct(); var query = db.createStatement(); var row = query.executeQuery("SELECT playable_until FROM " + table)) {
+                    assertTrue(row.next());
+                    assertEquals(deadline, row.getLong(1));
+                }
+            }
+            assertEquals(0, app.lifecycleMetrics().getInt("residentSessions", -1));
+            var stale = request("stale", "load").add("seenRevision", fixture.session.revision()).add("seenGeneration", generation - 1);
+            assertEquals("RECOVERY_CORRUPT", app.handleComputerWithOutcome("away", stale).response().getString("code", null));
+            var late = SetupApplication.compactForTests(fixture.server, matches, Clock.fixed(Instant.ofEpochMilli(deadline), ZoneOffset.UTC), store);
+            stale.set("seenGeneration", generation);
+            assertEquals("RECOVERY_CORRUPT", late.handleComputerWithOutcome("away", stale).response().getString("code", null));
+        }
+    }
+
+    private long advanceToHumanDecision(BogrukEngineFixture game, long now, JdbcRecoveryRepository recovery) throws Exception {
+        var session = game.session;
+        long current = 1;
+        while (!"home".equals(session.rowSummary().actor())) {
+            assertTrue(current < 10);
+            var view = session.reply("load", "ACCEPTED", false, "away").get("state").asObject();
+            var decision = game.recordedDecision(view, "decision" + current, (int)current);
+            assertEquals("ACCEPTED", session.apply("away", decision).getString("code", null));
+            session.recordPlayerActivity("away", now);
+            if (session.usesCompactStorage()) assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, current, session, null, () -> {}));
+            else assertTrue(recovery.save(new RecoveryRepository.Record(game.document.matchId, current + 1, session.recoveryArtifact(), session), current));
+            current++;
+        }
+        return current;
+    }
+
+    @Test void compactInventoryAndProbesFollowSaveAndResumeAtOneRevision() throws Exception {
+        execute("CREATE TABLE ffb_prepared_matches(match_id VARCHAR(36) PRIMARY KEY, document_version INT)");
+        execute("INSERT INTO ffb_prepared_matches VALUES ('" + id + "',3)");
+        execute("CREATE TABLE ffb_v2_match_members(matchid VARCHAR(36), role VARCHAR(5), account_id VARCHAR(128))");
+        String computer = new ComputerOpponentService(null).memberId();
+        execute("INSERT INTO ffb_v2_match_members VALUES ('" + id + "','away','" + computer + "'),('" + id + "','home','human')");
+        execute("CREATE TABLE ffb_match_recovery(matchid VARCHAR(36),generation BIGINT,computer_work_until_epoch_ms BIGINT)");
+        var inventory = new V2PreparationService(this::connection, null, null, Clock.systemUTC());
+        var app = worker();
+        long generation = advanceToHumanDecision(fixture, System.currentTimeMillis(), null);
+        int revision = fixture.session.revision();
+        var probe = request("parked", "load").add("seenRevision", revision).add("seenGeneration", generation);
+        assertEquals("UNCHANGED", worker().handleComputerWithOutcome("away", probe).response().getString("code", null));
+        for (String operation : List.of("saveRequest", "saveAccept", "resumeRequest", "resumeAccept")) {
+            // A computer proposal leaves the human decision clock running, isolating the proposal guard.
+            String role = operation.endsWith("Accept") ? "home" : "away";
+            var req = request(operation, operation).set("expectedRevision", revision);
+            if (operation.endsWith("Accept"))
+                req.add("proposalId", app.handle(role, request("load", "load")).get("state").asObject().get("saveResume").asObject().get("proposalId"));
+            var outcome = app.handleWithOutcome(role, req);
+            assertTrue(outcome.publish(), outcome.response()::toString);
+            assertEquals(revision, outcome.response().getInt("acceptedRevision", -1));
+            assertEquals(++generation, outcome.response().get("status").asObject().getLong("generation", -1));
+            probe.set("seenGeneration", generation);
+            var reply = worker().handleComputerWithOutcome("away", probe).response();
+            assertEquals(operation.equals("resumeAccept") ? "UNCHANGED" : "ACCEPTED", reply.getString("code", null), reply::toString);
+            assertEquals(!operation.equals("saveAccept"), inventory.activeComputerMatches().matches().contains(id));
+        }
+    }
+
+    @Test void coldResumeCannotRenewExpiredSuspension() throws Exception {
+        var app = worker();
+        var proposal = app.handle("home", request("save", "saveRequest")).get("state").asObject().get("saveResume").asObject();
+        var accept = request("accept", "saveAccept").add("proposalId", proposal.get("proposalId"));
+        assertEquals("ACCEPTED", app.handle("away", accept).getString("code", null));
+        long until = store.summaries(List.of(id), new LobbyReadBudget()).get(id).summary().playableUntil();
+        var expired = SetupApplication.compactForTests(fixture.server, matches, Clock.fixed(Instant.ofEpochMilli(until), ZoneOffset.UTC), store);
+        assertEquals("MATCH_ABANDONED", expired.handle("home", request("resume", "resumeRequest")).getString("code", null));
+        assertEquals(0, store.summaries(List.of(id), new LobbyReadBudget()).get(id).summary().playableUntil());
     }
 
     @Test void confirmationCommitsTheStagedSwapAfterRefusedCommands() throws Exception {
@@ -587,6 +770,8 @@ class CompactMatchStoreTest {
             .add("reason", "Pursue the ball").add("nextPolicyState", policy));
         var accepted = app.handleComputerWithOutcome("away", req);
         assertTrue(accepted.publish(), accepted.response()::toString);
+        assertEquals(2, accepted.response().getLong("storageGeneration", -1));
+        assertEquals(2, app.publishedState(id, "away", true).getLong("storageGeneration", -1));
         var duplicate = worker().handleComputerWithOutcome("away", req);
         assertFalse(duplicate.publish());
         assertTrue(duplicate.response().getBoolean("duplicate", false));

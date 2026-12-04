@@ -46,6 +46,7 @@ public final class V2PreparationService {
 	private final BoundedJsonStorageCodec storageCodec = new BoundedJsonStorageCodec(
 		BoundedJsonStorageCodec.PREPARED_ENCODED_LIMIT, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT);
 	private final SecureRandom random = new SecureRandom();
+	private boolean compactTableMissing;
 	private String lastLegacyComputerMatch = "";
 	private JdbcRecoveryRepository.LegacyComputerWork pendingLegacyComputerWork;
 	private final Map<String, LegacyRetry> legacyRetries = new LinkedHashMap<>();
@@ -158,6 +159,22 @@ public final class V2PreparationService {
 				}
 			}
 		}
+		if (!compactTableMissing) {
+			try (Connection db = connections.open(); var query = db.prepareStatement(
+				"SELECT p.match_id FROM compact_state s JOIN ffb_prepared_matches p ON p.match_id=s.match_id "
+				+ "JOIN ffb_v2_match_members computer ON computer.matchid=p.match_id AND computer.account_id=? "
+				+ "JOIN ffb_v2_match_members opponent ON opponent.matchid=p.match_id AND opponent.role<>computer.role "
+				+ "WHERE p.document_version=3 AND s.storage_version=4 AND s.terminal=0 AND s.computer_work_until>? ORDER BY p.match_id")) {
+				query.setString(1, computers.memberId());
+				query.setLong(2, now);
+				try (var rows = query.executeQuery()) {
+					while (rows.next()) result.add(rows.getString(1));
+				}
+			} catch (SQLException error) {
+				if (error.getErrorCode() != 1146) throw error;
+				compactTableMissing = true;
+			}
+		}
 		legacyRetries.keySet().retainAll(unclassified);
 		// Use the snapshot for every dispatcher. Only a successful CAS can remove a legacy job from it.
 		legacy.sort(Comparator.comparing(candidate -> candidate.matchId().compareTo(lastLegacyComputerMatch) <= 0));
@@ -184,7 +201,7 @@ public final class V2PreparationService {
 			if (!persistLegacyComputerWork()) deferred = true;
 			else if (work.workUntil() <= now) result.remove(candidate.matchId());
 		}
-		return new ComputerInventory(List.copyOf(result), deferred || pendingLegacyComputerWork != null);
+		return new ComputerInventory(result.stream().sorted().toList(), deferred || pendingLegacyComputerWork != null);
 	}
 
 	private JdbcRecoveryRepository.LegacyComputerWork classifyLegacyComputerWork(LegacyCandidate candidate)
