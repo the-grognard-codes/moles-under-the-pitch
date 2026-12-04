@@ -557,11 +557,13 @@ public final class SetupSession {
 			return result;
 		} finally {
 			compactWriting = false;
-			if (!durable) {
-				released = true;
-				release.run();
-			}
+			if (!durable) discardCompact(release);
 		}
+	}
+
+	void discardCompact(Runnable release) {
+		released = true;
+		release.run();
 	}
 
 	private void requireCompactSession() {

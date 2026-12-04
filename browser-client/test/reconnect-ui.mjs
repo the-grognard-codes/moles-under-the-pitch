@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
 import { createServer } from './browser-test-server.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const server = await createServer({ root, configFile: false, server: { host: '127.0.0.1', port: 0 } });
 await server.listen();
 const address = server.httpServer.address();
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await chromium.launch({ ...chromiumLaunchOptions(), headless: true });
 try {
   for (const view of ['play', 'builder']) {
     const page = await browser.newPage();

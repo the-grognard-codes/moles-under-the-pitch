@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
 import { revealPlayer } from './projected-pitch-helper.mjs';
 
 const origin = 'http://localhost:5000';
@@ -13,7 +14,7 @@ assert.equal(completed.passed, true);
 assert.equal(completed.protocol, '/browser/v2');
 const output = resolve(process.env.COACH_ACCEPTANCE_EVIDENCE ?? '../.tools/coach-oriented-match-ui/replay-cutover');
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome', headless: process.env.COACH_ACCEPTANCE_FOREGROUND !== '1' });
+const browser = await chromium.launch({ ...chromiumLaunchOptions(), headless: process.env.COACH_ACCEPTANCE_FOREGROUND !== '1' });
 const observations = [];
 try {
   for (const role of ['home', 'away']) {

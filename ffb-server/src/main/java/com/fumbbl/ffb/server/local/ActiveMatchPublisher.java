@@ -225,6 +225,7 @@ final class ActiveMatchPublisher {
 						if (response == null) response = recipient.viewer.principal == null
 							? setup.handleComputerWithOutcome(role, load).response() : setup.handle(role, load);
 						if (!recipient.viewer.supportsProbes) response.remove("storageGeneration");
+						if (response.get("state") instanceof JsonObject view) projection.carryChatWatermark(publicState, view);
 						response.set("requestId", JsonValue.NULL);
 						sendState(recipient.connection, response, transcript, () -> access.publicationRole(authorization, target(), slot), transcriptReserved);
 					}

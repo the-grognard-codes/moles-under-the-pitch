@@ -1,5 +1,7 @@
 import { parseUniqueJson } from './saved-team-protocol.ts';
 
+export const MAX_CHAT_MESSAGES = 512;
+
 export type ChatMessage = { index: number; at: number; revision: number; authorId: string;
   role: 'home' | 'away' | 'spectator'; text: string; spectatorNumber?: number | null };
 export type ChatPage = { formatVersion: 1 | 2; from: number; next: number; total: number; messages: ChatMessage[] };
@@ -25,7 +27,7 @@ export function decodeChat(json: string): ChatResponse {
     || typeof response.duplicate !== 'boolean' || response.requestId === null && response.duplicate)
     throw Error('Invalid chat response');
   const page = object(response.page, ['formatVersion', 'from', 'next', 'total', 'messages']);
-  const from = integer(page.from, 512), next = integer(page.next, 512), total = integer(page.total, 512);
+  const from = integer(page.from, MAX_CHAT_MESSAGES), next = integer(page.next, MAX_CHAT_MESSAGES), total = integer(page.total, MAX_CHAT_MESSAGES);
   if (![1, 2].includes(page.formatVersion as number) || from > next || next > total || !Array.isArray(page.messages)
     || page.messages.length > 32 || page.messages.length !== next - from
     || response.requestId === null && page.messages.length !== 1) throw Error('Invalid chat page');
@@ -41,7 +43,7 @@ export function decodeChat(json: string): ChatResponse {
       || message.text.trim() !== message.text || /[\u0000-\u001f\u007f]/.test(message.text)) throw Error('Invalid chat message');
     if (page.formatVersion === 2) {
       if (message.role === 'spectator') {
-        const number = integer(message.spectatorNumber, 512), author = message.authorId as string;
+        const number = integer(message.spectatorNumber, MAX_CHAT_MESSAGES), author = message.authorId as string;
         if (number < 1 || number > from + offset + 1
           || from === 0 && !spectatorAuthors.has(author) && number !== spectatorAuthors.size + 1
           || spectatorAuthors.has(author) && spectatorAuthors.get(author) !== number

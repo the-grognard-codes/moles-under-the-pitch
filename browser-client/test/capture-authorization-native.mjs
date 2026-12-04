@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
 
 const origin = 'http://localhost:5000';
 const checkpointPairs = Number(process.env.CAPTURE_CHECKPOINT_PAIRS ?? 0);
@@ -17,7 +18,7 @@ assert.match(tokens[role]?.uid ?? '', /^acceptance-(home|away)-[0-9a-f-]{36}$/);
 assert.match(retained.matchId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
 const output = resolve(process.env.COACH_ACCEPTANCE_EVIDENCE ?? '.tools/performance-followup/native-authorization');
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await chromium.launch({ ...chromiumLaunchOptions(), headless: true });
 try {
   const page = await browser.newPage();
   await page.goto(`${origin}/login`);

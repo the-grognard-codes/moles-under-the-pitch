@@ -1,0 +1,38 @@
+name: Keep turn labels exclusive
+
+on:
+  issues:
+    types: [labeled]
+  pull_request_target:
+    types: [labeled]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  enforce:
+    if: startsWith(github.event.label.name, 'turn:')
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: turn-labels-${{ github.event.issue.number || github.event.pull_request.number }}
+    steps:
+      - name: Remove other turn labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ITEM_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ADDED_LABEL: ${{ github.event.label.name }}
+        shell: bash
+        run: |
+          # Issues and pull requests share the same labels endpoint.
+          endpoint="repos/$GITHUB_REPOSITORY/issues/$ITEM_NUMBER/labels"
+          turn_labels="$(gh api --paginate "$endpoint" --jq '.[] | .name | select(startswith("turn:"))')"
+
+          # A queued handoff may already have been superseded.
+          grep -Fxq -- "$ADDED_LABEL" <<< "$turn_labels" || exit 0
+
+          while IFS= read -r label; do
+            [[ "$label" != "$ADDED_LABEL" ]] || continue
+            encoded_label="$(jq -rn --arg label "$label" '$label | @uri')"
+            gh api --method DELETE "$endpoint/$encoded_label" --silent
+          done <<< "$turn_labels"

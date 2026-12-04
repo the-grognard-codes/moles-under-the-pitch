@@ -8,6 +8,7 @@ import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
 import { createServer } from './browser-test-server.mjs';
 import { distribution } from './gameplay-performance-observer.mjs';
 
@@ -32,7 +33,7 @@ await mkdir(dirname(output), { recursive: true });
 await mkdir(output); // Retain earlier evidence; use a new directory for each measurement.
 const server = await createServer({ root: `${root}/browser-client`, configFile: false, server: { host: '127.0.0.1', port: 0 } });
 await server.listen();
-const browser = await chromium.launch({ channel: 'chrome', headless: process.env.CAPTURE_HEADED !== 'true' });
+const browser = await chromium.launch({ ...chromiumLaunchOptions(), headless: process.env.CAPTURE_HEADED !== 'true' });
 const runs = [], errors = [];
 try {
   for (let repeat = 1; repeat <= 3; repeat++) for (const mode of ['off', 'counters', 'graph']) {

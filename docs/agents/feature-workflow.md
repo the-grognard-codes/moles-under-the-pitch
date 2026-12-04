@@ -62,8 +62,9 @@ and review.
 ## Implementation handoff for each slice
 
 The **normal process**, also called the **usual method**, applies when Codex
-takes up an issue marked `ready-for-agent` or the maintainer hands off agreed
-work. Codex may branch from current `main`, stage and
+takes up an issue with `turn:codex` under the
+[shared handoff scheme](https://github.com/the-grognard-codes/the-grognards-agent-configs/blob/main/agent-dispatch/README.md#turn-labels).
+Codex may branch from current `main`, stage and
 commit the scoped changes, push the topic branch, open its PR, and push review
 refinements. Runtime command approvals still apply.
 
@@ -83,7 +84,9 @@ base, and relevant constraints.
    visual or media output in its actual use context when applicable.
 6. Push the topic branch by explicit ref and open a PR that references the
    issue. Open it ready for review when the slice is complete or as a draft
-   while work remains. Send the maintainer the PR link.
+   while work remains. When the PR is ready for review, add `turn:claude`, copy
+   the issue's tier label to the PR, and remove `turn:codex` from the issue.
+   Send the maintainer the PR link.
 
 ## PR review and merge
 
@@ -91,13 +94,16 @@ base, and relevant constraints.
    ADRs, and the [architecture map](architecture-map.md). Submit a GitHub
    review in comment mode, with inline findings where a line applies. Give
    each finding a severity, `file:line`, a concrete failure scenario, and a
-   suggested fix. Distinguish defects from judgment calls.
+   suggested fix. Distinguish defects from judgment calls. If the review finds
+   hard defects, set `turn:codex` on the PR. If it finds none, post the review
+   summary and set `turn:maintainer` on the PR.
 2. Codex addresses the findings with new commits on the same topic branch,
    reruns relevant validation, and pushes normally. Reply to each finding
-   with the fix or the reason for declining it.
-3. Claude reviews the updated head and posts a summary when no hard defects
-   remain. Repeat the review and refinement steps until that summary or until
-   the maintainer redirects the work.
+   with the fix or the reason for declining it. Set `turn:claude` on the PR
+   after pushing fixes.
+3. Claude reviews the updated head as in step 1. Repeat the review and
+   refinement steps until Claude hands the PR to the maintainer or the
+   maintainer redirects the work.
 4. Codex verifies the PR head, review decision, merge state, and required
    checks with `gh pr view` and `gh pr checks --required`. Check the active
    [main rules](github-app.md#requiring-approval) and hand the maintainer the
@@ -106,6 +112,9 @@ base, and relevant constraints.
    deployments, releases, direct pushes to `main`, and protection changes
    are reserved for the maintainer. A direct push to `main` by an agent
    requires an explicit, temporary bypass from the maintainer for that push.
+
+If an agent cannot proceed, comment on the item with the reason and set
+`turn:maintainer`.
 
 Follow [deployment usage](../../deployment/README.md) when the maintainer
 authorizes deployment.

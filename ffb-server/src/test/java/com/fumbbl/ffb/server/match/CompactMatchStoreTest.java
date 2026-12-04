@@ -1,6 +1,8 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.db.JdbcRequestConnections;
+import com.fumbbl.ffb.server.local.BrowserConnection;
+import com.fumbbl.ffb.server.local.BrowserV2Adapter;
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
 
 import com.eclipsesource.json.JsonArray;
@@ -28,9 +30,15 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -48,8 +57,12 @@ import static org.mockito.Mockito.when;
 class CompactMatchStoreTest {
     private static final String URL = System.getenv("COMPACT_MATCH_TEST_JDBC_URL");
     private static final String PASSWORD = System.getenv("COMPACT_MATCH_TEST_JDBC_PASSWORD");
+    private static final String COACH = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    private static final String SPECTATOR = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     private final AtomicReference<String> fault = new AtomicReference<>();
     private final AtomicReference<Connection> held = new AtomicReference<>();
+    private record LockProbe(String sql, CountDownLatch ready) { }
+    private final AtomicReference<LockProbe> nextLock = new AtomicReference<>();
     private final AtomicBoolean admit = new AtomicBoolean(true);
     private BogrukEngineFixture fixture;
     private MatchService matches;
@@ -67,6 +80,9 @@ class CompactMatchStoreTest {
         return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Connection.class},
             (proxy, method, args) -> {
                 if ("close".equals(method.getName()) && held.get() == db) return null;
+                LockProbe probe = nextLock.get();
+                if (probe != null && "prepareStatement".equals(method.getName())
+                    && ((String) args[0]).startsWith(probe.sql())) probe.ready().countDown();
                 if ("commit".equals(method.getName())) {
                     String mode = fault.getAndSet(null);
                     if ("hold".equals(mode)) {
@@ -115,11 +131,15 @@ class CompactMatchStoreTest {
     @AfterEach void cleanup() throws Exception {
         if (held.get() != null) held.getAndSet(null).close();
         if (fixture != null) fixture.close();
-        if (schema) execute("DROP TABLE IF EXISTS compact_receipt, compact_record, compact_state, ffb_prepared_matches, ffb_v2_match_members, ffb_recovery_summary, ffb_match_recovery_journal, ffb_match_recovery, ffb_local_schema");
+        if (schema) execute("DROP TABLE IF EXISTS compact_chat, compact_receipt, compact_record, compact_state, ffb_prepared_matches, ffb_v2_match_members, ffb_recovery_summary, ffb_match_recovery_journal, ffb_match_recovery, ffb_local_schema");
     }
 
     private SetupApplication worker() {
-        return SetupApplication.compactForTests(fixture.server, matches, Clock.systemUTC(), store);
+        return worker(Clock.systemUTC());
+    }
+
+    private SetupApplication worker(Clock clock) {
+        return SetupApplication.compactForTests(fixture.server, matches, clock, store);
     }
 
     private JsonObject request(String key, String operation) {
@@ -210,14 +230,39 @@ class CompactMatchStoreTest {
         }
     }
 
-    @Test void mixedColdLobbyAndComputerProbesReadOnlyCommittedSummaries() throws Exception {
+    private JdbcRecoveryRepository provisionLegacyRecovery() throws Exception {
         execute("CREATE TABLE ffb_local_schema(version INT PRIMARY KEY)");
         execute("INSERT INTO ffb_local_schema VALUES (11)");
         schemaResource("/local-schema/005-match-recovery.sql");
         schemaResource("/local-schema/009-recovery-journal.sql");
         schemaResource("/local-schema/010-computer-job-availability.sql");
         schemaResource("/compact-match/legacy-summary.sql");
-        var recovery = new JdbcRecoveryRepository(this::connection, true, true);
+        return new JdbcRecoveryRepository(this::connection, true, true);
+    }
+
+    @Test void mixedWorkerKeepsChatInEachMatchStorage() throws Exception {
+        var recovery = provisionLegacyRecovery();
+        String oldId = "00000000-0000-0000-0000-000000000023";
+        try (var legacy = new BogrukEngineFixture("Human", "Orc", 43, oldId)) {
+            var document = new MatchService.Result(legacy.document, false);
+            when(matches.load("home", oldId)).thenReturn(document);
+            assertTrue(recovery.save(new RecoveryRepository.Record(oldId, 1, legacy.session.recoveryArtifact(), legacy.session), 0));
+            var app = SetupApplication.compactForTests(fixture.server, matches, Clock.systemUTC(), store, recovery);
+            app.sendChat(oldId, COACH, "home", "chat", "Legacy");
+            app.sendChat(id, COACH, "home", "chat", "Compact");
+
+            var cold = SetupApplication.compactForTests(fixture.server, matches, Clock.systemUTC(), store, recovery);
+            for (String match : List.of(oldId, id)) {
+                var message = cold.chatPage(match, 0, 1).get("messages").asArray().get(0).asObject();
+                assertEquals(match.equals(oldId) ? "Legacy" : "Compact", message.getString("text", null));
+            }
+            assertNull(cold.spectatorView(oldId).get("chatWatermark"));
+            assertEquals(1, cold.spectatorView(id).getInt("chatWatermark", -1));
+        }
+    }
+
+    @Test void mixedColdLobbyAndComputerProbesReadOnlyCommittedSummaries() throws Exception {
+        var recovery = provisionLegacyRecovery();
         String oldId = "00000000-0000-0000-0000-000000000023";
         long now = System.currentTimeMillis();
         try (var legacy = new BogrukEngineFixture("Human", "Orc", 43, oldId)) {
@@ -391,6 +436,7 @@ class CompactMatchStoreTest {
         var opponent = new ArrayList<String>();
         var revoked = new ArrayList<String>();
         var publish = new CaptureRequestProbe().repairAudience(app, id, opponent::add, revoked::add);
+        app.sendChat(id, SPECTATOR, "spectator", "missed-chat", "Good luck");
         fault.set("hold");
         var outcome = app.handleWithOutcome("home", request("pending", "concede"));
         assertFalse(outcome.publish());
@@ -406,6 +452,7 @@ class CompactMatchStoreTest {
         assertEquals(1, opponent.size());
         var repaired = JsonObject.readFrom(opponent.getFirst()).get("state").asObject();
         assertEquals(commit ? 1 : 0, repaired.getInt("revision", -1));
+        assertEquals(1, repaired.getInt("chatWatermark", -1));
         assertEquals("away", repaired.getString("callerRole", null));
         assertEquals(1, revoked.size());
         assertEquals("VIEW_UNAVAILABLE", JsonObject.readFrom(revoked.getFirst()).getString("code", null));
@@ -414,6 +461,210 @@ class CompactMatchStoreTest {
         assertEquals(commit ? 2 : 1, state.generation());
         assertEquals(commit, state.receipt() != null);
         assertEquals(commit ? 1 : 0, state.revision());
+    }
+
+    @Test void chatCommitsBeforeGameplay() throws Exception { chatBeforeDecision(false); }
+    @Test void chatCommitsBeforeFullTime() throws Exception { chatBeforeDecision(true); }
+    @Test void gameplayCommitsBeforeChat() throws Exception { decisionBeforeChat(false); }
+    @Test void fullTimeCommitsBeforeChat() throws Exception { decisionBeforeChat(true); }
+
+    private void chatBeforeDecision(boolean terminal) throws Exception {
+        var app = worker();
+        Decision decision = nextDecision(app, terminal);
+        fault.set("hold");
+        assertEquals("MATCH_OUTCOME_UNKNOWN", assertThrows(MatchService.Failure.class,
+            () -> app.sendChat(id, COACH, "home", "opening", "Good luck")).code);
+        assertEquals(0, app.chatPage(id, 0, 1).getInt("total", -1), "Uncommitted chat is invisible to readers");
+        JsonObject reply = commitWhileWaiting("UPDATE compact_state", () -> app.handle(decision.role(), decision.request()));
+        assertEquals("ACCEPTED", reply.getString("code", null), reply::toString);
+        assertEquals(1, reply.getInt("acceptedRevision", -1));
+
+        var retry = worker().sendChat(id, COACH, "home", "opening", "Good luck");
+        assertTrue(retry.duplicate);
+        assertEquals(0, retry.message.getInt("revision", -1));
+        assertEquals(0, retry.message.getInt("index", -1));
+        assertEquals(1, retry.replyPage().getInt("total", -1));
+        assertEquals(2, store.load(id, null, null).generation());
+        if (terminal) {
+            assertEquals("REQUEST_ID_REUSED", assertThrows(MatchService.Failure.class,
+                () -> app.sendChat(id, COACH, "home", "opening", "Changed")).code);
+            assertEquals("MATCH_COMPLETED", assertThrows(MatchService.Failure.class,
+                () -> app.sendChat(id, SPECTATOR, "spectator", "opening", "Good luck")).code);
+        }
+    }
+
+    private void decisionBeforeChat(boolean terminal) throws Exception {
+        var app = worker();
+        Decision decision = nextDecision(app, terminal);
+        fault.set("hold");
+        assertEquals("MATCH_OUTCOME_UNKNOWN", app.handle(decision.role(), decision.request()).getString("code", null));
+        var writer = worker();
+        JsonObject page = commitWhileWaiting("SELECT revision,terminal FROM compact_state", () -> {
+            if (terminal) {
+                assertEquals("MATCH_COMPLETED", assertThrows(MatchService.Failure.class,
+                    () -> writer.sendChat(id, SPECTATOR, "spectator", "late", "Good game")).code);
+                return writer.chatPage(id, 0, 1);
+            }
+            return writer.sendChat(id, SPECTATOR, "spectator", "late", "Hello").replyPage();
+        });
+        assertEquals(terminal ? 0 : 1, page.getInt("total", -1));
+        if (!terminal) assertEquals(1, page.get("messages").asArray().get(0).asObject().getInt("revision", -1));
+        assertEquals(0, writer.lifecycleMetrics().getInt("residentSessions", -1));
+        assertEquals(2, store.load(id, null, null).generation());
+    }
+
+    private record Decision(String role, JsonObject request) { }
+
+    private Decision nextDecision(SetupApplication app, boolean terminal) {
+        JsonObject view = app.handle("home", request("join", "load")).get("state").asObject();
+        assertEquals(0, view.getInt("chatWatermark", -1));
+        if (terminal) return new Decision("home", request("ending", "concede"));
+        String role = view.getString("actor", null);
+        JsonObject activeView = app.handle(role, request("join", "load")).get("state").asObject();
+        return new Decision(role, fixture.recordedDecision(activeView, "play", 0));
+    }
+
+    private <T> T commitWhileWaiting(String sql, Callable<T> action) throws Exception {
+        var probe = new LockProbe(sql, new CountDownLatch(1));
+        nextLock.set(probe);
+        var follower = CompletableFuture.supplyAsync(() -> {
+            try { return action.call(); }
+            catch (Exception failure) { throw new CompletionException(failure); }
+        });
+        try (Connection original = held.getAndSet(null)) {
+            assertNotNull(original);
+            assertTrue(probe.ready().await(5, TimeUnit.SECONDS), "The second connection reached the match row");
+            assertThrows(TimeoutException.class, () -> follower.get(100, TimeUnit.MILLISECONDS));
+            original.commit();
+        } finally {
+            nextLock.set(null);
+        }
+        return follower.get(10, TimeUnit.SECONDS);
+    }
+
+    @Test void theLastChatRowOwnsTheLimitThroughEvictionAndReload() throws Exception {
+        var now = new AtomicLong(System.currentTimeMillis());
+        Clock clock = mock(Clock.class);
+        when(clock.millis()).thenAnswer(call -> now.get());
+        var app = worker(clock);
+        var before = store.load(id, null, null);
+        for (int index = 0; index < MatchChat.MAX_MESSAGES; index++) {
+            var outcome = app.sendChat(id, COACH, "home", "chat-" + index, "Message " + index);
+            assertEquals(index, outcome.message.getInt("index", -1));
+            now.addAndGet(1000);
+        }
+        assertEquals(0, app.lifecycleMetrics().getInt("residentSessions", -1));
+        assertEquals(before, store.load(id, null, null), "Chat leaves the generation, revision and snapshot untouched");
+        JsonObject joined = app.handle("home", request("load", "load")).get("state").asObject();
+        assertEquals(512, joined.getInt("chatWatermark", -1));
+        fault.set("hold");
+        assertEquals("MATCH_OUTCOME_UNKNOWN", app.handle("home", request("evict", "concede")).getString("code", null));
+        try (Connection original = held.getAndSet(null)) { original.rollback(); }
+        assertEquals(0, app.lifecycleMetrics().getInt("residentSessions", -1));
+
+        var tail = app.chatPage(id, 511, 32);
+        assertEquals(512, tail.getInt("total", -1));
+        assertEquals("Message 511", tail.get("messages").asArray().get(0).asObject().getString("text", null));
+        assertTrue(app.chatPage(id, 512, 32).get("messages").asArray().isEmpty());
+        assertEquals("CHAT_LIMIT", assertThrows(MatchService.Failure.class,
+            () -> app.sendChat(id, SPECTATOR, "spectator", "overflow", "Too late")).code);
+        assertTrue(app.sendChat(id, COACH, "home", "chat-0", "Message 0").duplicate);
+        assertEquals(0, app.lifecycleMetrics().getInt("residentSessions", -1), "Paging and retry never reload the engine");
+        assertEquals(joined, app.handle("home", request("reload", "load")).get("state").asObject());
+    }
+
+    @Test void coachAndSpectatorChatShareThePageAndReconnectKeepsTheSpeakerNumber() throws Exception {
+        var now = new AtomicLong(System.currentTimeMillis());
+        Clock clock = mock(Clock.class);
+        when(clock.millis()).thenAnswer(call -> now.get());
+        var app = worker(clock);
+        String secondSpectator = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+        var memberships = mock(MatchMembershipRepository.class);
+        when(memberships.find(id, COACH)).thenReturn(new MatchMembership(id, COACH, "home"));
+        when(memberships.hasMatch(id)).thenReturn(true);
+        when(memberships.isActive(id)).thenReturn(true);
+        var directory = mock(V2PrincipalDirectory.class);
+        when(directory.reauthorize(any())).thenAnswer(call -> call.getArgument(0));
+        var access = new V2MatchAccess(memberships, directory, clock);
+        var adapter = new BrowserV2Adapter(bearer -> new AuthenticatedPrincipal(bearer,
+            Set.of(COACH.equals(bearer) ? ApplicationScope.PLAYER : ApplicationScope.SPECTATOR), Long.MAX_VALUE),
+            access, app, matches, null, null);
+        var coach = new ChatSocket(adapter, COACH);
+        var spectator = new ChatSocket(adapter, SPECTATOR);
+        var second = new ChatSocket(adapter, secondSpectator);
+        var home = chatMessage(coach.send("shared", "Hello café 🦔"));
+        assertEquals("home", home.getString("role", null));
+        assertEquals("Hello café 🦔", home.getString("text", null));
+        assertTrue(home.get("spectatorNumber").isNull());
+        var first = chatMessage(spectator.send("shared", "Good luck"));
+        assertEquals("spectator", first.getString("role", null));
+        assertEquals(COACH, home.getString("authorId", null));
+        assertEquals(SPECTATOR, first.getString("authorId", null));
+        assertEquals(1, first.getInt("spectatorNumber", -1));
+        assertEquals(2, chatMessage(second.send("first", "Enjoy the match")).getInt("spectatorNumber", -1));
+
+        now.addAndGet(999);
+        assertEquals("CHAT_RATE_LIMIT", spectator.send("later", "Another message").getString("code", null));
+        assertThrows(IllegalArgumentException.class, () -> app.sendChat(id, SPECTATOR, "spectator", "long", "x".repeat(301)));
+        now.incrementAndGet();
+        var reconnected = new ChatSocket(adapter, SPECTATOR);
+        assertEquals(1, chatMessage(reconnected.send("later", "Another message")).getInt("spectatorNumber", -1));
+        var joined = coach.exchange(request("join", "load"));
+        assertEquals("ACCEPTED", joined.getString("code", null), joined::toString);
+        assertEquals(4, joined.get("state").asObject().getInt("chatWatermark", -1));
+        var watched = reconnected.exchange(new JsonObject().add("type", "watch").add("requestId", "join").add("matchId", id));
+        assertEquals(4, watched.get("state").asObject().getInt("chatWatermark", -1));
+        var page = coach.exchange(chatRequest("load", "page").add("from", 2).add("limit", 2)).get("page").asObject();
+        assertEquals(4, page.getInt("total", -1));
+        assertEquals(2, page.get("messages").asArray().get(0).asObject().getInt("spectatorNumber", -1));
+        assertEquals(1, page.get("messages").asArray().get(1).asObject().getInt("spectatorNumber", -1));
+    }
+
+    private JsonObject chatRequest(String operation, String key) {
+        return new JsonObject().add("type", "matchChat").add("matchId", id).add("operation", operation).add("requestId", key);
+    }
+
+    private JsonObject chatMessage(JsonObject frame) {
+        assertEquals("ACCEPTED", frame.getString("code", null), frame::toString);
+        return frame.get("page").asObject().get("messages").asArray().get(0).asObject();
+    }
+
+    private final class ChatSocket implements BrowserConnection {
+        private final BrowserV2Adapter adapter;
+        private JsonObject reply;
+
+        ChatSocket(BrowserV2Adapter adapter, String account) {
+            this.adapter = adapter;
+            var authentication = exchange(new JsonObject().add("type", "authenticate").add("requestId", "auth").add("bearer", account));
+            assertEquals("ACCEPTED", authentication.getString("code", null), authentication::toString);
+        }
+
+        @Override public void send(String frame) { reply = JsonObject.readFrom(frame); }
+
+        JsonObject send(String key, String content) {
+            return exchange(chatRequest("send", key).add("text", content));
+        }
+
+        JsonObject exchange(JsonObject request) {
+            reply = null;
+            adapter.receive(this, request.set("version", 2).toString());
+            return reply;
+        }
+    }
+
+    @Test void chatReadsOnlyRowsAndRefusesAnUnpublishedSeed() throws Exception {
+        execute("CREATE TABLE ffb_prepared_matches (match_id VARBINARY(128) PRIMARY KEY, document_version INT, document_json TEXT)");
+        execute("INSERT INTO ffb_prepared_matches VALUES ('" + id + "',2,'unreadable preparation')");
+        var service = new MatchService(new JdbcMatchRepository(CompactMatchStoreTest::direct), null, null);
+        var app = SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
+        assertEquals("NOT_FOUND", assertThrows(MatchService.Failure.class, () -> app.chatPage(id, 0, 1)).code);
+        assertEquals("NOT_FOUND", assertThrows(MatchService.Failure.class,
+            () -> app.sendChat(id, COACH, "home", "early", "Hello")).code);
+        execute("UPDATE ffb_prepared_matches SET document_version=3");
+        execute("UPDATE compact_state SET snapshot='unreadable snapshot'");
+        assertFalse(app.sendChat(id, COACH, "home", "published", "Hello").duplicate);
+        assertEquals(1, app.chatPage(id, 0, 1).getInt("total", -1));
+        assertEquals(0, app.lifecycleMetrics().getInt("residentSessions", -1));
     }
 
     @Test void processDeathBeforeCommit() throws Exception { processDeathAtCommitBoundary("die-before"); }

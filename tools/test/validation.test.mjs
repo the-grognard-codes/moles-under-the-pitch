@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { chromiumLaunchOptions } from '../../browser-client/test/chromium-launch-options.mjs';
 import { assertDependencies, assertShards, loadBrowserManifest, validateReports } from '../validation/coverage.mjs';
 import { executeShard, parseArguments, parseTestSummary, runNode } from '../validation/browser-suites.mjs';
 import { checkoutBrowserCommit, resolveBrowserCommit } from '../validation/resolve-browser-commit.mjs';
@@ -158,6 +159,30 @@ test('real hosted Node test writes its observed counts and exact execution ident
 
 test('project browser inventory covers every harness with an explicit CI or standalone assignment', async () => {
   await loadBrowserManifest(root);
+});
+
+test('registered browser suites use shared launch options when selecting a channel', async () => {
+  const { interactionShards, hosted, standalone } = await loadBrowserManifest(root);
+  const suites = interactionShards.flat().concat(hosted, standalone.map(entry => entry.path));
+  const directChannel = /\bchromium\s*\.\s*launch\s*\(\s*\{[^}]*?(?:\bchannel|['"]channel['"])\s*:/;
+  for (const suite of suites) {
+    const source = await readFile(join(root, suite), 'utf8');
+    assert.ok(!directChannel.test(source), `${suite} must use chromiumLaunchOptions() for a channel fallback`);
+  }
+});
+
+test('Chromium launch options select the configured executable or the Chrome fallback', () => {
+  const key = 'PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH';
+  const previous = process.env[key];
+  try {
+    process.env[key] = '/path/to/chromium';
+    assert.deepEqual(chromiumLaunchOptions(), { executablePath: '/path/to/chromium' });
+    delete process.env[key];
+    assert.deepEqual(chromiumLaunchOptions(), { channel: 'chrome' });
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
 });
 
 test('actual CI gate requires current native reports, all server suites, and successful matrix jobs', async () => {

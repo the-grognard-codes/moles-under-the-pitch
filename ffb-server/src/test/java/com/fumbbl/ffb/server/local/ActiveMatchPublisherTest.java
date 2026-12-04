@@ -42,18 +42,22 @@ class ActiveMatchPublisherTest {
 		publisher.enrollPlayer(coach, mock(AuthenticatedPrincipal.class), "match");
 		publisher.watch(spectator, mock(AuthenticatedPrincipal.class), "match", "watch");
 		JsonObject status = JsonObject.readFrom("{\"status\":\"ACTIVE\",\"proposalId\":null,\"proposer\":null,\"expiresAt\":null}");
-		publisher.publish("match", null, new JsonObject().add("phase", "FULL_TIME").add("decisionKind", "none").add("saveResume", status));
+		publisher.publish("match", null, new JsonObject().add("phase", "FULL_TIME").add("decisionKind", "none")
+			.add("saveResume", status).add("chatWatermark", 512));
 		ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
 		verify(coach).send(frame.capture());
 		JsonObject coachState = JsonObject.readFrom(frame.getValue()).get("state").asObject();
 		assertEquals("away", coachState.getString("callerRole", null));
+		assertEquals(512, coachState.getInt("chatWatermark", -1));
 		JsonObject coachStatus = coachState.get("saveResume").asObject();
 		assertEquals(status.get("status"), coachStatus.get("status"));
 		assertEquals(JsonValue.NULL, coachStatus.get("proposalId"));
 		assertEquals(JsonValue.NULL, coachStatus.get("proposer"));
 		assertEquals(JsonValue.NULL, coachStatus.get("expiresAt"));
 		verify(spectator).send(frame.capture());
-		assertNull(JsonObject.readFrom(frame.getValue()).get("state").asObject().get("saveResume").asObject().get("proposalId"));
+		JsonObject spectatorState = JsonObject.readFrom(frame.getValue()).get("state").asObject();
+		assertNull(spectatorState.get("saveResume").asObject().get("proposalId"));
+		assertEquals(512, spectatorState.getInt("chatWatermark", -1));
 	}
 
 	@Test void terminalPublicationUsesTheCommittedTerminalViewAfterTheEngineIsReleased() throws Exception {
