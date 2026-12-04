@@ -38,6 +38,15 @@ test('browse rejects nested identities; unknown future response families require
     assert.throws(() => assertV2Projection({ version: 2, type, requestId: 'future', code: 'ACCEPTED' }));
 });
 
+test('only computer replies admit a generation-bound unchanged probe', () => {
+  const message = { version: 2, type: 'setupState', requestId: 'probe', code: 'UNCHANGED',
+    duplicate: false, state: null, revision: 0, storageGeneration: 4 };
+  assert.doesNotThrow(() => assertV2Projection(message, false, true));
+  assert.throws(() => assertV2Projection(message));
+  for (const change of [{ storageGeneration: 0 }, { revision: -1 }, { state: {} }, { requestId: null }])
+    assert.throws(() => assertV2Projection({ ...message, ...change }, false, true));
+});
+
 test('computer job changes are unsolicited notices with a match revision and no state payload', () => {
   const notice = { version: 2, type: 'computerJobChanged', requestId: null, matchId: '12345678-1234-1234-1234-123456789abc',
     revision: 7, saveResumeChanged: false };

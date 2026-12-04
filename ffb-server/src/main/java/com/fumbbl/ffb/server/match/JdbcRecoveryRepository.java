@@ -108,6 +108,14 @@ public final class JdbcRecoveryRepository implements RecoveryRepository {
 
 	@Override
 	public Map<String, Record> findAll(List<String> ids, LobbyReadBudget budget) throws SQLException {
+		return findAll(ids, budget, false);
+	}
+
+	@Override public Map<String, Record> findLobbyStates(List<String> ids, LobbyReadBudget budget) throws SQLException {
+		return findAll(ids, budget, true);
+	}
+
+	private Map<String, Record> findAll(List<String> ids, LobbyReadBudget budget, boolean preferSummary) throws SQLException {
 		budget.entries(ids.size());
 		Map<String, Record> result = new LinkedHashMap<>();
 		if (ids.isEmpty()) return result;
@@ -118,6 +126,16 @@ public final class JdbcRecoveryRepository implements RecoveryRepository {
 			connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
 			connection.setAutoCommit(false);
 			try {
+				Map<String, MatchRowSummary.Stored> summaries = preferSummary ? readSummaries(connection, ids, budget) : Map.of();
+				Map<String, Record> projected = new LinkedHashMap<>();
+				summaries.forEach((id, row) -> projected.put(id, new Record(id, row.generation(), row.summary())));
+				if (!projected.isEmpty()) {
+					ids = ids.stream().filter(id -> !projected.containsKey(id)).toList();
+					if (ids.isEmpty()) {
+						commit(connection);
+						return projected;
+					}
+				}
 				Map<String, Long> checkpointGenerations = new LinkedHashMap<>();
 				try (PreparedStatement query = connection.prepareStatement(
 					"SELECT matchid,generation," + batch.columns("artifact_json", budget)
@@ -177,6 +195,7 @@ public final class JdbcRecoveryRepository implements RecoveryRepository {
 						} catch (LobbyReadBudget.InvalidRecord invalid) { result.remove(id); }
 					}
 				}
+				result.putAll(projected);
 				commit(connection);
 			} catch (SQLException | RuntimeException failure) {
 				try { rollback(connection); } catch (SQLException cleanup) { failure.addSuppressed(cleanup); }
@@ -296,6 +315,7 @@ public final class JdbcRecoveryRepository implements RecoveryRepository {
 					"DELETE FROM ffb_match_recovery_journal WHERE matchid=?")) {
 					clear.setString(1, record.matchId); executeWrite(clear);
 				}
+				saveSummary(connection, record);
 				commitAttempted = true;
 				commit(connection);
 				return true;
@@ -346,12 +366,49 @@ public final class JdbcRecoveryRepository implements RecoveryRepository {
 					insert.setString(1, record.matchId); insert.setLong(2, record.generation); insert.setString(3, stored); insert.setInt(4, bytes);
 					if (executeWrite(insert) != 1) throw new SQLException("Unexpected recovery journal insert count");
 				}
+				saveSummary(connection, record);
 				commitAttempted = true; commit(connection); return true;
 			} catch (SQLException | RuntimeException failure) {
 				try { rollback(connection); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
 				throw failure;
 			}
 		} catch (SQLException failure) { if (commitAttempted && !(failure instanceof CommitNotStarted)) throw new OutcomeUnknown(record, failure); throw failure; }
+	}
+
+	private boolean summaryTableMissing;
+
+	@Override public Map<String, MatchRowSummary.Stored> summaries(List<String> ids, LobbyReadBudget budget) throws SQLException {
+		if (summaryTableMissing || ids.isEmpty()) return Map.of();
+		try (Connection db = openConnection()) {
+			return readSummaries(db, ids, budget);
+		}
+	}
+
+	private Map<String, MatchRowSummary.Stored> readSummaries(Connection db, List<String> ids, LobbyReadBudget budget) throws SQLException {
+		if (summaryTableMissing) return Map.of();
+		try {
+			return MatchRowSummary.read(db, false, ids, budget);
+		} catch (SQLException error) {
+			if (error.getErrorCode() != 1146) throw error;
+			summaryTableMissing = true;
+			return Map.of();
+		}
+	}
+
+	private void saveSummary(Connection db, Record record) throws SQLException {
+		if (summaryTableMissing || record.summary == null) return;
+		try (var write = db.prepareStatement("INSERT INTO ffb_recovery_summary(match_id,generation,summary,playable_until) VALUES (?,?,?,?) "
+			+ "ON DUPLICATE KEY UPDATE generation=VALUES(generation),summary=VALUES(summary),playable_until=VALUES(playable_until)")) {
+			write.setString(1, record.matchId);
+			write.setLong(2, record.generation);
+			write.setString(3, record.summary.encode());
+			write.setLong(4, record.summary.playableUntil());
+			executeWrite(write);
+		} catch (SQLException error) {
+			// Marker 11 installations acquire the companion table during the 7c migration and restart.
+			if (error.getErrorCode() != 1146) throw error;
+			summaryTableMissing = true;
+		}
 	}
 
 	private void bindComputerWork(PreparedStatement statement, int index, Record record) throws SQLException {

@@ -540,6 +540,29 @@ test('dispatcher reconnect staggers parked loads and recovers a missed human pub
   assert.ok(retryAt - reconnectedAt >= 950, "registration must not immediately reload a parked match");
 });
 
+test('a parked worker sends its durable generation and parks again on an unchanged probe', { timeout: 12000 }, async t => {
+  let dispatcher, loads = 0;
+  const { waitFor } = await dispatcherHarness(t, (socket, body) => {
+    if (body.operation === 'register') {
+      dispatcher = socket;
+      registeredJobs(socket, body.requestId, [[matchId]]);
+    } else if (body.operation === 'load') {
+      loads++;
+      if (loads === 1) {
+        send(socket, { ...response(body.requestId, { ...state, callerRole: 'away' }), storageGeneration: 7 });
+      } else {
+        assert.equal(body.seenGeneration, 7);
+        assert.equal(body.seenRevision, 0);
+        send(socket, { ...response(body.requestId, null), code: 'UNCHANGED', revision: 0, storageGeneration: 7 });
+      }
+    }
+  });
+  await waitFor(output => output.includes('yielded its idle worker'));
+  dispatcher.destroy();
+  await waitFor(output => output.split('yielded its idle worker').length === 3);
+  assert.equal(loads, 2);
+});
+
 test('an empty registration prunes parked jobs before a later job announcement', { timeout: 9000 }, async t => {
   let dispatcher, advertised = true, emptySnapshot = false, loads = 0;
   const { waitFor } = await dispatcherHarness(t, (socket, body) => {

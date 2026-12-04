@@ -8,7 +8,9 @@ CREATE TABLE compact_state (
     digest CHAR(64) CHARACTER SET ascii NOT NULL,
     summary TEXT NOT NULL,
     computer_work_until BIGINT NOT NULL,
-    terminal BOOLEAN NOT NULL
+    terminal BOOLEAN NOT NULL,
+    playable_until BIGINT NOT NULL,
+    INDEX (playable_until)
 ) ENGINE=InnoDB;
 CREATE TABLE compact_record (
     match_id VARBINARY(128) NOT NULL,

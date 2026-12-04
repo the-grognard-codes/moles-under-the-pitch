@@ -897,10 +897,18 @@ public final class SetupSession {
 		return previous != saveResumeState.humanDecisionSince;
 	}
 
+	boolean needsHumanDecisionClockUpdate() {
+		return saveResume && computerMember != null && tracksHumanDecision() != (saveResumeState.humanDecisionSince >= 0);
+	}
+
+	private boolean tracksHumanDecision() {
+		return !isComplete() && !failed && !saveResumeState.abandoned
+			&& (!saveResumeState.suspended() || saveResumeState.proposal != null) && humanOwesDecision();
+	}
+
 	private void refreshHumanDecisionClock(boolean humanAction, long now) {
 		if (!saveResume || computerMember == null) return;
-		if (isComplete() || failed || saveResumeState.abandoned
-			|| saveResumeState.suspended() && saveResumeState.proposal == null || !humanOwesDecision()) {
+		if (!tracksHumanDecision()) {
 			saveResumeState.humanDecisionSince = -1L;
 		} else if (humanAction || saveResumeState.humanDecisionSince < 0) {
 			saveResumeState.humanDecisionSince = now;
@@ -1440,6 +1448,16 @@ public final class SetupSession {
 			.add("half", Math.max(1, Math.min(2, game.getHalf())))
 			.add("turn", game.getTurnData().getTurnNr())
 			.add("homeScore", homeScore()).add("awayScore", awayScore());
+	}
+
+	boolean usesCompactStorage() { return compact; }
+
+	MatchRowSummary rowSummary() {
+		String currentActor = actor();
+		String promptActor = step() == StepId.COIN_CHOICE || step() == StepId.RECEIVE_CHOICE ? currentActor : null;
+		return new MatchRowSummary(matchId, revision, failed ? new JsonObject() : browseSummary(),
+			computerMember == null ? null : computerMember.role, currentActor, promptActor, isComplete(), failed,
+			saveResume ? new SaveResumeState(saveResumeState.summaryJson()) : null, reactionDeadline());
 	}
 
 	JsonObject resumeSummary(long now) {
@@ -2488,12 +2506,18 @@ public final class SetupSession {
 
 		boolean expired(boolean computerMatch, long now, long reactionDeadline) {
 			if (abandoned) return true;
-			if (!inactive(computerMatch, now)) return false;
-			if (!computerMatch) return true;
-			// A computer timeout strictly before retention expiry must resolve first. A suspended
-			// match pauses its reactive clock, but can still have a pending resume proposal.
-			if (proposal != null && now >= proposal.expiresAt && !inactive(true, proposal.expiresAt)) return false;
-			return suspended() || reactionDeadline < 0 || now < reactionDeadline || inactive(true, reactionDeadline);
+			long until = playableUntil(computerMatch, reactionDeadline);
+			return until != Long.MAX_VALUE && now >= until;
+		}
+
+		long playableUntil(boolean computerMatch, long reactionDeadline) {
+			if (abandoned) return 0L;
+			long start = retentionStart(computerMatch);
+			if (start < 0) return Long.MAX_VALUE;
+			long retention = Math.addExact(start, retentionMillis(computerMatch));
+			if (computerMatch && (proposal != null && proposal.expiresAt < retention
+				|| !suspended() && reactionDeadline >= 0 && reactionDeadline < retention)) return Long.MAX_VALUE;
+			return retention;
 		}
 
 		void addResumeDetails(JsonObject summary, boolean computerMatch, long now, long reactionDeadline) {
@@ -2518,8 +2542,12 @@ public final class SetupSession {
 		JsonObject json() {
 			JsonArray entries = new JsonArray();
 			history.forEach((key, entry) -> entries.add(new JsonObject().add("key", key).add("fingerprint", entry.fingerprint).add("code", entry.code)));
+			return summaryJson().set("history", entries);
+		}
+
+		JsonObject summaryJson() {
 			JsonObject result = new JsonObject().add("lastPlayerActivityAt", lastPlayerActivityAt).add("suspendedAt", suspendedAt).add("abandoned", abandoned)
-				.add("proposal", proposal == null ? JsonValue.NULL : proposal.json()).add("history", entries);
+				.add("proposal", proposal == null ? JsonValue.NULL : proposal.json()).add("history", new JsonArray());
 			if (humanDecisionSince >= 0) result.add("humanDecisionSince", humanDecisionSince);
 			return result;
 		}

@@ -28,6 +28,8 @@ let authenticated = false;
 let state;
 let pending;
 let loadId;
+let probe;
+let supportsProbes = true;
 let authenticationId;
 let retryDelay = 1000;
 let stopped = false;
@@ -38,6 +40,8 @@ let sentAt = 0;
 let setupKey;
 let setupVariant = 0;
 let idleTimer;
+let storageGeneration = Number(value('--seen-generation', false) ?? 0);
+let seenRevision = Number(value('--seen-revision', false) ?? -1);
 
 function value(flag, required = true) {
   const index = process.argv.indexOf(flag);
@@ -66,13 +70,14 @@ function yieldIdleWorker() {
   }
   log(`Match ${matchId} is waiting for the human coach; yielding worker capacity.`);
   process.exitCode = idleWorkerExitCode;
-  if (process.connected) process.send({ type: 'idle', revision: state.revision });
+  if (process.connected) process.send({ type: 'idle', revision: state.revision, storageGeneration });
   stop();
 }
 function requestLoad() {
   if (!authenticated || !socket || socket.readyState !== WebSocket.OPEN || loadId || pending) return;
   loadId = randomUUID();
-  send({ version: 2, type: 'setup', operation: 'load', requestId: loadId, matchId });
+  probe = idleTimeoutMs && supportsProbes ? { seenGeneration: storageGeneration, seenRevision } : undefined;
+  send({ version: 2, type: 'setup', operation: 'load', requestId: loadId, matchId, ...probe });
 }
 function decide() {
   if (!state || pending || loadId || !authenticated || socket?.readyState !== WebSocket.OPEN) return;
@@ -80,7 +85,7 @@ function decide() {
   if (idleTimeoutMs && state.saveResume?.status === 'SUSPENDED') {
     log(`Match ${matchId} is suspended; releasing worker capacity.`);
     process.exitCode = suspendedWorkerExitCode;
-    if (process.connected) process.send({ type: 'idle', revision: state.revision });
+    if (process.connected) process.send({ type: 'idle', revision: state.revision, storageGeneration });
     stop();
     return;
   }
@@ -115,7 +120,11 @@ function applyState(raw) {
   const next = decodeSetupStateValue(raw, 'computer');
   if (next.matchId !== matchId || next.callerRole === 'spectator') throw Error('Unexpected match or role');
   if (!state || next.revision > state.revision
-    || next.revision === state.revision && (next.stageSeq ?? 0) >= (state.stageSeq ?? 0)) state = next;
+    || next.revision === state.revision && (next.stageSeq ?? 0) >= (state.stageSeq ?? 0)) {
+    state = next;
+    return true;
+  }
+  return false;
 }
 function yieldToDaemon() {
   // The daemon owns persistence backoff and emits one diagnostic per failed worker.
@@ -133,7 +142,7 @@ function abandon() {
 
 function receive(raw) {
   const message = parseV2Response(raw);
-  assertV2Projection(message);
+  assertV2Projection(message, false, true);
   if (message.version !== 2) throw Error('Wrong protocol version');
   if (message.type === 'computerAuthentication') {
     if (message.requestId !== authenticationId || message.code !== 'ACCEPTED') throw Error('Authentication failed');
@@ -151,6 +160,12 @@ function receive(raw) {
     if (message.requestId === pending?.requestId) { yieldToDaemon(); return; }
     if (loadId && message.requestId === loadId) { yieldToDaemon(); return; }
   }
+  if (loadId && message.requestId === loadId && probe && ['INVALID_REQUEST', 'MALFORMED_MESSAGE'].includes(message.code)) {
+    supportsProbes = false;
+    loadId = null;
+    requestLoad();
+    return;
+  }
   if (message.type === 'error') {
     if (message.code === 'MATCH_ABANDONED' && (loadId && message.requestId === loadId || pending && message.requestId === pending.requestId)) {
       abandon(); return;
@@ -163,13 +178,31 @@ function receive(raw) {
     return;
   }
   if (message.type !== 'setupState' || (message.requestId !== null && message.requestId !== pending?.requestId && message.requestId !== loadId)) return;
+  if (message.code === 'UNCHANGED') {
+    if (!loadId || message.requestId !== loadId || !probe || message.storageGeneration !== probe.seenGeneration
+        || message.revision !== probe.seenRevision) throw Error('Unexpected unchanged probe');
+    loadId = null;
+    sentAt = 0;
+    // An unsolicited newer publication can arrive while the probe is in flight.
+    if (state && (storageGeneration !== probe.seenGeneration || seenRevision !== probe.seenRevision)) {
+      decide();
+      return;
+    }
+    if (process.connected) process.send({ type: 'idle', revision: seenRevision, storageGeneration });
+    process.exitCode = idleWorkerExitCode;
+    stop();
+    return;
+  }
   if (message.code === 'MATCH_ABANDONED') { abandon(); return; }
   if (typeof message.code !== 'string' || typeof message.duplicate !== 'boolean'
     || (message.code === 'ACCEPTED' && !message.state)) throw Error('Invalid setup response');
   // The stop notice can arrive ahead of the authoritative terminal publication.
   if (message.requestId === null && message.code === 'MATCH_SIZE_LIMIT' && message.state === null) return;
   if (message.requestId === null && message.code !== 'ACCEPTED') throw Error('Invalid setup response');
-  if (message.state) applyState(message.state);
+  if (message.state && applyState(message.state)) {
+    storageGeneration = message.storageGeneration ?? 0;
+    seenRevision = state.revision;
+  }
   if (message.state?.stopReason === 'MATCH_SIZE_LIMIT' && state?.phase === 'FULL_TIME' && state.stopReason === 'MATCH_SIZE_LIMIT') {
     pending = null;
     loadId = null;
