@@ -1135,7 +1135,6 @@ public final class SetupApplication {
 			JsonObject computer = session.computerProjection();
 			if (computer != null) view.asObject().add("computer", computer);
 		}
-		if (request.get("seenGeneration") == null) result.response().remove("storageGeneration");
 		// The computer protocol consumes its complete private state on every full reply.
 		result.response().remove("status").remove("acceptedRevision");
 		return result;
@@ -1494,6 +1493,8 @@ public final class SetupApplication {
 		if (session.usesCompactStorage() && !computer)
 			response.add("status", JsonObject.readFrom(session.format4Status(generations.get(matchId), clock.millis())));
 		if (computer) {
+			Long generation = generations.get(matchId);
+			if (generation != null) response.add("storageGeneration", generation);
 			JsonObject projection = session.computerProjection();
 			if (projection != null) response.get("state").asObject().add("computer", projection);
 		}
@@ -1576,7 +1577,7 @@ public final class SetupApplication {
 				if (viewValue == null || !viewValue.isObject()) continue;
 				JsonObject view = viewValue.asObject();
 				if (!record.matchId.equals(view.getString("matchId", null)) || !"home".equals(view.getString("callerRole", null))) continue;
-				JsonObject summary = MatchRowSummary.scoreboard(view);
+				JsonObject summary = new LobbyScoreboard().scoreboard(view);
 				if (resumeDocument != null) addResumeDetails(payload, summary, resumeDocument, now);
 				result.put(record.matchId, summary);
 			} catch (RuntimeException invalid) { /* Stored scalar facts are unavailable for this entry. */ }

@@ -9,14 +9,27 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class SetupBrowseSummaryTest {
 	private static final String MATCH = "12345678-1234-1234-1234-123456789abc";
+
+	@Test void suspendedRowCannotCertifyAWaitEvenWithAnActiveHumanClock() {
+		long now = 1000;
+		var retention = new SetupSession.SaveResumeState(now);
+		retention.humanDecisionSince = now;
+		var row = new MatchRowSummary(MATCH, 2, new JsonObject().add("phase", "PLAY"), "away", "home",
+			null, false, false, retention, -1);
+		assertTrue(row.waitingForHuman("away", now));
+		retention.suspendedAt = now;
+		assertFalse(row.waitingForHuman("away", now));
+	}
 
 	@Test void readsOnlyPublicScalarsFromCheckpointWithoutRecoveringEngine() throws Exception {
 		RecoveryRepository recovery = mock(RecoveryRepository.class);

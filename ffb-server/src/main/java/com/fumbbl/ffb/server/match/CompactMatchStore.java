@@ -132,7 +132,7 @@ final class CompactMatchStore {
     Map<String, MatchRowSummary.Stored> summaries(List<String> ids, LobbyReadBudget budget) throws SQLException {
         if (ids.isEmpty()) return Map.of();
         try (var db = connections.open()) {
-            return MatchRowSummary.read(db, true, ids, budget);
+            return new MatchRowSummaryReader().read(db, true, ids, budget);
         }
     }
 

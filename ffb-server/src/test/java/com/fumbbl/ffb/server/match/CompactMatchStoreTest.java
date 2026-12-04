@@ -228,17 +228,7 @@ class CompactMatchStoreTest {
                 var session = game.session;
                 boolean compact = game == fixture;
                 if (!compact) assertTrue(recovery.save(new RecoveryRepository.Record(oldId, 1, session.recoveryArtifact(), session), 0));
-                long current = 1;
-                while (!"home".equals(session.rowSummary().actor())) {
-                    assertTrue(current < 10);
-                    var view = session.reply("load", "ACCEPTED", false, "away").get("state").asObject();
-                    var decision = game.recordedDecision(view, "decision" + current, (int)current);
-                    assertEquals("ACCEPTED", session.apply("away", decision).getString("code", null));
-                    session.recordPlayerActivity("away", now);
-                    if (compact) assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, current, session, null, () -> {}));
-                    else assertTrue(recovery.save(new RecoveryRepository.Record(oldId, current + 1, session.recoveryArtifact(), session), current));
-                    current++;
-                }
+                long current = advanceToHumanDecision(game, now, recovery);
                 session.startSaveResumeRetention(now);
                 if (compact) {
                     assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, current, session, null, () -> {}));
@@ -251,6 +241,10 @@ class CompactMatchStoreTest {
                 var probe = request("parked", "load").set("matchId", game.document.matchId)
                     .add("seenRevision", session.revision()).add("seenGeneration", current + 1);
                 assertEquals("UNCHANGED", app.handleComputerWithOutcome("away", probe).response().getString("code", null));
+                if (!compact) {
+                    probe.set("seenGeneration", current);
+                    assertEquals("RECOVERY_CORRUPT", app.handleComputerWithOutcome("away", probe).response().getString("code", null));
+                }
             }
             var ids = List.of(id, oldId);
             var docs = Map.of(id, fixture.document, oldId, legacy.document);
@@ -278,6 +272,22 @@ class CompactMatchStoreTest {
         }
     }
 
+    private long advanceToHumanDecision(BogrukEngineFixture game, long now, JdbcRecoveryRepository recovery) throws Exception {
+        var session = game.session;
+        long current = 1;
+        while (!"home".equals(session.rowSummary().actor())) {
+            assertTrue(current < 10);
+            var view = session.reply("load", "ACCEPTED", false, "away").get("state").asObject();
+            var decision = game.recordedDecision(view, "decision" + current, (int)current);
+            assertEquals("ACCEPTED", session.apply("away", decision).getString("code", null));
+            session.recordPlayerActivity("away", now);
+            if (session.usesCompactStorage()) assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, current, session, null, () -> {}));
+            else assertTrue(recovery.save(new RecoveryRepository.Record(game.document.matchId, current + 1, session.recoveryArtifact(), session), current));
+            current++;
+        }
+        return current;
+    }
+
     @Test void compactInventoryAndProbesFollowSaveAndResumeAtOneRevision() throws Exception {
         execute("CREATE TABLE ffb_prepared_matches(match_id VARCHAR(36) PRIMARY KEY, document_version INT)");
         execute("INSERT INTO ffb_prepared_matches VALUES ('" + id + "',3)");
@@ -287,16 +297,23 @@ class CompactMatchStoreTest {
         execute("CREATE TABLE ffb_match_recovery(matchid VARCHAR(36),generation BIGINT,computer_work_until_epoch_ms BIGINT)");
         var inventory = new V2PreparationService(this::connection, null, null, Clock.systemUTC());
         var app = worker();
-        long generation = 1;
+        long generation = advanceToHumanDecision(fixture, System.currentTimeMillis(), null);
+        int revision = fixture.session.revision();
+        var probe = request("parked", "load").add("seenRevision", revision).add("seenGeneration", generation);
+        assertEquals("UNCHANGED", worker().handleComputerWithOutcome("away", probe).response().getString("code", null));
         for (String operation : List.of("saveRequest", "saveAccept", "resumeRequest", "resumeAccept")) {
-            String role = operation.endsWith("Accept") ? "away" : "home";
-            var req = request(operation, operation);
+            // A computer proposal leaves the human decision clock running, isolating the proposal guard.
+            String role = operation.endsWith("Accept") ? "home" : "away";
+            var req = request(operation, operation).set("expectedRevision", revision);
             if (operation.endsWith("Accept"))
                 req.add("proposalId", app.handle(role, request("load", "load")).get("state").asObject().get("saveResume").asObject().get("proposalId"));
-            assertTrue(app.handleWithOutcome(role, req).publish());
-            generation++;
-            var probe = request("parked", "load").add("seenRevision", 0).add("seenGeneration", generation);
-            assertEquals("ACCEPTED", worker().handleComputerWithOutcome("away", probe).response().getString("code", null));
+            var outcome = app.handleWithOutcome(role, req);
+            assertTrue(outcome.publish(), outcome.response()::toString);
+            assertEquals(revision, outcome.response().getInt("acceptedRevision", -1));
+            assertEquals(++generation, outcome.response().get("status").asObject().getLong("generation", -1));
+            probe.set("seenGeneration", generation);
+            var reply = worker().handleComputerWithOutcome("away", probe).response();
+            assertEquals(operation.equals("resumeAccept") ? "UNCHANGED" : "ACCEPTED", reply.getString("code", null), reply::toString);
             assertEquals(!operation.equals("saveAccept"), inventory.activeComputerMatches().matches().contains(id));
         }
     }
@@ -500,6 +517,8 @@ class CompactMatchStoreTest {
             .add("reason", "Pursue the ball").add("nextPolicyState", policy));
         var accepted = app.handleComputerWithOutcome("away", req);
         assertTrue(accepted.publish(), accepted.response()::toString);
+        assertEquals(2, accepted.response().getLong("storageGeneration", -1));
+        assertEquals(2, app.publishedState(id, "away", true).getLong("storageGeneration", -1));
         var duplicate = worker().handleComputerWithOutcome("away", req);
         assertFalse(duplicate.publish());
         assertTrue(duplicate.response().getBoolean("duplicate", false));

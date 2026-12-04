@@ -593,7 +593,10 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			request.set("version", 1);
 			SetupApplication.HandleOutcome outcome = setup.handleComputerWithOutcome(role, request);
 			JsonObject response = outcome.response();
-			if ("ACCEPTED".equals(response.getString("code", ""))) publisher.enrollComputer(connection, matchId);
+			boolean supportsProbes = publisher.supportsComputerProbes(connection, matchId)
+				|| "load".equals(request.getString("operation", "")) && request.get("seenGeneration") != null;
+			if (!supportsProbes) response.remove("storageGeneration");
+			if ("ACCEPTED".equals(response.getString("code", ""))) publisher.enrollComputer(connection, matchId, supportsProbes);
 			send(connection, response);
 			publisher.publishStopped(matchId, connection, response.getString("code", ""));
 			notifyComputerOfSetupOutcome(matchId, request, outcome, true);

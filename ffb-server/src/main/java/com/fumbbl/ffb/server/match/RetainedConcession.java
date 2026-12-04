@@ -91,7 +91,7 @@ final class RetainedConcession {
         JsonArray events = completion.get("events").asArray();
         JsonObject terminal = events.get(events.size() - 1).asObject().get("state").asObject();
         var computer = new ComputerOpponentService(null).member(document);
-        return new MatchRowSummary(document.matchId, completion.get("finalRevision").asInt(), MatchRowSummary.scoreboard(terminal),
+        return new MatchRowSummary(document.matchId, completion.get("finalRevision").asInt(), new LobbyScoreboard().scoreboard(terminal),
             computer == null ? null : computer.role, terminal.get("actor").asString(), null, true, false, null, -1);
     }
 

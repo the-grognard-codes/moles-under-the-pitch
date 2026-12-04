@@ -2490,6 +2490,10 @@ public final class SetupSession {
 			if (history.size() > HISTORY_LIMIT) throw new IllegalArgumentException("Save request history limit");
 		}
 
+		boolean certifiesComputerWait(long now) {
+			return !abandoned && !suspended() && proposal == null && humanDecisionSince >= 0 && !inactive(true, now);
+		}
+
 		boolean inactive(boolean computerMatch, long now) {
 			long start = retentionStart(computerMatch);
 			return start >= 0 && now - start >= retentionMillis(computerMatch);

@@ -12,7 +12,7 @@ The lobby and the index use the same retention rule. Zero denotes unplayable and
 
 ## Dispatcher and admission
 
-The child reports its observed gameplay revision and storage generation when it parks. On a retry the daemon passes both to its next worker. Only an authorized computer load can request the abbreviated reply. A changed generation, expired clock, pending proposal, suspension, pending reaction, failed or terminal engine, or computer-owned decision takes the ordinary full-reply path. Legacy servers can receive a plain load after declining the optional probe fields.
+The child reports its observed gameplay revision and storage generation when it parks. On a retry the daemon passes both to its next worker. An authorized computer load opts the worker into generation-bearing replies and publications for that match. Its first retry after acting or receiving a publication can use the abbreviated reply. A changed generation, expired clock, pending proposal, suspension, pending reaction, failed or terminal engine, or computer-owned decision takes the ordinary full-reply path. Legacy servers can receive a plain load after declining the optional probe fields.
 
 The inventory reads the stored work deadline for both formats. The existing move, save, suspension and resume notifications still reach the daemon. Compact restoration checks the shared resident slot and byte budgets before decoding the snapshot. Commit admission accounts for the new snapshot size.
 
@@ -26,13 +26,13 @@ mvn -pl ffb-server -am test -Dtest=CompactMatchStoreTest -Dsurefire.failIfNoSpec
 
 ## Evidence from this checkout
 
-On MariaDB 10.11.19, the mixed-page case deliberately replaced both snapshots with unreadable data. The lobby returned both scoreboards and their resume deadlines, and both matching probes returned `UNCHANGED` with zero resident sessions. A stale generation and a due clock required full recovery and detected the damaged compact snapshot. The save/resume inventory case covered four generation changes at revision zero. A cold resume at the suspension deadline recorded abandonment and left the indexed value at zero.
+On MariaDB 10.11.19, the mixed-page case deliberately replaced both snapshots with unreadable data. The lobby returned both scoreboards and their resume deadlines, and both matching probes returned `UNCHANGED` with zero resident sessions. Stale generations required full recovery in both stores. The due clock also forced compact recovery. Starting from a human-owned decision, the save/resume inventory case checked each newly committed generation at a fixed gameplay revision. The probe returned `UNCHANGED` before saving and after the accepted resume, and returned full replies during both proposals and the suspension. A cold resume at the suspension deadline recorded abandonment and left the indexed value at zero.
 
 The 100-entry legacy lobby test retained its two-connection page budget, including the first read before the repository knows whether the companion table exists. The dispatcher transport test passed a real generation across child processes, received the abbreviated reply and parked again.
 
 The compact workload measured whole-worker p99 of 72.78 ms early and 86.02 ms late. Another run overlapping other builds measured 143.39 ms early and 87.73 ms late. This run did not establish the 100 ms bound under contention.
 
-## Validation
+## Validation before review
 
 - The focused Java run passed 76 tests, including all 29 compact-store cases. Two passing runs measured early/late whole-worker p99 of 55.61/72.99 ms and 105.49/68.30 ms respectively. The fixed-budget JDBC lobby case passed separately on MariaDB. The JDBC pool, bounds, probe, publication, authorization, recovery-budget, healthy-worker and empty-schema bootstrap checks passed. Both V2 runtime integration cases passed, including the unknown terminal commit and exact retry. The full-time smoke test also passed.
 - All 99 computer-player tests, 613 browser unit tests and 40 hosted browser tests passed. The lobby read bounds, expiry, preparation lifecycle, computer selection and skill-prompt journeys passed with pinned Chrome for Testing 151.0.7922.34. The preparation and selection reruns served an empty stylesheet for the unreachable Google Fonts import and used local fallback fonts.
@@ -42,3 +42,17 @@ The compact workload measured whole-worker p99 of 72.78 ms early and 86.02 ms la
 - A local redacted Gitleaks scan of the existing commit history reported 63 findings. That history predates this uncommitted change. The changed-file scan passed.
 - All 73 registered browser interaction suites ran. Across retries, 69 passed. Four still failed: `reroll-choices-ui`, `reroll-readiness-ui`, `roundup6-presentation-ui` and `movement-alignment-ui`. The reroll cases timed out or lost their browser target. Movement alignment collected too few animation frames. The Roundup 6 touchdown splash assertion also failed against the unchanged browser source. The browser interaction gate remained red. The isolated retries of reroll accounting and Hail Mary Pass passed.
 - All Maven modules packaged with tests skipped. Unsharded `mvn clean install` attempts lost the Surefire process with exit 137 during native tests. All four Java 21 Maven verification shards and the native coverage gate subsequently passed.
+
+## PR review verification
+
+The computer proposed the save at gameplay revision 1 while the human owed the decision. Removing the proposal check made the generation-3 probe incorrectly return `UNCHANGED`. Removing the suspension check separately made a suspended row with a running human clock certify a wait. Both regressions failed their tests in isolated builds. With both checks present, the save/resume sequence, stale legacy recovery, computer action reply and publication checks passed.
+
+Whole-worker p99 on MariaDB 10.11.19 was 36.07 ms early and 45.40 ms late in the focused run. The native shard measured 74.54 ms early and 87.20 ms late.
+
+The 613 browser unit tests and 40 hosted browser cases passed. All 76 interaction suites ran with Chromium 158 from the npm registry because the pinned Chrome 151 download was unavailable. On retry, 74 passed. Reroll choices timed out and Roundup 6 displayed the drive tracker before the touchdown splash. The preparation and computer-selection retries used local fallback fonts. All 99 computer-player tests passed together on rerun.
+
+The operating-envelope workload still stopped before it could measure p99. The archived seed returned `RECOVERY_UNSUPPORTED`. With a generated seed, the first ordinary action succeeded and the following current-match listing returned `PERSISTENCE_FAILED`. The workload creates a marker-9 database. The listing queries the membership dismissal column introduced at marker 11.
+
+An unsharded Java 21 `mvn clean install` passed all modules with a 2,200 MiB Surefire heap. The native coverage gate verified all 210 registered suites from the four Java 21 shards, including 1,390 passing tests and 16 allowed skips. The JDBC healthy-worker and V2 terminal-commit cases passed on sequential retry. All 82 browser-boundary, adapter and publisher tests passed. The standalone game-service build passed all 29 tests. Static assets, site checks, DEV and PROD Hosting artifacts, deployment identity checks, Node tooling and the changed-file secret scan passed.
+
+The substitute workflow linter flagged existing Node 20 actions. The redacted local history scan found 63 findings in existing commits. PowerShell tooling, pinned Docker workflow lint and the Windows Docker Desktop case did not run because the worker lacked the tools or platform. Live Firebase acceptance and deployment and the GitHub-hosted secret scan require external services or credentials.

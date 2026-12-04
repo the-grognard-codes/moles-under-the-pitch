@@ -169,7 +169,7 @@ class ActiveMatchPublisherTest {
 		publisher.enrollPlayer(coach, player, "match");
 		publisher.enrollPlayer(opponent, player, "match");
 		publisher.watch(spectator, watcher, "match", "watch");
-		publisher.enrollComputer(computer, "match");
+		publisher.enrollComputer(computer, "match", false);
 		JsonObject frame = new JsonObject().add("version", 2).add("type", "stagedPlacement")
 			.add("baseRevision", 8).add("stageSeq", 1);
 
@@ -255,9 +255,9 @@ class ActiveMatchPublisherTest {
 		BrowserConnection computer = mock(BrowserConnection.class);
 		new PublicationTestGrants().allow(access, target -> "away");
 		when(setup.publishedState("match", "away", true)).thenReturn(new JsonObject().add("type", "setupState").add("code", "ACCEPTED")
-			.add("state", new JsonObject().add("callerRole", "away")));
+			.add("storageGeneration", 8).add("state", new JsonObject().add("callerRole", "away")));
 		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
-		publisher.enrollComputer(computer, "match");
+		publisher.enrollComputer(computer, "match", true);
 
 		publisher.publishChat("match", null, new JsonObject());
 		verifyNoInteractions(access, computer);
@@ -266,6 +266,7 @@ class ActiveMatchPublisherTest {
 		ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
 		verify(computer).send(frame.capture());
 		assertEquals("setupState", JsonObject.readFrom(frame.getValue()).getString("type", null));
+		assertEquals(8, JsonObject.readFrom(frame.getValue()).getLong("storageGeneration", -1));
 		verify(setup, never()).handleComputerWithOutcome(any(), any(JsonObject.class));
 	}
 }

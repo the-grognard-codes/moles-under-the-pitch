@@ -387,7 +387,7 @@ public final class JdbcRecoveryRepository implements RecoveryRepository {
 	private Map<String, MatchRowSummary.Stored> readSummaries(Connection db, List<String> ids, LobbyReadBudget budget) throws SQLException {
 		if (summaryTableMissing) return Map.of();
 		try {
-			return MatchRowSummary.read(db, false, ids, budget);
+			return new MatchRowSummaryReader().read(db, false, ids, budget);
 		} catch (SQLException error) {
 			if (error.getErrorCode() != 1146) throw error;
 			summaryTableMissing = true;

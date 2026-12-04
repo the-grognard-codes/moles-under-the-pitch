@@ -53,14 +53,20 @@ final class ActiveMatchPublisher {
 		enroll(connection, new Viewer(principal, matchId, false));
 	}
 
-	void enrollComputer(BrowserConnection connection, String matchId) {
-		enroll(connection, new Viewer(null, matchId, false));
+	void enrollComputer(BrowserConnection connection, String matchId, boolean supportsProbes) {
+		enroll(connection, new Viewer(null, matchId, false, supportsProbes, new Object()));
 	}
+
+	boolean supportsComputerProbes(BrowserConnection connection, String matchId) {
+		Viewer viewer = viewers.get(connection);
+		return viewer != null && viewer.supportsProbes && viewer.matchId.equals(matchId);
+	}
+
 	private void enroll(BrowserConnection connection, Viewer viewer) {
 		if (!viewers.containsKey(connection) && viewers.size() >= V2PublicationAuthorization.MAX_TARGETS) throw new MatchService.Failure("VIEW_UNAVAILABLE");
 		Viewer previous = viewers.get(connection);
 		if (previous != null && previous.principal == viewer.principal && previous.spectator == viewer.spectator && previous.matchId.equals(viewer.matchId))
-			viewer = new Viewer(viewer.principal, viewer.matchId, viewer.spectator, previous.enrollment);
+			viewer = new Viewer(viewer.principal, viewer.matchId, viewer.spectator, viewer.supportsProbes, previous.enrollment);
 		viewers.put(connection, viewer);
 	}
 
@@ -218,6 +224,7 @@ final class ActiveMatchPublisher {
 						JsonObject response = setup.publishedState(matchId, role, recipient.viewer.principal == null);
 						if (response == null) response = recipient.viewer.principal == null
 							? setup.handleComputerWithOutcome(role, load).response() : setup.handle(role, load);
+						if (!recipient.viewer.supportsProbes) response.remove("storageGeneration");
 						response.set("requestId", JsonValue.NULL);
 						sendState(recipient.connection, response, transcript, () -> access.publicationRole(authorization, target(), slot), transcriptReserved);
 					}
@@ -280,10 +287,12 @@ final class ActiveMatchPublisher {
 		final String matchId;
 		final boolean spectator;
 		final Object enrollment;
+		final boolean supportsProbes;
 		Viewer(AuthenticatedPrincipal principal, String matchId, boolean spectator) {
-			this(principal, matchId, spectator, new Object());
+			this(principal, matchId, spectator, false, new Object());
 		}
-		Viewer(AuthenticatedPrincipal principal, String matchId, boolean spectator, Object enrollment) {
+		Viewer(AuthenticatedPrincipal principal, String matchId, boolean spectator, boolean supportsProbes, Object enrollment) {
+			this.supportsProbes = supportsProbes;
 			this.enrollment = enrollment;
 			this.principal = principal;
 			this.matchId = matchId;

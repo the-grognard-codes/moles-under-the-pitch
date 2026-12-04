@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Read stored scoreboards and resume deadlines in the lobby, and let a parked computer coach check for changes without loading the match.
-
 - Give the Star of the Show re-roll to the scoring team when it scores during the opponent's turn.
 
 - Keep match decisions private to the coach who can act. Waiting coaches and spectators see the normal waiting message, and the shared pitch and replay retain revealed match facts. Both Multiple Block dice pools appear for both coaches and spectators.

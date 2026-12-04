@@ -220,6 +220,7 @@ The internal account ID belongs in the private receipt. See the [implementation 
 **Blocked by:** ticket 7a.
 
 - Schema marker 12 is additive, with a stated rollback. The server still refuses an unexpected schema.
+- Provision the generation-bound `ffb_recovery_summary` table and its `playable_until` index. Backfill from authoritative legacy checkpoints and journals, checking the generation at write time. Rehearse rollback to marker 11 with the legacy reader and verify that recovery artifacts remain intact.
 - Each tool is identified as current or archived. `tools/r5-backup-lib.mjs` is pinned to marker 6. A supported backup and restore path for the new tables is rehearsed.
 - Clearing handles foreign keys and interrupted MariaDB DDL, and keeps accounts, teams, memberships, expired acknowledgements and settings.
 
