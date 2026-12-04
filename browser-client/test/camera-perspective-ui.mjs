@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
 import { createServer } from './browser-test-server.mjs';
 import { setCameraAngle } from './camera-controls.mjs';
 import { squarePosition } from './projected-pitch-helper.mjs';
@@ -12,7 +13,7 @@ const evidence = fileURLToPath(new URL('../../.tools/camera-perspective/', impor
 await mkdir(evidence, { recursive: true });
 const server = await createServer({ root, configFile: false, server: { host: '127.0.0.1', port: 0 } });
 await server.listen();
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await chromium.launch({ ...chromiumLaunchOptions(), headless: true });
 const errors = [];
 async function open(role, kind = 'live', options = {}) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, ...options });

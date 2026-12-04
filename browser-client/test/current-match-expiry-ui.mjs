@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
 import { createServer } from './browser-test-server.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -14,7 +15,7 @@ const removeButtonLabel = 'Acknowledge and remove';
 const server = await createServer({ root, publicDir, configFile: false, server: { host: '127.0.0.1', port: 0 } });
 await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}`;
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await chromium.launch({ ...chromiumLaunchOptions(), headless: true });
 
 async function openLobby(width, clockSkew, refreshOutcome) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });

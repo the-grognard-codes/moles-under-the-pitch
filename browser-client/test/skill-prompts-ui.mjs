@@ -3,6 +3,7 @@ import { setCameraAngle } from './camera-controls.mjs';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
 import { createServer } from './browser-test-server.mjs';
 
 const base = JSON.parse(readFileSync(new URL('./fixtures/m5a-blitz-projections.json', import.meta.url), 'utf8'))[0].actor;
@@ -18,7 +19,7 @@ const initial = { ...base, callerRole: 'away', actor: 'home', activePlayerId: ho
 const server = await createServer({ root: fileURLToPath(new URL('../', import.meta.url)), configFile: false,
   server: { host: '127.0.0.1', port: 0 } });
 await server.listen();
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await chromium.launch({ ...chromiumLaunchOptions(), headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
 const errors = []; page.on('pageerror', error => errors.push(error.message));
 const output = fileURLToPath(new URL('../test-output/skill-prompts-live/', import.meta.url)); mkdirSync(output, { recursive: true });
