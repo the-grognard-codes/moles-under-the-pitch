@@ -11,6 +11,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Bounded, ordered asynchronous delivery for one browser connection. */
 public class BrowserMatchDelivery {
+	// One explicit read can contain both an 8 MiB record and an 8 MiB keyframe.
+	static final int MAX_RECORD_PAGE_BYTES = 16 * 1024 * 1024 + 1024;
 	static final int TRACE_BYTES = 8192;
 	public interface WriteObserver {
 		void completed(String status, long queueMillis, long writeMillis, int bytes);
@@ -39,6 +41,7 @@ public class BrowserMatchDelivery {
 	private final LongSupplier clock;
 	private final Deque<QueuedMessage> messages = new ArrayDeque<>();
 	private int bytes;
+	private int largePageBytes;
 	private boolean writing;
 	private boolean closed;
 	private long writeStartedAt;
@@ -69,19 +72,19 @@ public class BrowserMatchDelivery {
 		String next = null;
 		synchronized (this) {
 			if (closed || !sink.isOpen()) return false;
-			if (!trace && queuedTiming != null && queuedTiming.trace && messages.peekFirst() != queuedTiming) {
+			if (!trace && queuedTiming != null && queuedTiming.kind == Kind.TRACE && messages.peekFirst() != queuedTiming) {
 				messages.remove(queuedTiming); bytes -= queuedTiming.bytes;
 				metrics.deliveryCleared(1, queuedTiming.bytes); queuedTiming = null;
 			}
 			QueuedMessage head = messages.peekFirst();
 			// Basic timing has priority over detail, including [old trace, next reply].
 			// Discount the in-flight trace only for admission policy, never actual capacity.
-			int inFlightTrace = !trace && writing && head != null && head.trace ? 1 : 0;
-			boolean followingOtherKind = writing && queuedTiming == head && head != null && trace != head.trace;
+			int inFlightTrace = !trace && writing && head != null && head.kind == Kind.TRACE ? 1 : 0;
+			boolean followingOtherKind = writing && queuedTiming == head && head != null && trace != (head.kind == Kind.TRACE);
 			if (queuedTiming != null && !followingOtherKind || messages.size() - inFlightTrace > 1) return false;
 			int messageBytes = message.getBytes(StandardCharsets.UTF_8).length;
 			if (messageBytes > Math.min(budget, maximumBytes - bytes) || messages.size() + 2 - inFlightTrace > maximumMessages) return false;
-			queuedTiming = new QueuedMessage(message, messageBytes, clock.getAsLong(), null, trace);
+			queuedTiming = new QueuedMessage(message, messageBytes, clock.getAsLong(), null, trace ? Kind.TRACE : Kind.ORDINARY);
 			messages.addLast(queuedTiming);
 			bytes += messageBytes;
 			metrics.deliveryQueued(messageBytes);
@@ -101,6 +104,10 @@ public class BrowserMatchDelivery {
 		return sendWithOptionalPredecessor(optional, mandatory, null);
 	}
 	boolean sendWithOptionalPredecessor(String optional, String mandatory, WriteObserver observer) {
+		return sendWithOptionalPredecessor(optional, mandatory, observer, false);
+	}
+
+	boolean sendWithOptionalPredecessor(String optional, String mandatory, WriteObserver observer, boolean recordPage) {
 		String next = null;
 		boolean close = false;
 		boolean accepted = false;
@@ -115,8 +122,13 @@ public class BrowserMatchDelivery {
 				queuedTiming = null;
 			}
 			int messageBytes = mandatory.getBytes(StandardCharsets.UTF_8).length;
+			// Allow one oversized range response alongside the normal queue. A live state
+			// arriving while that response is in flight must still fit the ordinary budget.
+			boolean largePage = recordPage && messageBytes > maximumBytes;
+			int available = largePage ? (largePageBytes == 0 ? MAX_RECORD_PAGE_BYTES : 0)
+				: maximumBytes - (bytes - largePageBytes);
 			if (closed || !sink.isOpen()) { /* Reject outside the lock below. */ }
-			else if (messages.size() >= maximumMessages || messageBytes > maximumBytes - bytes) {
+			else if (messages.size() >= maximumMessages || messageBytes > available) {
 				closed = true;
 				writing = false;
 				metrics.outboundOverload();
@@ -131,13 +143,14 @@ public class BrowserMatchDelivery {
 					int optionalBytes = optional.getBytes(StandardCharsets.UTF_8).length;
 					if (optionalBytes <= maximumBytes - bytes - messageBytes) {
 						admittedOptionalBytes = optionalBytes;
-						messages.addLast(new QueuedMessage(optional, optionalBytes, clock.getAsLong()));
+						messages.addLast(new QueuedMessage(optional, optionalBytes, clock.getAsLong(), null, Kind.ORDINARY));
 						bytes += optionalBytes;
 						metrics.deliveryQueued(optionalBytes);
 					}
 				}
-				messages.addLast(new QueuedMessage(mandatory, messageBytes, clock.getAsLong(), observer));
+				messages.addLast(new QueuedMessage(mandatory, messageBytes, clock.getAsLong(), observer, recordPage ? Kind.RECORD_PAGE : Kind.ORDINARY));
 				accepted = true;
+				if (largePage) largePageBytes = messageBytes;
 				bytes += messageBytes;
 				metrics.deliveryQueued(messageBytes);
 				if (!writing) {
@@ -178,7 +191,10 @@ public class BrowserMatchDelivery {
 		boolean close = false;
 		List<QueuedMessage> discarded = List.of();
 		synchronized (this) {
-			if (!closed && writing && now - writeStartedAt >= timeoutMillis) {
+			QueuedMessage head = messages.peekFirst();
+			// Record pages may take seconds to transfer. Allow 256 KiB/s plus the usual stall margin.
+			long transferMillis = head != null && head.kind == Kind.RECORD_PAGE ? head.bytes * 1000L / (256 * 1024) : 0;
+			if (!closed && writing && now - writeStartedAt >= timeoutMillis + transferMillis) {
 				discarded = new ArrayList<>(messages);
 				closed = true;
 				writing = false;
@@ -226,6 +242,7 @@ public class BrowserMatchDelivery {
 			}
 			if (completed == queuedTiming) queuedTiming = null;
 			if (completed != null) {
+				if (completed.bytes > maximumBytes) largePageBytes = 0;
 				bytes -= completed.bytes;
 				metrics.deliveryCompleted(completed.bytes);
 			}
@@ -256,26 +273,9 @@ public class BrowserMatchDelivery {
 		if (next != null) write(next);
 	}
 
-	private static class QueuedMessage {
-		private final int bytes;
-		private final long queuedAt;
-		private final String text;
-		private final WriteObserver observer;
-		private final boolean trace;
-		private QueuedMessage(String text, int bytes, long queuedAt) {
-			this(text, bytes, queuedAt, null);
-		}
-		private QueuedMessage(String text, int bytes, long queuedAt, WriteObserver observer) {
-			this(text, bytes, queuedAt, observer, false);
-		}
-		private QueuedMessage(String text, int bytes, long queuedAt, WriteObserver observer, boolean trace) {
-			this.text = text;
-			this.bytes = bytes;
-			this.queuedAt = queuedAt;
-			this.observer = observer;
-			this.trace = trace;
-		}
-	}
+	private enum Kind { ORDINARY, TRACE, RECORD_PAGE }
+
+	private record QueuedMessage(String text, int bytes, long queuedAt, WriteObserver observer, Kind kind) { }
 
 	private void closeSlowConsumer() {
 		try {

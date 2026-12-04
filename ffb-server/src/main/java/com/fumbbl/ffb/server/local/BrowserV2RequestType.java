@@ -14,6 +14,7 @@ enum BrowserV2RequestType {
 	CURRENT_MATCHES("currentMatches"),
 	DIAGNOSTICS("diagnostics"),
 	MATCH_CHAT("matchChat"),
+	MATCH_RECORD_PAGE("matchRecordPage"),
 	MATCH_RESULT("matchResult"),
 	MATCH_TRANSCRIPT("matchTranscript"),
 	MOVEMENT_PREVIEW("movementPreview"),

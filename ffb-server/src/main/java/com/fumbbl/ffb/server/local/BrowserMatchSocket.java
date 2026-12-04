@@ -103,11 +103,20 @@ public class BrowserMatchSocket implements BrowserConnection {
 	}
 
 	@Override
+	public void sendRecordPage(String message) {
+		send(message, true);
+	}
+
+	@Override
 	public void send(String message) {
+		send(message, false);
+	}
+
+	private void send(String message, boolean recordPage) {
 		BrowserMatchDelivery.WriteObserver observer = timing.claimWriteObserver();
 		if (!active.get()) { unobserved(observer, "closed"); return; }
 		BrowserMatchDelivery activeDelivery = delivery;
-		if (activeDelivery != null) activeDelivery.sendWithOptionalPredecessor(null, message, observer);
+		if (activeDelivery != null) activeDelivery.sendWithOptionalPredecessor(null, message, observer, recordPage);
 		else unobserved(observer, "unavailable");
 	}
 

@@ -12,6 +12,34 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class BrowserMatchDeliveryTest {
+	@Test void oneLargeRecordPageCanTravelAlongsideTheBoundedLiveQueue() {
+		var sink = new DelayedSink();
+		var delivery = new BrowserMatchDelivery(sink, new BrowserMatchTransportMetrics(), 4, 100);
+		String large = "x".repeat(101);
+		assertTrue(delivery.send("first"));
+		assertTrue(delivery.sendWithOptionalPredecessor(null, large, null, true));
+		assertTrue(delivery.send("next-state"));
+		sink.completeNext();
+		sink.completeNext();
+		assertEquals(List.of("first", large, "next-state"), sink.messages);
+		assertTrue(delivery.sendWithOptionalPredecessor(null, large, null, true));
+		assertFalse(delivery.sendWithOptionalPredecessor(null, large, null, true));
+		assertEquals(1013, sink.closeCode);
+	}
+	@Test void slowRecordPageCanFinishBeforeLiveDeliveryResumesItsUsualDeadline() {
+		var sink = new DelayedSink();
+		var now = new AtomicLong();
+		var delivery = new BrowserMatchDelivery(sink, new BrowserMatchTransportMetrics(), 4, 100, now::get);
+		String page = "x".repeat(1024 * 1024);
+		assertTrue(delivery.sendWithOptionalPredecessor(null, page, null, true));
+		assertTrue(delivery.send("live"));
+		now.set(5000);
+		assertFalse(delivery.expireIfStalled(now.get(), 2000));
+		sink.completeNext();
+		assertEquals(List.of(page, "live"), sink.messages);
+		assertTrue(delivery.expireIfStalled(now.addAndGet(2000), 2000));
+	}
+
 	@Test void inFlightDetailDoesNotBlockTheNextReplysBasicTiming() {
 		DelayedSink sink = new DelayedSink(); BrowserMatchTransportMetrics metrics = new BrowserMatchTransportMetrics();
 		BrowserMatchDelivery delivery = new BrowserMatchDelivery(sink, metrics, 3, 1000);

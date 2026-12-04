@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.db.JdbcRequestConnections;
 import com.fumbbl.ffb.server.local.BrowserConnection;
 import com.fumbbl.ffb.server.local.BrowserV2Adapter;
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
@@ -721,6 +722,150 @@ class CompactMatchStoreTest {
             System.out.printf("COMPACT_DB %s write-p99=%.2f ms restore-p90=%.2f ms worker-p99=%.2f ms%n",
                 stage == 0 ? "early" : "late", writes[stage][98] / 1e6, restores[stage][8] / 1e6, tasks[stage][98] / 1e6);
         }
+    }
+
+    private SetupApplication historyReader(int documentVersion) throws Exception {
+        try (var ddl = getClass().getResourceAsStream("/local-schema/003-prepared-matches.sql")) {
+            execute(new String(ddl.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        try (var db = direct(); var insert = db.prepareStatement(
+            "INSERT INTO ffb_prepared_matches VALUES (?, ?, 'private prepared document is never decoded')")) {
+            insert.setString(1, id);
+            insert.setInt(2, documentVersion);
+            insert.executeUpdate();
+        }
+        var service = new MatchService(new JdbcMatchRepository(this::connection), null, null);
+        return SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
+    }
+
+    @Test void aStagedSeedCannotBeReadUntilThePreparationPublishesIt() throws Exception {
+        var app = historyReader(2);
+        assertEquals("NOT_FOUND", assertThrows(MatchService.Failure.class,
+            () -> app.seekMatchRecords(id, 0, 1)).code);
+        for (int published : new int[]{3, 4}) {
+            execute("UPDATE ffb_prepared_matches SET document_version=" + published);
+            assertEquals(1, app.matchRecordPage(id, 0, 1).getInt("next", -1));
+        }
+    }
+
+    @Test void terminalFixtureSeeksAndPagesOnlyTheRecordedProjection() throws Exception {
+        assertEquals("ACCEPTED", worker().handle("home", request("finish", "concede")).getString("code", null));
+        var app = historyReader(4);
+        // The terminal state and records exist, without ticket 10's completed artifact.
+        execute("UPDATE compact_state SET terminal=TRUE, snapshot='unreadable private snapshot'");
+        JsonObject page = app.seekMatchRecords(id, 1, 8);
+        assertEquals(2, page.getInt("total", -1));
+        assertEquals(1, page.getInt("from", -1));
+        assertEquals(2, page.getInt("next", -1));
+        assertEquals(6, page.size());
+        JsonObject frame = new Format4Json().readKeyframe(page.get("keyframe").toString());
+        assertEquals(0, frame.get("view").asObject().getInt("revision", -1));
+        JsonObject record = new Format4Json().readRecord(page.get("records").asArray().get(0).toString());
+        assertEquals(1, record.getInt("revision", -1));
+        assertEquals("FULL_TIME", record.getString("kind", null));
+        assertTrue(app.matchRecordPage(id, 2, 8).get("records").asArray().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> app.seekMatchRecords(id, 2, 1));
+        assertThrows(IllegalArgumentException.class, () -> app.matchRecordPage(id, 3, 1));
+        execute("UPDATE compact_record SET record_json=JSON_SET(record_json,'$.offer','private') WHERE revision=1");
+        assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
+            () -> app.matchRecordPage(id, 1, 1)).code);
+        execute("UPDATE compact_record SET keyframe=NULL WHERE revision=0");
+        assertThrows(MatchService.Failure.class, () -> app.seekMatchRecords(id, 1, 1));
+    }
+
+    @Test void aLargeStoredRecordTravelsAloneAndTheCursorStillAdvances() throws Exception {
+        worker().handle("home", request("finish", "concede"));
+        var app = historyReader(4);
+        JsonObject record = app.matchRecordPage(id, 1, 1).get("records").asArray().get(0).asObject();
+        execute("INSERT INTO compact_record SELECT match_id,2,3,JSON_SET(record_json,'$.revision',2,"
+            + "'$.patch.baseRevision',1),NULL FROM compact_record WHERE revision=1");
+        execute("UPDATE compact_state SET revision=2,generation=3");
+        JsonArray changes = new JsonArray();
+        JsonObject change = new JsonObject().add("modelChangeId", "fieldModelSetPlayerState")
+            .add("modelChangeKey", "p".repeat(200)).add("modelChangeValue", 0);
+        for (int index = 0; index < 2048; index++) changes.add(change);
+        record.set("outcomes", new JsonArray().add(new JsonObject().add("commandNr", 1)
+            .add("modelChangeList", new JsonObject().add("modelChangeArray", changes))));
+        String encoded = new Format4Json().encode(record);
+        assertTrue(encoded.length() > 512 * 1024);
+        try (var db = direct(); var update = db.prepareStatement("UPDATE compact_record SET record_json=? WHERE revision=1")) {
+            update.setBytes(1, encoded.getBytes(StandardCharsets.UTF_8));
+            assertEquals(1, update.executeUpdate());
+        }
+        for (int from = 0; from < 3; from++) {
+            JsonObject page = app.matchRecordPage(id, from, 8);
+            assertEquals(from + 1, page.getInt("next", -1));
+            assertEquals(from, page.get("records").asArray().get(0).asObject().getInt("revision", -1));
+        }
+        execute("DELETE FROM compact_record WHERE revision=2");
+        assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
+            () -> app.matchRecordPage(id, 0, 8)).code);
+    }
+
+    private long handlerReads(JdbcRequestConnections pool) throws SQLException {
+        long reads = 0;
+        try (var db = pool.open(); var sql = db.createStatement();
+             var rows = sql.executeQuery("SHOW SESSION STATUS LIKE 'Handler_read%'")) {
+            while (rows.next()) reads += rows.getLong(2);
+        }
+        return reads;
+    }
+
+    @Test void longMatchReadsHaveBoundedIndexedWindowsAndRefuseMissingRevisions() throws Exception {
+        int last = 16392;
+        // Fixed-size public patches and the seed roster at every 32nd revision isolate seek cost.
+        // The projection is intentionally constant across this synthetic match.
+        JsonObject patch = new JsonObject().add("baseRevision", 0).add("sections", new JsonObject())
+            .add("removeSections", new JsonArray()).add("players", new JsonArray()).add("removePlayers", new JsonArray());
+        JsonObject record = new JsonObject().add("formatVersion", 4).add("revision", 1).add("matchId", id)
+            .add("kind", "ACTION").add("actor", new JsonObject().add("side", "home").add("teamId", id + ":home"))
+            .add("at", 1).add("decision", new JsonObject().add("operation", "action")).add("outcomes", new JsonArray())
+            .add("presentation", new JsonArray()).add("patch", patch);
+        try (var db = direct(); var insert = db.prepareStatement(
+            "INSERT INTO compact_record SELECT seed.match_id,seq,seq+1,"
+                + "JSON_SET(?, '$.revision', seq, '$.patch.baseRevision', seq-1),"
+                + "IF(MOD(seq,32)=0,JSON_SET(seed.keyframe,'$.view.revision',seq),NULL) "
+                + "FROM seq_1_to_16392 CROSS JOIN compact_record seed WHERE seed.revision=0")) {
+            insert.setString(1, record.toString());
+            assertEquals(last, insert.executeUpdate());
+        }
+        execute("UPDATE compact_state SET revision=16392, generation=16393, terminal=TRUE");
+        int[] anchors = {0, 8192, 16384};
+        long[][] timings = new long[anchors.length][101];
+        var reader = historyReader(4);
+        String pooledUrl = URL + "?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1";
+        try (var pool = new JdbcRequestConnections(pooledUrl, "root", PASSWORD, true)) {
+            var history = new CompactMatchHistory(pool::open, id, last + 1);
+            for (int anchor : anchors) {
+                long before = handlerReads(pool);
+                var frame = history.keyframeAtOrBefore(anchor + 8);
+                history.recordPage(frame.revision() + 1, 8);
+                long reads = handlerReads(pool) - before;
+                // One keyframe lookup and two eight-row index ranges, each with an end probe.
+                assertTrue(reads > 0 && reads <= 19, "Handler reads at revision " + anchor + ": " + reads);
+                assertEquals(1, pool.connectionAttempts(), "History queries must reuse the pooled session");
+            }
+        }
+        for (int sample = -3; sample < timings[0].length; sample++) {
+            for (int index = 0; index < anchors.length; index++) {
+                int anchor = anchors[index];
+                long start = System.nanoTime();
+                JsonObject page = reader.seekMatchRecords(id, anchor + 8, 8);
+                if (sample >= 0) timings[index][sample] = System.nanoTime() - start;
+                assertEquals(anchor, page.get("keyframe").asObject().get("view").asObject().getInt("revision", -1));
+                assertEquals(anchor + 1, page.getInt("from", -1));
+                assertEquals(anchor + 9, page.getInt("next", -1));
+                assertEquals(8, page.get("records").asArray().size());
+            }
+        }
+        for (int index = 0; index < anchors.length; index++) {
+            Arrays.sort(timings[index]);
+            System.out.printf("RANGE_DB anchor=%d median=%.2f ms p99=%.2f ms%n",
+                anchors[index], timings[index][50] / 1e6, timings[index][99] / 1e6);
+        }
+        execute("DELETE FROM compact_record WHERE revision IN (8196,16392)");
+        assertThrows(MatchService.Failure.class, () -> reader.seekMatchRecords(id, 8200, 8));
+        assertThrows(MatchService.Failure.class, () -> reader.matchRecordPage(id, 16385, 8));
     }
 
     @Test void digestCommitsCanonicalRecordBytesInOrderAndSkipsSameRevisionWrites() throws Exception {

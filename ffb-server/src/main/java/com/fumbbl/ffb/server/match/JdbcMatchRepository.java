@@ -44,13 +44,11 @@ public final class JdbcMatchRepository implements MatchRepository {
 	}
 
 	@Override
-	public int documentVersion(String id) throws SQLException {
-		try (Connection connection = connections.open(); PreparedStatement query = connection.prepareStatement(
-			"SELECT document_version FROM ffb_prepared_matches WHERE match_id=?")) {
+	public boolean historyPublished(String id) throws SQLException {
+		try (Connection db = connections.open(); PreparedStatement query = db.prepareStatement(
+			"SELECT 1 FROM ffb_prepared_matches WHERE match_id=? AND document_version IN (3,4)")) {
 			query.setString(1, id);
-			try (ResultSet rows = query.executeQuery()) {
-				return rows.next() ? rows.getInt(1) : 0;
-			}
+			try (ResultSet row = query.executeQuery()) { return row.next(); }
 		}
 	}
 

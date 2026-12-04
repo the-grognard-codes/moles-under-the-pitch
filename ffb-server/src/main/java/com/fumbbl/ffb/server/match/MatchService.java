@@ -113,16 +113,14 @@ public final class MatchService {
 		return new Result(required(owner, matchId), false);
 	}
 
+	void requirePublishedMatch(String matchId) throws SQLException {
+		selection(matchId, 1);
+		if (!matches.historyPublished(matchId)) throw new Failure("NOT_FOUND");
+	}
+
 	public Result loadForSetup(String owner, String matchId) throws SQLException {
 		identity(owner); selection(matchId, 1);
 		return new Result(required(owner, matchId, true), false);
-	}
-
-	/** @throws Failure with NOT_FOUND if an authorized chat caller reaches an unpublished preparation */
-	void requireChatMatch(String matchId) throws SQLException {
-		selection(matchId, 1);
-		int version = matches.documentVersion(matchId);
-		if (version != 3 && version != 4) throw new Failure("NOT_FOUND");
 	}
 
 	/** Atomically persists the terminal replay artifact after the one activation transition. */

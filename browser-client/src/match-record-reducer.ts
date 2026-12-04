@@ -1,5 +1,5 @@
 import { validateRecordedView } from './match-record-protocol.ts';
-import type { MatchKeyframe, MatchRecord, MatchStatus, RecordedView } from './match-record-protocol.ts';
+import type { MatchKeyframe, MatchRecord, MatchRecordPage, MatchStatus, RecordedView } from './match-record-protocol.ts';
 
 export type ReducedMatch = {
   matchId: string;
@@ -73,4 +73,17 @@ function differences(before: unknown, after: unknown, path: string, found: strin
       if (found.length >= 16) break;
     }
   } else found.push(path);
+}
+
+/** A seek can move backwards while preserving the latest authorized status. */
+export function applyMatchRecordPage(current: ReducedMatch, page: MatchRecordPage) {
+  let match = page.keyframe
+    ? applyMatchKeyframe({ ...current, view: null }, page.keyframe).match : current;
+  if (page.from !== (match.view?.revision ?? -1) + 1) throw Error('Format-4 page has a revision gap');
+  const views: RecordedView[] = page.keyframe ? [page.keyframe.view] : [];
+  for (const record of page.records) {
+    match = applyMatchRecord(match, record);
+    views.push(match.view!);
+  }
+  return { match, views };
 }

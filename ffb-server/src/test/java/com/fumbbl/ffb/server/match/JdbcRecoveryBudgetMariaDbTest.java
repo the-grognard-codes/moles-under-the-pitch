@@ -5,7 +5,6 @@ import com.fumbbl.ffb.server.db.JdbcRequestConnections;
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
 
 import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -102,10 +101,9 @@ class JdbcRecoveryBudgetMariaDbTest {
 	private JsonObject endTurnRequest(SetupSession session, String id, String requestId) {
 		JsonObject state = session.reply("view", "ACCEPTED", false, "home").get("state").asObject();
 		state = SetupSessionMovementTest.Fixture.actingView(session, state);
-		for (JsonValue value : state.get("actions").asArray()) if ("endTurn".equals(value.asObject().getString("kind", null)))
-			return new JsonObject().add("version", 1).add("type", "setup").add("operation", "action").add("requestId", requestId)
-				.add("matchId", id).add("expectedRevision", state.getInt("revision", -1)).add("actionId", value.asObject().get("id"));
-		throw new AssertionError("Expected a regular end turn");
+		JsonObject endTurn = SetupSessionMovementTest.Fixture.requireRegularEndTurn(state);
+		return new JsonObject().add("version", 1).add("type", "setup").add("operation", "action").add("requestId", requestId)
+			.add("matchId", id).add("expectedRevision", state.getInt("revision", -1)).add("actionId", endTurn.get("id"));
 	}
 	private int journalCount() throws Exception { try (Connection connection = direct(); Statement sql = connection.createStatement(); var row = sql.executeQuery("SELECT COUNT(*) FROM ffb_match_recovery_journal")) { row.next(); return row.getInt(1); } }
 	private Connection direct() throws Exception { return DriverManager.getConnection(base + "?connectTimeout=500&socketTimeout=1500", "root", password); }

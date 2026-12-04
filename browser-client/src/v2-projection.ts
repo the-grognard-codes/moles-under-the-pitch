@@ -20,6 +20,7 @@ const fields: Record<string, string[]> = {
   stagedPlacement: ['code', 'matchId', 'baseRevision', 'stageSeq', 'players', 'selectedPlayerIds'],
   preparationChanged: ['code', 'matchId'], setupState: ['code', 'duplicate', 'state'],
   matchResult: ['code', 'result', 'event'],
+  matchRecordPage: ['code', 'matchId', 'page'],
   matchTranscript: ['code', 'matchId', 'page'],
   routePreview: ['code', 'matchId', 'route'],
   movementRange: ['code', 'matchId', 'range'],
@@ -49,6 +50,7 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
       throw Error('Invalid setup diagnostics');
     allowed.push('setupErrors');
   }
+  // Format-4 status and retry receipts are part of ticket #664.
   if (message.type === 'setupState' && Object.hasOwn(message, 'status')) {
     const status = validateMatchStatus(message.status);
     const state = message.state as Record<string, unknown> | null | undefined;

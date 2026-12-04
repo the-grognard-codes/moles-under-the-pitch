@@ -4,7 +4,6 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -13,7 +12,7 @@ import java.util.Map;
 /** Public match conversation stored in the same recoverable checkpoint as native play. */
 public final class MatchChat {
 	static final int MAX_MESSAGES = 512;
-	static final int MAX_PAGE_SIZE = 32;
+	private final ChatRules rules = new ChatRules();
 	private final JsonArray messages = new JsonArray();
 	private final Map<String, Entry> requests = new LinkedHashMap<>();
 	private final Map<String, Integer> spectatorNumbers = new LinkedHashMap<>();
@@ -32,7 +31,7 @@ public final class MatchChat {
 			exact(message, "index", "at", "revision", "authorId", "role", "text");
 			if (message.getInt("index", -1) != messages.size() || message.getInt("revision", -1) < 0
 				|| message.get("at").asLong() < 0 || message.get("at").asLong() < priorTime) throw new IllegalArgumentException("Chat order");
-			identity(message.getString("authorId", null)); role(message.getString("role", null)); content(message.getString("text", null));
+			rules.identity(message.getString("authorId", null)); rules.role(message.getString("role", null)); rules.content(message.getString("text", null));
 			priorTime = message.get("at").asLong();
 			messages.add(message);
 			registerSpectator(message);
@@ -43,7 +42,7 @@ public final class MatchChat {
 			JsonObject request = value.asObject();
 			exact(request, "authorId", "requestId", "index", "text");
 			String author = request.get("authorId").asString(), id = request.get("requestId").asString();
-			identity(author); requestId(id); content(request.get("text").asString());
+			rules.identity(author); rules.requestId(id); rules.content(request.get("text").asString());
 			int index = request.getInt("index", -1);
 			if (index < 0 || index >= messages.size() || !usedIndexes.add(index)
 				|| !author.equals(messages.get(index).asObject().getString("authorId", null))
@@ -54,18 +53,18 @@ public final class MatchChat {
 	}
 
 	public Outcome append(String authorId, String authorRole, String id, String text, int revision, long now) {
-		validateSend(authorId, authorRole, id, text);
+		rules.validateSend(authorId, authorRole, id, text);
 		if (revision < 0 || now < 0) throw new IllegalArgumentException("Invalid chat boundary");
 		Entry prior = requests.get(authorId + "\n" + id);
 		if (prior != null) {
-			checkRetry(prior.text, text);
+			rules.checkRetry(prior.text, text);
 			return new Outcome(messages.get(prior.index).asObject(), true);
 		}
 		if (messages.size() >= MAX_MESSAGES) throw new MatchService.Failure("CHAT_LIMIT");
 		for (int index = messages.size() - 1; index >= 0; index--) {
 			JsonObject previous = messages.get(index).asObject();
 			if (authorId.equals(previous.getString("authorId", null))) {
-				checkRate(now, previous.get("at").asLong());
+				rules.checkRate(now, previous.get("at").asLong());
 				break;
 			}
 		}
@@ -79,39 +78,18 @@ public final class MatchChat {
 	}
 
 	public Outcome duplicate(String authorId, String id, String text) {
-		identity(authorId); requestId(id); content(text);
+		rules.identity(authorId); rules.requestId(id); rules.content(text);
 		Entry prior = requests.get(authorId + "\n" + id);
 		if (prior == null) throw new MatchService.Failure("MATCH_COMPLETED");
-		checkRetry(prior.text, text);
+		rules.checkRetry(prior.text, text);
 		return new Outcome(messages.get(prior.index).asObject(), true);
 	}
 
 	public JsonObject page(int from, int limit) {
-		validatePage(from, limit, messages.size());
+		rules.validatePage(from, limit, messages.size());
 		JsonArray selected = new JsonArray();
 		for (int index = from; index < messages.size() && selected.size() < limit; index++) selected.add(publicMessage(messages.get(index).asObject()));
-		return page(from, messages.size(), selected);
-	}
-
-	static JsonObject page(int from, int total, JsonArray selected) {
-		return new JsonObject().add("formatVersion", 2).add("from", from).add("next", from + selected.size())
-			.add("total", total).add("messages", selected);
-	}
-
-	static void validatePage(int from, int limit, int total) {
-		if (from < 0 || from > total || limit < 1 || limit > MAX_PAGE_SIZE) throw new MatchService.Failure("INVALID_REQUEST");
-	}
-
-	static void validateSend(String authorId, String authorRole, String id, String text) {
-		identity(authorId); role(authorRole); requestId(id); content(text);
-	}
-
-	static void checkRetry(String stored, String text) {
-		if (!stored.equals(text)) throw new MatchService.Failure("REQUEST_ID_REUSED");
-	}
-
-	static void checkRate(long now, long previous) {
-		if (now - previous < 1000L) throw new MatchService.Failure("CHAT_RATE_LIMIT");
+		return rules.page(from, messages.size(), selected);
 	}
 
 	private void registerSpectator(JsonObject message) {
@@ -137,20 +115,6 @@ public final class MatchChat {
 		return new JsonObject().add("formatVersion", 1).add("messages", messages).add("requests", history);
 	}
 
-	private static void identity(String value) {
-		if (value == null || !value.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) throw new IllegalArgumentException("Invalid chat author");
-	}
-	private static void role(String value) {
-		if (!Arrays.asList("home", "away", "spectator").contains(value)) throw new IllegalArgumentException("Invalid chat role");
-	}
-	private static void requestId(String value) {
-		if (value == null || !value.matches("[A-Za-z0-9_-]{1,100}")) throw new IllegalArgumentException("Invalid chat request ID");
-	}
-	private static void content(String value) {
-		if (value == null || value.length() < 1 || value.length() > 300 || !value.equals(value.trim())
-			|| value.getBytes(StandardCharsets.UTF_8).length > 1024 || value.chars().anyMatch(ch -> Character.isISOControl(ch)))
-			throw new IllegalArgumentException("Invalid chat text");
-	}
 	private static void exact(JsonObject value, String... fields) {
 		if (value.size() != fields.length || !new HashSet<>(value.names()).equals(new HashSet<>(Arrays.asList(fields))))
 			throw new IllegalArgumentException("Unexpected chat fields");

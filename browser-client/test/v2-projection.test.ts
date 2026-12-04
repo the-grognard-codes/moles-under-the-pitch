@@ -43,7 +43,7 @@ test('format-4 coach joins and repairs accept status only for the same match and
   const status = { formatVersion: 4, matchId, revision: 8, generation: 10, sampledAt: 1000, saveResume: null,
     clock: { activeRole: null, turnElapsedMs: 0, homeReserveMs: 0, awayReserveMs: 0, running: false }, reaction: null };
   const joined = { version: 2, type: 'setupState', requestId: 'join', code: 'ACCEPTED', duplicate: false,
-    state: { matchId, revision: 8, chatWatermark: 4 }, status };
+    state: { matchId, revision: 8 }, status };
   assert.doesNotThrow(() => assertV2Projection(joined));
   assert.doesNotThrow(() => assertV2Projection({ ...joined, requestId: null }));
   assert.doesNotThrow(() => assertV2Projection({ ...joined, duplicate: true, acceptedRevision: 7 }));

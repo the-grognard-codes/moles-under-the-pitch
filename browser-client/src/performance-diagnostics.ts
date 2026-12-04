@@ -19,7 +19,7 @@ export const defaultDiagnosticPreferences: DiagnosticPreferences = {
   warningsOnly: false, freezeOnThreshold: false, probes: false, manual: false, details: false,
 };
 const categories = new Set(['mutation', 'advisory', 'read', 'authentication', 'probe', 'error']);
-const requestTypes = new Set(['authenticate', 'setup', 'watch', 'browse', 'catalog', 'savedTeam', 'preparedMatch', 'matchTranscript', 'matchResult', 'movementRange', 'movementPreview', 'routePreview', 'matchChat', 'currentMatches', 'skillUsePreferences', 'computer', 'diagnostics']);
+const requestTypes = new Set(['authenticate', 'setup', 'watch', 'browse', 'catalog', 'savedTeam', 'preparedMatch', 'matchRecordPage', 'matchTranscript', 'matchResult', 'movementRange', 'movementPreview', 'routePreview', 'matchChat', 'currentMatches', 'skillUsePreferences', 'computer', 'diagnostics']);
 export const timingKeys = ['queueWaitMs', 'handlingMs', 'authorizationMs', 'sessionApplyMs', 'checkpointMs', 'recoverySerializeMs', 'checkpointSqlMs'] as const;
 export type ServerTiming = Record<typeof timingKeys[number], number>;
 export function decodeServerTiming(value: unknown): ServerTiming | null {

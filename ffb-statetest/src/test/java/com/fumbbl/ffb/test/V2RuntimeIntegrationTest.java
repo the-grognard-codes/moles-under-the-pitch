@@ -26,6 +26,8 @@ import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -38,11 +40,14 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -130,7 +135,15 @@ class V2RuntimeIntegrationTest {
 		System.out.println("V2 native integration PASS: match=" + match + ", revision=" + deployedState.getInt("revision", -1) + ", preparation-notification/default-setup/recovery/exact-retry=true");
 	}
 
-	@Test void terminalCheckpointPublishesOnceWhenResultAcknowledgementIsLost() throws Exception {
+	@Test void lostResultAcknowledgementPublishesFullTimeOnceAndExactRetryKeepsTheCheckpoint() throws Exception {
+		assertTerminalPublication(false);
+	}
+
+	@Test void uncertainTerminalCommitPublishesOneFinalFrameAfterExactRetry() throws Exception {
+		assertTerminalPublication(true);
+	}
+
+	private void assertTerminalPublication(boolean loseCheckpointAcknowledgement) throws Exception {
 		String url = System.getenv("M6_TEST_JDBC_URL");
 		assumeTrue(url != null, "Opt-in isolated current-schema database required");
 		assertTrue(url.startsWith("jdbc:mariadb://127.0.0.1:"));
@@ -144,7 +157,8 @@ class V2RuntimeIntegrationTest {
 		RosterCatalog catalog = new RosterCatalog(); Clock clock = Clock.systemUTC();
 		SavedTeamService teams = new SavedTeamService(new JdbcSavedTeamRepository(connections::open, true), catalog);
 		MatchRepository durable = new JdbcMatchRepository(connections::open);
-		boolean[] loseAcknowledgement = {false}; int[] completionWrites = {0};
+		boolean[] loseResultAcknowledgement = {!loseCheckpointAcknowledgement};
+		int[] completionWrites = {0};
 		MatchRepository faulting = new MatchRepository() {
 			public Record find(String id) throws SQLException { return durable.find(id); }
 			public void insert(Record record) throws SQLException { durable.insert(record); }
@@ -152,8 +166,8 @@ class V2RuntimeIntegrationTest {
 				boolean replaced = durable.replace(record, expected);
 				if (record.documentVersion == 4 && replaced) {
 					completionWrites[0]++;
-					if (loseAcknowledgement[0]) {
-						loseAcknowledgement[0] = false;
+					if (loseResultAcknowledgement[0]) {
+						loseResultAcknowledgement[0] = false;
 						throw new OutcomeUnknown(record, new SQLException("simulated lost acknowledgement after real commit"));
 					}
 				}
@@ -161,7 +175,9 @@ class V2RuntimeIntegrationTest {
 			}
 		};
 		MatchService matches = new MatchService(faulting, teams, catalog);
-		JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(connections::open);
+		var pendingCheckpointFault = new AtomicReference<SetupSession>();
+		JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(
+			() -> recoveryConnection(connections.open(), pendingCheckpointFault));
 		SetupApplication setup = new SetupApplication(new TestServer().getServer(), matches, recovery, true, true);
 		JdbcV2PrincipalDirectory directory = new JdbcV2PrincipalDirectory(connections::open, clock);
 		V2PrincipalAuthenticator verifier = bearer -> {
@@ -189,7 +205,7 @@ class V2RuntimeIntegrationTest {
 		JsonObject view = initial, terminalRequest = null;
 		Peer terminalActor = null, opponent = null;
 		int peerFrames = -1, viewerFrames = -1;
-		loseAcknowledgement[0] = true;
+		if (loseCheckpointAcknowledgement) pendingCheckpointFault.set(session);
 		for (int index = 0; index < 160 && !session.isComplete(); index++) {
 			JsonObject next = request("setup").add("matchId", match);
 			String role = view.getString("actor", null);
@@ -217,34 +233,48 @@ class V2RuntimeIntegrationTest {
 			Peer other = acting == home ? away : home;
 			int beforePeer = other.unsolicited.size(), beforeViewer = viewer.unsolicited.size();
 			JsonObject response = send(adapter, acting, next);
-			accepted(response);
-			view = response.get("state").asObject();
-			if ("FULL_TIME".equals(view.getString("phase", null))) {
-				terminalRequest = next; terminalActor = acting; opponent = other;
-				peerFrames = beforePeer; viewerFrames = beforeViewer;
-				assertEquals(beforePeer + 1, other.unsolicited.size());
-				assertEquals(beforeViewer + 1, viewer.unsolicited.size());
-				break;
+			if ("MATCH_OUTCOME_UNKNOWN".equals(response.getString("code", null))) {
+				assertTrue(loseCheckpointAcknowledgement);
+				assertEquals(beforePeer, other.unsolicited.size());
+				assertEquals(beforeViewer, viewer.unsolicited.size());
+				assertEquals(0, completionWrites[0]);
+			} else {
+				accepted(response);
+				view = response.get("state").asObject();
+				if (!"FULL_TIME".equals(view.getString("phase", null))) continue;
+				assertFalse(loseCheckpointAcknowledgement);
 			}
+			terminalRequest = next;
+			terminalActor = acting;
+			opponent = other;
+			peerFrames = beforePeer;
+			viewerFrames = beforeViewer;
+			break;
 		}
-		assertTrue(session.isComplete(), "Native match did not reach full time");
-		assertTrue(terminalRequest != null, "No final checkpoint was acknowledged");
-		assertFalse(loseAcknowledgement[0], "The result write must lose its acknowledgement");
-		String committedCheckpoint = recovery.find(match).json;
-		JsonObject retry = send(adapter, terminalActor, terminalRequest); accepted(retry);
-		assertTrue(retry.getBoolean("duplicate", false));
-		assertEquals(1, completionWrites[0]);
-		assertEquals(committedCheckpoint, recovery.find(match).json);
+		assertNotNull(terminalRequest, "Native match did not reach full time");
+		assertFalse(loseResultAcknowledgement[0], "The result write must have lost its acknowledgement");
+		var committedCheckpoint = recovery.find(match);
+		if (loseCheckpointAcknowledgement) {
+			assertNull(pendingCheckpointFault.get(), "The terminal checkpoint must have lost its acknowledgement");
+			JsonObject retry = send(adapter, terminalActor, terminalRequest); accepted(retry);
+			assertTrue(retry.getBoolean("duplicate", false));
+		}
 		assertEquals(peerFrames + 1, opponent.unsolicited.size());
 		assertEquals("FULL_TIME", opponent.unsolicited.get(peerFrames).get("state").asObject().getString("phase", null));
 		assertEquals(viewerFrames + 1, viewer.unsolicited.size());
 		JsonObject finalSpectator = viewer.unsolicited.get(viewerFrames).get("state").asObject();
 		assertEquals("FULL_TIME", finalSpectator.getString("phase", null));
 		assertEquals("spectator", finalSpectator.getString("callerRole", null));
-		accepted(send(adapter, terminalActor, terminalRequest));
-		assertEquals(peerFrames + 1, opponent.unsolicited.size());
-		assertEquals(viewerFrames + 1, viewer.unsolicited.size());
-		assertEquals(1, completionWrites[0]);
+		for (int attempt = 0; attempt < 2; attempt++) {
+			JsonObject retry = send(adapter, terminalActor, terminalRequest); accepted(retry);
+			assertTrue(retry.getBoolean("duplicate", false));
+			assertEquals(1, completionWrites[0]);
+			var checkpointAfterRetry = recovery.find(match);
+			assertEquals(committedCheckpoint.generation, checkpointAfterRetry.generation);
+			assertEquals(committedCheckpoint.json, checkpointAfterRetry.json);
+			assertEquals(peerFrames + 1, opponent.unsolicited.size());
+			assertEquals(viewerFrames + 1, viewer.unsolicited.size());
+		}
 		JsonObject metadata = send(adapter, home, request("matchResult").add("operation", "load").add("matchId", match));
 		accepted(metadata);
 		assertEquals(2, metadata.getInt("version", -1));
@@ -253,6 +283,24 @@ class V2RuntimeIntegrationTest {
 		accepted(replay);
 		assertEquals("FULL_TIME", replay.get("event").asObject().getString("kind", null));
 		assertEquals("NOT_FOUND", send(adapter, viewer, request("matchResult").add("operation", "load").add("matchId", match)).getString("code", null));
+	}
+
+	private Connection recoveryConnection(Connection db, AtomicReference<SetupSession> pendingCheckpointFault) {
+		return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Connection.class},
+			(proxy, method, args) -> {
+				SetupSession candidate = pendingCheckpointFault.get();
+				boolean loseAcknowledgement = "commit".equals(method.getName()) && candidate != null && candidate.isComplete();
+				try {
+					Object result = method.invoke(db, args);
+					if (loseAcknowledgement) {
+						pendingCheckpointFault.set(null);
+						throw new SQLException("simulated lost terminal checkpoint acknowledgement after real commit");
+					}
+					return result;
+				} catch (InvocationTargetException failure) {
+					throw failure.getCause();
+				}
+			});
 	}
 
 	private Object field(Object target, String name) throws Exception {

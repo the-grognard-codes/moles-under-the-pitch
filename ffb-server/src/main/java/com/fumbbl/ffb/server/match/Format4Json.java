@@ -21,6 +21,7 @@ final class Format4Json {
     private static final int MAX_DEPTH = 24;
     private static final Pattern MATCH_ID = Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final JsonObject CONTRACT = loadContract();
+    static final int KEYFRAME_INTERVAL = CONTRACT.get("keyframeInterval").asInt();
     private static final JsonObject SCHEMAS = CONTRACT.get("schemas").asObject();
     private static final Map<String, Set<String>> REPORT_FIELDS = loadReportFields();
     private static final Set<String> OMITTED_REPORT_FIELDS = strings(CONTRACT.get("omittedReportFields").asArray());

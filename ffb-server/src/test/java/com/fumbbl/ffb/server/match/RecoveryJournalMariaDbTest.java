@@ -1,9 +1,8 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
 
+import com.eclipsesource.json.JsonObject;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
@@ -331,8 +330,7 @@ class RecoveryJournalMariaDbTest {
 		RecoveryJournal.Cursor cursor, long generation, String requestId) {
 		JsonObject ready = engine.session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
 		ready = SetupSessionMovementTest.Fixture.actingView(engine.session, ready);
-		JsonObject endTurn = null;
-		for (JsonValue value : ready.get("actions").asArray()) if ("endTurn".equals(value.asObject().getString("kind", null))) endTurn = value.asObject();
+		JsonObject endTurn = SetupSessionMovementTest.Fixture.requireRegularEndTurn(ready);
 		JsonObject request = engine.request("action", requestId, ready).add("actionId", endTurn.get("id"));
 		assertEquals("ACCEPTED", engine.session.apply(ready.getString("actor", null), request).getString("code", null));
 		RecoveryJournal.Change change = journal.change(engine.session, cursor, generation);

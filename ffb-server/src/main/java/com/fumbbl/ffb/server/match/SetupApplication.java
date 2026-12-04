@@ -30,6 +30,7 @@ public final class SetupApplication {
 	private final ComputerOpponentService computerOpponents = new ComputerOpponentService(null);
 	private final RecoveryCheckpoint checkpoints = new RecoveryCheckpoint();
 	private final SetupStateReply setupReplies = new SetupStateReply();
+	private final PublicMatchView publicView = new PublicMatchView();
 	private final RecoveryArtifactFingerprint fingerprints = new RecoveryArtifactFingerprint();
 	private final RecoveryJournal journal = new RecoveryJournal();
 	private final MatchMemoryBudget memoryBudget;
@@ -143,9 +144,20 @@ public final class SetupApplication {
 	}
 
 	private JsonObject publishedState(SetupSession session, String requestId, String role) {
+		return publishedState(session, requestId, role, snapshotChatWatermark(session));
+	}
+
+	private JsonObject publishedState(SetupSession session, String requestId, String role, Integer chatWatermark) {
 		JsonObject state = session.decorateSaveResume(session.reply(requestId, "ACCEPTED", false, role)).get("state").asObject();
-		if (compactStore != null) state.add("chatWatermark", session.compactHistory().chatCount());
-		return state;
+		return publicView.withChatWatermark(state, chatWatermark);
+	}
+
+	private Integer snapshotChatWatermark(SetupSession session) {
+		return compactStore == null ? null : session.compactHistory().chatCount();
+	}
+
+	private Integer currentChatWatermark(String matchId) throws SQLException {
+		return compactStore == null ? null : compactStore.chat().watermark(matchId);
 	}
 
 	/** Worker-thread operational counters; contains no match IDs or private state. */
@@ -322,7 +334,7 @@ public final class SetupApplication {
 		if (read) {
 			SetupSession session = compactSession(id);
 			JsonObject reply = session.reply(key, "ACCEPTED", false, role);
-			return outcome(compactReply(id, session, reply, now, compactStore.chat().watermark(id)), false);
+			return outcome(compactReply(id, session, reply, now, true), false);
 		}
 		if (document.lifecycle == MatchDocument.Lifecycle.COMPLETED) return compactRetry(id, role, actor, key, fingerprint, "MATCH_COMPLETED");
 		var reservation = compactStore.reserve();
@@ -331,8 +343,7 @@ public final class SetupApplication {
 			refreshSkillUsePreferences(id, session);
 			if (session.reactiveDecisionDue(now) && session.expireReactiveDecision(now)) {
 				commitCompact(id, session, null);
-				return outcome(compactReply(id, session, session.reply(key, "STALE_REVISION", false, role), now,
-					session.compactHistory().chatCount()), true);
+				return outcome(compactReply(id, session, session.reply(key, "STALE_REVISION", false, role), now, false), true);
 			}
 			boolean staged = session.isStagedRequest(request);
 			boolean save = isSaveResumeOperation(operation);
@@ -349,7 +360,7 @@ public final class SetupApplication {
 				errors == null ? null : errors.toString());
 			commitCompact(id, session, receipt);
 			reply.add("acceptedRevision", session.revision());
-			return outcome(compactReply(id, session, reply, now, session.compactHistory().chatCount()), "ACCEPTED".equals(code));
+			return outcome(compactReply(id, session, reply, now, false), "ACCEPTED".equals(code));
 		} catch (MatchService.Failure refused) {
 			SetupSession resident = sessions.get(id);
 			if (resident != null && (resident.isFailed() || resident.compactCapture() != null)) release(id);
@@ -386,12 +397,13 @@ public final class SetupApplication {
 		if (!fingerprint.equals(receipt.fingerprint())) throw new MatchService.Failure("REQUEST_ID_REUSED");
 		JsonObject reply = current.reply(key, receipt.code(), true, role).add("acceptedRevision", receipt.revision());
 		if (receipt.errors() != null) reply.add("setupErrors", com.eclipsesource.json.JsonArray.readFrom(receipt.errors()));
-		return outcome(compactReply(id, current, reply, clock.millis(), compactStore.chat().watermark(id)), false);
+		return outcome(compactReply(id, current, reply, clock.millis(), true), false);
 	}
 
-	private JsonObject compactReply(String id, SetupSession session, JsonObject reply, long now, int chatWatermark) {
+	private JsonObject compactReply(String id, SetupSession session, JsonObject reply, long now, boolean currentChat) throws SQLException {
 		reply.add("status", JsonObject.readFrom(session.format4Status(generations.get(id), now)));
-		if (reply.get("state") instanceof JsonObject state) state.add("chatWatermark", chatWatermark);
+		if (reply.get("state") instanceof JsonObject state)
+			publicView.withChatWatermark(state, currentChat ? currentChatWatermark(id) : snapshotChatWatermark(session));
 		return session.decorateSaveResume(reply);
 	}
 
@@ -405,9 +417,9 @@ public final class SetupApplication {
 			try {
 				var state = compactStore.load(id, null, null);
 				if (state != null && matches.load("home", id).document.lifecycle == MatchDocument.Lifecycle.ACTIVATED) {
-					int chatWatermark = compactStore.chat().watermark(id);
+					Integer chatWatermark = currentChatWatermark(id);
 					var session = installCompact(id, state);
-					changed.put(id, new DeadlinePublication(publishedState(session, "repair").set("chatWatermark", chatWatermark),
+					changed.put(id, new DeadlinePublication(publishedState(session, "repair", "home", chatWatermark),
 						true, Optional.empty()));
 				}
 				compactProbes.remove(id);
@@ -1346,7 +1358,7 @@ public final class SetupApplication {
 	/** Adds a live-only explanation without changing frozen replay or recovery schemas. */
 	private JsonObject completedState(MatchDocument document, String role) throws SQLException {
 		MatchHistory history = matches.openHistory(document);
-		JsonObject terminal = new PublicMatchView().recorded(history.finalState(), role);
+		JsonObject terminal = publicView.recorded(history.finalState(), role);
 		MatchStopReason stopReason = history.stopReason();
 		if (stopReason != null) terminal.set("stopReason", stopReason.name());
 		return terminal;
@@ -1433,8 +1445,7 @@ public final class SetupApplication {
 		if (session == null) throw new MatchService.Failure("SESSION_UNAVAILABLE");
 		if (recovery != null) lastAccess.put(matchId, clock.millis());
 		JsonObject view = session.decorateSaveResumeState(session.spectatorView());
-		if (compactStore != null) view.add("chatWatermark", compactStore.chat().watermark(matchId));
-		return view;
+		return publicView.withChatWatermark(view, currentChatWatermark(matchId));
 	}
 
 	public Map<String, MatchDocument> browseDocuments(List<String> ids, LobbyReadBudget budget) throws SQLException {
@@ -1514,6 +1525,33 @@ public final class SetupApplication {
 		return transcriptPage(matchId, from, limit, true);
 	}
 
+	/** Reads the keyframe at or before the target and the first page after that keyframe.
+	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, REPLAY_UNSUPPORTED when
+	 * compact history is unavailable, or RECOVERY_CORRUPT for missing or invalid stored history
+	 */
+	public JsonObject seekMatchRecords(String matchId, int target, int limit) throws SQLException {
+		MatchRecordHistory history = openRecordHistory(matchId);
+		var frame = history.keyframeAtOrBefore(target);
+		return history.recordPage(frame.revision() + 1, limit).add("keyframe",
+			new JsonObject().add("formatVersion", 4).add("view", frame.state()));
+	}
+
+	/** Reads the next page starting at the supplied revision.
+	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, REPLAY_UNSUPPORTED when
+	 * compact history is unavailable, or RECOVERY_CORRUPT for missing or invalid stored history
+	 */
+	public JsonObject matchRecordPage(String matchId, int from, int limit) throws SQLException {
+		return openRecordHistory(matchId).recordPage(from, limit);
+	}
+
+	private MatchRecordHistory openRecordHistory(String matchId) throws SQLException {
+		if (compactStore == null) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
+		matches.requirePublishedMatch(matchId);
+		MatchRecordHistory history = compactStore.openHistory(matchId);
+		if (history == null) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
+		return history;
+	}
+
 	/** Best-effort history accompanying an authorized durable state; never restores or executes a native session. */
 	public JsonObject liveTranscriptPage(String matchId, int revision) throws SQLException {
 		return transcriptPage(matchId, revision, 1, false);
@@ -1539,7 +1577,7 @@ public final class SetupApplication {
 	/** Reads the authorized public chat range for the selected storage. */
 	public JsonObject chatPage(String matchId, int from, int limit) throws SQLException {
 		if (compactStore != null) {
-			matches.requireChatMatch(matchId);
+			matches.requirePublishedMatch(matchId);
 			return compactStore.chat().page(matchId, from, limit);
 		}
 		MatchDocument document = matches.load("home", matchId).document;
@@ -1558,7 +1596,7 @@ public final class SetupApplication {
 	/** The protocol caller has already authorized this coach or spectator. */
 	public MatchChat.Outcome sendChat(String matchId, String accountId, String role, String requestId, String content) throws SQLException {
 		if (compactStore != null) {
-			matches.requireChatMatch(matchId);
+			matches.requirePublishedMatch(matchId);
 			return compactStore.chat().append(matchId, accountId, role, requestId, content, clock);
 		}
 		try {

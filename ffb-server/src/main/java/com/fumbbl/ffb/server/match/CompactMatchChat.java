@@ -17,6 +17,7 @@ final class CompactMatchChat {
     private static final String MESSAGE_COLUMNS = "chat_index,at_ms,revision,author_id,author_role,message_text,spectator_number";
     private static final String TAIL = "FROM compact_chat WHERE match_id=? ORDER BY chat_index DESC LIMIT 1";
     private final JdbcRecoveryRepository.Connections connections;
+    private final ChatRules rules = new ChatRules();
 
     CompactMatchChat(JdbcRecoveryRepository.Connections connections) {
         this.connections = connections;
@@ -24,7 +25,7 @@ final class CompactMatchChat {
 
     /** @throws MatchService.Failure if the request is refused or the commit outcome is unknown */
     MatchChat.Outcome append(String id, String author, String role, String requestId, String text, Clock clock) throws SQLException {
-        MatchChat.validateSend(author, role, requestId, text);
+        rules.validateSend(author, role, requestId, text);
         if (!StandardCharsets.UTF_8.newEncoder().canEncode(text)) throw new IllegalArgumentException("Invalid chat text");
         boolean committing = false;
         MatchChat.Outcome committed = null;
@@ -33,20 +34,20 @@ final class CompactMatchChat {
             try {
                 Boundary boundary = lock(db, id);
                 Message prior = request(db, id, author, requestId);
-                if (prior != null) MatchChat.checkRetry(prior.text(), text);
+                if (prior != null) rules.checkRetry(prior.text(), text);
                 else if (boundary.terminal()) throw new MatchService.Failure("MATCH_COMPLETED");
 
                 Tail tail = tail(db, id);
                 if (prior != null) {
                     db.rollback();
-                    return prior.outcome(tail.next(), true);
+                    return outcome(prior, tail.next(), true);
                 }
                 if (tail.next() >= MatchChat.MAX_MESSAGES) throw new MatchService.Failure("CHAT_LIMIT");
                 long now = clock.millis();
                 if (now < 0) throw new IllegalArgumentException("Invalid chat time");
                 Integer number = checkRateAndNumber(db, id, author, role, now);
                 var message = new Message(tail.next(), Math.max(now, tail.at()), boundary.revision(), author, role, text, number);
-                MatchChat.Outcome outcome = message.outcome(tail.next() + 1, false);
+                MatchChat.Outcome outcome = outcome(message, tail.next() + 1, false);
                 insert(db, id, requestId, message);
                 committing = true;
                 db.commit();
@@ -68,7 +69,7 @@ final class CompactMatchChat {
 
     /** A single statement sees the tail and requested range at the same committed boundary. */
     JsonObject page(String id, int from, int limit) throws SQLException {
-        MatchChat.validatePage(from, limit, MatchChat.MAX_MESSAGES);
+        rules.validatePage(from, limit, MatchChat.MAX_MESSAGES);
         try (Connection db = connections.open(); var query = db.prepareStatement(
             "SELECT COALESCE((SELECT chat_index+1 " + TAIL + "),0) AS total, page.* FROM compact_state "
                 + "LEFT JOIN (SELECT " + MESSAGE_COLUMNS + " FROM compact_chat WHERE match_id=? AND chat_index>=? "
@@ -82,12 +83,12 @@ final class CompactMatchChat {
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) throw new MatchService.Failure("SESSION_UNAVAILABLE");
                 int total = rows.getInt("total");
-                MatchChat.validatePage(from, limit, total);
+                rules.validatePage(from, limit, total);
                 JsonArray messages = new JsonArray();
                 do {
                     if (rows.getObject("chat_index") != null) messages.add(message(rows).json());
                 } while (rows.next());
-                return MatchChat.page(from, total, messages);
+                return rules.page(from, total, messages);
             }
         }
     }
@@ -152,7 +153,7 @@ final class CompactMatchChat {
             try (ResultSet row = query.executeQuery()) {
                 row.next();
                 long last = row.getLong(1);
-                if (!row.wasNull()) MatchChat.checkRate(now, last);
+                if (!row.wasNull()) rules.checkRate(now, last);
                 return row.getObject(2, Integer.class);
             }
         }
@@ -179,6 +180,11 @@ final class CompactMatchChat {
             row.getString("author_role"), row.getString("message_text"), row.getObject("spectator_number", Integer.class));
     }
 
+    private MatchChat.Outcome outcome(Message message, int total, boolean duplicate) {
+        JsonObject value = message.json();
+        return new MatchChat.Outcome(value, duplicate, rules.page(message.index(), total, new JsonArray().add(value)));
+    }
+
     private record Boundary(int revision, boolean terminal) { }
     private record Tail(int next, long at) { }
 
@@ -187,11 +193,6 @@ final class CompactMatchChat {
             return new JsonObject().add("index", index).add("at", at).add("revision", revision).add("authorId", author)
                 .add("role", role).add("text", text)
                 .add("spectatorNumber", spectatorNumber == null ? JsonValue.NULL : JsonValue.valueOf(spectatorNumber));
-        }
-
-        MatchChat.Outcome outcome(int total, boolean duplicate) {
-            JsonObject value = json();
-            return new MatchChat.Outcome(value, duplicate, MatchChat.page(index, total, new JsonArray().add(value)));
         }
     }
 }
