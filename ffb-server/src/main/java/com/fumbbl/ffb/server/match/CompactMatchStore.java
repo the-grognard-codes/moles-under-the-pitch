@@ -20,6 +20,7 @@ final class CompactMatchStore {
     // Snapshot, record, keyframe and private receipt, including its indexed identity.
     static final long RESERVATION_BYTES = CompletedMatch.MAX_BYTES + 2L * Format4Json.MAX_BYTES + RECEIPT_LIMIT;
     private final JdbcRecoveryRepository.Connections connections;
+    private final CompactMatchChat chat;
     private final JsonDigest hash = new JsonDigest();
 
     private final LongSupplier availableBytes;
@@ -28,7 +29,10 @@ final class CompactMatchStore {
     CompactMatchStore(JdbcRecoveryRepository.Connections connections, LongSupplier availableBytes) {
         this.availableBytes = availableBytes;
         this.connections = connections;
+        this.chat = new CompactMatchChat(connections);
     }
+
+    CompactMatchChat chat() { return chat; }
 
     /** A shared store can have several engine workers preparing candidates at the same time. */
     synchronized Reservation reserve() {
@@ -57,16 +61,25 @@ final class CompactMatchStore {
         CompactMatchWrite.Capture capture = session.compactCapture();
         String digest = previous == null ? "0".repeat(64) : previous.digest();
         if (capture != null) digest = advanceDigest(digest, capture.record());
-        var boundary = new CompactMatchWrite.History(session.revision() + 1, previous == null ? 0 : previous.chatCount(), digest);
-        return session.writeCompactSnapshot(boundary, candidate ->
-            write(id, expected, candidate, boundary, receipt, session.browseSummary().toString(), session.computerWorkUntil(), session.isComplete()), release);
+        CompactMatchWrite.Result result = null;
+        try (Connection db = connections.open()) {
+            // This is a watermark for the snapshot. A chat can commit after the read, before the CAS.
+            int chatCount = expected == 0 ? 0 : chat.watermark(db, id);
+            var boundary = new CompactMatchWrite.History(session.revision() + 1, chatCount, digest);
+            result = session.writeCompactSnapshot(boundary, candidate -> write(db, id, expected, candidate, boundary,
+                receipt, session.browseSummary().toString(), session.computerWorkUntil(), session.isComplete()), release);
+            return result;
+        } catch (SQLException failure) {
+            if (result != null) return result;
+            session.discardCompact(release);
+            return CompactMatchWrite.Result.FAILED;
+        }
     }
 
-    private CompactMatchWrite.Result write(String id, long expected, CompactMatchWrite candidate,
+    private CompactMatchWrite.Result write(Connection db, String id, long expected, CompactMatchWrite candidate,
         CompactMatchWrite.History history, Receipt receipt, String summary, long workUntil, boolean terminal) {
         boolean committing = false;
-        boolean committed = false;
-        try (Connection db = connections.open()) {
+        try {
             db.setAutoCommit(false);
             try {
                 int revision = history.recordCount() - 1;
@@ -100,14 +113,15 @@ final class CompactMatchStore {
                     id, receipt.actor(), receipt.requestId(), receipt.fingerprint(), revision, receipt.code(), bytes(receipt.errors()));
                 committing = true;
                 db.commit();
-                committed = true;
                 return CompactMatchWrite.Result.DURABLE;
             } catch (SQLException | RuntimeException error) {
-                if (!committing || error instanceof CommitNotStarted) db.rollback();
+                if (!committing || error instanceof CommitNotStarted) {
+                    try { db.rollback(); }
+                    catch (SQLException rollbackFailure) { error.addSuppressed(rollbackFailure); }
+                }
                 throw error;
             }
         } catch (SQLException failure) {
-            if (committed) return CompactMatchWrite.Result.DURABLE;
             return committing && !(failure instanceof CommitNotStarted) ? CompactMatchWrite.Result.UNKNOWN : CompactMatchWrite.Result.FAILED;
         }
     }
