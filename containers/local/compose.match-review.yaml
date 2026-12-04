@@ -3,7 +3,8 @@ name: ffb-match-review
 services:
   database:
     image: mariadb:11.8.9@sha256:2439dcd7d14010ecd1ff7a4e1c5abe8e208c34fe35290744deeeaac3569043c3
-    command: ["--max-allowed-packet=64M"]
+    # A hex dump of one maximum 64 MiB snapshot needs over 128 MiB per INSERT.
+    command: ["--max-allowed-packet=256M"]
     environment:
       MARIADB_DATABASE: ffb_local
       MARIADB_USER: ffb_m6_runtime

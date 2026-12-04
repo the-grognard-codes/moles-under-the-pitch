@@ -70,10 +70,10 @@ paths before creating anything.
    health and verify the target volume is `ffb-match-review_database`.
 2. Once, run `node tools/match-review-provision.mjs`. It checks the exact source
    and target containers, distinct volumes, empty destination, and schema
-   marker 7 through 11. It streams a consistent database snapshot directly into the
-   review container, retains accounts/scopes/saved teams, and clears match
-   documents, membership, invitations, consent and recovery in the review copy
-   only, then upgrades the review copy to marker 11 for account skill use preferences, recovery journaling, computer job availability and per-account expiry acknowledgements.
+   marker 7 through 12. It streams a consistent database snapshot directly into the
+   review container, retains accounts, teams and settings,
+   and clears match documents, memberships, invitations, consent, recovery and compact match rows
+   from the copy. It then upgrades the review copy to marker 12.
    If import or cleanup is interrupted, inspect the target and provision
    a fresh empty review volume; the script refuses to overwrite populated data.
 3. Build and start the review game container with `docker compose -f
@@ -108,15 +108,16 @@ node tools/dev-local-clear-games.mjs --apply
 The default (no argument) is also a dry run. It prints table counts without
 changing data. `--apply` permanently deletes every prepared, active and completed
 match, including results/replays stored in match documents, checkpoints, consent,
-invitations, request records, membership (including expiry acknowledgements) and legacy database game snapshots.
-It requires the existing review database to be running at schema marker 7 through 11.
+invitations, request records, compact snapshots, history and receipts. It preserves
+memberships, including each coach’s expiry acknowledgements.
+It requires the existing review database to be running at schema marker 7 through 12.
 No build, Firebase login or matching game/client version is required.
 
 The script verifies the local Docker endpoint, exact review containers, Compose
 labels, loopback database port and isolated database volume before making changes.
 It stops a running game server to drain pending writes and clear its cached matches,
 deletes the game records in one transaction, checks that the tables are empty and
-account/team/settings counts are unchanged, then starts the same server container
+account/team/membership/settings counts are unchanged, then starts the same server container
 if it was running. A stopped server stays stopped. On failure after stopping,
 it leaves the server stopped for inspection. Close old match tabs and reload Play
 afterward; the existing proxy, Hosting and computer daemon can remain running.
@@ -148,14 +149,14 @@ node tools/match-review-adc-check.mjs
 node tools/dev-local.mjs --start
 ```
 
-The explicit bootstrap creates schema marker 11 without importing accounts,
-teams or matches. It can upgrade a verified marker-7 through marker-10 database while preserving
+The explicit bootstrap creates schema marker 12 without importing accounts,
+teams or matches. It can upgrade a verified marker-7 through marker-11 database while preserving
 its records, rejects populated marker-5/6 schemas, and never targets the
 retained current-dev database. Do not run the laptop-copy provisioning script
 for this path. The computer-player token file must match the SHA-256 configured
 in `server.match-review.ini`; daily startup also requires Firebase CLI and nginx.
 
-For an existing marker-10 review database, stop the service and back it up before upgrading. Follow the [marker-11 rollout and rollback procedure](../../docs/operations/recovery-journal-schema.md).
+For an existing review database, stop the service and back it up before upgrading. Follow the [rollout and rollback procedure for its schema marker](../../docs/operations/recovery-journal-schema.md).
 
 ## Authentication preflight
 

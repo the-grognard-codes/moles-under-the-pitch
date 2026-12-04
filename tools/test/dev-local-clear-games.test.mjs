@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { clearDevLocalGames } from '../dev-local-clear-games.mjs';
 
 const games = ['ffb_match_recovery', 'ffb_match_spectator_consent', 'ffb_v2_preparation_requests',
-  'ffb_v2_preparation_invites', 'ffb_v2_match_members', 'ffb_prepared_matches'];
+  'ffb_v2_preparation_invites', 'ffb_prepared_matches'];
 const historicalTables = ['ffb_coaches', 'ffb_player_markers', 'ffb_team_setups', 'ffb_user_settings', 'ffb_games_info', 'ffb_games_serialized'];
-const retained = ['ffb_local_schema', 'ffb_saved_teams', 'ffb_v2_account', 'ffb_v2_identity', 'ffb_v2_account_scope', 'ffb_v2_saved_teams'];
+const retained = ['ffb_v2_match_members', 'ffb_local_schema', 'ffb_saved_teams', 'ffb_v2_account', 'ffb_v2_identity', 'ffb_v2_account_scope', 'ffb_v2_saved_teams'];
 
 function fixture({ running = true, consent = true, historical = false } = {}) {
   const container = service => ({
@@ -48,13 +48,14 @@ function fixture({ running = true, consent = true, historical = false } = {}) {
     const sql = options.input;
     if (sql.startsWith('SELECT version')) return state.marker;
     if (sql.startsWith('SELECT TABLE_NAME')) return state.inventory;
+    if (sql.startsWith('SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE')) return state.references ?? '0';
     if (sql.startsWith('SELECT COUNT(*) FROM information_schema.TRIGGERS')) return state.triggers;
     if (sql.startsWith('START TRANSACTION;')) {
       assert.equal(server.State.Running, false, 'writes require a stopped server');
       assert.match(sql, /\nCOMMIT;$/);
       if (state.sqlFailure) throw Error('SQL_FAILED');
       for (const match of sql.matchAll(/DELETE FROM `([^`]+)`;/g)) {
-        assert.ok(games.includes(match[1]) || match[1] === 'ffb_match_recovery_journal', 'only game data may be deleted');
+        assert.ok(games.includes(match[1]) || ['ffb_match_recovery_journal', 'compact_chat', 'compact_record', 'compact_receipt', 'compact_state'].includes(match[1]), 'only game data may be deleted');
         rows[match[1]] = state.unexpectedRows ? '1' : '0';
       }
       if (state.retainedChanged) rows.ffb_v2_saved_teams = '0';
@@ -120,29 +121,36 @@ test('rejects wrong targets and unsupported schemas before stopping or deleting'
     f => { f.database.State.Running = false; },
     f => { f.database.Config.Env = ['MARIADB_DATABASE=prod']; },
     f => { f.state.marker = '6'; },
-    f => { f.state.marker = '12'; },
     f => { f.state.inventory += '\nffb_new_match_table\tInnoDB'; },
     f => { f.state.inventory = f.state.inventory.replace('ffb_match_recovery\tInnoDB', 'ffb_match_recovery\tMyISAM'); },
     f => { f.state.inventory = f.state.inventory.split('\n').filter(line => !line.startsWith('ffb_v2_match_members\t')).join('\n'); },
     f => { f.state.triggers = '1'; },
+    f => { f.state.references = '1'; },
   ];
   for (const mutate of mutations) {
     const f = fixture(); mutate(f);
-    assert.throws(() => f.invoke(true), /REQUIRED|MISMATCH|PRESENT/);
+    assert.throws(() => f.invoke(true), /REQUIRED|MISMATCH|PRESENT|REFERENCE/);
     assert.ok(f.operations.every(({ args, input }) => args[0] !== 'stop' && !input?.includes('DELETE')));
   }
 });
 
-for (const marker of ['9', '10', '11']) {
+for (const marker of ['9', '10', '11', '12']) {
   test(`marker ${marker} requires the journal and clears it before its parent while preserving preferences`, () => {
     const f = fixture(); f.state.marker = marker;
     f.state.inventory += '\nffb_v2_skill_use_preferences\tInnoDB\nffb_match_recovery_journal\tInnoDB';
     f.rows.ffb_v2_skill_use_preferences = '18'; f.rows.ffb_match_recovery_journal = '12';
+    if (marker === '12') {
+      for (const name of ['compact_chat', 'compact_record', 'compact_receipt', 'compact_state']) {
+        f.state.inventory += `\n${name}\tInnoDB`;
+        f.rows[name] = '1';
+      }
+    }
     assert.equal(f.invoke().ffb_match_recovery_journal, '12');
     const result = f.invoke(true);
     assert.equal(result.ffb_match_recovery_journal, '0');
     assert.equal(f.rows.ffb_v2_skill_use_preferences, '18');
     const deletion = f.operations.find(({ input }) => input?.includes('DELETE FROM')).input;
+    if (marker === '12') assert.match(deletion, /DELETE FROM `compact_chat`;\s*DELETE FROM `compact_receipt`;\s*DELETE FROM `compact_record`;\s*DELETE FROM `compact_state`;/);
     assert.match(deletion, /DELETE FROM `ffb_match_recovery_journal`;[\s\S]*DELETE FROM `ffb_match_recovery`;/);
     const missing = fixture(); missing.state.marker = marker;
     missing.state.inventory += '\nffb_v2_skill_use_preferences\tInnoDB';
@@ -200,4 +208,26 @@ test('inert historical client tables are preserved without being game-cleanup ta
   assert.deepEqual(historicalTables.map(table => f.rows[table]), before);
   const deletion = f.operations.find(({ input }) => input?.startsWith('START TRANSACTION;')).input;
   assert.ok(historicalTables.every(table => !deletion.includes(table)));
+});
+
+test('interrupted compact DDL refuses cleanup before the server is stopped', () => {
+  for (const [marker, compact] of [
+    ['11', ['compact_state']], ['11', ['compact_state', 'compact_record', 'compact_receipt']],
+    ['11', ['compact_state', 'compact_record', 'compact_receipt', 'compact_chat']],
+    ['12', ['compact_state', 'compact_record', 'compact_receipt']], ['12', ['compact_state', 'compact_receipt']],
+  ]) {
+    const f = fixture();
+    f.state.marker = marker;
+    for (const table of ['ffb_v2_skill_use_preferences', 'ffb_match_recovery_journal', ...compact])
+      f.state.inventory += `\n${table}\tInnoDB`;
+    assert.throws(() => f.invoke(true), /REVIEW_TABLES_MISMATCH/);
+    assert.ok(f.operations.every(({ args, input }) => args[0] !== 'stop' && !input?.includes('DELETE')));
+  }
+});
+
+test('rejects a future marker before stopping the server or deleting rows', () => {
+  const f = fixture();
+  f.state.marker = '13';
+  assert.throws(() => f.invoke(true), /REVIEW_SCHEMA_MISMATCH/);
+  assert.ok(f.operations.every(({ args, input }) => args[0] !== 'stop' && !input?.includes('DELETE')));
 });

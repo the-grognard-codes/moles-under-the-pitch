@@ -107,10 +107,14 @@ class CompactMatchStoreTest {
             assertFalse(rows.next(), "An empty dedicated compact-match schema is required");
         }
         schema = true;
-        try (var ddl = getClass().getResourceAsStream("/compact-match/schema.sql")) {
+        execute("CREATE TABLE ffb_local_schema (version INT PRIMARY KEY)");
+        execute("INSERT INTO ffb_local_schema VALUES (11)");
+        try (var ddl = getClass().getResourceAsStream("/local-schema/012-compact-match.sql")) {
             for (String statement : new String(ddl.readAllBytes(), StandardCharsets.UTF_8).split(";"))
                 if (!statement.isBlank()) execute(statement);
         }
+        // The format-4 lobby remains opt-in while marker 12 serves existing installations.
+        execute("ALTER TABLE compact_state ADD COLUMN playable_until BIGINT NOT NULL, ADD INDEX (playable_until)");
         initEngine();
         assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 0, fixture.session, null, () -> {}));
     }
@@ -231,8 +235,6 @@ class CompactMatchStoreTest {
     }
 
     private JdbcRecoveryRepository provisionLegacyRecovery() throws Exception {
-        execute("CREATE TABLE ffb_local_schema(version INT PRIMARY KEY)");
-        execute("INSERT INTO ffb_local_schema VALUES (11)");
         schemaResource("/local-schema/005-match-recovery.sql");
         schemaResource("/local-schema/009-recovery-journal.sql");
         schemaResource("/local-schema/010-computer-job-availability.sql");

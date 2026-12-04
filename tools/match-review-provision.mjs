@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFileSync } from 'node:fs';
-import { reviewMigrations, reviewSchemaMarker } from './match-review-schema.mjs';
+import { clearReviewSql, compactTables, externalReferenceQuery, gameTriggerQuery, parseReviewInventory, reviewInventoryQuery, reviewMatchInventory, reviewMigrations, reviewSchemaMarker } from './match-review-schema.mjs';
 
 const run = promisify(execFile);
 const source = 'ffb-current-dev-database-1';
 const target = 'ffb-match-review-database-1';
-const sql = 'exec mariadb -uroot -p"$(cat /run/secrets/db_root_password)" --batch --raw --skip-column-names ffb_local';
-const query = async (container, statement) => (await run('docker', ['exec', container, 'sh', '-c', `${sql} -e '${statement}'`],
+const sql = 'exec mariadb -uroot -p"$(cat /run/secrets/db_root_password)" --max-allowed-packet=1G --batch --raw --skip-column-names ffb_local';
+const query = async (container, statement) => (await run('docker', ['exec', container, 'sh', '-c', `${sql} -e "$1"`, 'sh', statement],
   { windowsHide: true, maxBuffer: 1024 * 1024 })).stdout.trim();
 
 if (process.argv.length !== 2) throw Error('Usage: node tools/match-review-provision.mjs');
@@ -31,7 +31,7 @@ const migrations = reviewMigrations(sourceMarker);
 assert.equal(await query(target, 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()'), '0',
   'Review target must be empty; never overwrite a provisioned database');
 const dump = spawn('docker', ['exec', source, 'sh', '-c',
-  'exec mariadb-dump -uroot -p"$(cat /run/secrets/db_root_password)" --single-transaction --quick --skip-lock-tables --hex-blob ffb_local'],
+  'exec mariadb-dump -uroot -p"$(cat /run/secrets/db_root_password)" --max-allowed-packet=1G --single-transaction --quick --skip-lock-tables --hex-blob ffb_local'],
   { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 const importDb = spawn('docker', ['exec', '-i', target, 'sh', '-c', sql],
     { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
@@ -50,24 +50,12 @@ assert.equal(await query(target, 'SELECT version FROM ffb_local_schema'), source
 
 // Only the verified new volume is changed. Keep identities/scopes and saved teams;
 // old match documents and checkpoints stay solely in the retained source database.
-const hasConsent = await query(target, 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name="ffb_match_spectator_consent"') === '1';
-await query(target, `START TRANSACTION;
-${Number(sourceMarker) >= 9 ? 'DELETE FROM ffb_match_recovery_journal;' : ''}
-DELETE FROM ffb_match_recovery;
-${hasConsent ? 'DELETE FROM ffb_match_spectator_consent;' : ''}
-DELETE FROM ffb_v2_preparation_requests;
-DELETE FROM ffb_v2_preparation_invites;
-DELETE FROM ffb_v2_match_members;
-DELETE FROM ffb_prepared_matches;
-COMMIT;`);
-const counts = await query(target, `SELECT
-  (SELECT COUNT(*) FROM ffb_match_recovery),
-  (SELECT COUNT(*) FROM ffb_v2_preparation_requests),
-  (SELECT COUNT(*) FROM ffb_v2_preparation_invites),
-  (SELECT COUNT(*) FROM ffb_v2_match_members),
-  (SELECT COUNT(*) FROM ffb_prepared_matches)`);
-assert.equal(counts, '0\t0\t0\t0\t0', 'Review match tables were not cleared');
-if (hasConsent) assert.equal(await query(target, 'SELECT COUNT(*) FROM ffb_match_spectator_consent'), '0');
+const { selected } = reviewMatchInventory(sourceMarker, parseReviewInventory(await query(target, reviewInventoryQuery)), { provision: true });
+assert.equal(await query(target, externalReferenceQuery(selected)), '0', 'Foreign key from retained storage');
+assert.equal(await query(target, gameTriggerQuery(selected)), '0', 'Unexpected game table trigger');
+await query(target, clearReviewSql(selected));
+for (const table of selected)
+  assert.equal(await query(target, `SELECT COUNT(*) FROM ${table}`), '0', `${table} was not cleared`);
 for (const file of migrations) {
   const migration = spawn('docker', ['exec', '-i', target, 'sh', '-c', sql], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
   let migrationError = '';
@@ -78,4 +66,6 @@ for (const file of migrations) {
 }
 assert.equal(await query(target, 'SELECT version FROM ffb_local_schema'), reviewSchemaMarker, 'Review schema marker mismatch');
 assert.equal(await query(target, 'SELECT COUNT(*) FROM ffb_match_recovery_journal'), '0');
-console.log('Isolated review schema verified at marker 11; match tables empty; accounts, teams and skill use preferences retained.');
+for (const table of compactTables)
+  assert.equal(await query(target, `SELECT COUNT(*) FROM ${table}`), '0');
+console.log('Isolated review schema verified at marker 12; match tables empty; accounts, teams and skill use preferences retained.');

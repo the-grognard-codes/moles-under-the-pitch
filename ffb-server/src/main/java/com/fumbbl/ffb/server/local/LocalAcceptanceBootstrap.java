@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Scanner;
 import java.util.Set;
-/** Explicit marker-5 through marker-11 bootstrap for the isolated acceptance profile. */
+/** Explicit marker-5 through marker-12 bootstrap for the isolated acceptance profile. */
 public final class LocalAcceptanceBootstrap {
 	private static final Set<String> MARKER5_TABLES = new HashSet<>(Arrays.asList(
 		"ffb_local_schema", "ffb_saved_teams", "ffb_prepared_matches", "ffb_match_recovery"));
@@ -33,6 +33,8 @@ public final class LocalAcceptanceBootstrap {
 	static { MARKER8_TABLES.add("ffb_v2_skill_use_preferences"); }
 	private static final Set<String> MARKER9_TABLES = new HashSet<>(MARKER8_TABLES);
 	static { MARKER9_TABLES.add("ffb_match_recovery_journal"); }
+	private static final Set<String> MARKER12_TABLES = new HashSet<>(MARKER9_TABLES);
+	static { MARKER12_TABLES.addAll(Set.of("compact_state", "compact_record", "compact_receipt", "compact_chat")); }
 	private static final String[] V2_MIGRATIONS = {
 		"/local-schema/006-v2-membership.sql", "/local-schema/006-v2-saved-teams.sql", "/local-schema/006-v2-invitations.sql"
 	};
@@ -53,7 +55,7 @@ public final class LocalAcceptanceBootstrap {
 		manager.setDbPassword(password);
 		manager.setDbType("mariadb");
 		bootstrap(manager);
-		System.out.println("Acceptance database schema verified at marker 11; no records were imported.");
+		System.out.println("Acceptance database schema verified at marker 12; no records were imported.");
 	}
 
 	static void validateBootstrapProfile(Properties properties) {
@@ -74,12 +76,6 @@ public final class LocalAcceptanceBootstrap {
 			tables = tableNames(manager);
 		}
 		int version = schemaVersion(manager);
-		if (version == 11) {
-			requireInventory(tables, MARKER9_TABLES);
-			schema.initialize(manager);
-			try (Connection connection = manager.openDbConnection()) { new Marker6Schema().ensureCurrentMatchIndex(connection); connection.commit(); }
-			return;
-		}
 		if (version == 5) {
 			requireInventory(tables, MARKER5_TABLES);
 			requireNoRows(manager, MARKER5_TABLES);
@@ -109,7 +105,7 @@ public final class LocalAcceptanceBootstrap {
 			version = 7;
 		}
 		if (version == 7) {
-			requireInventory(tableNames(manager), MARKER7_TABLES);
+			requireInventory(manager, MARKER7_TABLES);
 			try (Connection connection = manager.openDbConnection(); Statement statement = connection.createStatement()) {
 				new Marker6Schema().verifyTables(connection, false);
 				executeResource(statement, "/local-schema/008-skill-use-preferences.sql");
@@ -118,7 +114,7 @@ public final class LocalAcceptanceBootstrap {
 			version = 8;
 		}
 		if (version == 8) {
-			requireInventory(tableNames(manager), MARKER8_TABLES);
+			requireInventory(manager, MARKER8_TABLES);
 			try (Connection connection = manager.openDbConnection(); Statement statement = connection.createStatement()) {
 				schema.verifyRecovery(connection);
 				new Marker6Schema().verifyTables(connection, false);
@@ -129,7 +125,7 @@ public final class LocalAcceptanceBootstrap {
 			version = 9;
 		}
 		if (version == 9) {
-			requireInventory(tableNames(manager), MARKER9_TABLES);
+			requireInventory(manager, MARKER9_TABLES);
 			try (Connection connection = manager.openDbConnection(); Statement statement = connection.createStatement()) {
 				schema.verifyRecovery(connection, true, false);
 				new Marker6Schema().verifyRecoveryJournal(connection);
@@ -139,7 +135,7 @@ public final class LocalAcceptanceBootstrap {
 			version = 10;
 		}
 		if (version == 10) {
-			requireInventory(tableNames(manager), MARKER9_TABLES);
+			requireInventory(manager, MARKER9_TABLES);
 			try (Connection connection = manager.openDbConnection(); Statement statement = connection.createStatement()) {
 				new Marker6Schema().verifyTables(connection, false);
 				executeResource(statement, "/local-schema/011-expired-match-acknowledgement.sql");
@@ -147,11 +143,30 @@ public final class LocalAcceptanceBootstrap {
 			}
 			version = 11;
 		}
-		if (version != 11) throw new SQLException("Acceptance bootstrap accepts only empty or marker-5-through-11 databases");
-		tables = tableNames(manager);
-		requireInventory(tables, MARKER9_TABLES);
+		if (version == 11) {
+			requireInventory(manager, MARKER9_TABLES);
+			try (Connection connection = manager.openDbConnection(); Statement statement = connection.createStatement()) {
+				schema.verifySavedTeams(connection);
+				schema.verifyCompletedMatches(connection);
+				schema.verifyRecovery(connection, true);
+				new Marker6Schema().verifyLegacyTables(connection);
+				executeResource(statement, "/local-schema/012-compact-match.sql");
+				connection.commit();
+			}
+			version = 12;
+		}
+		if (version != 12) throw new SQLException("Acceptance bootstrap accepts only empty or marker-5-through-12 databases");
+		requireInventory(manager, MARKER12_TABLES);
 		schema.initialize(manager);
 		try (Connection connection = manager.openDbConnection()) { new Marker6Schema().ensureCurrentMatchIndex(connection); connection.commit(); }
+	}
+
+	private static void requireInventory(DbConnectionManager manager, Set<String> expected) throws SQLException {
+		Set<String> actual = tableNames(manager);
+		if (expected.contains("ffb_v2_skill_use_preferences") && actual.remove("ffb_match_spectator_consent")) {
+			requireNoRows(manager, Set.of("ffb_match_spectator_consent"));
+		}
+		requireInventory(actual, expected);
 	}
 
 	static void requireInventory(Set<String> actual, Set<String> expected) throws SQLException {
@@ -184,7 +199,7 @@ public final class LocalAcceptanceBootstrap {
 			for (String table : tables) {
 				if ("ffb_local_schema".equals(table)) continue;
 				try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM " + table)) {
-					if (!rows.next() || rows.getLong(1) != 0) throw new SQLException("Acceptance marker-5 database is not empty");
+					if (!rows.next() || rows.getLong(1) != 0) throw new SQLException("Acceptance table is not empty: " + table);
 				}
 			}
 		}

@@ -60,7 +60,7 @@ downgrade the marker. Restoring a backup is a separate operator action.
 For isolated review/acceptance databases, the explicit `schema-bootstrap` service
 creates or upgrades verified supported targets. It preserves the existing guard
 against populated marker-5/6 migration. The one-time review provisioner accepts
-marker 7 through 11 sources and upgrades only its verified empty review destination.
+marker 7 through 12 sources and upgrades only its verified empty review destination.
 The ordinary server process never migrates a database. The local cleanup tool
 recognizes journal rows as game data and preserves account preferences; this
 feature does not authorize running cleanup against user games.
@@ -76,3 +76,76 @@ older state. See [ADR 0004](../adr/0004-durable-recovery-journal.md).
 Stop the game service, verify that the single schema marker is 10, and take a restorable database backup. Apply [011-expired-match-acknowledgement.sql](../../ffb-server/src/main/resources/local-schema/011-expired-match-acknowledgement.sql) with the operator connection. Existing memberships start with a null acknowledgement. The new index orders visible matches by account and match ID. Allow time and disk space to build it before restarting.
 
 Verify that the single marker is 11 and that the membership count matches the backup. Start the marker-11 server and check engine health and a signed-in lobby. For rollback, stop the service and retain the marker-11 database for reconciliation. Restore the marker-10 backup with its matching build. Obtain maintainer approval before discarding writes made since the backup.
+
+## Marker 12 and compact match storage
+
+Marker 12 adds four empty InnoDB tables. `compact_state` holds the snapshot,
+`compact_record` the revision history, and `compact_receipt` the request
+receipts. `compact_chat` holds chat messages. All three child tables reference the
+state row. Live matches continue to use the marker-11 recovery and transcript
+path until the separate cutover.
+
+### Upgrade and rollback
+
+1. Stop writers and schema maintenance. Use the same MariaDB client version for
+   backup and verification. Supply the operator connection in a private MariaDB
+   client option file. For a 64 MiB snapshot, allow at least 256 MiB for
+   `max_allowed_packet` on the restore server to accommodate the hex encoding.
+   Allow space for the full dump. It contains private match and account data.
+2. Check that the source has exactly one marker row containing 11. Back it up
+   and rehearse restoration to an empty, disposable database before migration.
+
+   ```sh
+   tools/match-database-backup.sh backup source.cnf ffb_local marker11.sql
+   tools/match-database-backup.sh restore rehearsal.cnf empty_copy marker11.sql
+   ```
+
+3. Apply the migration with the service stopped. Check that a single marker
+   row contains 12. Start the matching server and check its read-only schema
+   verification. [Marker-12 migration](../../ffb-server/src/main/resources/local-schema/012-compact-match.sql)
+
+   ```sh
+   mariadb --defaults-file=source.cnf ffb_local < ffb-server/src/main/resources/local-schema/012-compact-match.sql
+   ```
+
+4. For a marker-12 backup, repeat the backup and restore commands with a fresh
+   dump name and empty destination. Restore checks parity by comparing an ordered
+   dump of the destination against the original, including every table, key,
+   binary payload and retained row. To repeat this check independently, run
+   `tools/match-database-backup.sh verify rehearsal.cnf empty_copy marker12.sql`.
+   Use dumps created by this tool from a trusted database.
+5. An interruption can leave any prefix of the four tables at marker 11.
+   Keep writers stopped and inspect the marker and table inventory. Clearing,
+   backup and acceptance bootstrap reject that mixed inventory. Keep the partial
+   database for inspection. Restore the verified pre-upgrade dump to a **new,
+   empty** database, verify parity, then retry the migration there or start the
+   marker-11 server there for rollback.
+6. To roll back a successful migration, stop the marker-12 service and retain its
+   database for reconciliation. The marker-11 build refuses a marker-12 database.
+   Restore the verified marker-11 dump to a new, empty database and check parity
+   as in step 2. Obtain maintainer approval for the recovery point before resuming
+   writes with the marker-11 build pointed at the restored database.
+
+### Tool inventory
+
+The scope follows the [reader and writer ownership list](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/651#issuecomment-7146170290).
+
+| Tool | Status and contract |
+| --- | --- |
+| `tools/match-database-backup.sh` | Current. Whole-database backup, empty-target restore and parity for markers 11 and 12 on Linux with GNU coreutils and the MariaDB clients. Stop writers and DDL for each operation. |
+| `LocalSchema` and `Marker6Schema` | Current. Server startup checks marker 12, the legacy storage and all four compact table definitions. |
+| `LocalAcceptanceBootstrap` | Current. Explicit review/acceptance schema bootstrap, including marker 11 to 12. At markers 8–12 an optional legacy `ffb_match_spectator_consent` table must be empty. |
+| `tools/match-review-provision.mjs` and `tools/match-review-schema.mjs` | Current. Copy a supported marker 7–12 source into the verified empty review volume and upgrade the copy. |
+| `tools/acceptance-local-server.mjs` | Current. Runs the explicit acceptance bootstrap before starting the server. |
+| `tools/dev-local-install-formations.mjs` | Current. Writes review team formations under the schema lock, independently of the marker. |
+| `tools/dev-local-clear-games.mjs` | Current. Dry run by default. Apply deletes child records before parent rows in one transaction on the isolated review database. Memberships and expiry acknowledgements, accounts, teams, preferences and historical settings survive. |
+| `tools/review-current-matches-index.mjs` | Current. Checks the visibility index at markers 11 and 12. |
+| `CompactMatchStore` and `CompactMatchChat` | Current, test-only until cutover. Read and write the compact state, history, receipts and chat. |
+| `JdbcRecoveryRepository` and `JdbcSavedTeamRepository` | Current. The existing write paths accept marker 12 and reject future markers. |
+| `tools/obsolete-saved-team-cleanup.mjs`, its cloud/host wrappers and `JdbcObsoleteSavedTeamStore` | Archived marker-7 cleanup. |
+| `tools/r5-backup.mjs`, `r5-backup-lib.mjs`, `r5-restore.mjs`, `r5-restore-lib.mjs`, `r5-parity.mjs` | Archived R5 contract, pinned to marker 6. |
+| `tools/m6-provision-copy.mjs`, `deployment/game-service/proxy/export-empty-marker6.mjs`, `provision-dev-database.py` | Archived marker-6 provisioning. |
+
+Run `bash tools/test/compact-match-backup.sh` from the repository root to repeat
+the binary backup, interruption, rollback and parity checks. It starts a private
+socket-only MariaDB instance and removes the temporary data after the check.
