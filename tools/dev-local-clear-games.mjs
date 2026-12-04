@@ -3,18 +3,10 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { clearReviewSql, externalReferenceQuery, gameTriggerQuery, parseReviewInventory, reviewInventoryQuery, reviewMatchInventory } from './match-review-schema.mjs';
+
 const serverName = 'ffb-match-review-server-1';
 const databaseName = 'ffb-match-review-database-1';
-const gameTables = [
-  'ffb_match_recovery', 'ffb_match_spectator_consent', 'ffb_v2_preparation_requests',
-  'ffb_v2_preparation_invites', 'ffb_v2_match_members', 'ffb_prepared_matches',
-];
-const retainedTables = [
-  'ffb_local_schema', 'ffb_saved_teams', 'ffb_v2_account', 'ffb_v2_identity',
-  'ffb_v2_account_scope', 'ffb_v2_saved_teams',
-];
-const optionalTable = 'ffb_match_spectator_consent';
-const historicalTables = ['ffb_coaches', 'ffb_player_markers', 'ffb_team_setups', 'ffb_user_settings', 'ffb_games_info', 'ffb_games_serialized'];
 const sqlCommand = 'export MYSQL_PWD; IFS= read -r MYSQL_PWD < /run/secrets/db_root_password; '
   + 'exec mariadb --user=root --database=ffb_local --batch --skip-column-names';
 const defaultRun = (file, args, options) => execFileSync(file, args, {
@@ -66,21 +58,9 @@ export function clearDevLocalGames({ apply = false, run = defaultRun, environmen
   // Use immutable container IDs after checking names/labels/mounts.
   const query = input => run('docker', ['exec', '-i', database.Id, 'sh', '-c', sqlCommand], { input });
   const marker = query('SELECT version FROM ffb_local_schema;').trim();
-  if (!['7', '8', '9', '10', '11'].includes(marker)) throw Error('REVIEW_SCHEMA_MISMATCH');
-  const retainedForSchema = marker !== '7' ? [...retainedTables, 'ffb_v2_skill_use_preferences'] : retainedTables;
-  const gamesForSchema = ['9', '10', '11'].includes(marker) ? ['ffb_match_recovery_journal', ...gameTables] : gameTables;
-  const inventory = query('SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME;')
-    .trim().split(/\r?\n/).map(line => line.split('\t'));
-  const expected = [...gamesForSchema, ...retainedForSchema];
-  const names = inventory.map(([name]) => name);
-  if (new Set(names).size !== names.length || names.some(name => !expected.includes(name) && !historicalTables.includes(name))
-    || expected.filter(name => name !== optionalTable).some(name => !names.includes(name))
-    || inventory.some(([name, engine]) => gamesForSchema.includes(name) && engine !== 'InnoDB'))
-    throw Error('REVIEW_TABLES_MISMATCH');
-  const selected = gamesForSchema.filter(name => names.includes(name));
-  const tableList = selected.map(name => `'${name}'`).join(',');
-  if (query(`SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE IN (${tableList});`).trim() !== '0')
-    throw Error('REVIEW_TRIGGERS_PRESENT');
+  const { selected, retained } = reviewMatchInventory(marker, parseReviewInventory(query(reviewInventoryQuery)));
+  if (query(externalReferenceQuery(selected)).trim() !== '0') throw Error('REVIEW_EXTERNAL_REFERENCE');
+  if (query(gameTriggerQuery(selected)).trim() !== '0') throw Error('REVIEW_TRIGGERS_PRESENT');
   log('Target: dev-local / ffb-match-review / ffb_local (127.0.0.1:23317)');
   const before = counts(query, selected);
   for (const [name, count] of Object.entries(before)) log(`${name}: ${count}`);
@@ -101,13 +81,12 @@ export function clearDevLocalGames({ apply = false, run = defaultRun, environmen
     const currentDatabase = inspect(run, databaseName, 'database');
     requireDatabase(currentDatabase);
     if (currentDatabase.Id !== database.Id) throw Error('REVIEW_DATABASE_MISMATCH');
-    const retainedPresent = [...retainedForSchema, ...historicalTables.filter(name => names.includes(name))];
-    const retained = counts(query, retainedPresent);
+    const beforeRetained = counts(query, retained);
     // No TRUNCATE, schema changes or ID resets: a failed SQL batch rolls back on disconnect.
-    query(`START TRANSACTION;\n${selected.map(table => `DELETE FROM \`${table}\`;`).join('\n')}\nCOMMIT;`);
+    query(clearReviewSql(selected));
     const after = counts(query, selected);
     if (Object.values(after).some(count => count !== '0')) throw Error('REVIEW_GAMES_NOT_EMPTY');
-    if (JSON.stringify(counts(query, retainedPresent)) !== JSON.stringify(retained)) throw Error('REVIEW_RETAINED_COUNTS_CHANGED');
+    if (JSON.stringify(counts(query, retained)) !== JSON.stringify(beforeRetained)) throw Error('REVIEW_RETAINED_COUNTS_CHANGED');
     log('All database game records removed; accounts, saved teams, settings and backup files retained.');
     if (stopped) {
       run('docker', ['start', server.Id]);

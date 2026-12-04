@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.team;
 
 import com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted;
+import com.fumbbl.ffb.server.local.LocalSchema;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -108,7 +109,7 @@ public final class JdbcSavedTeamRepository implements SavedTeamRepository {
 			ResultSet rows = lock.executeQuery()) {
 			if (!rows.next()) throw new SQLException("Saved-team schema unavailable");
 			int schemaVersion = rows.getInt(1);
-			if (accounts ? schemaVersion < 7 || schemaVersion > 11 : schemaVersion < 2 || schemaVersion > 5) throw new SQLException("Saved-team schema unavailable");
+			if (accounts ? schemaVersion < 7 || schemaVersion > LocalSchema.CURRENT_VERSION : schemaVersion < 2 || schemaVersion > 5) throw new SQLException("Saved-team schema unavailable");
 		}
 	}
 

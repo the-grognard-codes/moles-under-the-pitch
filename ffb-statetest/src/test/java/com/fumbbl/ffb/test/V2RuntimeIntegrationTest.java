@@ -53,7 +53,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Current-schema MariaDB and native engine; provider authentication is an explicit test double. */
 class V2RuntimeIntegrationTest {
-	private static final int SCHEMA_VERSION = 11;
+	private static final int SCHEMA_VERSION = 12;
 
 	@Test void twoAccountsAndViewerShareNativeStateAndRecoverWithoutReexecuting() throws Exception {
 		String url = System.getenv("M6_TEST_JDBC_URL");

@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.HashSet;
 import java.util.Set;
@@ -18,6 +19,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
@@ -48,10 +50,28 @@ class BrowserSchemaMariaDbTest {
 				assertEquals(latestMigrationVersion(), version.getInt(1));
 			}
 		}
-		assertEquals(Set.of("ffb_local_schema", "ffb_saved_teams", "ffb_prepared_matches",
+		assertEquals(Set.of("compact_chat", "compact_record", "compact_receipt", "compact_state", "ffb_local_schema", "ffb_saved_teams", "ffb_prepared_matches",
 			"ffb_match_recovery", "ffb_match_recovery_journal", "ffb_v2_match_members", "ffb_v2_account",
 			"ffb_v2_identity", "ffb_v2_account_scope", "ffb_v2_saved_teams", "ffb_v2_preparation_invites",
 			"ffb_v2_preparation_requests", "ffb_v2_skill_use_preferences"), actual);
+		try (Connection connection = manager.openDbConnection(); Statement sql = connection.createStatement()) {
+			sql.execute("CREATE TABLE ffb_match_spectator_consent (legacy INT)");
+			try {
+				LocalAcceptanceBootstrap.bootstrap(manager);
+				sql.execute("INSERT INTO ffb_match_spectator_consent VALUES (1)");
+				connection.commit();
+				assertThrows(SQLException.class, () -> LocalAcceptanceBootstrap.bootstrap(manager));
+			} finally {
+				sql.execute("DROP TABLE ffb_match_spectator_consent");
+			}
+			sql.execute("ALTER TABLE compact_record MODIFY record_json BLOB NOT NULL");
+			try {
+				assertThrows(SQLException.class, () -> new LocalSchema().initialize(manager));
+			} finally {
+				sql.execute("ALTER TABLE compact_record MODIFY record_json MEDIUMBLOB NOT NULL");
+			}
+		}
+		new LocalSchema().initialize(manager);
 	}
 
 	private int latestMigrationVersion() throws Exception {

@@ -13,6 +13,11 @@ import java.util.Set;
 final class Marker6Schema {
 	void verify(Connection connection) throws SQLException {
 		verifyMarker(connection);
+		verifyLegacyTables(connection);
+		verifyCompactTables(connection);
+	}
+
+	void verifyLegacyTables(Connection connection) throws SQLException {
 		verifyTables(connection, true);
 		verifySkillUsePreferences(connection);
 		verifyRecoveryJournal(connection);
@@ -49,9 +54,43 @@ final class Marker6Schema {
 			set("PRIMARY|0|matchid", "PRIMARY|0|account_id", "PRIMARY|0|request_id"), set("octet_lengthfingerprintbetween1and255"), set());
 	}
 
+	private void verifyCompactTables(Connection connection) throws SQLException {
+		verifyTable(connection, "compact_state",
+			new String[] {"match_id|varbinary(128)|NO|null|null", "storage_version|tinyint|NO|null|null",
+				"generation|bigint|NO|null|null", "revision|int|NO|null|null", "snapshot|longblob|NO|null|null",
+				"checksum|char(64)|NO|ascii|ascii_bin", "digest|char(64)|NO|ascii|ascii_bin",
+				"summary|text|NO|utf8mb4|utf8mb4_bin", "computer_work_until|bigint|NO|null|null", "terminal|tinyint(1)|NO|null|null"},
+			set("PRIMARY|0|match_id|1"), set(), set());
+		verifyTable(connection, "compact_record",
+			new String[] {"match_id|varbinary(128)|NO|null|null", "revision|int|NO|null|null",
+				"generation|bigint|NO|null|null", "record_json|mediumblob|NO|null|null", "keyframe|mediumblob|YES|null|null"},
+			set("PRIMARY|0|match_id|1", "PRIMARY|0|revision|2"), set(), set("match_id|compact_state|match_id"));
+		verifyTable(connection, "compact_receipt",
+			new String[] {"match_id|varbinary(128)|NO|null|null", "actor|varbinary(128)|NO|null|null",
+				"request_id|varbinary(256)|NO|null|null", "fingerprint|char(64)|NO|ascii|ascii_bin",
+				"revision|int|NO|null|null", "code|varchar(64)|NO|utf8mb4|utf8mb4_bin", "errors|blob|YES|null|null"},
+			set("PRIMARY|0|match_id|1", "PRIMARY|0|actor|2", "PRIMARY|0|request_id|3"), set(), set("match_id|compact_state|match_id"));
+		verifyTable(connection, "compact_chat",
+			new String[] {"match_id|varbinary(128)|NO|null|null", "chat_index|smallint unsigned|NO|null|null",
+				"at_ms|bigint|NO|null|null", "revision|int|NO|null|null", "author_id|varbinary(36)|NO|null|null",
+				"author_role|varchar(9)|NO|ascii|ascii_bin", "request_id|varbinary(100)|NO|null|null",
+				"message_text|varchar(300)|NO|utf8mb4|utf8mb4_bin", "spectator_number|smallint unsigned|YES|null|null"},
+			set("PRIMARY|0|match_id|1", "PRIMARY|0|chat_index|2",
+				"chat_request|0|match_id|1", "chat_request|0|author_id|2", "chat_request|0|request_id|3",
+				"chat_author_index|1|match_id|1", "chat_author_index|1|author_id|2", "chat_author_index|1|chat_index|3",
+				"chat_author_number|1|match_id|1", "chat_author_number|1|author_id|2", "chat_author_number|1|spectator_number|3",
+				"chat_number|1|match_id|1", "chat_number|1|spectator_number|2"), set(), set("match_id|compact_state|match_id"));
+		try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(
+			"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() "
+				+ "AND TABLE_NAME IN ('compact_record','compact_receipt','compact_chat') AND UNIQUE_CONSTRAINT_SCHEMA=DATABASE() "
+				+ "AND UPDATE_RULE='RESTRICT' AND DELETE_RULE='RESTRICT'")) {
+			if (!rows.next() || rows.getInt(1) != 3) throw new SQLException("Compact match foreign-key rules mismatch");
+		}
+	}
+
 	private void verifyMarker(Connection connection) throws SQLException {
 		try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery("SELECT version FROM ffb_local_schema")) {
-			if (!rows.next() || rows.getInt(1) != 11 || rows.next()) throw new SQLException("Match acknowledgement schema version 11 is required");
+			if (!rows.next() || rows.getInt(1) != LocalSchema.CURRENT_VERSION || rows.next()) throw new SQLException("Compact match schema version 12 is required");
 		}
 	}
 
@@ -85,14 +124,15 @@ final class Marker6Schema {
 				if (columns.next()) throw new SQLException("Unexpected marker-6 column: " + name);
 			}
 			Set<String> indexes = new HashSet<>();
-			try (ResultSet rows = statement.executeQuery("SELECT INDEX_NAME,NON_UNIQUE,COLUMN_NAME,SEQ_IN_INDEX FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='" + name + "'")) {
+			try (ResultSet rows = statement.executeQuery("SELECT INDEX_NAME,NON_UNIQUE,COLUMN_NAME,SEQ_IN_INDEX,SUB_PART FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='" + name + "'")) {
 				while (rows.next()) {
+					if (name.startsWith("compact_") && rows.getObject(5) != null) throw new SQLException("Unexpected compact match index prefix: " + name);
 					if ("ffb_v2_match_members".equals(name) && "ffb_v2_match_members_account".equals(rows.getString(1))) {
 						if (rows.getInt(2) != 1 || !(rows.getInt(4) == 1 && "account_id".equals(rows.getString(3))
 							|| rows.getInt(4) == 2 && "matchid".equals(rows.getString(3)))) throw new SQLException("Current match index has the wrong shape");
 					}
 					indexes.add(rows.getString(1) + "|" + rows.getInt(2) + "|" + rows.getString(3)
-						+ ("ffb_v2_match_members_visible".equals(rows.getString(1)) ? "|" + rows.getInt(4) : ""));
+						+ (name.startsWith("compact_") || "ffb_v2_match_members_visible".equals(rows.getString(1)) ? "|" + rows.getInt(4) : ""));
 				}
 			}
 			if ("ffb_v2_match_members".equals(name)
@@ -128,7 +168,7 @@ final class Marker6Schema {
 		verify(connection);
 	}
 
-	private String normalizeType(String value) { return value.replace("int(11)", "int").replace("bigint(20)", "bigint"); }
+	private String normalizeType(String value) { return value.replace("smallint(5) unsigned", "smallint unsigned").replace("tinyint(4)", "tinyint").replace("int(11)", "int").replace("bigint(20)", "bigint"); }
 	private String normalizeCheck(String value) { return value.toLowerCase(Locale.ROOT).replaceAll("[\\s`()]+", ""); }
 	private Set<String> set(String... values) { return new HashSet<>(Arrays.asList(values)); }
 }

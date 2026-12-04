@@ -41,7 +41,7 @@ class LocalSchemaTest {
 		ResultSet version = mock(ResultSet.class);
 		when(manager.openDbConnection()).thenReturn(connection); when(connection.createStatement()).thenReturn(statement);
 		when(statement.executeQuery("SELECT version FROM ffb_local_schema")).thenReturn(version);
-		when(version.next()).thenReturn(true, false); when(version.getInt(1)).thenReturn(11);
+		when(version.next()).thenReturn(true, false); when(version.getInt(1)).thenReturn(12);
 		LocalSchema schema = spy(new LocalSchema());
 		doNothing().when(schema).verifySavedTeams(connection); doNothing().when(schema).verifyCompletedMatches(connection);
 		doNothing().when(schema).verifyRecovery(connection, true); doNothing().when(schema).verifyMarker6(connection);
@@ -54,13 +54,17 @@ class LocalSchemaTest {
 	}
 
 	@Test
-	void markerSixStartupRefusesMarkerFiveWithoutMigrationWrites() throws Exception {
+	void startupRefusesUnsupportedMarkersWithoutMigrationWrites() throws Exception {
+		for (int marker : new int[] {5, 11, 13}) assertStartupRefusesMarker(marker);
+	}
+
+	private void assertStartupRefusesMarker(int marker) throws Exception {
 		DbConnectionManager manager = mock(DbConnectionManager.class);
 		Connection connection = mock(Connection.class); Statement statement = mock(Statement.class);
 		ResultSet version = mock(ResultSet.class);
 		when(manager.openDbConnection()).thenReturn(connection); when(connection.createStatement()).thenReturn(statement);
 		when(statement.executeQuery("SELECT version FROM ffb_local_schema")).thenReturn(version);
-		when(version.next()).thenReturn(true, false); when(version.getInt(1)).thenReturn(5);
+		when(version.next()).thenReturn(true, false); when(version.getInt(1)).thenReturn(marker);
 
 		assertThrows(SQLException.class, () -> new LocalSchema().initialize(manager));
 
