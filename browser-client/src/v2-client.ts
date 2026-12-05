@@ -1,3 +1,4 @@
+import { isPermanentReadFailure, ReadBackoff } from './match-read-retry.ts';
 import { applyStagedPlacement, decodeSetupStateValue } from './setup-protocol.ts';
 import type { SetupState } from './setup-protocol.ts';
 import { decodeSavedTeam } from './saved-team-protocol.ts';
@@ -72,7 +73,7 @@ export class V2Client {
   private changes = new CoachChanges();
   private repairRequest: string | null = null;
   private repairTimer: ReturnType<typeof setTimeout> | null = null;
-  private repairDelay = 250;
+  private repairBackoff = new ReadBackoff();
   private repairRevision = -1;
   lastAcceptedActionId: string | null = null;
   skillUsePreferences: SkillUsePreferences | null = null;
@@ -306,7 +307,7 @@ export class V2Client {
     if (this.repairTimer !== null) clearTimeout(this.repairTimer);
     this.repairTimer = null;
     this.repairRequest = null;
-    this.repairDelay = 250;
+    this.repairBackoff.reset();
     this.repairRevision = -1;
     this.coachChanges = false;
     this.changes = new CoachChanges();
@@ -336,8 +337,7 @@ export class V2Client {
     this.repairTimer = setTimeout(() => {
       this.repairTimer = null;
       this.repairCoach(matchId);
-    }, this.repairDelay);
-    this.repairDelay = Math.min(5000, 2 * this.repairDelay);
+    }, this.repairBackoff.nextDelay());
   }
 
   restorePreparation(matchId: string) {
@@ -597,9 +597,9 @@ export class V2Client {
     if (request && message.requestId === this.repairRequest) {
       this.repairRequest = null;
       if (message.type === 'setupState' && message.code === 'ACCEPTED' && message.state?.revision >= this.repairRevision) {
-        this.repairDelay = 250;
+        this.repairBackoff.reset();
         this.repairRevision = -1;
-      } else if (!['NOT_FOUND', 'AUTHORIZATION', 'VIEW_UNAVAILABLE', 'MATCH_ABANDONED', 'RECOVERY_UNSUPPORTED'].includes(message.code))
+      } else if (!isPermanentReadFailure(message.code))
         this.retryCoachRepair(request.matchId);
     }
     if (message.type !== 'error') {

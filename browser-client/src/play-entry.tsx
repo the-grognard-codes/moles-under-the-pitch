@@ -1,3 +1,4 @@
+import { isPermanentReadFailure, ReadBackoff } from './match-read-retry.ts';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GameView } from './GameView.tsx';
@@ -220,7 +221,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       }
     };
     let logRetryTimer: number | undefined;
-    let logRetryDelay = 250;
+    const logBackoff = new ReadBackoff();
     let includeResumeDetails = true;
     let currentMatchesRequest: string | null = null;
     let matchesInProgress: LobbyMatch[] = [];
@@ -269,13 +270,25 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       chatMessagesRef.current = [...indexed.values()].sort((left, right) => left.index - right.index);
       setChatMessages(chatMessagesRef.current);
     };
+    const logReadFailed = (code: string) => {
+      if (connection.coachChanges && !watchRoute && !isPermanentReadFailure(code) && logBackoff.attempts < 3) {
+        logRetryTimer = window.setTimeout(() => {
+          logRetryTimer = undefined;
+          requestLog(logHistory.current.records.length);
+        }, logBackoff.nextDelay());
+      } else {
+        logUnavailableRef.current = true;
+        setLogUnavailable(true);
+        setLogLoading(false);
+      }
+    };
     const requestLog = (from: number) => {
       if (!(matchRoute || resultRoute) || connection.expiredMatchId === matchId || !matchIdPattern.test(matchId)
-        || logRequestRef.current || logUnavailableRef.current) return;
+        || logRetryTimer !== undefined || logRequestRef.current || logUnavailableRef.current) return;
       try {
         logRequestRef.current = connection.request('matchTranscript', { matchId, from, limit: 8 });
         setLogLoading(true);
-      } catch { setLogLoading(false); }
+      } catch { logReadFailed('SEND_FAILED'); }
     };
     const appendLog = (page: TranscriptPage) => {
       if (!logHistory.current.accept(page)) return false;
@@ -311,7 +324,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
           logHistory.current = new TranscriptHistory();
           setReplayHistory(undefined); setReplayRecords([]); setLogRecords([]);
         }
-        window.clearTimeout(logRetryTimer); logRetryDelay = 250;
+        window.clearTimeout(logRetryTimer); logRetryTimer = undefined; logBackoff.reset();
         currentMatchesRequest = null; refreshQueued = false;
         includeResumeDetails = true;
         shownMatches = []; window.clearTimeout(countdownTimer);
@@ -450,21 +463,16 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         if (!appendLog(message.page)) requestLog(logHistory.current.records.length);
       }
       if (message.type === 'matchTranscript' && message.requestId !== null && message.requestId === logRequestRef.current) {
-        logRequestRef.current = null; logRetryDelay = 250;
+        logRequestRef.current = null; logRetryTimer = undefined; logBackoff.reset();
         const page = message.page;
         if (!appendLog(page) || page.next <= page.from && page.next < page.total) throw Error('Transcript page gap');
         setLogLoading(false);
         if (logHistory.current.records.length < Math.max(page.total, (connection.state?.revision ?? -1) + 1))
           requestLog(logHistory.current.records.length);
       }
-      if (message.type === 'error' && message.requestId === logRequestRef.current) {
+      if (message.type === 'error' && message.requestId != null && message.requestId === logRequestRef.current) {
         logRequestRef.current = null;
-        if (connection.coachChanges && !watchRoute && !['AUTHORIZATION', 'NOT_FOUND', 'VIEW_UNAVAILABLE', 'REPLAY_UNSUPPORTED',
-          'MATCH_ABANDONED', 'INVALID_REQUEST', 'MALFORMED_MESSAGE', 'RECOVERY_UNSUPPORTED'].includes(message.code)) {
-          window.clearTimeout(logRetryTimer);
-          logRetryTimer = window.setTimeout(() => requestLog(logHistory.current.records.length), logRetryDelay);
-          logRetryDelay = Math.min(5000, logRetryDelay * 2);
-        } else { logUnavailableRef.current = true; setLogUnavailable(true); setLogLoading(false); }
+        logReadFailed(message.code);
       }
       const failedLaunch = message.type === 'error' && activationWindow.current?.requestId === message.requestId ? activationWindow.current : null;
       if (failedLaunch) { failedLaunch.popup?.close(); activationWindow.current = null; }

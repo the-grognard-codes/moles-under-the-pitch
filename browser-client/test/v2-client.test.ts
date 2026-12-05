@@ -1075,3 +1075,22 @@ test('a full client request queue settles the committed move and repairs when it
   assert.ok(socket.sent.some(request => request.type === 'matchTranscript' && request.from === 3));
   client.disconnect();
 });
+
+test('an uncorrelated coach offer settles only the pending move of the socket that sent it', async () => {
+  async function device() {
+    const { client, connect } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
+    const socket = await connect(true, account, true);
+    socket.reply({ type: 'setupState', requestId: socket.sent.find(r => r.operation === 'load').requestId,
+      code: 'ACCEPTED', duplicate: false, coachChanges: true, state: { ...state, callerRole: 'home' } });
+    const pending = client.request('setup', { operation: 'confirm', matchId: match, expectedRevision: 2 }, true);
+    return { client, socket, pending };
+  }
+  const actor = await device(), peer = await device();
+  const offer = { type: 'coachOffer', code: 'ACCEPTED', duplicate: false, role: 'home', matchId: match, revision: 3, patch: null };
+  actor.socket.reply({ ...offer, requestId: actor.pending });
+  peer.socket.reply({ ...offer, requestId: null });
+  assert.equal(actor.client.pending, null);
+  assert.equal(peer.client.pending?.request.requestId, peer.pending);
+  actor.client.disconnect();
+  peer.client.disconnect();
+});

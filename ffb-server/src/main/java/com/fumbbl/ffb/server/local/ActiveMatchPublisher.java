@@ -26,8 +26,7 @@ final class ActiveMatchPublisher {
 	private final SetupApplication setup;
 	private final PublicationDelivery delivery;
 	private final Map<BrowserConnection, Viewer> viewers = new LinkedHashMap<>();
-	private final Map<BrowserConnection, Recipient> repairDue = new LinkedHashMap<>();
-	private volatile boolean hasRepairNotices;
+	private final CoachRepairNotices repairs;
 	private final Set<BrowserConnection> coachChanges = new HashSet<>();
 	private final Set<BrowserConnection> liveTranscriptConnections = new HashSet<>();
 
@@ -39,6 +38,7 @@ final class ActiveMatchPublisher {
 		this.access = access;
 		this.setup = setup;
 		this.delivery = delivery;
+		this.repairs = new CoachRepairNotices(access);
 	}
 
 	JsonObject watch(BrowserConnection connection, AuthenticatedPrincipal principal,
@@ -78,13 +78,9 @@ final class ActiveMatchPublisher {
 
 	void remove(BrowserConnection connection) {
 		viewers.remove(connection);
-		clearRepair(connection);
+		repairs.remove(connection);
 	}
 
-	private void clearRepair(BrowserConnection connection) {
-		repairDue.remove(connection);
-		hasRepairNotices = !repairDue.isEmpty();
-	}
 
 	void authorizationDenied(BrowserConnection connection, String matchId, V2PublicationAuthorization.Audience audience, String code) {
 		Viewer viewer = viewers.get(connection);
@@ -113,7 +109,7 @@ final class ActiveMatchPublisher {
 			}
 		}
 		sendState(connection, response, transcript);
-		if ("ACCEPTED".equals(response.getString("code", ""))) clearRepair(connection);
+		if ("ACCEPTED".equals(response.getString("code", ""))) repairs.remove(connection);
 	}
 
 	void enableCoachChanges(BrowserConnection connection) { coachChanges.add(connection); }
@@ -198,36 +194,11 @@ final class ActiveMatchPublisher {
 		return count;
 	}
 
-	boolean hasPending() { return delivery.hasPending() || hasRepairNotices; }
+	boolean hasPending() { return delivery.hasPending() || repairs.hasPending(); }
 
 	void retryPublications() {
 		delivery.retry();
-		if (!hasRepairNotices) return;
-		// At most one payload-free notice per enrolled socket survives a queue overflow.
-		Map<String, List<Recipient>> matches = new LinkedHashMap<>();
-		for (Recipient recipient : List.copyOf(repairDue.values())) {
-			Viewer current = viewers.get(recipient.connection);
-			if (current == null || current.enrollment != recipient.viewer.enrollment) clearRepair(recipient.connection);
-			else matches.computeIfAbsent(current.matchId, unused -> new ArrayList<>()).add(recipient);
-		}
-		for (var entry : matches.entrySet()) {
-			var targets = entry.getValue();
-			try {
-				var grant = access.publication(entry.getKey(), V2PublicationAuthorization.Family.STATE,
-					targets.stream().map(Recipient::target).toList());
-				for (int slot = 0; slot < targets.size(); slot++) {
-					Recipient recipient = targets.get(slot);
-					try { sendDelayed(recipient, grant, slot, V2PublicationAuthorization.Family.STATE); }
-					catch (V2MatchAccess.PublicationDeferred spent) { return; }
-					catch (RuntimeException deniedOrDisconnected) { unavailable(recipient); }
-					clearRepair(recipient.connection);
-				}
-			} catch (SQLException transientFailure) {
-				continue;
-			} catch (V2MatchAccess.PublicationDeferred spent) {
-				return; // Retry with a fresh grant on the next bounded control task.
-			}
-		}
+		repairs.retry();
 	}
 
 	/** Publish a match-local stop through the same bounded, locally authorized delivery path. */
@@ -322,8 +293,7 @@ final class ActiveMatchPublisher {
 						if (!replaced) unavailable();
 						return;
 					}
-					repairDue.put(recipient.connection, recipient);
-					hasRepairNotices = true;
+					scheduleRepair(recipient);
 				}
 				@Override public void send(V2PublicationAuthorization.Snapshot authorization, int slot) throws SQLException {
 					String role = access.publicationRole(authorization, target(), slot);
@@ -379,6 +349,14 @@ final class ActiveMatchPublisher {
 		@Override public void delayed(V2PublicationAuthorization.Snapshot authorization, int slot, V2PublicationAuthorization.Family family) {
 			sendDelayed(recipient, authorization, slot, family);
 		}
+	}
+
+	private void scheduleRepair(Recipient recipient) {
+		repairs.schedule(new CoachRepairNotices.Notice(recipient.viewer.matchId, recipient.connection, recipient.target, () -> {
+			Viewer current = viewers.get(recipient.connection);
+			return current != null && current.enrollment == recipient.viewer.enrollment;
+		}, (grant, slot) -> sendDelayed(recipient, grant, slot, V2PublicationAuthorization.Family.STATE),
+			() -> unavailable(recipient)));
 	}
 
 	private void sendDelayed(Recipient recipient, V2PublicationAuthorization.Snapshot grant, int slot, V2PublicationAuthorization.Family family) {

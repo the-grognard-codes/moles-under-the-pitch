@@ -149,7 +149,7 @@ class OperatingEnvelopeTest {
 						.add("heapBytes", ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed())
 						.add("processCpuNanos", os.getProcessCpuTime()).add("processCpuLoad", os.getProcessCpuLoad())); }
 				}, 0, 100, TimeUnit.MILLISECONDS);
-				Client home = connect("home"), away = connect("away");
+				Client home = connect("home", true), away = connect("away");
 				for (String id : ids) accepted(home, setup(id, "load"));
 				report.add("residentAfterLoad", probe.control(application::lifecycleMetrics));
 				assertEquals(32, report.get("residentAfterLoad").asObject().getInt("residentSessions", -1));
@@ -160,7 +160,9 @@ class OperatingEnvelopeTest {
 				for (int repeat = -1; repeat < 3; repeat++) {
 					beginPhase(probe, repeat < 0 ? "workload-warmup" : "healthy-" + repeat);
 					String id = ids.get(repeat < 0 ? ids.size() - 1 : repeat);
-					JsonObject state = accepted(home, setup(id, "load")).get("state").asObject();
+					JsonObject homeSnapshot = accepted(home, setup(id, "load"));
+					assertTrue(homeSnapshot.getBoolean("coachChanges", false));
+					JsonObject state = homeSnapshot.get("state").asObject();
 					JsonObject awayState = accepted(away, setup(id, "load")).get("state").asObject();
 					if ("away".equals(state.getString("actor", ""))) state = awayState;
 					accepted(spectator, request("watch").add("matchId", id));
@@ -169,13 +171,22 @@ class OperatingEnvelopeTest {
 						if (!state.get("actor").equals(state.get("callerRole")))
 							state = actor.publication(id, state.getInt("revision", -1));
 						JsonObject command = action(id, state);
-						state = accepted(actor, command).get("state").asObject();
+						JsonObject reply = accepted(actor, command);
+						if (actor == home) {
+							assertEquals("coachOffer", reply.getString("type", ""));
+							assertTrue(reply.get("patch").isObject());
+							state = away.publication(id, reply.getInt("revision", -1));
+						} else state = reply.get("state").asObject();
 						accepted(home, request("currentMatches").add("after", JsonValue.NULL));
 						accepted(spectator, request("browse").add("includeDetails", true));
 						Thread.sleep(2000);
 					}
 				}
-				beginPhase(probe, "reconnect"); String id = ids.get(3); JsonObject state = accepted(home, setup(id, "load")).get("state").asObject();
+				beginPhase(probe, "reconnect");
+				home.close();
+				probe.control(() -> null);
+				home = connect("home");
+				String id = ids.get(3); JsonObject state = accepted(home, setup(id, "load")).get("state").asObject();
 				boolean homeActor = "home".equals(state.getString("actor", ""));
 				if (!homeActor) state = accepted(away, setup(id, "load")).get("state").asObject();
 				JsonObject durable = action(id, state);
@@ -287,7 +298,17 @@ class OperatingEnvelopeTest {
 			return setup(id, "action").add("expectedRevision", state.getInt("revision", -1)).add("actionId", value.asObject().get("id"));
 		throw new AssertionError("Expected a regular turn for declared workload");
 	}
-	private Client connect(String role) throws Exception { Client client = new Client(); clients.add(client); if (role != null) accepted(client, request("authenticate").add("bearer", role)); return client; }
+	private Client connect(String role) throws Exception { return connect(role, false); }
+	private Client connect(String role, boolean coachChanges) throws Exception {
+		Client client = new Client();
+		clients.add(client);
+		if (role != null) {
+			JsonObject auth = request("authenticate").add("bearer", role);
+			if (coachChanges) auth.add("liveTranscript", true).add("coachChanges", true);
+			assertEquals(coachChanges, accepted(client, auth).getBoolean("coachChanges", false));
+		}
+		return client;
+	}
 	private JsonObject accepted(Client client, JsonObject request) throws Exception { JsonObject response = call(client, request); assertEquals("ACCEPTED", response.getString("code", "missing"), response.toString()); return response; }
 	private JsonObject call(Client client, JsonObject request) throws Exception {
 		long start = System.nanoTime(); String code = "TIMEOUT_OR_CLOSED";
@@ -317,6 +338,11 @@ class OperatingEnvelopeTest {
 				JsonValue key = response.get("requestId");
 				if (JsonValue.NULL.equals(key) && "setupState".equals(response.getString("type", "")) && response.get("state") instanceof JsonObject view)
 					states.offer(view);
+				if (JsonValue.NULL.equals(key) && "coachOffer".equals(response.getString("type", ""))) {
+					// The workload only needs the acting role's offered actions and their revision.
+					JsonObject sections = response.get("patch").asObject().get("sections").asObject();
+					states.offer(new JsonObject(sections).set("matchId", response.get("matchId")).set("revision", response.get("revision")));
+				}
 				if (key != null && key.isString()) { var future = pending.remove(key.asString()); if (future != null) future.complete(response); } }
 			opened.request(1); return null;
 		}
