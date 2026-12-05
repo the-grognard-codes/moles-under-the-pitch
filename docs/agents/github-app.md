@@ -179,7 +179,9 @@ Two active rulesets govern `main`.
 
 - `main-branch-protection` requires a PR, one formal approving review, and
   the required status, code quality, and code scanning checks. GitHub dismisses
-  stale approvals on push.
+  stale approvals on push. For the rollout of strict status checks and removal
+  of the standing admin bypass from this ruleset, see the
+  [merge checks runbook](../operations/main-merge-checks.md).
 - `main-agent-lock` restricts updates to configured bypass actors. The
   maintainer handles updates to `main` through the administrative bypass.
   The agent apps use topic branches and PRs.
