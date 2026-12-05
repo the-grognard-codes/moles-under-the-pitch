@@ -223,14 +223,14 @@ class StateSyncFullTimeTest {
 		return new JsonObject().add("version", 2).add("type", type).add("requestId", name);
 	}
 
-	private static final class Protocol {
+	static final class Protocol {
 		private final BrowserV2Adapter adapter;
 		private final String id;
 		private final Map<String, Recipient> recipients = Map.of("home", new Recipient(), "away", new Recipient(),
 			"spectator", new Recipient(), "computer", new Recipient());
 		private final String serviceToken;
 
-		private Protocol(SetupApplication setup, MatchService matches, String id) throws Exception {
+		Protocol(SetupApplication setup, MatchService matches, String id) throws Exception {
 			this.id = id;
 			Map<String, AuthenticatedPrincipal> principals = new HashMap<>();
 			for (String role : List.of("home", "away", "spectator")) {
@@ -267,7 +267,7 @@ class StateSyncFullTimeTest {
 				setup, matches, preparation, null, new ComputerOpponentService(digest));
 		}
 
-		private void authenticate(StateSyncWorker worker) throws Exception {
+		void authenticate(StateSyncWorker worker) throws Exception {
 			for (String role : List.of("home", "away", "spectator")) {
 				JsonObject reply = send(worker, role, request("authenticate", "auth-" + role).add("bearer", role)
 					.add("liveTranscript", true));
@@ -277,7 +277,7 @@ class StateSyncFullTimeTest {
 			assertEquals("ACCEPTED", computer.getString("code", null));
 		}
 
-		private void watch(StateSyncWorker worker) throws Exception {
+		void watch(StateSyncWorker worker) throws Exception {
 			send(worker, "spectator", request("watch", "watch").add("matchId", id));
 		}
 
@@ -290,11 +290,11 @@ class StateSyncFullTimeTest {
 			return output;
 		}
 
-		private JsonObject load(StateSyncWorker worker, String role, String name) throws Exception {
+		JsonObject load(StateSyncWorker worker, String role, String name) throws Exception {
 			return send(worker, role, request("setup", name).add("matchId", id).add("operation", "load"));
 		}
 
-		private JsonObject send(StateSyncWorker worker, String role, JsonObject request) throws Exception {
+		JsonObject send(StateSyncWorker worker, String role, JsonObject request) throws Exception {
 			Recipient recipient = recipients.get(role);
 			String name = request.getString("requestId", null);
 			String message = request.toString();

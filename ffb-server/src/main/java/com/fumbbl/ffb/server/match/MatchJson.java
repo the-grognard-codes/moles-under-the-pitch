@@ -275,6 +275,16 @@ public final class MatchJson {
 		try {
 			unique(artifact);
 			int format = artifact.getInt("formatVersion", -1);
+			if (format == 4) {
+				exact(artifact, "formatVersion", "matchId", "finalRevision", "recordCount", "digest", "completedAt", "homeScore", "awayScore");
+				int revision = artifact.get("finalRevision").asInt();
+				if (!document.matchId.equals(artifact.getString("matchId", null)) || revision < 1
+					|| artifact.get("recordCount").asInt() != Math.incrementExact(revision) || artifact.get("completedAt").asLong() < 0
+					|| !artifact.get("digest").asString().matches("[0-9a-f]{64}")) throw new IllegalArgumentException();
+				bounded(artifact.get("homeScore"), 0, 100);
+				bounded(artifact.get("awayScore"), 0, 100);
+				return;
+			}
 			if (format == 3) exact(artifact, "formatVersion", "engineVersion", "ruleset", "catalogVersion", "presetId", "presetVersion", "matchId", "homeScore", "awayScore", "finalRevision", "events", "transcript", "chat");
 			else if (format == 2) exact(artifact, "formatVersion", "engineVersion", "ruleset", "catalogVersion", "presetId", "presetVersion", "matchId", "homeScore", "awayScore", "finalRevision", "events", "transcript");
 			else exact(artifact, "formatVersion", "engineVersion", "ruleset", "catalogVersion", "presetId", "presetVersion", "matchId", "homeScore", "awayScore", "finalRevision", "events");

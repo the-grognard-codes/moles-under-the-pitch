@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In the test-only compact match store, full time seals the score and replay history together. Finishing, abandonment and expiry free a recovery slot while preserving the match records.
+
 - Compact match records now preserve turn phases and decision gates through recovery and replay.
 
 - Resume matches saved while waiting for a passing re-roll or an On the Ball decision.
