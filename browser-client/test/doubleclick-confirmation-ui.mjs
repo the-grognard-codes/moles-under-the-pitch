@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { pauseBrowserClock } from './browser-test-clock.mjs';
 import { createServer } from './browser-test-server.mjs';
 import { squarePosition } from './projected-pitch-helper.mjs';
 import { installInitialMovementPreview } from './initial-movement-preview-helper.mjs';
@@ -134,8 +135,13 @@ try {
         if (item.menu) await page.getByRole('button', { name: item.menu, exact: true }).tap();
         await select(item.target); await ready(page);
       } else assert.equal(await page.getByRole('button', { name: 'Cancel plan', exact: true }).count(), 0);
+      // Runner latency between individual inputs is outside the gesture under test.
+      await page.clock.install();
+      await pauseBrowserClock(page);
+      await page.clock.runFor(50);
       await select(item.target);
       assert.equal((await mutations(page)).length, 0, 'The first repeat leaves the selected target intact');
+      await page.clock.runFor(50);
       await select(item.target);
       await page.waitForFunction(() => window.testSocket.sent.some(request => request.type === 'setup' && request.operation !== 'load'));
       const sent = await mutations(page);
