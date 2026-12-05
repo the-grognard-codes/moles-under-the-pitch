@@ -274,6 +274,7 @@ class BrowserV2AdapterTest {
 		when(setup.browseDocuments(any(), any())).thenReturn(documents);
 		when(setup.browseStates(any(), any())).thenReturn(Map.of(MATCH, new JsonObject().add("phase", "PLAY")));
 		Clock clock = Clock.fixed(java.time.Instant.ofEpochMilli(100_000L), java.time.ZoneOffset.UTC);
+		when(setup.retentionTime(anyLong())).thenCallRealMethod();
 		when(setup.currentMatchStates(any(), eq(documents), eq(clock.millis()), any())).thenReturn(Map.of(
 			MATCH, new JsonObject().add("phase", "PLAY").add("expired", true),
 			SECOND, new JsonObject().add("phase", "SETUP").add("resumeUntil", 110_000L)));
@@ -1430,6 +1431,7 @@ class BrowserV2AdapterTest {
 				new MatchDocument.Member("home", "home", team), new MatchDocument.Member("away", "away", team));
 			when(setup.browseDocuments(eq(List.of(MATCH)), any())).thenReturn(Map.of(MATCH, document));
 			when(setup.browseStates(eq(List.of(MATCH)), any())).thenReturn(Map.of(MATCH, new JsonObject().add("phase", "PLAY")));
+			when(setup.retentionTime(anyLong())).thenCallRealMethod();
 			when(setup.currentMatchStates(eq(List.of(MATCH)), any(), eq(clock.millis()), any())).thenAnswer(call ->
 				Map.of(MATCH, new JsonObject().add("phase", "PLAY").add("expired", expired)));
 			V2PrincipalAuthenticator authenticator = bearer -> principal(switch (bearer) {
