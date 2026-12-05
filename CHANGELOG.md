@@ -16,6 +16,8 @@
 
 - The server now requires schema 12. Local game cleanup preserves memberships and expiry acknowledgements.
 
+- Run hosted browser journeys and all four interaction shards on pull requests that can affect the browser.
+
 - Give the Star of the Show re-roll to the scoring team when it scores during the opponent's turn.
 
 - Keep match decisions private to the coach who can act. Waiting coaches and spectators see the normal waiting message, and the shared pitch and replay retain revealed match facts. Both Multiple Block dice pools appear for both coaches and spectators.

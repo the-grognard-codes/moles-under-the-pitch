@@ -7,9 +7,10 @@ that environment require approval or make a tag immutable.
 ## `main` branch rule
 
 - Require pull requests before merging and block force pushes and deletion.
-- Require these checks from the `Checks` workflow: `Validate`, `Java 21 target
-  verification`, and `Static delivery`; also require `GitHub Actions lint` and
-  `Secret scan` from `Workflow and secret checks`.
+- Require `Validate`, `Java 21 target verification`, `Static delivery`, and
+  `Browser verification` from the `Checks` workflow. On documentation-only
+  PRs, `Browser verification` passes when the browser suite is skipped.
+- Require `GitHub Actions lint` and `Secret scan` from `Workflow and secret checks`.
 - Require review-conversation resolution. Approval count may remain zero for a
   solo repository.
 - Allow only squash merges and delete branches after merge.
