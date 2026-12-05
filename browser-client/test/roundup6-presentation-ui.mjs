@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from './browser-test-server.mjs';
 import { DICE_GROUP_INTERVAL_MS } from '../src/presentation-timing.ts';
+import { decodeSetupStateValue } from '../src/setup-protocol.ts';
 
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/m5a-blitz-projections.json', import.meta.url), 'utf8'));
 const adjacent = fixtures.find(frame => frame.actor.actions.some(action => action.kind === 'block')).actor;
@@ -11,6 +12,7 @@ const attack = adjacent.actions.find(action => action.kind === 'block');
 const actor = attack.sourcePlayerId;
 const target = attack.target.playerId;
 const initial = { ...adjacent, revision: 0, blockPreview: { version: 1, rolls: [{ playerId: actor, targetPlayerId: target, dice: 3 }] } };
+const { playerActionMenu, movementForecast, blockPreview, threats, ...shared } = initial;
 const record = (state, native = []) => ({ index: state.revision, revision: state.revision, kind: 'action', actor: 'home', at: state.revision, decision: null, state, native });
 const start = record(initial);
 const server = await createServer({ root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, server: { host: '127.0.0.1', port: 0 } });
@@ -20,12 +22,12 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 const failures = [];
 const evidence = fileURLToPath(new URL('../../.tools/roundup6-ui/', import.meta.url));
 mkdirSync(evidence, { recursive: true });
-async function open(view = initial, records = [start]) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+async function open(view = initial, records = [start], viewport = { width: 1440, height: 1000 }) {
+  const page = await browser.newPage({ viewport });
   await page.clock.install({ time: new Date('2026-11-05T12:00:00Z') });
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10000));
   await page.addInitScript(input => { window.roundup6Input = input; window.roundup6Intents = []; }, { view, records });
-  await page.route('**/roundup6-test', route => route.fulfill({ contentType: 'text/html', body: '<div id="app"></div><script type="module" src="/test/roundup6-harness.tsx"></script>' }));
+  await page.route('**/roundup6-test', route => route.fulfill({ contentType: 'text/html', body: '<meta name="viewport" content="width=device-width,initial-scale=1"><div id="app"></div><script type="module" src="/test/roundup6-harness.tsx"></script>' }));
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/roundup6-test`);
   await page.getByTestId('setup-status').waitFor({ state: 'attached' });
   return page;
@@ -35,14 +37,16 @@ async function check(name, run) {
   try { await run(); console.log(`PASS ${name}`); } catch (error) { failures.push(error); console.error(`FAIL ${name}: ${error.message}`); }
 }
 try {
-  await check('touchdown completes before next-drive tracker, including a pending setup prompt', async () => {
-    const page = await open();
+  for (const width of [1440, 390]) await check(`touchdown completes before next-drive tracker, including a pending setup prompt (${width}px)`, async () => {
+    const page = await open(initial, [start], { width, height: 1000 });
     const scores = () => page.locator('.coach-score b').allTextContents();
     const before = [String(initial.homeScore), String(initial.awayScore)];
     const after = [String(initial.homeScore + 1), String(initial.awayScore)];
-    const next = { ...initial, revision: 1, homeScore: initial.homeScore + 1, drive: initial.drive + 1, phase: 'SETUP', activePlayerId: null, actions: [],
-      prompt: { id: 'setup', actor: 'home', kind: 'setup', options: [] },
-      driveTracker: { version: 1, receivingRole: 'away', phase: 'SETUP', secretWeapons: 'COMPLETE', knockouts: 'COMPLETE', event: null, eventComplete: false } };
+    const { activePlayerAction, ...setupBase } = shared;
+    const next = decodeSetupStateValue({ ...setupBase, revision: 1, homeScore: initial.homeScore + 1, drive: initial.drive + 1,
+      phase: 'SETUP', turnMode: 'SETUP', decisionKind: 'setup', activePlayerId: null, actions: [], prompt: null,
+      driveTracker: { version: 1, receivingRole: 'away', phase: 'KICKING_SETUP', secretWeapons: true, knockouts: true, event: null, eventComplete: false } }, true);
+    const confirm = page.getByRole('button', { name: 'Confirmed!', exact: true });
     const native = [{ modelChangeList: { modelChangeArray: [{ modelChangeId: 'fieldModelSetPlayerCoordinate', modelChangeKey: actor, modelChangeValue: { x: 25, y: 7 } }] } },
       { commandNr: 2, matchAnnouncements: { version: 1, events: [{ kind: 'touchdown', team: 'home', turn: 1, half: 1, reason: null }] } }];
     await publish(page, next, [start]);
@@ -56,17 +60,20 @@ try {
     await page.locator('.match-splash-touchdown').waitFor({ state: 'attached', timeout: 2000 });
     assert.deepEqual(await scores(), after, 'Reveal the touchdown score when the splash starts');
     assert.equal(await page.locator('.drive-phase-tracker').count(), 0, 'Drive tracker waits for TOUCHDOWN splash');
-    await page.screenshot({ path: `${evidence}/touchdown.png` });
+    assert.equal(await confirm.isDisabled(), true, 'Setup confirmation waits for TOUCHDOWN splash');
+    await page.screenshot({ path: `${evidence}/touchdown-${width}.png` });
     await page.clock.runFor(3000);
     await page.locator('.match-splash-shade[data-exiting=true]').waitFor({ state: 'attached' });
+    assert.equal(await page.locator('.drive-phase-tracker').count(), 0, 'Drive tracker waits through the splash exit');
     await page.clock.runFor(550);
     assert.equal(await page.locator('.match-splash-touchdown').count(), 0);
     assert.equal(await page.locator('.drive-phase-tracker').count(), 1);
+    assert.equal(await confirm.isEnabled(), true, 'Setup confirmation becomes available after the splash');
     assert.deepEqual(await scores(), after, 'Retain the touchdown score after the splash');
     await page.close();
   });
   await check('away final-touchdown score waits for its splash, while recovery restores the current score', async () => {
-    const spectator = { ...initial, callerRole: 'spectator', actions: [] };
+    const spectator = { ...shared, callerRole: 'spectator', actions: [] };
     const first = record(spectator);
     const next = { ...spectator, revision: 1, phase: 'FULL_TIME', activePlayerId: null, awayScore: spectator.awayScore + 1 };
     const scorer = initial.players.find(player => player.role === 'away' && player.x !== null);
@@ -205,15 +212,17 @@ try {
   await check('failed reroll gates preserve uphill dice when priority returns to the opponent for every viewer', async () => {
     for (const source of ['Pro', 'Loner']) for (const callerRole of ['home', 'away', 'spectator']) {
       const block = { reportId: 'blockRoll', blockRoll: [1, 6], defenderId: target, logBlock: { attackerId: actor, chooser: 'away' } };
-      const rolled = { ...initial, revision: 0, callerRole, actor: 'home', actions: [{ id: '0:block-reroll:pro', kind: 'reroll',
-        actor: 'home', sourcePlayerId: actor, target: null, label: 'Use Pro' }] };
+      const rolled = decodeSetupStateValue({ ...shared, callerRole, actor: 'home', decisionKind: 'reroll',
+        actions: callerRole === 'home' ? [{ id: '0:block-reroll:pro', kind: 'reroll',
+          actor: 'home', sourcePlayerId: actor, target: null, label: 'Use Pro' }] : [] }, true);
       const first = record(rolled, [{ reportList: { reports: [block] } }]);
       const page = await open(rolled, [first]);
       const original = page.locator('.pitch-block-dice .match-die');
       assert.equal(await original.count(), 2);
       await original.evaluateAll(elements => elements.forEach(element => { element.dataset.originalDie = 'yes'; }));
-      const next = { ...rolled, revision: 1, actor: 'away', actions: ['SKULL', 'POW'].map((face, index) => ({
-        id: `1:block-die:${index}`, kind: 'blockDie', actor: 'away', sourcePlayerId: actor, target: null, label: `Choose ${face} (die ${index + 1})` })) };
+      const next = decodeSetupStateValue({ ...rolled, revision: 1, actor: 'away', decisionKind: 'blockDie',
+        actions: callerRole === 'away' ? ['SKULL', 'POW'].map((face, index) => ({ id: `1:block-die:${index}`,
+          kind: 'blockDie', actor: 'away', sourcePlayerId: null, target: null, label: `Choose ${face} (die ${index + 1})` })) : [] }, true);
       await publish(page, next, [first, record(next, [{ reportList: { reports: [
         { reportId: 'reRoll', reRollSource: source, playerId: actor, roll: 1, successful: false }, block] } }])]);
       await page.locator('.pitch-roll-group').waitFor();

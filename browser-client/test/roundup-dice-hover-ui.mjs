@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { pauseBrowserClock } from './browser-test-clock.mjs';
 import { createServer } from './browser-test-server.mjs';
 import { DICE_GROUP_INTERVAL_MS, EMPHASIZED_DICE_RETENTION_MS } from '../src/presentation-timing.ts';
 
@@ -157,7 +158,7 @@ try {
         '<style>html,body{margin:0;background:#101c2b}</style><div id="app"></div><script type="module" src="/test/playback-ui-harness.tsx"></script>' }));
       await pitch.goto(`http://127.0.0.1:${server.httpServer.address().port}/roundup-pitch`);
       await pitch.waitForFunction(() => !!window.publishPlayback);
-      await pitch.clock.pauseAt(await pitch.evaluate(() => Date.now() + 100));
+      await pauseBrowserClock(pitch);
       await pitch.evaluate(input => window.publishPlayback(input), { view: state(1), records: [record(0), record(1, scenario.reports)], enabled: true, mode: 'live' });
       await pitch.waitForFunction(() => document.querySelectorAll('.pitch-roll-group').length === 1);
       for (let index = 1; index < scenario.expected.length; index++) {
