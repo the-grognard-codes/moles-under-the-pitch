@@ -1,9 +1,16 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.FactoryType;
+import com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted;
 import com.fumbbl.ffb.server.db.JdbcRequestConnections;
+import com.fumbbl.ffb.server.factory.SequenceGeneratorFactory;
 import com.fumbbl.ffb.server.local.BrowserConnection;
 import com.fumbbl.ffb.server.local.BrowserV2Adapter;
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
+import com.fumbbl.ffb.server.local.StateSyncWorker;
+import com.fumbbl.ffb.server.step.IStepLabel;
+import com.fumbbl.ffb.server.step.generator.EndGame;
+import com.fumbbl.ffb.server.step.generator.SequenceGenerator;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -78,15 +85,19 @@ class CompactMatchStoreTest {
     // Interpose at the driver's acknowledgement boundary. All SQL runs on real InnoDB connections.
     private Connection connection() throws SQLException {
         Connection db = direct();
+        var writing = new AtomicBoolean();
         return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Connection.class},
             (proxy, method, args) -> {
                 if ("close".equals(method.getName()) && held.get() == db) return null;
                 LockProbe probe = nextLock.get();
                 if (probe != null && "prepareStatement".equals(method.getName())
                     && ((String) args[0]).startsWith(probe.sql())) probe.ready().countDown();
+                if ("prepareStatement".equals(method.getName()) && ((String) args[0]).startsWith("UPDATE compact_state"))
+                    writing.set(true);
                 if ("commit".equals(method.getName())) {
-                    String mode = fault.getAndSet(null);
-                    if ("hold".equals(mode)) {
+                    String mode = fault.getAndUpdate(current -> "hold-write".equals(current) && !writing.get() ? current : null);
+                    if ("refuse".equals(mode)) throw new CommitNotStarted();
+                    if ("hold".equals(mode) || writing.get() && "hold-write".equals(mode)) {
                         held.set(db);
                         throw new SQLException("Lost acknowledgement while writer is still active");
                     }
@@ -117,6 +128,14 @@ class CompactMatchStoreTest {
         // The format-4 lobby remains opt-in while marker 12 serves existing installations.
         execute("ALTER TABLE compact_state ADD COLUMN playable_until BIGINT NOT NULL, ADD INDEX (playable_until)");
         initEngine();
+        try (var ddl = getClass().getResourceAsStream("/local-schema/003-prepared-matches.sql")) {
+            execute(new String(ddl.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        try (var db = direct(); var insert = db.prepareStatement("INSERT INTO ffb_prepared_matches VALUES (?,3,?)")) {
+            insert.setString(1, id);
+            insert.setString(2, new MatchJson().encodeText(fixture.document));
+            insert.executeUpdate();
+        }
         assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 0, fixture.session, null, () -> {}));
     }
 
@@ -150,7 +169,7 @@ class CompactMatchStoreTest {
     private JsonObject request(String key, String operation) {
         JsonObject request = new JsonObject().add("version", 1).add("type", "setup").add("matchId", id)
             .add("requestId", key).add("operation", operation);
-        if (!"load".equals(operation)) request.add("expectedRevision", 0);
+        if (!"load".equals(operation) && !"concessionStatus".equals(operation)) request.add("expectedRevision", 0);
         return request;
     }
 
@@ -176,6 +195,123 @@ class CompactMatchStoreTest {
                 assertTrue(row.getBoolean(3));
             }
         }
+    }
+
+    private String activateAnother(SetupApplication app, int suffix) throws Exception {
+        String fresh = "10000000-0000-0000-0000-%012d".formatted(suffix);
+        var base = fixture.document;
+        var pending = new MatchDocument(fresh, 2, "away", MatchDocument.Lifecycle.AWAITING_SETUP, base.home, base.away);
+        when(matches.load("home", fresh)).thenReturn(new MatchService.Result(pending, false));
+        when(matches.activate("home", "activate", fresh, 2)).thenReturn(
+            new MatchService.Result(pending.activated("home\nactivate", "activate|" + fresh + "|2"), false));
+        var activate = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
+            .add("requestId", "activate").add("matchId", fresh).add("expectedRevision", 2);
+        return app.activate("home", activate.toString()).getString("code", null);
+    }
+
+    private void fillAdmission() throws SQLException {
+        execute("INSERT INTO compact_state SELECT CONCAT('filler-',seq),4,1,0,'','', '', '{}',0,FALSE,9223372036854775807 "
+            + "FROM seq_1_to_1023");
+    }
+
+    @Test void finishingAtCapacityReleasesOneSlotAndRetainsTheHistory() throws Exception {
+        fillAdmission();
+        var app = worker();
+        assertEquals("RETENTION_LIMIT", activateAnother(app, 1));
+        assertEquals("ACCEPTED", app.handle("home", request("finish", "concede")).getString("code", null));
+        assertEquals("ACCEPTED", activateAnother(app, 1));
+        assertEquals("RETENTION_LIMIT", activateAnother(app, 2));
+        try (var db = direct()) { new CompactHistoryAudit().verify(db, id); }
+    }
+
+    private long suspendAtCapacity(SetupApplication app) throws Exception {
+        fillAdmission();
+        var proposed = app.handle("home", request("save", "saveRequest")).get("state").asObject().get("saveResume").asObject();
+        assertEquals("ACCEPTED", app.handle("away", request("accept", "saveAccept").add("proposalId", proposed.get("proposalId")))
+            .getString("code", null));
+        return store.summaries(List.of(id), new LobbyReadBudget()).get(id).summary().playableUntil();
+    }
+
+    @Test void untouchedExpiryFreesItsSlotAndClockRollbackCannotReviveIt() throws Exception {
+        var clock = mock(Clock.class);
+        long started = System.currentTimeMillis();
+        var now = new AtomicLong(started);
+        when(clock.millis()).thenAnswer(call -> now.get());
+        var app = worker(clock);
+        long until = suspendAtCapacity(app);
+        now.set(until - 1);
+        assertEquals("RETENTION_LIMIT", activateAnother(app, 1));
+        now.set(until);
+        assertEquals("ACCEPTED", activateAnother(app, 1));
+        now.set(started);
+        assertEquals("MATCH_ABANDONED", app.handle("home", request("load", "load")).getString("code", null));
+        var restarted = worker(clock);
+        assertEquals("RETENTION_LIMIT", activateAnother(restarted, 2));
+        assertEquals("ACCEPTED", restarted.handle("home", request("resume", "resumeRequest")).getString("code", null));
+        assertEquals(1, store.openHistory(id).recordPage(0, 1).getInt("total", -1));
+    }
+
+    @Test void recordedAbandonmentFreesOneSlotAndKeepsPreparationActivated() throws Exception {
+        var app = worker();
+        long until = suspendAtCapacity(app);
+        var expired = worker(Clock.fixed(Instant.ofEpochMilli(until), ZoneOffset.UTC));
+        assertEquals("MATCH_ABANDONED", expired.handle("home", request("resume", "resumeRequest")).getString("code", null));
+        assertEquals("ACCEPTED", activateAnother(expired, 1));
+        assertEquals(3, new JdbcMatchRepository(this::connection).find(id).documentVersion);
+        assertEquals(1, store.openHistory(id).recordPage(0, 1).getInt("total", -1));
+    }
+
+    @Test void unknownRenewalStillOccupiesItsSlotAtExpiry() throws Exception { renewalAtExpiry(true); }
+    @Test void rolledBackRenewalReleasesItsSlotAfterReconciliation() throws Exception { renewalAtExpiry(false); }
+
+    private void renewalAtExpiry(boolean committed) throws Exception {
+        var clock = mock(Clock.class);
+        var now = new AtomicLong(System.currentTimeMillis());
+        when(clock.millis()).thenAnswer(call -> now.get());
+        var app = worker(clock);
+        long until = suspendAtCapacity(app);
+        now.set(until - 1);
+        var proposal = app.handle("home", request("resume", "resumeRequest")).get("state").asObject().get("saveResume").asObject();
+        fault.set("hold");
+        assertEquals("MATCH_OUTCOME_UNKNOWN", app.handle("away", request("renew", "resumeAccept").add("proposalId", proposal.get("proposalId")))
+            .getString("code", null));
+        now.set(until);
+        assertEquals("RETENTION_LIMIT", activateAnother(app, 1));
+        try (var writer = held.getAndSet(null)) {
+            if (committed) writer.commit(); else writer.rollback();
+        }
+        app.expireDecisions();
+        assertEquals(committed ? "RETENTION_LIMIT" : "ACCEPTED", activateAnother(app, 1));
+    }
+
+    @Test void refusedTerminalCommitCanBeRetriedExactlyOnce() throws Exception {
+        var app = worker();
+        app.handle("home", request("load", "load"));
+        fault.set("refuse");
+        var req = request("finish", "concede");
+        assertEquals("PERSISTENCE_FAILED", app.handle("home", req).getString("code", null));
+        assertEquals(3, new JdbcMatchRepository(this::connection).find(id).documentVersion);
+        assertNull(store.receipt(id, "home", "finish"));
+        assertEquals("ACCEPTED", worker().handle("home", req).getString("code", null));
+        assertTrue(worker().handle("home", req).getBoolean("duplicate", false));
+        try (var db = direct()) { new CompactHistoryAudit().verify(db, id); }
+    }
+
+    @Test void incompatibleNativeSessionConcedesFromItsRecordedView() throws Exception {
+        execute("UPDATE compact_state SET snapshot=JSON_SET(snapshot,'$.snapshotVersion',1,'$.native','unsupported')");
+        execute("UPDATE compact_state SET checksum=SHA2(CONCAT(match_id,CHAR(10),generation,CHAR(10),revision,CHAR(10),digest,CHAR(10),snapshot),256)");
+        var req = request("retained", "concede");
+        var app = worker();
+        assertEquals("ACCEPTED", app.handle("home", request("status", "concessionStatus")).getString("code", null));
+        // The retained writer can also lose its acknowledgement. The timer publishes the sealed public view.
+        fault.set("hold-write");
+        var reply = app.handle("home", req);
+        assertEquals("MATCH_OUTCOME_UNKNOWN", reply.getString("code", null), reply::toString);
+        try (var writer = held.getAndSet(null)) { writer.commit(); }
+        assertEquals("FULL_TIME", app.expireDecisions().get(id).state().getString("phase", null));
+        assertTrue(worker().handle("home", req).getBoolean("duplicate", false));
+        assertEquals("FULL_TIME", worker().handle("away", request("load", "load")).get("state").asObject().getString("phase", null));
+        try (var db = direct()) { new CompactHistoryAudit().verify(db, id); }
     }
 
     @Test void saveAndResumeAdvanceGenerationAtOneRevision() throws Exception {
@@ -337,8 +473,6 @@ class CompactMatchStoreTest {
     }
 
     @Test void compactInventoryAndProbesFollowSaveAndResumeAtOneRevision() throws Exception {
-        execute("CREATE TABLE ffb_prepared_matches(match_id VARCHAR(36) PRIMARY KEY, document_version INT)");
-        execute("INSERT INTO ffb_prepared_matches VALUES ('" + id + "',3)");
         execute("CREATE TABLE ffb_v2_match_members(matchid VARCHAR(36), role VARCHAR(5), account_id VARCHAR(128))");
         String computer = new ComputerOpponentService(null).memberId();
         execute("INSERT INTO ffb_v2_match_members VALUES ('" + id + "','away','" + computer + "'),('" + id + "','home','human')");
@@ -434,7 +568,8 @@ class CompactMatchStoreTest {
     @Test void repairsAfterRollback() throws Exception { reconciliationWaitsForTheOriginalWriterWithoutAnotherCoachRequest(false); }
 
     void reconciliationWaitsForTheOriginalWriterWithoutAnotherCoachRequest(boolean commit) throws Exception {
-        var app = worker();
+        var service = new MatchService(new JdbcMatchRepository(CompactMatchStoreTest::direct), null, null);
+        var app = SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
         app.handle("home", request("load", "load"));
         var opponent = new ArrayList<String>();
         var revoked = new ArrayList<String>();
@@ -656,8 +791,7 @@ class CompactMatchStoreTest {
     }
 
     @Test void chatReadsOnlyRowsAndRefusesAnUnpublishedSeed() throws Exception {
-        execute("CREATE TABLE ffb_prepared_matches (match_id VARBINARY(128) PRIMARY KEY, document_version INT, document_json TEXT)");
-        execute("INSERT INTO ffb_prepared_matches VALUES ('" + id + "',2,'unreadable preparation')");
+        execute("UPDATE ffb_prepared_matches SET document_version=2,document_json='unreadable preparation'");
         var service = new MatchService(new JdbcMatchRepository(CompactMatchStoreTest::direct), null, null);
         var app = SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
         assertEquals("NOT_FOUND", assertThrows(MatchService.Failure.class, () -> app.chatPage(id, 0, 1)).code);
@@ -683,6 +817,8 @@ class CompactMatchStoreTest {
         assertEquals(committed ? 2 : 1, state.generation());
         assertEquals(committed, state.receipt() != null);
         assertEquals(committed ? 1 : 0, state.revision());
+        assertEquals(committed ? 4 : 3, new JdbcMatchRepository(this::connection).find(id).documentVersion);
+        if (committed) try (var db = direct()) { new CompactHistoryAudit().verify(db, id); }
     }
 
     public static void main(String[] args) throws Exception {
@@ -696,14 +832,20 @@ class CompactMatchStoreTest {
     }
 
     @Test void corruptProbeDoesNotBlockAnotherMatchsDueReaction() throws Exception {
-        exerciseDueReaction(true);
+        exerciseDueReaction(TimedCase.BESIDE_PROBE);
     }
 
     @Test void commandAtReactionExpiryReturnsTheGenerationOfTheTimeout() throws Exception {
-        exerciseDueReaction(false);
+        exerciseDueReaction(TimedCase.LATE_REQUEST);
     }
 
-    private void exerciseDueReaction(boolean timer) throws Exception {
+    @Test void timerCommitsFinalPendingReactionAndSealTogether() throws Exception {
+        exerciseDueReaction(TimedCase.FULL_TIME);
+    }
+
+    private enum TimedCase { BESIDE_PROBE, LATE_REQUEST, FULL_TIME }
+
+    private void exerciseDueReaction(TimedCase scenario) throws Exception {
         var session = fixture.session;
         var choices = new Random(43);
         for (int n = 0; n < 500 && !session.isComplete(); n++) {
@@ -712,13 +854,33 @@ class CompactMatchStoreTest {
             if ("away".equals(role)) view = session.reply("load", "ACCEPTED", false, role).get("state").asObject();
             if (session.hasPendingReactiveDecision()) {
                 var reaction = session.decorateSaveResumeState(view).get("reaction").asObject();
+                if (scenario == TimedCase.FULL_TIME) {
+                    // Place the native end-game sequence directly behind the outstanding decision.
+                    var engine = fixture.nativeState();
+                    engine.getStepStack().clear();
+                    SequenceGeneratorFactory generators = engine.getGame().getFactory(FactoryType.Factory.SEQUENCE_GENERATOR);
+                    ((EndGame) generators.forName(SequenceGenerator.Type.EndGame.name()))
+                        .pushSequence(new EndGame.SequenceParams(engine, true));
+                    engine.getStepStack().peek().setLabel(IStepLabel.STEADY_FOOTING);
+                    assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, n + 1, session, null, () -> {}));
+                    var now = new AtomicLong(reaction.getLong("expiresAt", 0) - 1);
+                    Clock clock = mock(Clock.class);
+                    when(clock.millis()).thenAnswer(call -> now.get());
+                    var app = worker(clock);
+                    assertEquals("ACCEPTED", app.handle("home", request("warm", "load")).getString("code", null));
+                    now.incrementAndGet();
+                    assertEquals("FULL_TIME", app.expireDecisions().get(id).state().getString("phase", null));
+                    assertTrue(app.expireDecisions().isEmpty());
+                    try (var db = direct()) { new CompactHistoryAudit().verify(db, id); }
+                    return;
+                }
                 String key = "timeout-" + reaction.getString("id", null) + "-" + session.revision();
                 var request = request(key, "saveRequest").set("expectedRevision", session.revision());
                 assertTrue(worker().handleWithOutcome(role, request).publish());
                 var clock = Clock.fixed(Instant.ofEpochMilli(reaction.getLong("expiresAt", 0)), ZoneOffset.UTC);
                 var app = SetupApplication.compactForTests(fixture.server, matches, clock, store);
                 app.handle(role, request("view", "load"));
-                if (timer) expireBesideCorruptProbe(app);
+                if (scenario == TimedCase.BESIDE_PROBE) expireBesideCorruptProbe(app);
                 else {
                     var late = app.handleWithOutcome(role, request("late", "confirm").set("expectedRevision", session.revision()));
                     assertTrue(late.publish());
@@ -748,7 +910,7 @@ class CompactMatchStoreTest {
         assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(other, 0, seed, null, () -> {}));
         app.handle("home", request("other-load", "load").set("matchId", other));
         fault.set("hold");
-        assertEquals("MATCH_OUTCOME_UNKNOWN", app.handle("home", request("other", "concede")
+        assertEquals("MATCH_OUTCOME_UNKNOWN", app.handle("home", request("other", "saveRequest")
             .set("matchId", other)).getString("code", null));
         try (var writer = held.getAndSet(null)) { writer.rollback(); }
         execute("UPDATE compact_state SET generation=generation+1 WHERE match_id='" + other + "'");
@@ -913,15 +1075,8 @@ class CompactMatchStoreTest {
     }
 
     private SetupApplication historyReader(int documentVersion) throws Exception {
-        try (var ddl = getClass().getResourceAsStream("/local-schema/003-prepared-matches.sql")) {
-            execute(new String(ddl.readAllBytes(), StandardCharsets.UTF_8));
-        }
-        try (var db = direct(); var insert = db.prepareStatement(
-            "INSERT INTO ffb_prepared_matches VALUES (?, ?, 'private prepared document is never decoded')")) {
-            insert.setString(1, id);
-            insert.setInt(2, documentVersion);
-            insert.executeUpdate();
-        }
+        execute("UPDATE ffb_prepared_matches SET document_version=" + documentVersion
+            + ", document_json='private prepared document is never decoded'");
         var service = new MatchService(new JdbcMatchRepository(this::connection), null, null);
         return SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
     }
@@ -939,8 +1094,7 @@ class CompactMatchStoreTest {
     @Test void terminalFixtureSeeksAndPagesOnlyTheRecordedProjection() throws Exception {
         assertEquals("ACCEPTED", worker().handle("home", request("finish", "concede")).getString("code", null));
         var app = historyReader(4);
-        // The terminal state and records exist, without ticket 10's completed artifact.
-        execute("UPDATE compact_state SET terminal=TRUE, snapshot='unreadable private snapshot'");
+        execute("UPDATE compact_state SET snapshot='unreadable private snapshot'");
         JsonObject page = app.seekMatchRecords(id, 1, 8);
         assertEquals(2, page.getInt("total", -1));
         assertEquals(1, page.getInt("from", -1));
@@ -1013,8 +1167,8 @@ class CompactMatchStoreTest {
         JsonObject change = new JsonObject().add("modelChangeId", "fieldModelSetPlayerState")
             .add("modelChangeKey", "p".repeat(200)).add("modelChangeValue", 0);
         for (int index = 0; index < 2048; index++) changes.add(change);
-        record.set("outcomes", new JsonArray().add(new JsonObject().add("commandNr", 1)
-            .add("modelChangeList", new JsonObject().add("modelChangeArray", changes))));
+        record.get("outcomes").asArray().get(0).asObject()
+            .set("modelChangeList", new JsonObject().add("modelChangeArray", changes));
         String encoded = new Format4Json().encode(record);
         assertTrue(encoded.length() > 512 * 1024);
         try (var db = direct(); var update = db.prepareStatement("UPDATE compact_record SET record_json=? WHERE revision=1")) {
@@ -1115,6 +1269,91 @@ class CompactMatchStoreTest {
         assertEquals(2, count);
         var snapshot = JsonObject.readFrom(store.load(id, null, null).snapshot());
         assertEquals(HexFormat.of().formatHex(running), snapshot.get("historyBoundary").asObject().getString("digest", null));
+    }
+
+    @Test void auditRebuildsEveryFrameAndRejectsAlteredMissingAndReorderedRecords() throws Exception {
+        var app = worker();
+        for (int revision = 0; revision < Format4Json.KEYFRAME_INTERVAL + 1; revision++) {
+            var view = app.handle("home", request("inspect", "load")).get("state").asObject();
+            String role = view.getString("actor", null);
+            view = app.handle(role, request("inspect", "load")).get("state").asObject();
+            assertEquals("ACCEPTED", app.handle(role, fixture.recordedDecision(view, "move-" + revision, revision)).getString("code", null));
+        }
+        assertEquals("ACCEPTED", app.handle("home", request("finish", "concede").set("expectedRevision", Format4Json.KEYFRAME_INTERVAL + 1)).getString("code", null));
+        try (var db = direct(); var sql = db.createStatement()) {
+            db.setAutoCommit(false);
+            var audit = new CompactHistoryAudit();
+            audit.verify(db, id);
+            for (String mutation : List.of("DELETE FROM compact_record WHERE revision=3",
+                "UPDATE compact_record SET record_json=CONCAT(record_json,' ') WHERE revision=5",
+                "UPDATE compact_record a JOIN compact_record b ON a.match_id=b.match_id AND b.revision=2 "
+                    + "SET a.record_json=b.record_json,b.record_json=a.record_json WHERE a.revision=1",
+                "UPDATE compact_record SET keyframe=NULL WHERE revision=0",
+                "UPDATE compact_record SET keyframe='{}' WHERE revision=" + Format4Json.KEYFRAME_INTERVAL)) {
+                assertTrue(sql.executeUpdate(mutation) > 0);
+                assertThrows(IllegalArgumentException.class, () -> audit.verify(db, id));
+                db.rollback();
+            }
+        }
+    }
+
+    @Test void fullTimeWorkerEarlyAndLate() throws Exception {
+        try (var transport = new StateSyncWorker(fixture.server)) {
+            measureTerminal(transport, "early", "home", request("early", "concede"));
+            playToFinalDecision(transport);
+        }
+    }
+
+    private void playToFinalDecision(StateSyncWorker transport) throws Exception {
+        var session = fixture.session;
+        for (int revision = 0; revision < 2000; revision++) {
+            var view = session.reply("inspect", "ACCEPTED", false, "home").get("state").asObject();
+            String role = view.getString("actor", null);
+            view = session.reply("inspect", "ACCEPTED", false, role).get("state").asObject();
+            var req = fixture.recordedDecision(view, "late-" + revision, revision);
+            assertEquals("ACCEPTED", session.apply(role, req).getString("code", null));
+            if (session.isComplete()) {
+                measureTerminal(transport, "late", role, req);
+                return;
+            }
+            assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, revision + 1L, session, null, () -> {}));
+        }
+        throw new AssertionError("Regular match did not reach full time");
+    }
+
+    private void measureTerminal(StateSyncWorker transport, String stage, String role, JsonObject req) throws Exception {
+        var service = new MatchService(new JdbcMatchRepository(this::connection), null, null);
+        int revision = req.get("expectedRevision").asInt();
+        long[] times = new long[100];
+        try (var db = direct(); var sql = db.createStatement()) {
+            sql.execute("CREATE TEMPORARY TABLE prior_state AS SELECT * FROM compact_state");
+            sql.execute("CREATE TEMPORARY TABLE prior_document AS SELECT * FROM ffb_prepared_matches");
+            for (int sample = -20; sample < times.length; sample++) {
+                var app = SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
+                var protocol = new StateSyncFullTimeTest.Protocol(app, service, id);
+                protocol.authenticate(transport);
+                assertEquals("ACCEPTED", protocol.load(transport, "home", "warm-home").getString("code", null));
+                assertEquals("ACCEPTED", protocol.load(transport, "away", "warm-away").getString("code", null));
+                protocol.watch(transport);
+                JsonObject message = new JsonObject(req).set("version", 2);
+                long start = System.nanoTime();
+                var result = protocol.send(transport, role, message);
+                if (sample >= 0) times[sample] = System.nanoTime() - start;
+                assertEquals("ACCEPTED", result.getString("code", null), result::toString);
+                assertEquals("FULL_TIME", result.get("state").asObject().getString("phase", null));
+                if (sample == 0) new CompactHistoryAudit().verify(db, id);
+                sql.executeUpdate("DELETE FROM compact_receipt");
+                sql.executeUpdate("DELETE FROM compact_record WHERE revision>" + revision);
+                sql.executeUpdate("UPDATE compact_state s JOIN prior_state p USING(match_id) SET s.revision=p.revision,"
+                    + "s.generation=p.generation,s.snapshot=p.snapshot,s.digest=p.digest,s.checksum=p.checksum,s.summary=p.summary,"
+                    + "s.terminal=p.terminal,s.playable_until=p.playable_until,s.computer_work_until=p.computer_work_until");
+                sql.executeUpdate("UPDATE ffb_prepared_matches s JOIN prior_document p USING(match_id) SET "
+                    + "s.document_version=p.document_version,s.document_json=p.document_json");
+            }
+            sql.execute("DROP TEMPORARY TABLE prior_state,prior_document");
+        }
+        Arrays.sort(times);
+        System.out.printf("FULL_TIME %s revision=%d samples=100 worker-p99=%.2f ms%n", stage, revision, times[98] / 1e6);
     }
 
     @Test void sameRevisionReceiptRestoresPrivateSetupErrors() throws Exception {

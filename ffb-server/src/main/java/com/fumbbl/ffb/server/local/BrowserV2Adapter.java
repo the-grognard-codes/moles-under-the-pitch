@@ -269,7 +269,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				Map<String, MatchDocument> documents = setup.browseDocuments(ids, budget);
 				List<String> active = new ArrayList<>();
 				for (MatchDocument document : documents.values()) if (document.lifecycle == MatchDocument.Lifecycle.ACTIVATED) active.add(document.matchId);
-				long serverNow = clock.millis();
+				long serverNow = setup.retentionTime(clock.millis());
 				Map<String, JsonObject> states = includeResumeDetails ? setup.currentMatchStates(active, documents, serverNow, budget)
 					: setup.browseStates(active, budget);
 				for (int index = 0; index < count; index++) {
@@ -773,7 +773,8 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		Long completedAt = preparationCompletedAt.get(connection);
 		if (completedAt == null) {
 			completedAt = clock.millis();
-			completedAt = matches.openHistory(document).completedAt().orElse(completedAt);
+			var compactTime = setup.compactCompletedAt(document);
+			completedAt = compactTime.isPresent() ? compactTime.getAsLong() : matches.openHistory(document).completedAt().orElse(completedAt);
 			preparationCompletedAt.put(connection, completedAt);
 		}
 		if (clock.millis() - completedAt < 15 * 60 * 1000L) return false;

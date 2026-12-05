@@ -91,7 +91,7 @@ function presentRecord(record: MatchRecord, view: RecordedView, names: ReplayHis
     player: id => playerName(names, id),
   });
   const state = decodeSetupStateValue({ ...board, projectionVersion: 4, callerRole: 'home', actions: [], prompt: null });
-  return { index: record.revision, revision: record.revision, at: record.at, kind: record.kind,
+  return { index: record.revision, revision: record.revision, at: record.at, kind: record.kind, presentation: record.presentation,
     actor: record.actor?.side ?? 'system', state, decision: displayDecision(record.decision, names),
     native: record.outcomes.map(outcome => displayOutcome(outcome, state, names)) };
 }

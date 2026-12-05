@@ -266,7 +266,7 @@
         "reportList": {"reports":[{"reportId":"blockRoll","defenderId":"away-player","blockRoll":[5]}]}
       }
     ],
-    "presentation": [{"commandNr":4,"ordinal":0},{"commandNr":null,"ordinal":1}],
+    "presentation": [{"commandNr":4,"ordinal":0,"kind":"enter","cursor":{"phase":"turnPlay","team":"home","half":1,"turn":1}},{"commandNr":null,"ordinal":1,"kind":"gate","gateRef":"00000000-0000-0000-0000-000000000021:1:gate","cursor":{"phase":"turnPlay","team":"home","half":1,"turn":1}}],
     "patch": {
       "baseRevision": 0,
       "sections": {"activePlayerId":null},

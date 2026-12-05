@@ -101,7 +101,7 @@ class Format4RecordsTest {
             new Format4Records.NativeSide("home-team", "home-account"),
             new Format4Records.NativeSide("private-source-team", "private-account"));
         Format4Records.Captured capture = records.capture(new Format4Records.Baseline(before, 10),
-            after, 50, "ACTION", "away", request, new JsonArray().add(nativeOutcome), sides);
+            after, 50, "ACTION", "away", request, new JsonArray().add(nativeOutcome), sides, new JsonArray());
         assertFalse(capture.encoded().record().contains("private-"));
         JsonObject recorded = codec.readRecord(capture.encoded().record());
         assertEquals(match + ":away", recorded.get("actor").asObject().getString("teamId", null));
@@ -128,7 +128,7 @@ class Format4RecordsTest {
             Format4Records.MatchSides sides = new Format4Records.MatchSides(after.getString("matchId", null),
                 new Format4Records.NativeSide("home-team", "home-account"), new Format4Records.NativeSide("away-team", "away-account"));
             Format4Records.Captured captured = records.capture(new Format4Records.Baseline(before, 10),
-                after, 50, "ACTION", "away", decision, new JsonArray(), sides);
+                after, 50, "ACTION", "away", decision, new JsonArray(), sides, new JsonArray());
             JsonObject accepted = codec.readRecord(captured.encoded().record()).get("decision").asObject()
                 .get("logPresentation").asObject().get("action").asObject();
             assertEquals(source.getName(), accepted.getString("rerollSource", null));
@@ -155,7 +155,7 @@ class Format4RecordsTest {
         var sides = new Format4Records.MatchSides(after.getString("matchId", null),
             new Format4Records.NativeSide("home-team", "home-account"), new Format4Records.NativeSide("away-team", "away-account"));
         var captured = records.capture(new Format4Records.Baseline(before, 10),
-            after, 50, "ACTION", "home", decision, new JsonArray().add(outcome), sides);
+            after, 50, "ACTION", "home", decision, new JsonArray().add(outcome), sides, new JsonArray());
         assertFalse(captured.encoded().record().contains("Ada (I)"));
         JsonObject record = codec.readRecord(captured.encoded().record());
         JsonObject accepted = record.get("decision").asObject().get("logPresentation").asObject().get("action").asObject();

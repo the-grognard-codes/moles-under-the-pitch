@@ -500,6 +500,8 @@ public class StepEndTurn extends AbstractStep {
 		if (fEndGame || ((fArgueTheCallChoiceHome != null) && (fArgueTheCallChoiceAway != null)
 			&& (fBribesChoiceHome != null) && (fBribesChoiceAway != null))) {
 
+			if (fNewHalf || fTouchdown) getGameState().observeDriveEnd();
+
 			if (!fEndGame && fRemoveUsedSecretWeapons) {
 				removeUsedSecretWeapons();
 			}
@@ -557,6 +559,8 @@ public class StepEndTurn extends AbstractStep {
 				getGameState().observeHalfEnd();
 			}
 
+			if (!fNewHalf && !fTouchdown && game.getTurnMode() == TurnMode.REGULAR)
+				getGameState().observeTurnStarting();
 			game.startTurn();
 
 			if (fEndGame) {

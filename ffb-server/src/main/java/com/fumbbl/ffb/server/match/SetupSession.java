@@ -87,7 +87,7 @@ public final class SetupSession {
 	public static final String CHAT_RUNTIME = "ffb-3.4.0-bb2025-r5.3";
 	public static final String STAGED_RUNTIME = "ffb-3.4.0-bb2025-r5.4";
 	public static final int STAGED_RECOVERY_VERSION = 7;
-	private static final int COMPACT_SNAPSHOT_VERSION = 2;
+	private static final int COMPACT_SNAPSHOT_VERSION = 3;
 	private static final int COMPACT_SNAPSHOT_DEPTH = 96;
 	private final SetupStaging staging;
 	private final boolean compact;
@@ -95,6 +95,7 @@ public final class SetupSession {
 	private int capturedCommandCount;
 	private CompactMatchWrite.Capture compactCapture;
 	private final Format4Records format4;
+	private final MatchPhases phases;
 	private Format4Records.Baseline pendingFormat4;
 	private Format4Records.Baseline committedFormat4;
 	private CompactMatchWrite.History compactHistory;
@@ -186,6 +187,7 @@ public final class SetupSession {
 		boolean defaultSetup, boolean saveResume, boolean transcriptV2, boolean routeV2, boolean chatV1, boolean compact) {
 		this.compact = compact;
 		format4 = compact ? new Format4Records() : null;
+		phases = compact ? new MatchPhases() : null;
 		if (defaultSetup && !recoverable) throw new IllegalArgumentException("Default setup requires a versioned recovery lifetime");
 		if (saveResume && !recoverable) throw new IllegalArgumentException("Save/resume requires a versioned recovery lifetime");
 		if (transcriptV2 && !recoverable) throw new IllegalArgumentException("Transcript requires a versioned recovery lifetime");
@@ -259,15 +261,50 @@ public final class SetupSession {
 		return new GameState(server) {
 			@Override public boolean consumesDeclaredActions() { return SetupSession.this.routeV2; }
 			@Override public boolean usesCompactSnapshot() { return compact; }
-			@Override public void observeModelSync(ServerCommandModelSync sync) { blockPresentation.observe(this, sync); announcements.observe(sync); }
+			@Override public void observeModelSync(ServerCommandModelSync sync) {
+				blockPresentation.observe(this, sync);
+				announcements.observe(sync);
+				if (compact) phases.sync(sync.getCommandNr());
+			}
 			@Override public void observeEndTurnParameter(StepId source, boolean endTurn) { announcements.cause(getGame(), source, endTurn); }
 			@Override public void observeTurnoverReason(String reason) { announcements.reason(getGame(), reason); }
-			@Override public void observeTurnEnd(Player<?> scorer, boolean lastTurnOfHalf) { announcements.end(getGame(), scorer, lastTurnOfHalf); announcements.flush(this); }
-			@Override public void observeHalfEnd() { announcements.halfEnd(); }
-			@Override public void observePlayableTurn() { announcements.playable(getGame()); announcements.flush(this); }
+			@Override public void observeTurnEnd(Player<?> scorer, boolean lastTurnOfHalf) {
+				String boundary = announcements.end(getGame(), scorer, lastTurnOfHalf);
+				if (compact && (scorer != null || getGame().getTurnMode() == TurnMode.REGULAR)) {
+					phases.enter("turnCleanup", getGame());
+					if (boundary != null) phases.marker(boundary);
+				}
+				announcements.flush(this);
+			}
+			@Override public void observeStepStart(StepId step) {
+				if (!compact) return;
+				switch (step) {
+					case INIT_START_GAME -> phases.enter("prelude", getGame());
+					case COIN_CHOICE, INIT_KICKOFF -> phases.enter("driveStart", getGame());
+					case KICKOFF -> phases.enter("kickoff", getGame());
+					case INIT_END_GAME -> phases.enter("matchEnd", getGame());
+					default -> { } // Nested steps and decisions inherit their caller's phase.
+				}
+			}
+			@Override public void observeDriveEnd() { if (compact) phases.enter("driveEnd", getGame()); }
+			@Override public void observeTurnStarting() { if (compact) phases.enter("turnStart", getGame()); }
+			@Override public void observeHalfEnd() {
+				if (compact) phases.halfEnd();
+				announcements.halfEnd();
+			}
+			@Override public void observePlayableTurn() {
+				announcements.playable(getGame());
+				if (compact && getGame().getTurnMode() == TurnMode.REGULAR && getGame().getFinished() == null
+					&& phases.enter("turnPlay", getGame())) phases.marker("turnStart");
+				announcements.flush(this);
+			}
 			@Override public void observeKickoffResult(KickoffResult result) { announcements.kickoff(getGame(), result); }
 			@Override protected void observeWeather() { announcements.weather(getGame()); }
-			@Override public void observeMatchFinished() { announcements.finished(getGame()); announcements.flush(this); }
+			@Override public void observeMatchFinished() {
+				if (compact) phases.enter("matchEnd", getGame());
+				announcements.finished(getGame());
+				announcements.flush(this);
+			}
 		};
 	}
 
@@ -280,11 +317,16 @@ public final class SetupSession {
 		this(server, document, new JsonObject(checkpoint.payload()), false);
 	}
 
+	static boolean supportsCompactSnapshot(JsonObject snapshot) {
+		return snapshot.get("retainedConcession") == null && snapshot.getInt("snapshotVersion", -1) == COMPACT_SNAPSHOT_VERSION
+			&& CompletedMatch.ENGINE_VERSION.equals(snapshot.getString("engineVersion", CompletedMatch.ENGINE_VERSION));
+	}
+
 	/** @throws IllegalArgumentException if the snapshot cannot be decoded or restored. */
 	static SetupSession restoreCompactSnapshot(FantasyFootballServer server, String snapshot) {
 		try {
 			JsonObject payload = new MatchJson().parse(snapshot, MAX_MATCH_ARTIFACT_BYTES, COMPACT_SNAPSHOT_DEPTH);
-			if (payload.getInt("snapshotVersion", -1) != COMPACT_SNAPSHOT_VERSION)
+			if (!supportsCompactSnapshot(payload))
 				throw new IllegalArgumentException("Unsupported compact snapshot version");
 			MatchDocument document = new MatchJson().readFrozenMatch(payload.get("matchId").asString(), payload.get("frozen").asObject());
 			return new SetupSession(server, document, payload, true);
@@ -303,6 +345,7 @@ public final class SetupSession {
 	private SetupSession(FantasyFootballServer server, MatchDocument document, JsonObject payload, boolean compact) {
 		this.compact = compact;
 		format4 = compact ? new Format4Records() : null;
+		phases = compact ? new MatchPhases() : null;
 		this.document = document;
 		computerMember = new ComputerOpponentService(null).member(document);
 		matchId = document.matchId;
@@ -353,11 +396,12 @@ public final class SetupSession {
             }
 			JsonValue savedMovement = null, savedSkillPolicy = null, savedDrive = null, savedDecisionLimit = null;
 			if (compact) {
-				payload.remove("snapshotVersion");
+				payload.remove("snapshotVersion").remove("engineVersion");
 				lastCapturedCommand = takeSnapshotField(payload, "lastCapturedCommand").asInt();
 				compactHistory = new CompactMatchWrite.History(takeSnapshotField(payload, "historyBoundary").asObject());
 				committedFormat4 = format4.restoreBaseline(takeSnapshotField(payload, "recordedView").asObject(),
 					matchId, payload.getInt("revision", -2), takeSnapshotField(payload, "lastRecordTime"));
+				phases.restore(committedFormat4.view().get("phaseCursor").asObject());
 				savedMovement = takeSnapshotField(payload, "unfinishedMovement");
 				savedSkillPolicy = takeSnapshotField(payload, "skillPolicy");
 				savedDrive = takeSnapshotField(payload, "driveTracker");
@@ -596,7 +640,7 @@ public final class SetupSession {
 		Format4Records.Baseline baseline = pendingFormat4 == null ? committedFormat4 : pendingFormat4;
 		JsonArray selections = new JsonArray();
 		kickoffSelection.forEach(selections::add);
-		JsonObject payload = new JsonObject().add("snapshotVersion", COMPACT_SNAPSHOT_VERSION)
+		JsonObject payload = new JsonObject().add("snapshotVersion", COMPACT_SNAPSHOT_VERSION).add("engineVersion", CompletedMatch.ENGINE_VERSION)
 			.add("matchId", matchId).add("frozen", frozen()).add("revision", revision).add("drive", drive).add("failed", failed)
 			.add("native", compactNative()).add("dice", recoveryDice.snapshot()).add("testRolls", testRolls())
 			.add("turnTimeStarted", state.getTurnTimeStarted()).add("lastCommandNr", state.getLastCommandNr())
@@ -1521,6 +1565,7 @@ public final class SetupSession {
 		List<Action> legacyActions = legacyRecovery ? actions(budget, live) : List.of();
 		String viewActor = legacyRecovery ? legacyActor(legacyActions) : decision.actor();
 		JsonObject view = publicBoard(live, pendingOutcomes, budget, passing, viewActor);
+		if (compact) view.add("phaseCursor", phases.cursor());
 		if (!legacyRecovery) view.add("decisionKind", decision.kind());
 		else view.remove("stopReason");
 		view.add("callerRole", role).add("actions", new JsonArray()).add("prompt", JsonValue.NULL);
@@ -1643,6 +1688,8 @@ public final class SetupSession {
             }
         }
 		projected.set("actions", legal).set("prompt", prompt);
+		if (compact && eligibleCoach && !legacyRecovery && !isComplete())
+			projected.add("gateRef", MatchPhases.gateRef(matchId, revision));
 		if (!playerActionMenu.isEmpty()) projected.add("playerActionMenu", playerActionMenu);
 		Player<?> mover = game.getActingPlayer().getPlayer();
 		if (mover != null
@@ -1993,7 +2040,7 @@ public final class SetupSession {
                     new Format4Records.NativeSide(game.getTeamHome().getId(), game.getTeamHome().getCoach()),
                     new Format4Records.NativeSide(game.getTeamAway().getId(), game.getTeamAway().getCoach()));
                 Format4Records.Captured captured = format4.capture(committedFormat4, snapshot,
-                    System.currentTimeMillis(), kind, role, decision, nativeOutcomes, sides);
+                    System.currentTimeMillis(), kind, role, decision, nativeOutcomes, sides, phases.finish(matchId, revision, !isComplete()));
                 pendingFormat4 = captured.baseline();
                 compactCapture = new CompactMatchWrite.Capture(revision, lastCapturedCommand,
                     ordered(nativeOutcomes).toString(), captured.encoded(), compactTurns.capture(snapshot, role));

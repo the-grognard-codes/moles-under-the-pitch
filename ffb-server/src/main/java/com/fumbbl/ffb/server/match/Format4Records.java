@@ -60,7 +60,7 @@ final class Format4Records {
     }
 
     Captured capture(Baseline previous, JsonObject board, long now, String kind, String side,
-        JsonValue decision, JsonArray nativeOutcomes, MatchSides sides) {
+        JsonValue decision, JsonArray nativeOutcomes, MatchSides sides, JsonArray presentation) {
         JsonObject current = view(board);
         LogText logText = new LogText(board.get("players").asArray());
         int revision = current.get("revision").asInt();
@@ -77,7 +77,7 @@ final class Format4Records {
         }
         JsonObject record = new JsonObject().add("formatVersion", 4).add("matchId", matchId)
             .add("revision", revision).add("kind", kind).add("actor", actor).add("at", at)
-            .add("decision", accepted).add("outcomes", outcomes).add("presentation", new JsonArray())
+            .add("decision", accepted).add("outcomes", outcomes).add("presentation", presentation)
             .add("patch", patches.between(previous == null ? null : previous.view(), current));
         String keyframe = revision % Format4Json.KEYFRAME_INTERVAL == 0
             ? codec.encode(codec.validateKeyframe(new JsonObject().add("formatVersion", 4).add("view", current))) : null;

@@ -6,6 +6,7 @@ import { decodeMatchKeyframe, decodeMatchRecord } from '../../browser-client/src
 import { applyMatchKeyframe, applyMatchRecord, startMatchReduction } from '../../browser-client/src/match-record-reducer.ts';
 
 export function createFormat4ParityVerifier(label) {
+  let phaseCursor;
   let reduced, records = 0, outcomes = 0, keyframes = 0;
   let lastNative = 0, lastAt = 0, playerLeftPitch = false;
   const removals = new Set();
@@ -28,6 +29,23 @@ export function createFormat4ParityVerifier(label) {
         if (player.x === null && prior?.players.find(before => before.id === player.id)?.x != null)
           playerLeftPitch = true;
       }
+      const splashKinds = ['touchdown', 'turnover', 'turnStart'];
+      const splashes = record.outcomes.flatMap(outcome =>
+        (outcome.matchAnnouncements?.events ?? []).filter(event => splashKinds.includes(event.kind))
+          .map(({ kind, team, half, turn }) => ({ kind, team, half, turn, commandNr: outcome.commandNr })));
+      assert.deepEqual(record.presentation.filter(marker => splashKinds.includes(marker.kind))
+        .map(({ kind, cursor: { team, half, turn }, commandNr }) => ({ kind, team, half, turn, commandNr })), splashes);
+      for (const marker of record.presentation) {
+        if (marker.kind === 'enter') {
+          assert.equal(phaseCursor, undefined, 'Exit the previous phase before entering another');
+          phaseCursor = marker.cursor;
+        } else {
+          assert.deepEqual(marker.cursor, phaseCursor, marker.kind);
+          if (marker.kind === 'exit') phaseCursor = undefined;
+        }
+      }
+      assert.deepEqual(phaseCursor, entry.expected.phaseCursor);
+      assert.equal(record.presentation.at(-1)?.kind === 'gate', entry.expected.decisionKind !== 'none');
       reduced = applyMatchRecord(reduced, record);
       assert.deepEqual(reduced.view, independentRecordedView(entry.expected), `${label}, revision ${record.revision}`);
       assert.equal(entry.keyframe !== null, record.revision % 32 === 0);
