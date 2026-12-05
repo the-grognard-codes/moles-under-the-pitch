@@ -7,10 +7,21 @@ import com.eclipsesource.json.JsonValue;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.logging.Logger;
 
 /** The first recorded play for each of two sides, two halves and nine turn values. */
 final class MatchTurnIndex {
+    private static final Logger LOG = Logger.getLogger(MatchTurnIndex.class.getName());
     private final Map<MatchHistory.Turn, MatchHistory.TurnIndexEntry> entries = new LinkedHashMap<>();
+
+    MatchHistory.TurnIndexEntry capture(JsonObject board, String actor) {
+        try {
+            return entry(board, actor);
+        } catch (IllegalArgumentException | UnsupportedOperationException invalid) {
+            LOG.warning(() -> "Skipping invalid replay turn at " + board.get("matchId") + " revision " + board.get("revision"));
+            return null;
+        }
+    }
 
     MatchHistory.TurnIndexEntry entry(JsonObject board, String actor) {
         if (!("home".equals(actor) || "away".equals(actor)) || !"PLAY".equals(board.getString("phase", null))) return null;
@@ -31,13 +42,20 @@ final class MatchTurnIndex {
     }
 
     JsonArray json() {
+        return jsonWith(null);
+    }
+
+    JsonArray jsonWith(MatchHistory.TurnIndexEntry pending) {
         JsonArray result = new JsonArray();
-        for (var entry : entries.values()) {
-            var turn = entry.turn();
-            result.add(new JsonObject().add("revision", entry.revision()).add("half", turn.half())
-                .add("actor", turn.actor()).add("number", turn.number()));
-        }
+        for (var entry : entries.values()) result.add(json(entry));
+        if (pending != null && !entries.containsKey(pending.turn())) result.add(json(pending));
         return result;
+    }
+
+    private JsonObject json(MatchHistory.TurnIndexEntry entry) {
+        var turn = entry.turn();
+        return new JsonObject().add("revision", entry.revision()).add("half", turn.half())
+            .add("actor", turn.actor()).add("number", turn.number());
     }
 
     void read(JsonArray saved, int revision) {

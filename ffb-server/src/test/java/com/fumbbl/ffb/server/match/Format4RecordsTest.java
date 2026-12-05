@@ -119,7 +119,7 @@ class Format4RecordsTest {
         JsonObject before = fixture.get("initialKeyframe").asObject().get("view").asObject();
         JsonObject after = fixture.get("after").asObject();
         for (var source : List.of(ReRollSources.MASCOT, ReRollSources.MASCOT_TRR)) {
-            JsonObject action = new JsonObject().add("kind", "reroll").add("label", "private-label")
+            JsonObject action = new JsonObject().add("kind", "reroll").add("label", "Use a re-roll")
                 .add("playerId", JsonValue.NULL).add("target", JsonValue.NULL);
             new AcceptedActionPresentation().addRerollSource(action, new ClientCommandUseReRoll(ReRolledActions.BLOCK, source));
             JsonObject decision = new JsonObject().add("operation", "action").add("logPresentation", new JsonObject()
@@ -128,11 +128,54 @@ class Format4RecordsTest {
                 new Format4Records.NativeSide("home-team", "home-account"), new Format4Records.NativeSide("away-team", "away-account"));
             Format4Records.Captured captured = records.capture(new Format4Records.Baseline(before, 10),
                 after, 50, "ACTION", "away", decision, new JsonArray(), sides);
-            assertFalse(captured.encoded().record().contains("private-label"));
             JsonObject accepted = codec.readRecord(captured.encoded().record()).get("decision").asObject()
                 .get("logPresentation").asObject().get("action").asObject();
             assertEquals(source.getName(), accepted.getString("rerollSource", null));
         }
+    }
+
+    @Test
+    void recordsActionDescriptionsAndTurnoverCausesWithRosterReferences() throws Exception {
+        JsonObject fixture = fixture();
+        JsonObject before = fixture.get("initialKeyframe").asObject().get("view").asObject();
+        JsonObject after = fixture.get("after").asObject();
+        after.get("players").asArray().get(0).asObject().add("name", "Ada (I)");
+        after.get("players").asArray().get(1).asObject().add("name", "Ada (I)");
+        String playerId = after.get("players").asArray().get(0).asObject().getString("id", null);
+        String targetId = after.get("players").asArray().get(1).asObject().getString("id", null);
+        JsonObject action = new JsonObject().add("kind", "throwTeamMate").add("label", "Throw Ada (I) into an open square")
+            .add("playerId", playerId).add("target", new JsonObject().add("playerId", targetId));
+        JsonObject decision = new JsonObject().add("operation", "action").add("logPresentation", new JsonObject()
+            .add("version", 1).add("action", action).add("movement", JsonValue.NULL));
+        JsonObject turnover = new JsonObject().add("kind", "turnover").add("team", "home").add("half", 1).add("turn", 1)
+            .add("reason", "Ada (I) collided with another player.");
+        JsonObject outcome = new JsonObject().add("commandNr", 1).add("matchAnnouncements",
+            new JsonObject().add("version", 1).add("events", new JsonArray().add(turnover)));
+        var sides = new Format4Records.MatchSides(after.getString("matchId", null),
+            new Format4Records.NativeSide("home-team", "home-account"), new Format4Records.NativeSide("away-team", "away-account"));
+        var captured = records.capture(new Format4Records.Baseline(before, 10),
+            after, 50, "ACTION", "home", decision, new JsonArray().add(outcome), sides);
+        assertFalse(captured.encoded().record().contains("Ada (I)"));
+        JsonObject record = codec.readRecord(captured.encoded().record());
+        JsonObject accepted = record.get("decision").asObject().get("logPresentation").asObject().get("action").asObject();
+        var target = new JsonObject().add("playerId", targetId);
+        assertEquals(new JsonArray().add("Throw ").add(target).add(" into an open square"), accepted.get("description"));
+        JsonObject announcement = record.get("outcomes").asArray().get(0).asObject()
+            .get("matchAnnouncements").asObject().get("events").asArray().get(0).asObject();
+        var sharedName = new JsonObject().add("sameNamePlayerIds", new JsonArray().add(playerId).add(targetId));
+        assertEquals(new JsonArray().add(sharedName).add(" collided with another player."), announcement.get("cause"));
+    }
+
+    @Test
+    void invalidLiveTurnIsSkippedWhileStoredTurnsStayStrict() {
+        var turns = new MatchTurnIndex();
+        var board = new JsonObject().add("phase", "PLAY").add("revision", 1).add("half", 2).add("homeTurn", 9);
+        assertNull(turns.capture(board, "home"));
+        board.set("homeTurn", 8);
+        turns.add(turns.capture(board, "home"));
+        assertEquals(1, turns.entries().size());
+        var invalid = new JsonArray().add(new JsonObject().add("revision", 1).add("half", 2).add("actor", "home").add("number", 9));
+        assertThrows(MatchService.Failure.class, () -> new MatchTurnIndex().read(invalid, 1));
     }
 
     @Test

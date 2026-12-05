@@ -2,6 +2,8 @@
   "keyframeInterval": 32,
   "schemas": {
     "square": {"required":{"x":"column","y":"row"},"optional":{}},
+    "playerNameReference": {"required":{"playerId":"id"},"optional":{}},
+    "sharedPlayerNameReference": {"required":{"sameNamePlayerIds":["list","id",32]},"optional":{}},
     "player": {
       "required": {
         "id": "id",
@@ -252,7 +254,7 @@
                     "nullable",
                     {
                       "required": {"kind":"id","playerId":["nullable","id"],"target":["any","null","@square",{"required":{"playerId":"id"},"optional":{}}]},
-                      "optional": {"rerollSource":["nullable","id"]}
+                      "optional": {"rerollSource":["nullable","id"],"description":["list",["any","text","@playerNameReference","@sharedPlayerNameReference"],2000]}
                     }
                   ],
                   "movement": [
@@ -325,6 +327,7 @@
                         "code": "id",
                         "teamSpecific": "boolean",
                         "scorerId": "id",
+                        "cause": ["list",["any","text","@playerNameReference","@sharedPlayerNameReference"],1000],
                         "weather": {"required":{"code":"id"},"optional":{}}
                       }
                     },

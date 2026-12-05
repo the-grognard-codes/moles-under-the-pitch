@@ -970,6 +970,7 @@ class CompactMatchStoreTest {
         JsonArray expected = new JsonArray();
         Set<String> seen = new HashSet<>();
         for (int index = 0; index < 24; index++) {
+            if (index == 12) app = worker();
             JsonObject view = app.handle("home", request("inspect-" + index, "load")).get("state").asObject();
             String role = view.getString("actor", null);
             if ("away".equals(role)) view = app.handle(role, request("inspect-away-" + index, "load")).get("state").asObject();
@@ -982,7 +983,7 @@ class CompactMatchStoreTest {
                 expected.add(new JsonObject().add("revision", next.getInt("revision", -1)).add("half", half).add("actor", role).add("number", turn));
         }
         assertFalse(expected.isEmpty());
-        execute("UPDATE compact_state SET summary=JSON_REMOVE(summary, '$.turns')");
+        app = worker();
         assertEquals("ACCEPTED", app.handle("home", request("finish", "concede").set("expectedRevision", 24)).getString("code", null));
         try (var db = direct(); var query = db.createStatement();
              var row = query.executeQuery("SELECT JSON_EXTRACT(summary, '$.turns'), playable_until FROM compact_state")) {
@@ -996,9 +997,8 @@ class CompactMatchStoreTest {
         assertEquals(4, result.get("result").asObject().getInt("formatVersion", -1));
         assertEquals(26, result.get("result").asObject().getInt("eventCount", -1));
         assertEquals(expected, result.get("history").asObject().get("turns"));
-        execute("UPDATE compact_state SET summary=JSON_EXTRACT(summary, '$.board')");
-        JsonObject olderResult = endpoint.handle(matches, worker(), "away", request);
-        assertEquals(result, olderResult);
+        execute("UPDATE compact_state SET summary=JSON_REMOVE(summary, '$.turns')");
+        assertEquals("RECOVERY_CORRUPT", endpoint.handle(matches, worker(), "away", request).getString("code", null));
         assertEquals("AUTHENTICATION_REQUIRED", endpoint.handle(matches, worker(), null, request).getString("code", null));
     }
 

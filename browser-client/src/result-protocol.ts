@@ -1,4 +1,5 @@
 import { parseUniqueJson } from './saved-team-protocol.ts';
+import { kickoffCodes, weatherCodes } from './match-announcements.ts';
 import { decodeSetupStateValue } from './setup-protocol.ts';
 import type { SetupState } from './setup-protocol.ts';
 
@@ -6,7 +7,9 @@ export type MatchResultCode = 'ACCEPTED' | 'MATCH_SIZE_LIMIT' | 'NOT_FOUND' | 'N
 export type MatchResultMetadata = { formatVersion: 1 | 2 | 3 | 4; engineVersion: 'ffb-3.4.0-bb2025-m3d.1'; ruleset: 'BB2025'; catalogVersion: string; presetId: 'human-exhibition-1150' | 'exhibition-1150'; presetVersion: string; matchId: string; homeScore: number; awayScore: number; finalRevision: number; eventCount: number };
 export type ReplayEvent = { revision: number; kind: string; state: SetupState };
 export type ReplayTurn = { revision: number; half: number; actor: 'home' | 'away'; number: number };
-export type ReplayHistoryInfo = { turns: ReplayTurn[]; homeName: string; awayName: string; players?: Record<string, string> };
+type AnnouncementText = { headline: string; reason: string };
+export type ReplayHistoryInfo = { turns: ReplayTurn[]; homeName: string; awayName: string; players?: Record<string, string>;
+  announcements?: Record<'kickoff' | 'weather', Record<string, AnnouncementText>> };
 export type MatchResultResponse = { version: 1; type: 'matchResult'; requestId: string | null; code: MatchResultCode; result: MatchResultMetadata | null; event: ReplayEvent | null; history?: ReplayHistoryInfo };
 const codes = new Set<MatchResultCode>(['ACCEPTED', 'MATCH_SIZE_LIMIT', 'NOT_FOUND', 'NOT_COMPLETED', 'REPLAY_UNSUPPORTED', 'PERSISTENCE_FAILED', 'INVALID_REQUEST', 'AUTHENTICATION_REQUIRED', 'SNAPSHOT_UNSUPPORTED', 'RECOVERY_CORRUPT']);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -31,7 +34,7 @@ export function decodeMatchResult(json: string): MatchResultResponse {
 
 function decodeHistory(source: unknown, result: MatchResultMetadata): ReplayHistoryInfo {
   const compact = result.formatVersion === 4;
-  const info = object(source, ['turns', 'homeName', 'awayName', ...(compact ? ['players'] : [])]);
+  const info = object(source, ['turns', 'homeName', 'awayName', ...(compact ? ['players', 'announcements'] : [])]);
   for (const name of [info.homeName, info.awayName]) if (typeof name !== 'string' || name.length > 100) throw Error('Invalid team name');
   if (!Array.isArray(info.turns) || info.turns.length > 36) throw Error('Invalid turn index');
   let previous = 0;
@@ -51,6 +54,14 @@ function decodeHistory(source: unknown, result: MatchResultMetadata): ReplayHist
     if (!info.players || typeof info.players !== 'object' || Array.isArray(info.players) || Object.keys(info.players).length > 32)
       throw Error('Invalid replay roster');
     for (const [id, name] of Object.entries(info.players)) { text(id, 200); text(name); }
+    const catalogue = object(info.announcements, ['kickoff', 'weather']);
+    for (const [kind, codes] of [['kickoff', kickoffCodes], ['weather', weatherCodes]] as const) {
+      for (const value of Object.values(object(catalogue[kind], codes))) {
+        const entry = object(value, ['headline', 'reason']);
+        text(entry.headline);
+        text(entry.reason, 1000);
+      }
+    }
   }
   return info as ReplayHistoryInfo;
 }

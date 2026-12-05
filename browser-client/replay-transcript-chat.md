@@ -118,7 +118,9 @@ The participant result screen adds `includeHistory: true` to its V2
 `homeName`, `awayName` and at most 36 `turns`. Each turn gives the first
 recorded `revision` for its `half`, acting side (`actor`) and turn `number`.
 Format 4 also includes a bounded `players` lookup from recorded IDs to names
-resolved from the frozen rosters. Result loads send no gameplay records.
+resolved from the frozen rosters and an `announcements` catalogue keyed by
+kickoff and weather codes. The catalogue uses the same rule text as live
+announcements. Result loads with the index send no gameplay records.
 
 The browser reads legacy transcript pages on demand for formats 2 and 3.
 Format 1 continues to use single-event replay. Format 4 seeks through
@@ -126,3 +128,9 @@ Format 1 continues to use single-event replay. Format 4 seeks through
 the keyframe's revision, its record is read separately to show the log and dice
 at that revision. Earlier and later Game Log pages can be read independently of
 the selected replay event. A reconnect discards pending reads and their views.
+If an older server supplies no index, formats 2 and 3 still assemble the turn
+list from the complete transcript and use single-event replay.
+
+Compact log entries can carry `decision.logPresentation.action.description`
+and a turnover announcement's `cause`. Each is a sequence of text fragments
+and player ID references. Replay resolves those IDs against the frozen roster.

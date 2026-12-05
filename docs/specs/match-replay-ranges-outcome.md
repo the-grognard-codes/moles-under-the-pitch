@@ -6,12 +6,12 @@ The result loads the final score, display names and at most 36 turn stops withou
 
 Format 4 reads start at a keyframe and apply the shared record reducer. A keyframe's own record supplies the dice and log for that revision. A seek keeps up to 15 nearby records for the displayed board and forward steps. Game Log navigation in both replay surfaces can read an independent window of up to eight records, including a page far from revision zero. Seeks present the target as a baseline. A reconnect clears pending pages and requires an authorized result read before further replay.
 
-Formats 2 and 3 use their existing full-board transcript pages. Format 1 retains its single-event reader. Format 4 resolves team and player names from the frozen rosters. Earlier artifacts keep their recorded wording. Compact records omit some legacy display strings, including individual turnover explanations and accepted-action labels. The browser uses the recorded facts for those entries and shows the general turnover explanation where the compact record carries no cause. Ticket 16 owns live log and chat caching. The compact result reader uses a terminal boundary while the production full-time write remains with ticket 10.
+Formats 2 and 3 use their existing full-board transcript pages. Format 1 retains its single-event reader. When Hosting is newer than the server, formats 2 and 3 retain single-event replay and recover the full turn list from the transcript. Format 4 keeps the native action wording and turnover cause as text fragments and player references. Replay resolves names against the frozen rosters and reads the kickoff and weather catalogue from the same rules definitions as live announcements. Earlier artifacts keep their recorded wording. Ticket 16 owns live log and chat caching. The compact result reader uses a terminal boundary while the production full-time write remains with ticket 10.
 
 ## Acceptance evidence
 
-- The hosted browser test opens the same fixture in formats 3 and 4. It checks that loading makes zero record requests and that stepping within the window makes zero additional reads. It compares rendered dice, player position, log lines and turn labels, and exercises a seek across a keyframe, earlier and later log pages, the final event and a backward seek.
-- The compact MariaDB regression compares the committed turn index to the recorded BB2025 board facts, then reads the result after replacing the private snapshot with invalid bytes. The legacy result test checks the bounded index and the existing result, event, transcript and chat replies across formats 1–3.
+- The hosted browser test opens the same fixture in formats 3 and 4. It checks that loading makes zero record requests and that stepping within the window makes zero additional reads. It compares rendered dice, player position, turn labels, the accepted action description, a failed-dodge turnover and paired kickoff and weather text. It also exercises a seek across a keyframe, earlier and later log pages, the final event, a backward seek and the full turn list on an older server.
+- The compact MariaDB regression compares the committed turn index to the recorded BB2025 board facts through cold restores, then reads the result after replacing the private snapshot with invalid bytes. The legacy result test checks the bounded index and the existing result, event, transcript and chat replies across formats 1–3.
 
 ## Dispatcher validation
 
@@ -25,6 +25,16 @@ Formats 2 and 3 use their existing full-board transcript pages. Format 1 retains
 
 ## Recovery on main
 
-The binary patch from the dispatcher base `e9dbc7481` applied over `57c838cac`. The compact write keeps main's snapshot admission check, row summary and `playable_until` and commits the turn index alongside them. Indexed results read the summary directly. For older format-4 rows, the store derives the index from the committed phase and turn fields. The next write saves it with the new generation. The MariaDB regression covers both summary layouts and reads the result with an unreadable private snapshot.
+The binary patch from the dispatcher base `e9dbc7481` applied over `57c838cac`. The compact write keeps main's snapshot admission check, row summary and `playable_until` and commits the turn index alongside them. The worker restores the index with the committed row and advances the resident index only after a durable commit. Indexed results read the summary directly. Format 4 remains test-only until the cutover clears existing matches. An unindexed compact summary is treated as corrupt so replay and recovery can stay bounded.
 
 The pinned Playwright Chromium reproduced `Sampled multiple browser frames` at the same provisional-motion assertion on unchanged `57c838cac` and on this branch. [Issue #711](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/711).
+
+## PR 719 review fixes
+
+Action descriptions use the known target when players share a display name. Turnover text with a shared name preserves the display name through a roster reference that makes no claim about which player caused the turnover. Replay also restores the native names of raised players and Riotous Rookies whose IDs were absent from the starting roster.
+
+- All 617 browser unit tests and 44 hosted browser cases passed. The hosted replay fixture exercises exact accepted-action wording, a failed dodge, the shared kickoff and weather catalogue, and the full turn list on an older format-3 server.
+- The Java 21 native coverage gate passed all 210 suites with 1,397 tests passing and 21 permitted opt-in skips. All three current-schema V2 integration cases passed against MariaDB across the initial run and retry.
+- The three full-match parity runs matched 3,152 revisions, 8,799 native outcomes and 100 keyframes.
+- The compact-store suite passed all 38 MariaDB tests. A concurrent run measured worker p99 of 51.91 ms early and 102.93 ms late. The workload retry with two JVM-visible processors measured 40.96 ms early and 51.88 ms late.
+- Replay playback, burst playback, motion, cadence, the Game Menu log and live transcript catch-up passed. Chromium 152 reproduced both the movement frame-sampling assertion and the touchdown splash ordering assertion on the fixed checkout and unchanged `57c838cac`. Full browser coverage remains red. [Issue #711](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/711)

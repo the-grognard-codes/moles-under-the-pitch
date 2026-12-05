@@ -297,7 +297,10 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         replaySession = null; readingReplay = false;
         rangeReadRequest?.reject(Error('Replay connection closed.'));
         rangeReadRequest = null;
-        if (resultRoute) { setReplayHistory(undefined); setReplayRecords([]); setLogRecords([]); }
+        if (resultRoute) {
+          logHistory.current = new TranscriptHistory();
+          setReplayHistory(undefined); setReplayRecords([]); setLogRecords([]);
+        }
         currentMatchesRequest = null; refreshQueued = false;
         includeResumeDetails = true;
         shownMatches = []; window.clearTimeout(countdownTimer);
@@ -435,7 +438,6 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       if (message.type === 'matchTranscript' && message.requestId !== null && message.requestId === logRequestRef.current) {
         logRequestRef.current = null;
         const page = message.page;
-        if (resultRoute) { setLogRecords(page.records); setLogLoading(false); return; }
         if (!appendLog(page) || page.next <= page.from && page.next < page.total) throw Error('Transcript page gap');
         setLogLoading(false);
         if (logHistory.current.records.length < Math.max(page.total, (connection.state?.revision ?? -1) + 1))
@@ -460,12 +462,14 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
           setResult(message.result);
           if (message.event) {
             setReplayEvent(message.event); setReplayIndex(message.event.revision);
-            // A legacy server can supply a single board and a page around it.
-            if (message.result.formatVersion >= 2) requestLog(Math.max(0, message.event.revision - replayPageSize + 1));
           } else {
             replaySession = message.history ? { metadata: message.result, history: message.history, records: [] } : null;
             setReplayHistory(message.history);
-            setReplayRecords([]); setLogRecords([]); setReplayEvent(null); setReplayIndex(null);
+            setReplayRecords([]); setReplayEvent(null); setReplayIndex(null);
+            // Older servers need the transcript for turn stops and single-event playback.
+            if (message.history) setLogRecords([]);
+            else if (message.result.formatVersion >= 2 && logHistory.current.records.length < message.result.eventCount)
+              requestLog(logHistory.current.records.length);
           }
           setError('');
         }

@@ -56,86 +56,90 @@ export async function readReplayRange(reads: Reads, total: number, from: number,
   }
 }
 
+type LogText = (string | { playerId: string } | { sameNamePlayerIds: string[] })[];
+
+function playerName(names: ReplayHistoryInfo, id: string) {
+  // Raised players retain the casualty's name and append R followed by a native sequence number.
+  let source = id;
+  for (;;) {
+    if (names.players && Object.hasOwn(names.players, source)) return names.players[source];
+    const raised = /^(.+)R[1-9][0-9]*$/.exec(source);
+    if (!raised) break;
+    source = raised[1];
+  }
+  // The native Riotous Rookies step derives this display name from the same index as its ID.
+  const rookie = /Riotous(0|[1-9][0-9]*)$/.exec(source);
+  return rookie ? `RiotousRookie #${rookie[1]}` : id;
+}
+
+function logText(parts: LogText | undefined, names: ReplayHistoryInfo) {
+  return parts?.map(part => {
+    if (typeof part === 'string') return part;
+    if ('playerId' in part) return playerName(names, part.playerId);
+    for (const id of part.sameNamePlayerIds) {
+      const name = playerName(names, id);
+      if (name !== id) return name;
+    }
+    return part.sameNamePlayerIds[0] ?? '';
+  }).join('');
+}
+
 function presentRecord(record: MatchRecord, view: RecordedView, names: ReplayHistoryInfo): TranscriptRecord {
   const teams = { homeTeamName: names.homeName, awayTeamName: names.awayName };
   const board = resolveRecordedViewNames(view, {
     team: id => matchTeamName(teams, id.endsWith(':home') ? 'home' : 'away'),
-    player: id => names.players && Object.hasOwn(names.players, id) ? names.players[id] : id,
+    player: id => playerName(names, id),
   });
   const state = decodeSetupStateValue({ ...board, projectionVersion: 4, callerRole: 'home', actions: [], prompt: null });
   return { index: record.revision, revision: record.revision, at: record.at, kind: record.kind,
-    actor: record.actor?.side ?? 'system', state, decision: displayDecision(record.decision),
-    native: record.outcomes.map(outcome => displayOutcome(outcome, state)) };
+    actor: record.actor?.side ?? 'system', state, decision: displayDecision(record.decision, names),
+    native: record.outcomes.map(outcome => displayOutcome(outcome, state, names)) };
 }
 
-function displayDecision(decision: MatchRecord['decision']) {
-  const log = decision?.logPresentation as { action?: { kind: string; rerollSource?: string } } | undefined;
+function displayDecision(decision: MatchRecord['decision'], names: ReplayHistoryInfo) {
+  const log = decision?.logPresentation as { action?: { kind: string; rerollSource?: string; description?: LogText } } | undefined;
   if (!log?.action) return decision;
-  const { kind, rerollSource } = log.action;
+  const { rerollSource, description, ...action } = log.action;
+  const { kind } = action;
   const words = kind.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
-  const label = rerollSource ? `Reroll with ${rerollSource}`
-    : kind === 'endAction' ? 'End player action' : words[0].toUpperCase() + words.slice(1);
-  return { ...decision, logPresentation: { ...log, action: { ...log.action, label } } };
+  const label = logText(description, names) || (rerollSource ? `Reroll with ${rerollSource}`
+    : kind === 'endAction' ? 'End player action' : words[0].toUpperCase() + words.slice(1));
+  return { ...decision, logPresentation: { ...log, action: { ...action, label } } };
 }
 
-function displayOutcome(outcome: MatchRecord['outcomes'][number], state: TranscriptRecord['state']) {
+function displayOutcome(outcome: MatchRecord['outcomes'][number], state: TranscriptRecord['state'], names: ReplayHistoryInfo) {
   const envelope = outcome.matchAnnouncements as { version: number; events: Record<string, unknown>[] } | undefined;
   if (!envelope) return outcome;
-  const announcements = { ...envelope, events: envelope.events.map(event => displayAnnouncement(event, state)) };
+  const announcements = { ...envelope, events: envelope.events.map(event => displayAnnouncement(event, state, names)) };
   decodeMatchAnnouncements(announcements);
   return { ...outcome, matchAnnouncements: announcements };
 }
 
-function displayAnnouncement(event: Record<string, unknown>, state: TranscriptRecord['state']) {
-  const { scorerId, weather, ...facts } = event;
+function displayAnnouncement(event: Record<string, unknown>, state: TranscriptRecord['state'], names: ReplayHistoryInfo) {
+  const { scorerId, weather, cause, ...facts } = event;
   const scorer = state.players.find(player => player.id === scorerId);
   const result = { ...facts, team: facts.team ?? state.actor, half: facts.half ?? state.half, turn: facts.turn ?? state.turn,
     reason: null as string | null, ...(scorer && { scorer: { name: scorer.name, number: scorer.number } }) };
   const home = matchTeamName(state, 'home'), away = matchTeamName(state, 'away');
   const score = `${home} ${state.homeScore} – ${state.awayScore} ${away}`;
   if (facts.kind === 'touchdown' || facts.kind === 'halfTime') result.reason = score;
-  if (facts.kind === 'turnover') result.reason = 'A rules-triggered turnover ended the turn.';
+  if (facts.kind === 'turnover') result.reason = logText(cause as LogText | undefined, names) || 'A rules-triggered turnover ended the turn.';
   if (facts.kind === 'fullTime') {
     const winner = facts.code === 'DRAW' ? 'DRAW' : `${result.team === 'home' ? home : away} wins`;
     return { ...result, headline: facts.code === 'CONCEDED' ? 'MATCH CONCEDED' : 'END OF MATCH', reason: `${score} — ${winner}` };
   }
   if (facts.kind === 'kickoff' || facts.kind === 'weather') {
+    const catalogue = names.announcements;
     const code = String(facts.code);
-    const headline = displayCode(code);
-    if (facts.kind === 'weather') return { ...result, headline, reason: weatherDetails[code] ?? null };
+    if (!catalogue) throw Error('Missing replay announcement catalogue');
+    const texts = catalogue[facts.kind];
+    if (!Object.hasOwn(texts, code)) throw Error('Unknown replay announcement');
+    const details = texts[code];
+    if (facts.kind === 'weather') return { ...result, ...details };
     const changed = weather as { code: string } | undefined;
-    return { ...result, headline, reason: kickoffDetails[code] ?? null, teamSpecific: facts.teamSpecific ?? false,
-      ...(changed && { weather: { ...changed, headline: displayCode(changed.code), reason: weatherDetails[changed.code] } }) };
+    if (changed && !Object.hasOwn(catalogue.weather, changed.code)) throw Error('Unknown replay weather');
+    return { ...result, ...details, teamSpecific: facts.teamSpecific ?? false,
+      ...(changed && { weather: { ...changed, ...catalogue.weather[changed.code] } }) };
   }
   return result;
 }
-
-function displayCode(code: string) {
-  if (code === 'NICE') return 'Nice Weather';
-  if (code === 'GET_THE_REF') return 'Get the Ref';
-  if (code === 'TIME_OUT') return 'Time-out';
-  return code.toLowerCase().replaceAll('_', ' ').replace(/\b\w/g, char => char.toUpperCase());
-}
-
-// The compact stream records codes. Use the same BB2025 descriptions as live announcements.
-const weatherDetails: Record<string, string> = {
-  SWELTERING_HEAT: 'D3 players from each team miss the next drive after this drive ends.',
-  VERY_SUNNY: '−1 to Passing Ability tests.',
-  POURING_RAIN: '−1 to pick up, catch and intercept.',
-  BLIZZARD: '−1 to rush; only Quick and Short Passes.',
-  NICE: 'No additional weather effects.',
-};
-
-const kickoffDetails: Record<string, string> = {
-  GET_THE_REF: 'Each coach receives a free bribe.',
-  TIME_OUT: 'Turn marker moves back by one if kicking team is on turn 6, 7 or 8 or forward otherwise.',
-  SOLID_DEFENCE: 'The kicking team may setup D3+3 of its players again.',
-  HIGH_KICK: 'A player on the receiving team may try to catch the ball directly.',
-  CHEERING_FANS: 'The team with the most enthusiastic fans gains an additonal offensive assist on their next block.',
-  WEATHER_CHANGE: 'The weather changes suddenly.',
-  BRILLIANT_COACHING: 'The team with the best coaching gains a re-roll.',
-  QUICK_SNAP: 'The offence may reposition D3+3 of their open players 1 square each.',
-  CHARGE: 'The kicking team can select D3+3 open players to perform Move, Blitz, TTM and KTM actions as it was a regular team turn.',
-  DODGY_SNACK: 'A random player gets either -MA and -AV for the Drive or is sent to reserves.',
-  PITCH_INVASION: 'Random players are being stunned by the crowd.',
-};

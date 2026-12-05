@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { decodeMatchResult } from '../src/result-protocol.ts';
+import { kickoffCodes, weatherCodes } from '../src/match-announcements.ts';
 
 const state = { matchId: '12345678-1234-1234-1234-123456789abc', revision: 7, callerRole: 'home', phase: 'FULL_TIME', actor: 'home', prompt: null, players: [], weather: 'NICE', homeRerolls: 0, awayRerolls: 0, actions: [], turn: 8, turnMode: 'FULL_TIME', ball: null, activePlayerId: null, half: 2, homeTurn: 8, awayTurn: 8, homeScore: 2, awayScore: 1, drive: 3 };
 const result = { formatVersion: 1, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: 'bb2025-human-2026-09-08.1', presetId: 'human-exhibition-1150', presetVersion: 'bb2025-human-2026-09-08.1', matchId: state.matchId, homeScore: 2, awayScore: 1, finalRevision: 7, eventCount: 8 };
@@ -42,7 +43,9 @@ test('compact results carry only a bounded, ordered first-play index and a bound
   const compact = { ...result, formatVersion: 4, finalRevision: total - 1, eventCount: total };
   const turns = [1, 2].flatMap(half => ['home', 'away'].flatMap(actor =>
     Array.from({ length: 9 }, (_, number) => ({ half, actor, number })))).map((turn, index) => ({ ...turn, revision: index + 1 }));
-  const history = { homeName: 'Home Eleven', awayName: 'Away Eleven', players: { 'home-player': 'Ada' }, turns };
+  const catalogue = (codes: string[]) => Object.fromEntries(codes.map(code => [code, { headline: code, reason: 'Rules text' }]));
+  const announcements = { kickoff: catalogue(kickoffCodes), weather: catalogue(weatherCodes) };
+  const history = { homeName: 'Home Eleven', awayName: 'Away Eleven', players: { 'home-player': 'Ada' }, turns, announcements };
   const read = (index: unknown) => decodeMatchResult(JSON.stringify({ ...response, result: compact, history: index }));
   assert.deepEqual(read(history).history?.turns, turns);
   assert.throws(() => read({ ...history, turns: [...turns, turns[0]] }), /turn index/);
@@ -50,4 +53,5 @@ test('compact results carry only a bounded, ordered first-play index and a bound
   assert.throws(() => read({ ...history, turns: [turns[1], turns[0]] }), /turn boundary/);
   assert.throws(() => read({ ...history, turns: [{ ...turns[0], revision: total }] }), /Invalid integer/);
   assert.throws(() => read({ ...history, privateRoster: {} }), /Unexpected fields/);
+  assert.throws(() => read({ ...history, announcements: { ...announcements, weather: {} } }), /Unexpected fields/);
 });

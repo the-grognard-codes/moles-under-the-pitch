@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Open results with the full turn list, then load recorded events as you seek through replay or page the Game Log.
+- Open results with the full turn list, then load recorded events as you seek through replay or page the Game Log. Compact replays display the recorded action descriptions and turnover reasons.
 
 - The server now requires schema 12. Local game cleanup preserves memberships and expiry acknowledgements.
 

@@ -1,4 +1,5 @@
 import { observeGameplayPerformance, summarizeGameplayPerformance } from '../../browser-client/test/gameplay-performance-observer.mjs';
+import { kickoffCodes, weatherCodes } from '../../browser-client/src/match-announcements.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'node:http';
@@ -716,28 +717,56 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
   const fixture = JSON.parse(await readFile(new URL('../../browser-client/test/fixtures/match-format-4.json', import.meta.url)));
   const { revision: _revision, matchId: _id, players, passing, kickoff, blockContext, kickPreview, ...facts } = fixture.initialKeyframe.view;
   const names = { homeName: 'Home Eleven', awayName: 'Away Eleven', players: { 'home-player': 'Ada', 'away-player': 'Bert' } };
-  const turns = [{ revision: 1, half: 1, actor: 'home', number: 1 }, { revision: 32, half: 1, actor: 'away', number: 1 }];
+  const addedPlayers = [
+    { ...players[0], id: 'home-playerR1', number: 9, x: 12, y: 6 },
+    { ...players[0], id: 'home-teamRiotous0', number: 10, x: 13, y: 6 },
+  ];
+  const addedNames = { 'home-playerR1': 'Ada', 'home-teamRiotous0': 'RiotousRookie #0' };
+  const weather = { headline: 'Pouring Rain', reason: 'Weather rules supplied by the server.' };
+  const kickoffText = { headline: 'Weather Change', reason: 'Kickoff rules supplied by the server.' };
+  const catalogue = codes => Object.fromEntries(codes.map(code => [code, { headline: code, reason: 'Rules text' }]));
+  const announcements = { kickoff: { ...catalogue(kickoffCodes), WEATHER_CHANGE: kickoffText },
+    weather: { ...catalogue(weatherCodes), POURING_RAIN: weather } };
+  const turns = [{ revision: 1, half: 1, actor: 'home', number: 1 }, { revision: 32, half: 1, actor: 'away', number: 1 },
+    { revision: 94, half: 1, actor: 'away', number: 2 }];
   const finalRevision = 95, total = finalRevision + 1;
   const views = Array.from({ length: total }, (_, revision) => ({ ...facts, matchId, revision,
-    players: players.map(player => player.role === 'home' ? { ...player, x: 9 + revision % 2 } : player),
-    awayTurn: revision < 32 ? 0 : 1,
+    players: [...players.map(player => player.role === 'home' ? { ...player, x: 9 + revision % 2 } : player),
+      ...(revision >= 39 ? addedPlayers : [])],
+    awayTurn: revision < 32 ? 0 : revision < 94 ? 1 : 2,
     ...(revision === finalRevision && { phase: 'FULL_TIME', decisionKind: 'none', homeScore: 1 }) }));
   const kind = revision => revision === 0 ? 'START' : revision === finalRevision ? 'FULL_TIME' : 'ACTION';
   const actor = revision => revision < 32 ? 'home' : 'away';
-  const decision = revision => revision === 0 ? null : { operation: revision === finalRevision ? 'concede' : 'action' };
-  const outcomes = revision => revision === 32 || revision === 39 || revision === 40 ? [{ commandNr: revision,
-    reportList: { reports: [{ reportId: 'dodgeRoll', playerId: 'home-player', roll: 4, minimumRoll: 3, successful: true }] } }] : [];
+  const decision = (revision, compact) => revision === 0 ? null : {
+    operation: revision === finalRevision ? 'concede' : 'action',
+    ...(revision === 39 && { logPresentation: { version: 1, action: {
+      kind: 'throwTeamMate', playerId: 'away-player', target: null,
+      ...(compact ? { description: ['Throw ', { playerId: 'home-playerR1' }, ' into an open square'] }
+        : { label: 'Throw Ada into an open square' }),
+    }, movement: null } }),
+  };
+  const outcomes = (revision, compact) => revision === 32 || revision === 39 || revision === 40 ? [{ commandNr: revision,
+    reportList: { reports: [{ reportId: 'dodgeRoll', playerId: 'home-player', roll: revision === 39 ? 2 : 4, minimumRoll: 3, successful: revision !== 39 }] },
+    ...(revision === 39 && { matchAnnouncements: { version: 1, events: [
+      { kind: 'turnover', team: 'home', half: 1, turn: 1,
+        ...(compact ? { cause: [{ sameNamePlayerIds: ['home-player', 'home-playerR1'] }, ' failed to dodge.'] }
+          : { reason: 'Ada failed to dodge.' }) },
+      { kind: 'kickoff', team: 'away', half: 1, turn: 1, teamSpecific: false, code: 'WEATHER_CHANGE',
+        ...(!compact && kickoffText), weather: { code: 'POURING_RAIN', ...(!compact && weather) } },
+      { kind: 'weather', team: 'away', half: 1, turn: 1, code: 'POURING_RAIN', ...(!compact && weather) },
+    ] } }),
+  }] : [];
   const compactRecords = views.map(({ matchId, revision, players, ...sections }) => ({
     formatVersion: 4, matchId, revision, kind: kind(revision),
     actor: revision ? { side: actor(revision), teamId: `${matchId}:${actor(revision)}` } : null,
-    at: 100 + revision, decision: decision(revision), outcomes: outcomes(revision), presentation: [],
+    at: 100 + revision, decision: decision(revision, true), outcomes: outcomes(revision, true), presentation: [],
     patch: { baseRevision: revision ? revision - 1 : null, sections, removeSections: [], players, removePlayers: [],
-      ...(!revision && { playerOrder: players.map(player => player.id) }) },
+      ...((revision === 0 || revision === 39) && { playerOrder: players.map(player => player.id) }) },
   }));
   const transcript = views.map(view => ({ index: view.revision, revision: view.revision, kind: kind(view.revision),
-    actor: view.revision ? actor(view.revision) : 'system', at: 100 + view.revision, decision: decision(view.revision), native: outcomes(view.revision),
+    actor: view.revision ? actor(view.revision) : 'system', at: 100 + view.revision, decision: decision(view.revision, false), native: outcomes(view.revision, false),
     state: { ...view, projectionVersion: 4, callerRole: 'home', homeTeamName: names.homeName, awayTeamName: names.awayName,
-      actions: [], prompt: null, players: view.players.map(player => ({ ...player, name: names.players[player.id] })) } }));
+      actions: [], prompt: null, players: view.players.map(player => ({ ...player, name: names.players[player.id] ?? addedNames[player.id] })) } }));
 
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://local').pathname;
@@ -752,7 +781,8 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
     || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined) });
   const parity = [];
   try {
-    for (const formatVersion of [3, 4]) await t.test(`format ${formatVersion}`, async () => {
+    for (const { formatVersion, indexed } of [{ formatVersion: 3, indexed: true }, { formatVersion: 4, indexed: true },
+      { formatVersion: 3, indexed: false }]) await t.test(indexed ? `format ${formatVersion}` : 'older format 3 server', async () => {
       const context = await browser.newContext({ reducedMotion: 'reduce' });
       const requests = [], errors = [];
       const historyRequests = () => requests.filter(request => ['matchRecordPage', 'matchTranscript'].includes(request.type));
@@ -765,12 +795,18 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
           const send = message => socket.send(JSON.stringify({ version: 2, type: request.type, requestId: request.requestId, code: 'ACCEPTED', ...message }));
           if (request.type === 'authenticate') send({ type: 'authentication', accountId: accounts[0] });
           if (request.type === 'matchResult') {
-            assert.equal(request.operation, 'load');
-            assert.equal(request.includeHistory, true);
+            if (!indexed && request.includeHistory) { send({ code: 'INVALID_REQUEST', result: null, event: null }); return; }
+            if (indexed) {
+              assert.equal(request.operation, 'load');
+              assert.equal(request.includeHistory, true);
+            }
             const catalog = 'bb2025-exhibition-2026-09-25.1';
-            send({ event: null, result: { formatVersion, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: catalog,
+            const record = transcript[request.index];
+            const event = record ? { revision: record.revision, kind: record.kind, state: record.state } : null;
+            send({ event, result: { formatVersion, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: catalog,
               presetId: 'exhibition-1150', presetVersion: catalog, matchId, homeScore: 1, awayScore: 0, finalRevision, eventCount: total },
-            history: { turns, homeName: names.homeName, awayName: names.awayName, ...(formatVersion === 4 && { players: names.players }) } });
+            ...(indexed && { history: { turns, homeName: names.homeName, awayName: names.awayName,
+              ...(formatVersion === 4 && { players: names.players, announcements }) } }) });
           }
           if (request.type === 'matchChat') send({ matchId, duplicate: false, page: { formatVersion: 1, from: 0, next: 0, total: 0, messages: [] } });
           if (request.type === 'matchTranscript' || request.type === 'matchRecordPage') {
@@ -787,15 +823,24 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
         page.on('pageerror', error => errors.push(error.message));
         await page.goto(`http://127.0.0.1:${server.address().port}/play/result?matchId=${matchId}`);
         await page.getByLabel('Final score').waitFor();
-        const turnOptions = await page.locator('.replay-seek select').first().locator('option').allTextContents();
-        assert.deepEqual(turnOptions, ['Match start', 'Half 1 · Home Eleven turn 1', 'Half 1 · Away Eleven turn 1']);
-        assert.equal(historyRequests().length, 0, 'opening shows every turn without reading records');
+        const turnsSelect = page.locator('.replay-seek select').first();
+        await turnsSelect.getByRole('option', { name: 'Half 1 · Away Eleven turn 2' }).waitFor({ state: 'attached' });
+        const turnOptions = await turnsSelect.locator('option').allTextContents();
+        assert.deepEqual(turnOptions, ['Match start', 'Half 1 · Home Eleven turn 1', 'Half 1 · Away Eleven turn 1', 'Half 1 · Away Eleven turn 2']);
+        if (indexed) assert.equal(historyRequests().length, 0, 'opening shows every turn without reading records');
+        else assert.equal(historyRequests()[0].from, 0, 'old server supplies the transcript for the full turn list');
         await page.getByLabel('Event', { exact: true }).fill('40');
         await page.getByRole('button', { name: 'Seek', exact: true }).click();
         await page.getByRole('heading', { name: 'Event 40 of 96: ACTION' }).waitFor();
-        assert.ok(historyRequests().every(request => (request.from ?? request.target) >= 32));
+        if (indexed) assert.ok(historyRequests().every(request => (request.from ?? request.target) >= 32));
         const log = page.getByRole('log', { name: 'Authoritative match events' });
         await log.getByText(/Ada dodges/).first().waitFor();
+        await log.getByText(/Bert: Throw Ada into an open square/).waitFor();
+        await log.getByText(/Ada failed to dodge/).waitFor();
+        assert.match(await page.locator('.live-marker[data-player-id="home-playerR1"]').getAttribute('aria-label'), /Ada, number 9/);
+        assert.match(await page.locator('.live-marker[data-player-id="home-teamRiotous0"]').getAttribute('aria-label'), /RiotousRookie #0, number 10/);
+        await log.getByText(/Kickoff rules supplied by the server/).waitFor();
+        await log.getByText(/Weather rules supplied by the server/).first().waitFor();
         const dice = page.locator('.live-dice-overlay .pitch-dice-lifetime');
         await dice.first().waitFor();
         const observed = { log: await log.locator('p').allTextContents(),
@@ -804,6 +849,11 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
         const readCount = historyRequests().length;
         await page.getByRole('button', { name: 'Next', exact: true }).click();
         await page.getByRole('heading', { name: 'Event 41 of 96: ACTION' }).waitFor();
+        if (!indexed) {
+          assert.deepEqual(await turnsSelect.locator('option').allTextContents(), turnOptions);
+          assert.deepEqual(errors, []);
+          return;
+        }
         assert.equal(historyRequests().length, readCount, 'forward stepping uses the prefetched window');
         await page.getByRole('button', { name: 'Earlier log events' }).click();
         await page.getByText('25 to 32 of 41').waitFor();
