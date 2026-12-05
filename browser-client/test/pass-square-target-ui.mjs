@@ -19,6 +19,10 @@ try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
     const view = journey.frames[1].actor;
     const input = view => ({ view, records: [], route: journey.route });
+    const publish = async state => {
+      await page.evaluate(input => window.publishRoundup6(input), input(state));
+      await page.locator(`.coach-match[data-revision="${state.revision}"]`).waitFor({ state: 'attached' });
+    };
     await page.addInitScript(input => { window.roundup6Input = input; window.roundup6Intents = []; }, input(view));
     await page.route('**/roundup6-test', route => route.fulfill({ contentType: 'text/html', body: '<div id="app"></div><script type="module" src="/test/roundup6-harness.tsx"></script>' }));
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/roundup6-test`);
@@ -57,7 +61,7 @@ try {
     assert.equal(submitted.operation, 'movement');
     assert.deepEqual(submitted.fields.targetSquare, empty);
     assert.deepEqual(submitted.fields.waypoints, [{ x: 11, y: 7 }]);
-    await page.evaluate(input => window.publishRoundup6(input), input(journey.frames.at(-2).actor));
+    await publish(journey.frames.at(-2).actor);
     await toggle.waitFor();
     assert.equal(await toggle.getAttribute('aria-pressed'), 'false', 'Finalized movement defaults to movement mode');
     await toggle.click();
@@ -67,7 +71,7 @@ try {
     submitted = await page.evaluate(() => window.roundup6Intents.at(-1));
     assert.deepEqual(submitted.fields.targetSquare, empty);
     assert.deepEqual(submitted.fields.waypoints, []);
-    await page.evaluate(input => window.publishRoundup6(input), input(journey.frames[0].actor));
+    await publish(journey.frames[0].actor);
     assert.equal(await toggle.count(), 0, 'Streamlined actions do not expose square targeting before declaration');
     console.log(`PASS ${role}: route/square pass, occupied targets, finalized movement and declaration boundary`);
     await page.close();
