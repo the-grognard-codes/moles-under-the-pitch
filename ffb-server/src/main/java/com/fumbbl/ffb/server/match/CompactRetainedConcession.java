@@ -59,7 +59,7 @@ final class CompactRetainedConcession {
         var sides = new Format4Records.MatchSides(document.matchId,
             new Format4Records.NativeSide(document.home.team.sourceTeamId, document.home.owner),
             new Format4Records.NativeSide(document.away.team.sourceTeamId, document.away.owner));
-        var captured = format.capture(before, board, now, "FULL_TIME", role, request, new JsonArray(), sides);
+        var captured = format.capture(before, board, now, "FULL_TIME", role, request, new JsonArray(), sides, new JsonArray());
         snapshot.set("retainedConcession", true).set("revision", revision).set("recordedView", captured.baseline().view())
             .set("lastRecordTime", captured.baseline().at());
         return new CompactMatchWrite.Capture(revision, 0, "[]", captured.encoded(), null);
