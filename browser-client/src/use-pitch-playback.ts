@@ -52,10 +52,12 @@ function viewAfterBeat(view: SetupState, beat: Exclude<PlaybackBeat, { kind: 'di
 
 /** Present native events in order before exposing decisions; never delay server processing. */
 export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], enabled: boolean, speed = 1,
-  mode: 'live' | 'replay' = 'live', requestPending: string | null = null, snapshotKey?: number) {
+  mode: 'live' | 'replay' = 'live', requestPending: string | null = null, snapshotKey?: number, playbackBaseline?: SetupState) {
+  const initial = playbackBaseline ?? view;
+  const orderedLive = !!playbackBaseline;
   const byRevision = useMemo<Record<number, TranscriptRecord>>(() => mode === 'live' ? records
     : Object.fromEntries(records.map(record => [record.revision, record])), [mode, records]);
-  const [pitchView, setPitchView] = useState(view);
+  const [pitchView, setPitchView] = useState(initial);
   const [active, setActive] = useState(false);
   const [diceMoment, setDiceMoment] = useState<DiceMoment | null>(null);
   const [tick, setTick] = useState(0);
@@ -76,11 +78,11 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
   const announcementTransitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const announcementExitComplete = useRef<(() => void) | null>(null);
   const announced = useRef(new Set<string>());
-  const presented = useRef(view), received = useRef(view), latest = useRef(view);
+  const presented = useRef(initial), received = useRef(initial), latest = useRef(view);
   // Observation only: the revision whose first beat is being committed can be
   // newer than the fully presented board revision during an ordered route.
-  const presentationRevision = useRef(view.revision);
-  const completed = useRef(view.revision), generation = useRef(0);
+  const presentationRevision = useRef(initial.revision);
+  const completed = useRef(initial.revision), generation = useRef(0);
   const running = useRef(false), waiting = useRef(false);
   const currentMovement = useRef<PitchMovement | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -88,10 +90,10 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
   const provisional = useRef<{ base: SetupState; moves: ConfirmedMove[]; shown: ConfirmedMove[] } | null>(null);
   const diceStream = useRef<DiceStream | null>(null);
   if (!diceStream.current) diceStream.current = new DiceStream(setDiceMoment);
-  const diceRevision = useRef(view.revision);
+  const diceRevision = useRef(initial.revision);
   const pinnedDice = useRef(false);
   const responseDiceKey = useRef<string | null>(null);
-  const snapshotRevision = useRef(view.revision);
+  const snapshotRevision = useRef(initial.revision);
   const multipleReveals = useRef(new MultipleBlockDiceReveals());
   const recoveringVisibility = useRef(false);
   const receivedSnapshotKey = useRef(snapshotKey);
@@ -269,6 +271,11 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
         setSynchronizing(true);
         return;
       }
+      if (orderedLive) {
+        setActive(true);
+        setSynchronizing(true);
+        return;
+      }
       // A missing transcript cannot postpone a newly offered mandatory response.
       if (!deferScoringResponse && (requiresResponse || view.phase === 'FULL_TIME')) {
         snapshot();
@@ -302,6 +309,13 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
       const remaining = remainingConfirmedBeats(beats, prediction.shown);
       provisional.current = null;
       if (remaining === null) {
+        if (orderedLive) {
+          cancel();
+          presented.current = prediction.base;
+          setPitchView(prediction.base);
+          setTick(value => value + 1);
+          return;
+        }
         // Divergence is recovery, never a fabricated path or a second submission.
         cancel(); completed.current = view.revision; presented.current = view;
         setPitchView(view); setActive(false);
@@ -417,7 +431,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
       finish();
     };
     advance(0);
-  }, [view, records, enabled, tick, speed, mode, requestPending, snapshotKey]);
+  }, [view, records, enabled, tick, speed, mode, requestPending, snapshotKey, orderedLive]);
   useLayoutEffect(() => {
     const pending = pendingBeat.current;
     if (!pending || pending.view !== pitchView) return;

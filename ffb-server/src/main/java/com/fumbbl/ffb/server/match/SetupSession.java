@@ -1465,6 +1465,7 @@ public final class SetupSession {
 	}
 
 	boolean usesCompactStorage() { return compact; }
+	boolean supportsLegacyTranscript() { return !compact && transcriptV2; }
 
 	MatchRowSummary rowSummary() {
 		String currentActor = actor();
@@ -2026,8 +2027,12 @@ public final class SetupSession {
     }
 	public JsonObject transcriptPage(int from, int limit) {
 		requireAvailable();
-		if (compact || !transcriptV2) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
+		if (!supportsLegacyTranscript()) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
 		return transcript.page(from, limit);
+	}
+	int chatWatermark() {
+		requireAvailable();
+		return compact ? compactHistory.chatCount() : chatV1 ? chat.size() : 0;
 	}
 	public JsonObject chatPage(int from, int limit) {
 		requireAvailable();

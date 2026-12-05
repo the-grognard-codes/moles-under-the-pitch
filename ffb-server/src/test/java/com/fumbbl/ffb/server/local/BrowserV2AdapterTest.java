@@ -155,6 +155,17 @@ class BrowserV2AdapterTest {
 		assertEquals(1000, connection.closeStatusCode);
 		assertEquals("PREPARATION_EXPIRED", code(connection, connection.messages.size() - 1));
 	}
+	@Test void negotiatedDevicesOnTheSameSeatKeepTheirOwnPlayConnection() throws Exception {
+		AuthenticatedPrincipal player = principal(FIRST, ApplicationScope.PLAYER);
+		BrowserV2Adapter adapter = adapter(bearer -> player, mock(V2MatchAccess.class), mock(SetupApplication.class));
+		Connection first = new Connection(), second = new Connection();
+		adapter.receive(first, authenticate("device-one", "same").add("liveTranscript", true).add("coachChanges", true).toString());
+		adapter.receive(second, authenticate("device-two", "same").add("liveTranscript", true).add("coachChanges", true).toString());
+		for (Connection connection : List.of(first, second)) {
+			assertEquals(0, connection.closeStatusCode);
+			assertTrue(JsonObject.readFrom(connection.messages.getFirst()).getBoolean("coachChanges", false));
+		}
+	}
 	@Test void preparationAndPlayKeepIndependentBoundedConnections() throws Exception {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		AuthenticatedPrincipal player = principal(FIRST, ApplicationScope.PLAYER);

@@ -8,16 +8,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** Builds a record and optional keyframe from the worker's committed public projection. */
 final class Format4Records {
-    private static final Set<String> VIEW_IDENTITY = Set.of("matchId", "revision", "players");
-
-
+    private final MatchViewPatch patches = new MatchViewPatch();
     private final Format4Json codec = new Format4Json();
     private final PublicMatchView publicView = new PublicMatchView();
     private final PublicMatchRecord publicRecord = new PublicMatchRecord();
@@ -82,60 +78,11 @@ final class Format4Records {
         JsonObject record = new JsonObject().add("formatVersion", 4).add("matchId", matchId)
             .add("revision", revision).add("kind", kind).add("actor", actor).add("at", at)
             .add("decision", accepted).add("outcomes", outcomes).add("presentation", new JsonArray())
-            .add("patch", patch(previous == null ? null : previous.view(), current));
+            .add("patch", patches.between(previous == null ? null : previous.view(), current));
         String keyframe = revision % Format4Json.KEYFRAME_INTERVAL == 0
             ? codec.encode(codec.validateKeyframe(new JsonObject().add("formatVersion", 4).add("view", current))) : null;
         Encoded encoded = new Encoded(codec.encode(codec.validateRecord(record)), keyframe);
         return new Captured(new Baseline(current, at), encoded);
-    }
-
-    JsonObject patch(JsonObject previous, JsonObject current) {
-        JsonObject before = previous == null ? new JsonObject() : previous;
-        JsonObject sections = new JsonObject();
-        JsonArray removeSections = new JsonArray();
-        for (JsonObject.Member field : current) if (!VIEW_IDENTITY.contains(field.getName())
-            && !same(before.get(field.getName()), field.getValue()))
-            sections.add(field.getName(), field.getValue());
-        before.names().stream().filter(field -> !VIEW_IDENTITY.contains(field) && current.get(field) == null)
-            .sorted().forEach(removeSections::add);
-        Map<String, JsonValue> oldPlayers = players(before);
-        Map<String, JsonValue> newPlayers = players(current);
-        JsonArray put = new JsonArray();
-        JsonArray remove = new JsonArray();
-        newPlayers.forEach((id, player) -> { if (!same(player, oldPlayers.get(id))) put.add(player); });
-        oldPlayers.keySet().forEach(id -> { if (!newPlayers.containsKey(id)) remove.add(id); });
-        JsonObject patch = new JsonObject().add("baseRevision", previous == null ? JsonValue.NULL : previous.get("revision"))
-            .add("sections", sections).add("removeSections", removeSections).add("players", put).add("removePlayers", remove);
-        if (previous == null || !oldPlayers.keySet().stream().toList().equals(newPlayers.keySet().stream().toList())) {
-            JsonArray order = new JsonArray();
-            newPlayers.keySet().forEach(order::add);
-            patch.add("playerOrder", order);
-        }
-        return patch;
-    }
-
-    // Snapshot JSON sorts object keys. A restored baseline compares by contents and roster order.
-    private boolean same(JsonValue first, JsonValue second) {
-        if (Objects.equals(first, second)) return true;
-        if (first instanceof JsonObject left && second instanceof JsonObject right) {
-            if (left.size() != right.size()) return false;
-            for (JsonObject.Member field : left) if (!same(field.getValue(), right.get(field.getName()))) return false;
-            return true;
-        }
-        if (first instanceof JsonArray left && second instanceof JsonArray right) {
-            if (left.size() != right.size()) return false;
-            for (int index = 0; index < left.size(); index++) if (!same(left.get(index), right.get(index))) return false;
-            return true;
-        }
-        return false;
-    }
-
-    private Map<String, JsonValue> players(JsonObject view) {
-        Map<String, JsonValue> players = new LinkedHashMap<>();
-        if (view.get("players") instanceof JsonArray roster) {
-            for (JsonValue player : roster) players.put(player.asObject().get("id").asString(), player);
-        }
-        return players;
     }
 
     private JsonObject accepted(JsonObject decision, LogText logText) {

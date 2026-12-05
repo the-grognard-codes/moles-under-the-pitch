@@ -56,14 +56,14 @@ type SmartIntent = { kind: 'move' | 'block' | 'blitz' | 'foul'; playerId: string
 
 /** The same board and decisions for players and read-only spectators. */
 function GameViewContent({ view, connected, pending: requestPending, mutate, acceptedActionId = null, results = true, resultUrl, hosted = false,
-  logRecords = [], logLoading = false, logUnavailable = false, chatMessages = [], chatLoading = false,
+  playbackBaseline, logRecords = [], logLoading = false, logUnavailable = false, chatMessages = [], chatLoading = false,
   chatUnavailable = false, chatSendError = '', chatSent = null, chatSending = false, sendChat = () => {},
   routePreview = null, routeError = '', requestRoutePreview, movementPlan = null,
   movementError = '', requestMovementPreview, movementRange = null, requestMovementRange, matchControls, setupErrors = [], skillUseControls }: {
   view: SetupState; connected: boolean; pending: string | null; results?: boolean; resultUrl?: string; hosted?: boolean;
   acceptedActionId?: string | null;
   skillUseControls?: SkillUseControls;
-  logRecords?: TranscriptRecord[]; logLoading?: boolean; logUnavailable?: boolean;
+  playbackBaseline?: SetupState; logRecords?: TranscriptRecord[]; logLoading?: boolean; logUnavailable?: boolean;
   chatMessages?: ChatMessage[]; chatLoading?: boolean; chatUnavailable?: boolean; chatSendError?: string;
   chatSent?: { text: string; id: string } | null; chatSending?: boolean; sendChat?: (text: string) => void;
   routePreview?: RoutePreview | null; routeError?: string;
@@ -151,7 +151,7 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
   const [x, setX] = useState(0); const [y, setY] = useState(0);
   const { pitchView, presentationRevision, provisionalActive, playbackActive, diceMoment, diceSnapshot, synchronizing, movement, beginProvisional,
     splash, announcement, announcementExiting, touchdownPending } =
-    usePitchPlayback(view, logRecords, hosted && connected && !logUnavailable, 1, 'live', requestPending);
+    usePitchPlayback(view, logRecords, hosted && connected && !logUnavailable, 1, 'live', requestPending, undefined, playbackBaseline);
   useDiagnosticPresentation(view.revision, pitchView.revision, playbackActive, synchronizing, !!announcement, !!requestPending, 'live', 1, view.matchId, presentationRevision, provisionalActive);
   const pending = requestPending || (playbackActive ? 'playback' : null);
   const displayedRevision = useRef(view.revision);

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Send coaches the changes from each move and their own available actions. A missed update triggers a match reload while playback catches up in order.
+
 - Keep the next drive’s tracker hidden until the touchdown splash finishes.
 
 - Open results with the full turn list, then load recorded events as you seek through replay or page the Game Log. Compact replays display the recorded action descriptions and turnover reasons.

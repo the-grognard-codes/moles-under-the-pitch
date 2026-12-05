@@ -94,8 +94,8 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 	/** Called by the server-owned fixed transport policy, never by a browser field. */
 	void configureDiagnostics(boolean allowed) { diagnosticsAllowed = allowed; }
 
-	@Override public boolean hasPendingPublications() { return delivery.hasPending(); }
-	@Override public synchronized void retryPublications() { delivery.retry(); }
+	@Override public boolean hasPendingPublications() { return publisher.hasPending(); }
+	@Override public synchronized void retryPublications() { publisher.retryPublications(); }
 
 	@Override public synchronized void expireDecisions() {
 		setup.expireDecisions().forEach((id, publication) -> {
@@ -146,20 +146,27 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				List<String> authenticationFields = new ArrayList<>(Arrays.asList("version", "type", "requestId", "bearer"));
 				if (request.get("purpose") != null) authenticationFields.add("purpose");
 				JsonValue requestedTranscript = request.get("liveTranscript");
+				JsonValue changes = request.get("coachChanges");
+				if (changes != null) {
+					if (!changes.isBoolean()) throw new IllegalArgumentException();
+					authenticationFields.add("coachChanges");
+				}
 				if (requestedTranscript != null) authenticationFields.add("liveTranscript");
 				fields(request, authenticationFields.toArray(new String[0]));
 				if (requestedTranscript != null && !requestedTranscript.isBoolean()) throw new IllegalArgumentException();
 				boolean liveTranscript = requestedTranscript != null && requestedTranscript.asBoolean();
 				String purpose = request.getString("purpose", "play");
+				boolean coachChanges = changes != null && changes.asBoolean() && liveTranscript && "play".equals(purpose);
 				if (!"play".equals(purpose) && !"preparation".equals(purpose)) throw new IllegalArgumentException();
 				if (principals.containsKey(connection) || computerConnections.contains(connection)) {
 					fail(connection, requestId, "IDENTITY_REBINDING_FORBIDDEN"); return;
 				}
 				AuthenticatedPrincipal principal = authenticator.authenticate(request.get("bearer").asString());
-				// Keep one preparation and one play connection per account. Reconnects replace only their own purpose.
+				coachChanges = coachChanges && principal.hasScope(ApplicationScope.PLAYER);
+				// Negotiated coach sockets have independent cursors. Legacy and preparation sockets replace their own purpose.
 				for (BrowserConnection prior : new ArrayList<>(principals.keySet())) {
 					if (principals.get(prior).accountId().equals(principal.accountId())
-						&& purpose.equals(connectionPurposes.get(prior))) {
+						&& purpose.equals(connectionPurposes.get(prior)) && !(coachChanges && publisher.usesCoachChanges(prior))) {
 						retire(prior);
 					}
 				}
@@ -168,6 +175,10 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				publisher.liveTranscript(connection, liveTranscript);
 				JsonObject authentication = new JsonObject().add("type", "authentication").add("requestId", requestId)
 					.add("code", "ACCEPTED").add("accountId", principal.accountId());
+				if (coachChanges) {
+					publisher.enableCoachChanges(connection);
+					authentication.add("coachChanges", true);
+				}
 				if (liveTranscript) authentication.add("liveTranscript", true);
 				send(connection, authentication);
 				return;
@@ -469,7 +480,10 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				JsonValue state = response.get("state");
 				LiveMatchTranscript transcript = publisher.transcript(id,
 					state != null && state.isObject() ? state.asObject() : new JsonObject());
-				publisher.sendState(connection, response, transcript);
+				if (outcome.publish() && "ACCEPTED".equals(response.getString("code", ""))
+					&& !"load".equals(request.getString("operation", "")) && !"concessionStatus".equals(request.getString("operation", ""))) publisher.acknowledgeCommit(connection, response, transcript);
+				else if ("load".equals(request.getString("operation", ""))) publisher.sendCoachSnapshot(connection, id, response, transcript);
+				else publisher.sendState(connection, response, transcript);
 				publisher.publishStopped(id, connection, response.getString("code", ""));
 				notifyComputerOfSetupOutcome(id, request, outcome, false);
 				if (outcome.publish()) {

@@ -1493,6 +1493,12 @@ public final class SetupApplication {
 				if (member == null || !role.equals(member.role)) throw new MatchService.Failure("NOT_FOUND");
 			}
 		}
+		return residentPublication(matchId, role, computer);
+	}
+
+	/** Worker-local read for a recipient holding a current publication grant. */
+	public JsonObject residentPublication(String matchId, String role, boolean computer) {
+		SetupSession session = sessions.get(matchId);
 		PendingCompletion pending = pendingCompletions.get(matchId);
 		if (session == null && pending != null && pending.terminalState() != null) {
 			JsonObject view = JsonObject.readFrom(pending.terminalState()).set("callerRole", role);
@@ -1670,6 +1676,19 @@ public final class SetupApplication {
 		return transcriptPage(matchId, revision, 1, false);
 	}
 
+	/** Only a resident legacy session with a paged transcript can negotiate coach changes. */
+	public boolean supportsCoachChanges(String matchId) {
+		SetupSession session = sessions.get(matchId);
+		return session != null && session.supportsLegacyTranscript() && !session.isFailed();
+	}
+
+	/** Read a bounded publication range once for all recipients, without restoring the engine. */
+	public JsonObject coachRecordPage(String matchId, int revision) throws SQLException {
+		SetupSession session = sessions.get(matchId);
+		if (session != null && !session.isFailed()) return session.transcriptPage(revision - 1, 2);
+		return transcriptPage(matchId, revision - 1, 2, false);
+	}
+
 	private JsonObject transcriptPage(String matchId, int from, int limit, boolean restoreMissing) throws SQLException {
 		MatchDocument document = matches.load("home", matchId).document;
 		if (document.lifecycle == MatchDocument.Lifecycle.COMPLETED) {
@@ -1685,6 +1704,15 @@ public final class SetupApplication {
 		if (session == null || session.isFailed()) throw new MatchService.Failure("SESSION_UNAVAILABLE");
 		if (recovery != null) lastAccess.put(matchId, clock.millis());
 		return session.transcriptPage(from, limit);
+	}
+
+	/** Chat cursor accompanying an authorized snapshot. No read can restore a session. */
+	public int chatWatermark(String matchId) throws SQLException {
+		SetupSession session = sessions.get(matchId);
+		if (session != null) return session.chatWatermark();
+		MatchDocument document = matches.load("home", matchId).document;
+		if (document.lifecycle != MatchDocument.Lifecycle.COMPLETED) throw new MatchService.Failure("CHAT_UNAVAILABLE");
+		return new CompletedMatchChat(document.completion).page(0, 1).getInt("total", 0);
 	}
 
 	/** Reads the authorized public chat range for the selected storage. */

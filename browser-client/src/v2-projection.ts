@@ -21,6 +21,9 @@ const fields: Record<string, string[]> = {
   preparationChanged: ['code', 'matchId'], setupState: ['code', 'duplicate', 'state'],
   matchResult: ['code', 'result', 'event'],
   matchRecordPage: ['code', 'matchId', 'page'],
+  coachReceipt: ['code'],
+  coachRecord: ['code', 'matchId', 'record'],
+  coachOffer: ['code', 'matchId', 'revision', 'role', 'duplicate', 'patch'],
   matchTranscript: ['code', 'matchId', 'page'],
   routePreview: ['code', 'matchId', 'route'],
   movementRange: ['code', 'matchId', 'range'],
@@ -41,6 +44,10 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
     if (message.liveTranscript !== true) throw Error('Invalid live transcript negotiation');
     allowed.push('liveTranscript');
   }
+  if (message.type === 'authentication' && Object.hasOwn(message, 'coachChanges')) {
+    if (message.coachChanges !== true || message.liveTranscript !== true) throw Error('Invalid coach change negotiation');
+    allowed.push('coachChanges');
+  }
   if (message.type === 'computer' && Object.hasOwn(message, 'inventoryPending')) {
     if (message.code !== 'READY' || message.inventoryPending !== true) throw Error('Invalid computer inventory continuation');
     allowed.push('inventoryPending');
@@ -53,6 +60,16 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
           || message.duplicate !== false || message.requestId === null) throw Error('Invalid unchanged probe');
       allowed.push('revision');
     }
+  }
+  if (message.type === 'setupState' && Object.hasOwn(message, 'coachChanges')) {
+    if (message.code !== 'ACCEPTED' || message.coachChanges !== true || message.requestId === null)
+      throw Error('Invalid match coach changes');
+    allowed.push('coachChanges');
+  }
+  if (message.type === 'setupState' && Object.hasOwn(message, 'chatTotal')) {
+    if (message.code !== 'ACCEPTED' || typeof message.chatTotal !== 'number' || !Number.isInteger(message.chatTotal)
+      || message.chatTotal < 0 || message.chatTotal > 512) throw Error('Invalid chat watermark');
+    allowed.push('chatTotal');
   }
   if (message.type === 'setupState' && message.code === 'ILLEGAL_SETUP' && Object.hasOwn(message, 'setupErrors')) {
     if (!Array.isArray(message.setupErrors) || message.setupErrors.length > 32 || message.setupErrors.some(reason => typeof reason !== 'string' || !reason || reason.length > 1000))

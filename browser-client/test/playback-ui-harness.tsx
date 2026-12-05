@@ -9,7 +9,7 @@ import type { TranscriptRecord } from '../src/transcript-protocol.ts';
 import type { RoutePreview } from '../src/route-protocol.ts';
 
 type Input = { view: SetupState; records: TranscriptRecord[]; enabled: boolean; mode: 'live' | 'replay'; interactive?: boolean;
-  requestPending?: string | null; speed?: number; snapshotKey?: number; selectedId?: string };
+  playbackBaseline?: SetupState; requestPending?: string | null; speed?: number; snapshotKey?: number; selectedId?: string };
 declare global {
   interface Window {
     playbackInput: Input;
@@ -29,7 +29,7 @@ function Harness() {
   window.playbackIntents ??= [];
   const { pitchView, playbackActive, diceMoment, diceSnapshot, movement, beginProvisional, synchronizing,
     announcement, announcementExiting, splash, changeHoldAnnouncements } =
-    usePitchPlayback(input.view, input.records, input.enabled, input.speed ?? 1, input.mode, input.requestPending ?? null, input.snapshotKey);
+    usePitchPlayback(input.view, input.records, input.enabled, input.speed ?? 1, input.mode, input.requestPending ?? null, input.snapshotKey, input.playbackBaseline);
   window.beginProvisional = beginProvisional;
   window.holdPlaybackAnnouncements = changeHoldAnnouncements;
   const announcementRate = splash?.rate ?? 1;

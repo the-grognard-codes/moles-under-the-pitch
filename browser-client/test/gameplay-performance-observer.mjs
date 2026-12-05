@@ -81,7 +81,7 @@ export function summarizeGameplayPerformance(events, metadata = {}) {
     semantics: { clock: 'performance.timeOrigin + performance.now(), milliseconds',
       paint: 'requestAnimationFrame paint opportunity; not actual GPU presentation or physical display latency',
       movement: 'first authoritative-square DOM change for a moved player, including provisional movement before response; pitch-space animation is sampled separately at paint opportunities',
-      transcript: 'first wire receipt containing the matching revision; no additional fetch is introduced',
+      transcript: 'first matching transcript receipt or applied coach record; no additional fetch is introduced',
       diceData: 'earliest matching state action with a block/reroll face or transcript native dice values; transcript arrival remains separate',
       frames: 'rAF intervals during PLAY while pending, playback active, or within 3 seconds of a local mutation',
       screenMovement: 'first rAF observing movement source getBoundingClientRect change >=0.5px after coordinate mutation; metrics require matching authoritative source movement; geometry at a paint opportunity, not actual displayed pixels; includes camera transforms',
@@ -142,54 +142,60 @@ export function installGameplayPerformanceObserver() {
     inputAt = now(); inputElement = event.target instanceof Element ? event.target.closest('button, input, select, textarea') : null;
     dirty = true;
   }, true);
+  // Wire timestamps remain authoritative for legacy frames. Delta deliveries expose the
+  // validated transcript and role view when the browser has applied them.
+  function observeMessage(message) {
+    const at = now();
+    if (message.type === 'movementPreview' && message.plan?.route) latestRoute = message.plan.route;
+    if (message.type === 'routePreview' && message.route) latestRoute = message.route;
+    if (message.type === 'matchTranscript') {
+      for (const record of message.page?.records ?? []) {
+        if (!transcripts.has(record.revision)) transcripts.set(record.revision, { at,
+          hasRoll: (record.native ?? []).some(command => (command.reportList?.reports ?? []).some(report =>
+            report.numericDice?.dice?.length || Number.isFinite(report.roll) || Number.isFinite(report.dedicatedFansRoll)
+            || ['blockRoll', 'armorRoll', 'injuryRoll', 'casualtyRoll', 'casualtyRollDecay', 'rolls', 'weatherRoll', 'distanceRoll', 'tentacleRoll']
+              .some(field => Array.isArray(report[field]) && report[field].length))) });
+      }
+    }
+    if (message.type === 'setupState' && message.state) {
+      latest = message.state;
+      if (latest.actions?.some(action => ['blockDie', 'rerollDie'].includes(action.kind)
+        && /^(?:Choose|Reroll) (SKULL|BOTH DOWN|PUSHBACK|POW\/PUSH|POW) \(die \d+\)$/.test(action.label))
+        && !stateDice.has(latest.revision)) stateDice.set(latest.revision, at);
+    }
+    const trace = traces.get(message.requestId);
+    if (trace && !Number.isFinite(trace.responseAt) && ['setupState', 'error'].includes(message.type)) {
+      trace.responseAt = at; trace.code = message.code; trace.revision = message.state?.revision;
+      trace.expectedMoves = (message.state?.players ?? []).filter(player => player.x !== null
+        && trace.initialMarkers.has(player.id) && trace.initialMarkers.get(player.id) !== `${player.x},${player.y}`)
+        .map(player => [player.id, `${player.x},${player.y}`]);
+      trace.geometryCorrelated = message.code === 'ACCEPTED' && trace.expectedMoves.some(([id]) => id === trace.geometryPlayerId);
+      send(trace);
+    }
+    for (const item of traces.values()) if (Number.isFinite(item.revision)) {
+      const transcript = transcripts.get(item.revision), stateAt = stateDice.get(item.revision);
+      let changed = false;
+      if (transcript && !Number.isFinite(item.transcriptAt)) {
+        item.transcriptAt = transcript.at; item.hasRoll = transcript.hasRoll || Number.isFinite(stateAt) || item.hasRoll === true; changed = true;
+      }
+      const source = Number.isFinite(stateAt) && (!transcript?.hasRoll || stateAt <= transcript.at) ? 'stateAction'
+        : transcript?.hasRoll ? 'nativeTranscript' : undefined;
+      const dataAt = source === 'stateAction' ? stateAt : source === 'nativeTranscript' ? transcript.at : undefined;
+      if (Number.isFinite(dataAt) && (!Number.isFinite(item.diceDataAt) || dataAt < item.diceDataAt)) {
+        item.diceDataAt = dataAt; item.diceDataSource = source; item.hasRoll = true; changed = true;
+      }
+      if (changed) send(item);
+    }
+    dirty = true;
+  }
+  (window.matchStateObserver ??= new EventTarget()).addEventListener('applied', ({ detail }) => observeMessage(detail.message));
   const Native = window.WebSocket;
   window.WebSocket = class extends Native {
     constructor(...args) {
       super(...args);
       this.addEventListener('message', event => {
         let message; try { message = JSON.parse(event.data); } catch { return; }
-        const at = now();
-        if (message.type === 'movementPreview' && message.plan?.route) latestRoute = message.plan.route;
-        if (message.type === 'routePreview' && message.route) latestRoute = message.route;
-        if (message.type === 'matchTranscript') {
-          for (const record of message.page?.records ?? []) {
-            if (!transcripts.has(record.revision)) transcripts.set(record.revision, { at,
-              hasRoll: (record.native ?? []).some(command => (command.reportList?.reports ?? []).some(report =>
-                report.numericDice?.dice?.length || Number.isFinite(report.roll) || Number.isFinite(report.dedicatedFansRoll)
-                || ['blockRoll', 'armorRoll', 'injuryRoll', 'casualtyRoll', 'casualtyRollDecay', 'rolls', 'weatherRoll', 'distanceRoll', 'tentacleRoll']
-                  .some(field => Array.isArray(report[field]) && report[field].length))) });
-          }
-        }
-        if (message.type === 'setupState' && message.state) {
-          latest = message.state;
-          if (latest.actions?.some(action => ['blockDie', 'rerollDie'].includes(action.kind)
-            && /^(?:Choose|Reroll) (SKULL|BOTH DOWN|PUSHBACK|POW\/PUSH|POW) \(die \d+\)$/.test(action.label))
-            && !stateDice.has(latest.revision)) stateDice.set(latest.revision, at);
-        }
-        const trace = traces.get(message.requestId);
-        if (trace && !Number.isFinite(trace.responseAt) && ['setupState', 'error'].includes(message.type)) {
-          trace.responseAt = at; trace.code = message.code; trace.revision = message.state?.revision;
-          trace.expectedMoves = (message.state?.players ?? []).filter(player => player.x !== null
-            && trace.initialMarkers.has(player.id) && trace.initialMarkers.get(player.id) !== `${player.x},${player.y}`)
-            .map(player => [player.id, `${player.x},${player.y}`]);
-          trace.geometryCorrelated = message.code === 'ACCEPTED' && trace.expectedMoves.some(([id]) => id === trace.geometryPlayerId);
-          send(trace);
-        }
-        for (const item of traces.values()) if (Number.isFinite(item.revision)) {
-          const transcript = transcripts.get(item.revision), stateAt = stateDice.get(item.revision);
-          let changed = false;
-          if (transcript && !Number.isFinite(item.transcriptAt)) {
-            item.transcriptAt = transcript.at; item.hasRoll = transcript.hasRoll || Number.isFinite(stateAt) || item.hasRoll === true; changed = true;
-          }
-          const source = Number.isFinite(stateAt) && (!transcript?.hasRoll || stateAt <= transcript.at) ? 'stateAction'
-            : transcript?.hasRoll ? 'nativeTranscript' : undefined;
-          const dataAt = source === 'stateAction' ? stateAt : source === 'nativeTranscript' ? transcript.at : undefined;
-          if (Number.isFinite(dataAt) && (!Number.isFinite(item.diceDataAt) || dataAt < item.diceDataAt)) {
-            item.diceDataAt = dataAt; item.diceDataSource = source; item.hasRoll = true; changed = true;
-          }
-          if (changed) send(item);
-        }
-        dirty = true;
+        observeMessage(message);
       });
     }
     send(raw) {

@@ -41,11 +41,11 @@ async function assertClear() {
     const source = owner?.getBoundingClientRect();
     const art = owner?.querySelector(':scope > img')?.getBoundingClientRect();
     const overlaps = r => r && circle.left < r.right && circle.right > r.left && circle.top < r.bottom && circle.bottom > r.top;
-    return { inside, subject: Boolean(overlaps(source) || overlaps(art)), owner: !!owner,
-      dice: [...document.querySelectorAll('.pitch-decision-overlay')].some(node => overlaps(node.getBoundingClientRect())) };
+    const dice = [...document.querySelectorAll('.pitch-decision-overlay')].some(node => overlaps(node.getBoundingClientRect()));
+    return !!owner && !overlaps(source) && !overlaps(art) && !dice;
   }, undefined, { timeout: 5000 });
   try {
-    assert.deepEqual(await result.jsonValue(), { inside: true, subject: false, owner: true, dice: false });
+    assert.equal(await result.jsonValue(), true);
   } finally {
     await result.dispose();
   }

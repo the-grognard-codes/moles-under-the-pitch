@@ -6,12 +6,13 @@ import { applyStagedPlacement, canPlaceReserve, decodeSetupStateValue } from '..
 import { skillUseCases } from '../src/skill-use-preferences.ts';
 import { solidDefenceState } from './fixtures/solid-defence-state.ts';
 
-test('large Solid Defence decisions load and reconnect without losing a retained intent', async () => {
-  const { client, connect } = fixture();
-  const socket = await connect();
+for (const negotiated of [false, true]) test(`large Solid Defence decisions retain an unresolved move across reconnect (coachChanges=${negotiated})`, async () => {
+  const { client, connect } = fixture(new Map(), undefined, false, 'play');
+  const socket = await connect(negotiated, account, negotiated);
   const requestId = client.open(match, false);
   const next = solidDefenceState(match);
-  const response = { type: 'setupState', requestId, code: 'ACCEPTED', duplicate: false, state: next };
+  const response = { type: 'setupState', requestId, code: 'ACCEPTED', duplicate: false, state: next,
+    ...(negotiated ? { coachChanges: true } : {}) };
   assert.ok(Buffer.byteLength(JSON.stringify(response)) > 256 * 1024);
   socket.reply(response);
   assert.equal(socket.closed, false);
@@ -19,7 +20,7 @@ test('large Solid Defence decisions load and reconnect without losing a retained
   const actionId = next.actions[0].id;
   const pendingId = client.request('setup', { operation: 'action', matchId: match, expectedRevision: 35, actionId }, true);
   const pending = client.pending;
-  const reconnected = await connect();
+  const reconnected = await connect(negotiated, account, negotiated);
   const load = reconnected.sent.find(request => request.type === 'setup' && request.operation === 'load');
   reconnected.reply({ ...response, requestId: load.requestId });
   assert.equal(reconnected.closed, false);
@@ -465,10 +466,10 @@ function fixture(storageData = new Map<string, string>(), initialMatch?: { match
   const storage = { getItem: (key: string) => storageData.get(key) ?? null, setItem: (key: string, value: string) => { storageData.set(key, value); }, removeItem: (key: string) => storageData.delete(key) } as Storage;
   const client = new V2Client({ url: 'ws://127.0.0.1/browser/v2', getToken: async () => 'secret-bearer',
     makeSocket: () => { const socket = new Socket(); sockets.push(socket); return socket as unknown as WebSocket; }, onChange: message => events.push(message), storage, initialMatch, browseOnly, purpose });
-  async function connect(liveTranscript = false, accountId = account) {
+  async function connect(liveTranscript = false, accountId = account, coachChanges = false) {
     client.connect(); const socket = sockets.at(-1)!; await socket.onopen!();
     socket.reply({ type: 'authentication', code: 'ACCEPTED', requestId: socket.sent[0].requestId, accountId,
-      ...(liveTranscript ? { liveTranscript: true } : {}) }); return socket;
+      ...(liveTranscript ? { liveTranscript: true } : {}), ...(coachChanges ? { coachChanges: true } : {}) }); return socket;
   }
   return { client, connect, sockets, events, storageData };
 }
@@ -504,6 +505,10 @@ test('a legacy server can decline live history without an authentication loop or
   client.connect(); const socket = sockets.at(-1)!; await socket.onopen!();
   const firstAuth = socket.sent[0]; assert.equal(firstAuth.liveTranscript, true);
   socket.reply({ type: 'error', requestId: firstAuth.requestId, code: 'MALFORMED_MESSAGE' });
+  await new Promise(done => setImmediate(done));
+  const transcriptOnly = socket.sent.at(-1);
+  assert.equal(transcriptOnly.liveTranscript, true); assert.equal(transcriptOnly.coachChanges, undefined);
+  socket.reply({ type: 'error', requestId: transcriptOnly.requestId, code: 'MALFORMED_MESSAGE' });
   await new Promise(done => setImmediate(done));
   const fallback = socket.sent.at(-1);
   assert.equal(fallback.type, 'authenticate'); assert.equal(Object.hasOwn(fallback, 'liveTranscript'), false);
@@ -973,4 +978,100 @@ test('a correlated history read seeks and continues with the shared reducer', as
   const wrong = client.readMatchRecords(initial, 0);
   socket.reply({ ...reply, requestId: wrong, matchId: match, page: {} });
   assert.equal(events.at(-1).code, 'INVALID_RESPONSE');
+});
+
+test('negotiating coach changes keeps full-state behavior until a match enables it', async () => {
+  const { client, connect } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
+  const socket = await connect(true, account, true);
+  const load = socket.sent.find(request => request.operation === 'load');
+  const initial = { ...state, callerRole: 'home' };
+  socket.reply({ type: 'setupState', requestId: load.requestId, code: 'ACCEPTED', duplicate: false, state: initial });
+  assert.equal(client.coachChanges, false);
+  assert.equal(client.playbackBaseline, null);
+  const move = client.request('setup', { operation: 'concede', matchId: match, expectedRevision: 2 }, true);
+  socket.reply({ type: 'setupState', requestId: move, code: 'ACCEPTED', duplicate: false,
+    state: { ...initial, revision: 3, phase: 'FULL_TIME' } });
+  assert.equal(client.pending, null);
+  assert.equal(client.state?.revision, 3);
+  assert.equal(socket.sent.filter(request => request.operation === 'load').length, 1);
+  assert.equal(socket.sent.some(request => request.type === 'matchTranscript'), false);
+  client.disconnect();
+});
+
+test('rapid coach records, overlapping history and stage-free public baselines converge on the server state', async () => {
+  const { client, connect, events } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
+  const socket = await connect(true, account, true);
+  const initial = { ...state, revision: 0, prompt: null, callerRole: 'home' };
+  const entry = { index: 0, revision: 0, kind: 'START', at: 1, native: [], decision: null, actor: 'system', state: initial };
+  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId: match,
+    page: { formatVersion: 2, from: 0, next: 1, total: 1, records: [entry] } });
+  socket.reply({ type: 'setupState', code: 'ACCEPTED', duplicate: false, coachChanges: true, state: initial,
+    requestId: socket.sent.find(r => r.operation === 'load').requestId });
+  const move = client.request('setup', { operation: 'action', matchId: match, expectedRevision: 0, actionId: 'move' }, true);
+  for (const revision of [1, 2]) {
+    const actor = revision === 1 ? 'away' : 'home';
+    const change = { type: 'coachRecord', code: 'ACCEPTED', requestId: null, matchId: match,
+      record: { revision, index: revision, actor: revision === 1 ? 'home' : 'away', at: revision + 1, decision: { operation: 'action' },
+        kind: 'ACTION', native: [], patch: { baseRevision: revision - 1, sections: { actor }, removeSections: [], players: [], removePlayers: [] } } };
+    socket.reply(change);
+    socket.reply(change);
+    const actions = actor === 'home' ? [{ id: 'coin', label: 'Choose', actor: 'home', kind: 'choice' }] : [];
+    socket.reply({ type: 'coachOffer', code: 'ACCEPTED', requestId: revision === 1 ? move : null, duplicate: false,
+      matchId: match, role: 'home', revision, patch: { baseRevision: revision, sections: { actions }, removeSections: [], players: [], removePlayers: [] } });
+    assert.deepEqual(client.state, decodeSetupStateValue({ ...initial, revision, actor, actions }, true));
+    assert.deepEqual(client.appliedRecord, decodeSetupStateValue({ ...initial, revision, actor }));
+  }
+  assert.equal(client.pending, null);
+  assert.deepEqual(events.filter(event => event.type === 'matchTranscript').map(event => event.page.from), [0, 1, 2]);
+  assert.equal(socket.sent.filter(r => r.operation === 'load').length, 1);
+  client.disconnect();
+});
+
+test('a missing terminal record acknowledges its request and retries the authorized repair without another move', async () => {
+  const { client, connect } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
+  const socket = await connect(true, account, true);
+  const loads = () => socket.sent.filter(r => r.operation === 'load');
+  const initial = { ...state, callerRole: 'home' };
+  socket.reply({ type: 'setupState', requestId: loads()[0].requestId, code: 'ACCEPTED', duplicate: false, coachChanges: true, state: initial });
+  const action = client.request('setup', { operation: 'concede', matchId: match, expectedRevision: 2 }, true);
+  const envelope = { type: 'coachOffer', code: 'ACCEPTED', duplicate: false, role: 'home', matchId: match, revision: 3, patch: null };
+  socket.reply({ ...envelope, requestId: action });
+  socket.reply({ ...envelope, requestId: null });
+  assert.equal(client.pending, null);
+  assert.equal(loads().length, 2);
+  socket.reply({ type: 'error', requestId: loads()[1].requestId, code: 'PERSISTENCE_FAILED' });
+  await new Promise(done => setTimeout(done, 350));
+  assert.equal(loads().length, 3);
+  socket.reply({ ...envelope, revision: 4, requestId: null });
+  socket.reply({ type: 'setupState', requestId: loads()[2].requestId, code: 'ACCEPTED', duplicate: false, state: { ...initial, revision: 3 } });
+  await new Promise(done => setTimeout(done, 600));
+  assert.equal(loads().length, 4);
+  const terminal = { ...initial, revision: 4, phase: 'FULL_TIME', prompt: null };
+  socket.reply({ type: 'setupState', requestId: loads()[3].requestId, code: 'ACCEPTED', duplicate: false, state: terminal });
+  assert.deepEqual(client.state, decodeSetupStateValue(terminal, true));
+  assert.equal(client.playbackBaseline?.revision, initial.revision);
+  assert.equal(socket.closed, false);
+  client.disconnect();
+});
+
+test('a full client request queue settles the committed move and repairs when its slot becomes free', async () => {
+  const { client, connect } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
+  const socket = await connect(true, account, true);
+  const loads = () => socket.sent.filter(request => request.operation === 'load' && request.type === 'setup');
+  socket.reply({ type: 'setupState', requestId: loads()[0].requestId, code: 'ACCEPTED', duplicate: false, coachChanges: true, state: { ...state, callerRole: 'home' } });
+  const move = client.request('setup', { operation: 'concede', matchId: match, expectedRevision: 2 }, true);
+  assert.throws(() => {
+    for (let count = 0; count < 128; count++) client.request('catalog');
+  }, /Too many unanswered requests/);
+  socket.reply({ type: 'coachOffer', code: 'ACCEPTED', duplicate: false, role: 'home', matchId: match, revision: 3, patch: null, requestId: move });
+  assert.equal(client.pending, null);
+  assert.equal(socket.closed, false);
+  await new Promise(done => setTimeout(done, 350));
+  assert.equal(loads().length, 2);
+  socket.reply({ type: 'setupState', requestId: loads()[1].requestId, code: 'ACCEPTED', duplicate: false,
+    state: { ...state, revision: 3, callerRole: 'home' } });
+  assert.equal(client.state?.revision, 3);
+  assert.equal(socket.closed, false);
+  assert.ok(socket.sent.some(request => request.type === 'matchTranscript' && request.from === 3));
+  client.disconnect();
 });
