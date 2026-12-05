@@ -6,6 +6,8 @@ import {
 } from '../src/match-record-protocol.ts';
 import { applyMatchKeyframe, applyMatchRecord, applyMatchRecordPage, applyMatchStatus, startMatchReduction } from '../src/match-record-reducer.ts';
 
+import { readReplayRange } from '../src/replay-range.ts';
+
 const encode = JSON.stringify;
 
 test('format 4 rebuilds the recorded view, releases completed sections and resolves names on read', () => {
@@ -109,4 +111,16 @@ test('seek and continuation pages reconstruct every view and retain the latest s
   assert.throws(() => read({ ...page, records: [fixture.start] }, true));
   assert.throws(() => read({ ...page, result: {} }, true));
   assert.throws(() => read({ ...page, keyframe: { ...page.keyframe, offer: {} } }, true));
+});
+
+test('opening a compact replay range retains its ordered markers and settled phase', async () => {
+  const turn = decodeMatchRecord(encode(fixture.turn));
+  turn.patch.sections.phaseCursor = turn.presentation[0].cursor;
+  const keyframe = decodeMatchKeyframe(encode(fixture.initialKeyframe));
+  const records = await readReplayRange({
+    transcript: () => assert.fail('Expected compact history'),
+    records: async () => ({ formatVersion: 4, from: 1, next: 2, total: 2, records: [turn], keyframe }),
+  }, 2, 1, 2, { turns: [], homeName: 'Home', awayName: 'Away' }, true);
+  assert.deepEqual(records[0].presentation, turn.presentation);
+  assert.deepEqual(records[0].state.phaseCursor, turn.presentation[0].cursor);
 });

@@ -12,6 +12,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class Format4ParityTest {
@@ -46,6 +48,11 @@ class Format4ParityTest {
                 int revision = session.revision();
                 String role = session.spectatorView().getString("actor", null);
                 JsonObject view = session.reply("parity-offer", "ACCEPTED", false, role).get("state").asObject();
+                String gate = fixture.document.matchId + ":" + revision + ":gate";
+                assertEquals(gate, view.getString("gateRef", null));
+                assertNull(session.spectatorView().get("gateRef"));
+                String waiting = "home".equals(role) ? "away" : "home";
+                assertNull(session.reply("waiting", "ACCEPTED", false, waiting).get("state").asObject().get("gateRef"));
                 JsonObject request = BogrukEngineFixture.recordedDecision(fixture.document.matchId, view, "parity-" + sequence, true);
                 assertFalse(session.isStagedRequest(request), request::toString);
                 long started = System.nanoTime();
@@ -53,6 +60,8 @@ class Format4ParityTest {
                 assertEquals("ACCEPTED", response.getString("code", null), request::toString);
                 assertEquals(revision + 1, session.revision(), request::toString);
                 writeRow(output, capture.commit(session, started));
+                assertThrows(MatchService.Failure.class, () -> session.apply(role, request));
+                assertNull(session.compactCapture(), "A repeated request cannot add markers");
             }
             assertTrue(session.isComplete(), "The seeded match must reach full time");
         }

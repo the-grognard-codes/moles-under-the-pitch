@@ -1,6 +1,7 @@
 {
   "keyframeInterval": 32,
   "schemas": {
+    "phaseCursor": {"required":{"phase":["prelude","driveStart","kickoff","turnStart","turnPlay","turnCleanup","driveEnd","halfEnd","matchEnd"],"team":["home","away"],"half":"positive","turn":"nat"},"optional":{}},
     "square": {"required":{"x":"column","y":"row"},"optional":{}},
     "playerNameReference": {"required":{"playerId":"id"},"optional":{}},
     "sharedPlayerNameReference": {"required":{"sameNamePlayerIds":["list","id",32]},"optional":{}},
@@ -139,6 +140,7 @@
           },
           "optional": {}
         },
+        "phaseCursor": "@phaseCursor",
         "blockContext": "@blockContext",
         "stopReason": ["MATCH_SIZE_LIMIT"]
       }
@@ -219,6 +221,7 @@
               },
               "optional": {}
             },
+            "phaseCursor": "@phaseCursor",
             "blockContext": "@blockContext",
             "stopReason": ["MATCH_SIZE_LIMIT"]
           }
@@ -340,7 +343,7 @@
           },
           4096
         ],
-        "presentation": ["list",{"required":{"commandNr":["nullable","positive"],"ordinal":"nat"},"optional":{}},256],
+        "presentation": ["list",{"required":{"commandNr":["nullable","positive"],"ordinal":"nat","kind":["enter","exit","turnStart","touchdown","turnover","gate"],"cursor":"@phaseCursor"},"optional":{"gateRef":"id"}},256],
         "patch": "@patch"
       },
       "optional": {}

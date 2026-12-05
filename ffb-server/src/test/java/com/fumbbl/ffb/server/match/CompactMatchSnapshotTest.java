@@ -515,6 +515,7 @@ class CompactMatchSnapshotTest {
             assertEquals(StepId.END_TURN, nativeState(baseline).getCurrentStep().getId());
             SetupSession restored = restoreAndCompare(fixture, baseline, pending);
             JsonObject cleanup = actorView(baseline);
+            assertEquals("turnCleanup", cleanup.get("phaseCursor").asObject().getString("phase", null));
             JsonObject next = offeredActions(cleanup, "secretWeapon").findFirst()
                 .orElseGet(() -> offeredActions(cleanup, "argueTheCall").findFirst().orElseThrow());
             compareDecision(baseline, restored, cleanup.getString("actor", null),
@@ -579,6 +580,13 @@ class CompactMatchSnapshotTest {
 
             applyChoice(session, role, "endTurn", "");
             assertEquals(List.of("touchdown"), announcementKinds(session.compactCapture()));
+            JsonArray markers = JsonObject.readFrom(session.compactCapture().record()).get("presentation").asArray();
+            assertEquals(List.of("exit", "enter", "touchdown", "gate"),
+                markers.values().stream().map(value -> value.asObject().getString("kind", null)).toList());
+            JsonObject gate = markers.get(3).asObject();
+            assertEquals("turnCleanup", gate.get("cursor").asObject().getString("phase", null));
+            assertEquals(role, gate.get("cursor").asObject().getString("team", null));
+            assertEquals(view(session, role).get("gateRef"), gate.get("gateRef"));
             String paused = commit(session, 0);
             SetupSession restored = restoreAndCompare(fixture, session, paused);
             JsonObject decline = offeredActions(view(restored, role), "skill")
@@ -962,6 +970,8 @@ class CompactMatchSnapshotTest {
     private void assertSameCapture(CompactMatchWrite.Capture expected, CompactMatchWrite.Capture actual) {
         assertEquals(expected.revision(), actual.revision());
         assertEquals(expected.lastCapturedCommand(), actual.lastCapturedCommand());
+        assertEquals(JsonObject.readFrom(expected.record()).get("presentation"),
+            JsonObject.readFrom(actual.record()).get("presentation"), "Ordered phase markers after recovery");
         JsonArray a = JsonArray.readFrom(expected.nativeOutcomes()), b = JsonArray.readFrom(actual.nativeOutcomes());
         eraseWallTime(a);
         eraseWallTime(b);

@@ -90,6 +90,11 @@ final class Format4Json {
             JsonValue command = marker.get("commandNr");
             if (marker.get("ordinal").asInt() != ordinal++ || !command.isNull() && !commands.contains(command.asInt()))
                 throw invalid("record.presentation order");
+            if ("gate".equals(marker.getString("kind", null))) {
+                if (ordinal != record.get("presentation").asArray().size() || !command.isNull()
+                    || !MatchPhases.gateRef(record.getString("matchId", null), revision).equals(marker.getString("gateRef", null)))
+                    throw invalid("record.presentation gate");
+            } else if (marker.get("gateRef") != null) throw invalid("record.presentation gate");
         }
         return record;
     }

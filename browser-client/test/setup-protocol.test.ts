@@ -15,7 +15,14 @@ test('public decisions decode for each role and reject leaked private offers and
   assert.doesNotThrow(() => decodeSetupStateValue({ ...decision, callerRole: 'home', reaction: { ...decision.reaction, id: 'private' } }));
   const spectator = { ...decision, callerRole: 'spectator', saveResume: { status: 'SAVE_PENDING', proposer: 'home', expiresAt: 3000 } };
   assert.doesNotThrow(() => decodeSetupStateValue(spectator, true));
+  const phaseCursor = { phase: 'turnPlay', team: 'home', half: 1, turn: 3 };
+  const gateRef = decision.matchId + ':' + decision.revision + ':gate';
+  assert.deepEqual(decodeSetupStateValue({ ...spectator, phaseCursor }, true).phaseCursor, phaseCursor);
+  assert.equal(decodeSetupStateValue({ ...decision, callerRole: 'home', reaction: { ...decision.reaction, id: 'private' }, phaseCursor, gateRef }).gateRef, gateRef);
+  assert.throws(() => decodeSetupStateValue({ ...decision, phaseCursor, gateRef: 'stale' }));
   for (const leaked of [
+    { phaseCursor, gateRef },
+    { phaseCursor: { ...phaseCursor, promptId: 'private' } },
     { actions },
     { playerActionMenu },
     { movementForecast },

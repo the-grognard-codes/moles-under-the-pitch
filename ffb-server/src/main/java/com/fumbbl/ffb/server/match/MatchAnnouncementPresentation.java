@@ -113,13 +113,16 @@ final class MatchAnnouncementPresentation {
         if (game.getTurnMode() == TurnMode.REGULAR && reason == null) reason = confirmedReason;
     }
 
-    void end(Game game, Player<?> scorer, boolean lastTurnOfHalf) {
+    String end(Game game, Player<?> scorer, boolean lastTurnOfHalf) {
+        String boundary = null;
         // Kickoff bonus actions and setup are not normal numbered team turns.
         if (scorer != null) {
+            boundary = "touchdown";
             boolean home = game.getTeamHome().hasPlayer(scorer);
             pending.add(event("touchdown", game, home, score(game))
                 .add("scorer", new JsonObject().add("name", scorer.getName()).add("number", scorer.getNr())));
         } else if (game.getTurnMode() == TurnMode.REGULAR && confirmed && !voluntary && !game.isTimeoutEnforced()) {
+            boundary = "turnover";
             pending.add(event("turnover", game, game.isHomePlaying(),
                 reason == null ? "A rules-triggered turnover ended the turn." : reason));
         }
@@ -129,6 +132,7 @@ final class MatchAnnouncementPresentation {
         voluntary = false;
         confirmed = false;
         reason = null;
+        return boundary;
     }
 
     void halfEnd() {
