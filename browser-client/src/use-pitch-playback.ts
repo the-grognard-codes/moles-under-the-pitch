@@ -71,7 +71,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
   hiddenAnnouncements.current = announcementPreferences.hiddenAnnouncements;
   const announcementQueue = useRef<QueuedAnnouncement[]>([]);
   const canChainAnnouncement = useRef(false);
-  const pendingAnnouncement = useRef<{ closing: boolean; chained: boolean; skipGap?: () => void } | null>(null);
+  const pendingAnnouncement = useRef<{ kind: MatchAnnouncement['kind']; closing: boolean; chained: boolean; skipGap?: () => void } | null>(null);
   const announcementTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const announcementTransitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const announcementExitComplete = useRef<(() => void) | null>(null);
@@ -157,7 +157,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
       presented.current = scored;
       setPitchView(scored);
     }
-    pendingAnnouncement.current = { closing: false, chained: false };
+    pendingAnnouncement.current = { kind: next.card.kind, closing: false, chained: false };
     setAnnouncementFading(false);
     setAnnouncementRate(currentRate.current);
     setAnnouncement(next.card);
@@ -507,8 +507,11 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     onSkipGap: !announcement && announcementShadeHeld && announcementExiting ? dismissAnnouncement : undefined,
   } : undefined;
   const playbackActive = active || !!pendingAnnouncement.current || announcementFading;
+  // Board playback can reach setup while a touchdown is queued or still on screen.
+  const touchdownPending = pendingAnnouncement.current?.kind === 'touchdown'
+    || announcementQueue.current.some(queued => queued.card.kind === 'touchdown');
   return { pitchView, presentationRevision: playbackActive ? Math.max(pitchView.revision, presentationRevision.current, diceMoment?.revision ?? -1) : pitchView.revision, provisionalActive: !!provisional.current,
     playbackActive, diceMoment, synchronizing, movement: playbackActive ? movement : null, beginProvisional,
-    splash, announcement, announcementExiting, changeHoldAnnouncements: announcementPreferences.changeHoldAnnouncements,
+    splash, announcement, announcementExiting, touchdownPending, changeHoldAnnouncements: announcementPreferences.changeHoldAnnouncements,
     diceSnapshot: pitchView.revision === snapshotRevision.current };
 }

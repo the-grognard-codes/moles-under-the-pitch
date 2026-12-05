@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
 import { createServer } from './browser-test-server.mjs';
+import { addPreparationStyles } from './preparation-test-styles.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const server = await createServer({ root, publicDir: fileURLToPath(new URL('../../site/src/', import.meta.url)), configFile: false, server: { host: '127.0.0.1', port: 0 } });
@@ -76,7 +77,7 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.waitForFunction(before => window.__preparationRequests
     .filter(request => ['currentMatches', 'savedTeam'].includes(request.type)).length > before, visibleReads);
-  for (const style of ['site.css', 'teambuilder.css', 'builder-layout.css']) await page.addStyleTag({ url: `${base}/assets/${style}` });
+  await addPreparationStyles(page, base);
   await page.getByRole('button', { name: 'AI Opponent', exact: true }).click();
   const opponent = page.getByRole('region', { name: 'Computer opponent', exact: true });
   const coaches = opponent.getByRole('list', { name: 'AI coaches', exact: true });

@@ -29,18 +29,26 @@ const publish = async view => {
 };
 const sent = id => [{ operation: 'action', fields: { actionId: id } }];
 async function assertClear() {
-  const result = await page.evaluate(() => {
-    const circle = document.querySelector('.skill-circle').getBoundingClientRect();
-    const viewport = document.querySelector('.live-pitch-viewport').getBoundingClientRect();
+  const result = await page.waitForFunction(() => {
+    const circle = document.querySelector('.skill-circle')?.getBoundingClientRect();
+    const viewport = document.querySelector('.live-pitch-viewport')?.getBoundingClientRect();
+    if (!circle || !viewport) return false;
+    // Wait for the placement observer to apply the new viewport bounds.
+    const inside = circle.left >= Math.max(0, viewport.left) && circle.right <= Math.min(innerWidth, viewport.right)
+      && circle.top >= Math.max(0, viewport.top) && circle.bottom <= Math.min(innerHeight, viewport.bottom);
+    if (!inside) return false;
     const owner = document.querySelector('.live-marker[data-player-id="' + window.hudState.actions[0].sourcePlayerId + '"]');
     const source = owner?.getBoundingClientRect();
     const art = owner?.querySelector(':scope > img')?.getBoundingClientRect();
     const overlaps = r => r && circle.left < r.right && circle.right > r.left && circle.top < r.bottom && circle.bottom > r.top;
-    return { inside: circle.left >= Math.max(0, viewport.left) && circle.right <= Math.min(innerWidth, viewport.right)
-      && circle.top >= Math.max(0, viewport.top) && circle.bottom <= Math.min(innerHeight, viewport.bottom), subject: Boolean(overlaps(source) || overlaps(art)), owner: !!owner,
+    return { inside, subject: Boolean(overlaps(source) || overlaps(art)), owner: !!owner,
       dice: [...document.querySelectorAll('.pitch-decision-overlay')].some(node => overlaps(node.getBoundingClientRect())) };
-  });
-  assert.deepEqual(result, { inside: true, subject: false, owner: true, dice: false });
+  }, undefined, { timeout: 5000 });
+  try {
+    assert.deepEqual(await result.jsonValue(), { inside: true, subject: false, owner: true, dice: false });
+  } finally {
+    await result.dispose();
+  }
 }
 async function assertAnswersInsideRibbon() {
   const result = await page.locator('.skill-circle').evaluate(circle => {

@@ -150,7 +150,7 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
   useEffect(() => () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); }, []);
   const [x, setX] = useState(0); const [y, setY] = useState(0);
   const { pitchView, presentationRevision, provisionalActive, playbackActive, diceMoment, diceSnapshot, synchronizing, movement, beginProvisional,
-    splash, announcement, announcementExiting } =
+    splash, announcement, announcementExiting, touchdownPending } =
     usePitchPlayback(view, logRecords, hosted && connected && !logUnavailable, 1, 'live', requestPending);
   useDiagnosticPresentation(view.revision, pitchView.revision, playbackActive, synchronizing, !!announcement, !!requestPending, 'live', 1, view.matchId, presentationRevision, provisionalActive);
   const pending = requestPending || (playbackActive ? 'playback' : null);
@@ -1042,7 +1042,7 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
       {synchronizing && <p className="setup-feedback" role="status">Synchronizing match…</p>}
       <p aria-label="Coach labels">{view.callerRole === 'spectator' ? `${matchTeamName(view, 'home')} / ${matchTeamName(view, 'away')}` : view.callerRole === 'home' ? `${matchTeamName(view, 'home')}: You / ${matchTeamName(view, 'away')}: Opponent` : `${matchTeamName(view, 'home')}: Opponent / ${matchTeamName(view, 'away')}: You`}</p>
       {hosted && <LiveMatchScoreboard view={{ ...view, homeScore: pitchView.homeScore, awayScore: pitchView.awayScore,
-        driveTracker: pitchView.driveTracker }} endTurn={showEndTurn ? { onClick: useEndTurn, disabled: !canChoose } : undefined}/>}
+        driveTracker: touchdownPending ? undefined : pitchView.driveTracker }} endTurn={showEndTurn ? { onClick: useEndTurn, disabled: !canChoose } : undefined}/>}
       {hosted && gameStep && <div className="match-game-step" role="status" aria-label="Current game step" aria-live="polite">
         <strong>{gameStep.title}</strong><span>{gameStep.instruction}</span>{gameStep.progress && <small>{gameStep.progress}</small>}
       </div>}

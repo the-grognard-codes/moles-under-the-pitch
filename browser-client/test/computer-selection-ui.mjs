@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from './browser-test-server.mjs';
+import { addPreparationStyles } from './preparation-test-styles.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const evidence = fileURLToPath(new URL('../../.tools/bogruk/', import.meta.url));
@@ -47,7 +48,7 @@ try {
     });
     const page = await context.newPage();
     await page.goto(`${base}/test/fixtures/reconnect.html?view=play`);
-    for (const style of ['site.css', 'teambuilder.css', 'builder-layout.css']) await page.addStyleTag({ url: `${base}/assets/${style}` });
+    await addPreparationStyles(page, base);
     await page.getByRole('button', { name: 'AI Opponent', exact: true }).click();
     const bogruk = coach === 'coach-bogruk-weak';
     const coaches = page.getByRole('list', { name: 'AI coaches', exact: true });

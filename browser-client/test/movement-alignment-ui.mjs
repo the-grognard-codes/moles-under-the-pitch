@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { pauseBrowserClock } from './browser-test-clock.mjs';
 import { createServer } from './browser-test-server.mjs';
 import { travelToFocus } from './projected-pitch-helper.mjs';
 import { PitchProjection } from '../src/pitch-projection.ts';
@@ -335,7 +336,7 @@ async function reducedMotion() {
 
 async function steppedClock(page) {
   await page.clock.install();
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+  await pauseBrowserClock(page);
 }
 
 function assertSquare(frame, id, x, y) {
@@ -522,6 +523,7 @@ async function replaySnapshots() {
   const run = await open({ mode: 'replay', speed: 2 });
   const { page, end } = run;
   try {
+    await steppedClock(page);
     const playing = await play(run);
     await active(page);
     const seek = state(2, end, 17);
@@ -532,6 +534,7 @@ async function replaySnapshots() {
     await publish(page, seeking);
     const sought = await verifyFinal(page, 17);
     assertAligned([sought], 'replay seek');
+    await page.clock.runFor(220);
     const seekFrames = (await collect(page)).filter(frame => frame.pieces[0].square[0] === 17);
     assert.ok(seekFrames.length >= 2, 'Sampled frames immediately after seek');
     assertMoving(seekFrames, actorPosition, { instant: true });
@@ -545,6 +548,7 @@ async function replaySnapshots() {
     await publish(page, { ...moving, enabled: false });
     const skipped = await verifyFinal(page, 15);
     assertAligned([skipped], 'replay skip animations');
+    await page.clock.runFor(220);
     const skipFrames = (await collect(page)).filter(frame => frame.pieces[0].square[0] === 15);
     assert.ok(skipFrames.length >= 2, 'Sampled frames immediately after skip');
     assertMoving(skipFrames, actorPosition, { instant: true });
@@ -555,19 +559,25 @@ async function provisionalMotion() {
   const run = await open({ provisional: true });
   const { page, input } = run;
   try {
+    // Keep wall-clock time spent dispatching the drag outside the sampling window.
+    await steppedClock(page);
     await frames(page, 520);
     await page.evaluate(playerId => window.beginProvisional({ routeVersion: 3, revision: 0, actor: 'home', playerId,
       from: { x: 12, y: 7 }, remaining: 6,
       steps: [13, 14, 15].map(x => ({ x, y: 7, dodge: 0, rush: 0, reactions: [], checks: [] })) }), mover);
     await active(page);
-    await pan(page, { moves: 9 });
+    await pan(page, { moves: 9, advanceFrame: () => page.clock.runFor(16) });
+    await phase(page, 'cancel');
     await publish(page, { ...input, requestPending: null });
     await verifyFinal(page, 12);
+    await page.clock.runFor(528);
     const trace = await collect(page);
     assert.ok(trace.some(frame => frame.active && frame.phase === 'pan'), 'Panned before the provisional move was cancelled');
     assertAligned(trace, 'provisional movement and cancellation');
     assertMoving(trace.filter(frame => frame.active), actorPosition);
     assertMoving(trace.filter(frame => !frame.active), actorPosition, { instant: true });
+    assert.ok(trace.filter(frame => frame.phase === 'cancel' && !frame.active && frame.pieces[0].square[0] === 12).length >= 2,
+      'Sampled multiple settled frames after cancellation');
   } finally { await page.close(); }
 }
 
