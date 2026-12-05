@@ -5,7 +5,7 @@ type Fields = Record<string, unknown>;
 type Side = 'home' | 'away';
 type Square = { x: number; y: number };
 export type RecordedPlayer = Fields & { id: string; role: Side; offPitch: string; x: number | null; y: number | null };
-export type RecordedView = Fields & { matchId: string; revision: number; players: RecordedPlayer[] };
+export type RecordedView = Fields & { matchId: string; revision: number; players: RecordedPlayer[]; phaseCursor?: PhaseCursor };
 export type PublicPatch = {
   baseRevision: number | null;
   sections: Fields;
@@ -14,7 +14,15 @@ export type PublicPatch = {
   removePlayers: string[];
   playerOrder?: string[];
 };
-export type PresentationMarker = { commandNr: number | null; ordinal: number };
+export type PhaseCursor = {
+  phase: 'prelude' | 'driveStart' | 'kickoff' | 'turnStart' | 'turnPlay' | 'turnCleanup' | 'driveEnd' | 'halfEnd' | 'matchEnd';
+  team: Side; half: number; turn: number;
+};
+export type PresentationMarker = {
+  commandNr: number | null; ordinal: number; cursor: PhaseCursor;
+  kind: 'enter' | 'exit' | 'turnStart' | 'touchdown' | 'turnover' | 'gate';
+  gateRef?: string;
+};
 export type MatchRecord = {
   formatVersion: 4;
   matchId: string;
@@ -151,6 +159,10 @@ function playerIds(players: RecordedPlayer[]) {
   return unique(players.map(player => player.id), 'player identity');
 }
 
+export function validatePhaseCursor(value: unknown): asserts value is PhaseCursor {
+  checked(value, schemas.phaseCursor, 'phaseCursor');
+}
+
 export function validateRecordedView(view: RecordedView): RecordedView {
   checked(view, schemas.view, 'view');
   const players = playerIds(view.players);
@@ -199,6 +211,10 @@ function validateMatchRecord(source: unknown): MatchRecord {
     checkOutcomeTeams(outcome, record.matchId);
   }
   record.presentation.forEach((marker, ordinal) => {
+    if (marker.kind === 'gate') {
+      if (ordinal !== record.presentation.length - 1 || marker.commandNr !== null
+        || marker.gateRef !== record.matchId + ':' + revision + ':gate') throw invalid('record.presentation gate');
+    } else if (marker.gateRef !== undefined) throw invalid('record.presentation gate');
     if (marker.ordinal !== ordinal || marker.commandNr !== null && !commands.has(marker.commandNr)) throw invalid('record.presentation order');
   });
   return record;

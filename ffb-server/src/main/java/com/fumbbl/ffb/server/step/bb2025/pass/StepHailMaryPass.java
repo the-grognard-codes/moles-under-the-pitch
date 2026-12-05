@@ -112,7 +112,7 @@ public final class StepHailMaryPass extends AbstractStepWithReRoll {
 		JsonObject jsonObject = UtilJson.toJsonObject(jsonValue);
 		state.goToLabelOnFailure = IServerJsonOption.GOTO_LABEL_ON_FAILURE.getFrom(source, jsonObject);
 		state.result = (PassResult) IServerJsonOption.PASS_RESULT.getFrom(source, jsonObject);
-		if (state.result == null) {
+		if (state.result == null && IServerJsonOption.PASS_FUMBLE.isDefinedIn(jsonObject)) {
 			Boolean fumble = IServerJsonOption.PASS_FUMBLE.getFrom(source, jsonObject);
 			boolean passFumble = fumble != null && fumble;
 			state.result = passFumble ? PassResult.FUMBLE : PassResult.INACCURATE;

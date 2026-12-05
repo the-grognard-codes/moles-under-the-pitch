@@ -1,3 +1,4 @@
+import type { PresentationMarker } from './match-record-protocol.ts';
 import { parseUniqueJson } from './saved-team-protocol.ts';
 import { decodeLogActors, decodeLogBlock, decodeLogOutcomes, decodeLogPresentation, decodeLogRoll, decodeLogTest } from './log-presentation.ts';
 import { decodeSetupStateValue } from './setup-protocol.ts';
@@ -6,6 +7,7 @@ import { decodeBlockContext } from './block-context.ts';
 import { decodeMatchAnnouncements } from './match-announcements.ts';
 
 export type TranscriptRecord = {
+  presentation?: PresentationMarker[];
   index: number; revision: number; kind: string; actor: 'system' | 'home' | 'away'; at: number;
   decision: Record<string, unknown> | null; native: Record<string, unknown>[]; state: SetupState;
 };
