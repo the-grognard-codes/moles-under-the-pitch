@@ -107,7 +107,8 @@ base, and relevant constraints.
 4. Codex verifies the PR head, review decision, merge state, and required
    checks with `gh pr view` and `gh pr checks --required`. Check the active
    [main rules](github-app.md#requiring-approval) and hand the maintainer the
-   PR link, head, scope, checks, and any blockers.
+   PR link, head, scope, checks, and any blockers. If the merge state is
+   `BEHIND`, follow the [refresh procedure](../operations/main-merge-checks.md#when-a-reviewed-pr-falls-behind).
 5. The maintainer handles formal approval and merges the PR. Auto-merge,
    deployments, releases, direct pushes to `main`, and protection changes
    are reserved for the maintainer. A direct push to `main` by an agent

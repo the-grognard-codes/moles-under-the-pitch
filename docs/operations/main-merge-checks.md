@@ -2,7 +2,8 @@
 
 GitHub decides whether a PR can merge. The dispatcher checks the current PR head
 and Claude reviews a specific head. Only the maintainer formally approves and
-merges. Record the rollout decision, ruleset exports and test evidence in
+merges. Keep #728 open until the maintainer records both ruleset exports and
+evidence from the stale and pending checks in
 [issue #728](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/728).
 
 ## Apply the ruleset change (maintainer)
@@ -19,23 +20,26 @@ merges. Record the rollout decision, ruleset exports and test evidence in
    ```
 
 3. Under required status checks, enable **Require branches to be up to date
-   before merging**. Choose and record the bypass policy and reason in #728.
-   The recommended choice is to remove the standing repository-admin bypass,
-   so a maintainer cannot merge while checks run. The alternative is to retain
-   the admin bypass for explicit emergencies as described below.
+   before merging**. Remove the `RepositoryRole` admin bypass actor from
+   `main-branch-protection`. The maintainer decided on 2026-12-05 that this
+   ruleset must have no standing bypass actors.
 4. Save and repeat the export to `main-protection-after.json`. Compare the
    exports and attach the second one to #728. Verify that enforcement is active,
    `strict_required_status_checks_policy` is true, and every required context
    and source matches the before export, including MariaDB if required.
-   Verify the chosen bypass setting, one required approval and dismissal of
-   stale reviews. Preserve all other rules and branch targets.
+   Confirm the after export contains `"bypass_actors": []`, one required approval
+   and dismissal of stale reviews. Record the exported `require_last_push_approval`
+   value for the refresh procedure. Preserve all other rules and branch targets.
 
 ## When a reviewed PR falls behind
 
-1. The maintainer can select **Update branch** to merge current `main` into
-   the topic branch, or request a refresh with `turn:codex` on the PR. In a
-   dispatched turn the dispatcher owns Git and GitHub writes. Record the new
-   head and whether the merge required conflict resolution.
+1. To request a refresh, the maintainer comments on the PR asking Codex to
+   merge current `main` into the topic branch, then sets `turn:codex`. The
+   dispatcher pushes as the bot and owns all Git and GitHub writes for that
+   turn. Use this path when `require_last_push_approval` is enabled so the
+   maintainer can approve the bot's push. When the flag is disabled, the
+   maintainer may also select **Update branch** to merge `main`. Record the new
+   head SHA and whether the merge required conflict resolution.
 2. Required checks rerun for the refreshed candidate. The dispatcher's CI gate
    waits for required checks on the new head SHA. A clean merge of `main`
    alone after Claude's review goes to `turn:maintainer` for fresh approval.
@@ -54,35 +58,50 @@ merges. Record the rollout decision, ruleset exports and test evidence in
 
 ## Verify enforcement (maintainer)
 
-Open a bot-authored, harmless throwaway PR targeting `main` so the maintainer
-can formally approve it. Keep it open while a different reviewed, green PR
-merges normally. Capture these observations in #728 with PR and check-run
+Create a throwaway issue and set `turn:codex`. Request a harmless change that
+triggers a long required check, such as **Java 21 target verification**, and a
+bot-authored PR targeting `main` so the maintainer can approve it.
+Keep it open while a different reviewed, green PR merges normally. Capture
+these observations in #728 with PR and check-run
 links, the base and head SHAs, and the merge panel as seen by the maintainer.
 
 1. Before the other PR merges, approve the throwaway PR and record its green,
    mergeable state. After `main` advances, record the **same head** with its
    earlier green checks and GitHub's out-of-date merge block.
-2. Refresh the throwaway branch. Approve the new head while a required check is
-   pending so a missing approval cannot explain the block. Record the pending
-   check and GitHub's disabled normal merge action. With the admin bypass
-   removed, verify there is no protection override. If retained, verify the
-   maintainer must explicitly elect to bypass and leave that option unused.
+2. Use the refresh procedure above on the throwaway branch. Approve the new
+   head while a required check is pending so a missing approval cannot explain
+   the block. Record the pending check and the maintainer's merge panel showing
+   that merging is blocked and no protection override is available.
 3. Once the required checks pass, record the same refreshed head as mergeable
    against current `main`. Close the throwaway PR without merging and remove
    its branch. If checks finished before the pending observation, repeat with
    a harmless change that triggers a longer required check.
 
-## Emergency bypass and rollback (maintainer)
+## Emergency bypass (maintainer)
 
-Record the affected PR, head SHA, outstanding checks and reason in #728 before
-using an emergency bypass. If the standing bypass was removed, temporarily add
-the maintainer's admin bypass to `main-branch-protection`, perform the approved
-emergency action, then immediately remove the exception. If the bypass was
-retained, explicitly select it for the recorded emergency only. Agents never
-invoke bypass. Export and verify the protection settings afterward and record
-the result and follow-up check outcomes on the issue.
+Before editing the ruleset, start a row in the emergency log below. Record the
+UTC start time, affected PR or push and head SHA, outstanding checks, reason
+and exact temporary edit. Only the maintainer changes protection. Grant the
+exception for the recorded action only. A direct agent push to `main` requires
+the maintainer's explicit authorization for that specific push and follows the
+same log and restore procedure. If another ruleset such as `main-agent-lock`
+also needs an exception, export it before editing so it can be restored too.
 
-To roll back the rollout, open the same ruleset and restore the strict-check
-flag and admin bypass entry to their exact values in the before export. Save,
-export again, and compare with that baseline, accounting for any independently
+Immediately after the action, restore `main-branch-protection` from
+`main-protection-after.json` and any other affected ruleset from its own export.
+Record the UTC restore time. Compare fresh exports with the baselines, including
+strict checks, every required context and source, and the empty bypass list on
+`main-branch-protection`. Link the comparison and follow-up check results in
+the same row.
+
+## Emergency log
+
+| Edit time (UTC) | PR or push and head SHA | Outstanding checks | Reason | Temporary edit | Restore time (UTC) | Verification link |
+| --- | --- | --- | --- | --- | --- | --- |
+
+## Roll back the rollout (maintainer)
+
+Restore the strict-check flag and the admin bypass entry in
+`main-branch-protection` to their exact values in `main-protection-before.json`.
+Save, export again, and compare with that baseline, accounting for independently
 authorized changes since rollout. Record the reason and verification in #728.
