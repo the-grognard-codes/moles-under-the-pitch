@@ -1,33 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { javaRequiredFor, requiresJava } from '../validation/java-pr-changes.mjs';
-
-function repository(t) {
-  const cwd = mkdtempSync(join(tmpdir(), 'java-pr-changes-'));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
-  git('init', '--quiet', '--initial-branch=main');
-  git('config', 'user.name', 'Validation Test');
-  git('config', 'user.email', 'validation@example.invalid');
-  git('config', 'commit.gpgsign', 'false');
-  git('config', 'core.autocrlf', 'false');
-  const commit = (...paths) => {
-    for (const path of paths) {
-      const file = join(cwd, path);
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, 'test content\n');
-    }
-    git('add', '--all');
-    git('commit', '--quiet', '--allow-empty', '-m', 'Test revision');
-    return git('rev-parse', 'HEAD');
-  };
-  return { cwd, git, commit, base: commit() };
-}
+import { repository } from './pr-diff-fixture.mjs';
 
 test('accepts the documentation directories and Markdown outside excluded paths', t => {
   const { base, cwd, commit } = repository(t);
