@@ -9,10 +9,11 @@
 
 ## Dispatcher and image
 
-- Agent-configs SHA and `mutp-dispatch:local` build date are pending host confirmation. The supplied deployment context left both fields as placeholders, and the worker has no image build metadata. The date above is the test date.
+- Deployed agent-configs commit SHA — pending confirmation from the dispatcher’s deployment record for this run.
+- `mutp-dispatch:local` image build date — pending confirmation from the dispatch host for the image used in this run.
 - The installed `/usr/local/bin/mutp-ci` has SHA-256 `bd11e8339d016f2a431180611de0c05157f494b581dcb8373adc38f20e69e5ea`. It read `maven-verify.yml` (Checks) and `browser-validation.yml` (Full browser validation), including the `full-browser` caller and `browser-verification` aggregate added in [MUTP #726](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/726).
 - The worker ran on Linux x86-64, kernel `6.18.58.1-microsoft-standard-WSL2`, with Node.js 26.13.1, npm 11.20.0, Java Temurin 21.0.11+10 LTS, Maven 3.9.9 and Playwright 1.62.1. The jobs used the checkout SHA as `GITHUB_SHA`. The runner strips Git location overrides and opt-in MariaDB settings from workflow step environments and assigns each row a `TMPDIR` under the checkout’s `.tools/` directory.
-- The runner uses the existing checkout and toolchain, shares the local Maven cache, and stages artifacts in the workspace for dependent gates. GitHub Actions uses separate job workspaces and uploads artifacts to GitHub. The worker uses strict Maven checksums for `game-session` through its Maven settings.
+- The shared checkout and Maven repository, workspace artifact staging without upload, and strict Maven checksums for `game-session` are documented in the agent-configs image README’s “Differences from Actions” section. [Agent-configs repository][agent-configs]
 
 ## Sandbox startup
 
@@ -128,7 +129,8 @@ commit.
 ### Expected GitHub-only rows
 
 `mutp-ci all` emitted two `SKIP` rows outside the 18-row list. Both are
-**Environment** differences from the GitHub workflow.
+**Environment** differences documented as local substitutes in the agent-configs
+image README’s “Differences from Actions” section. [Agent-configs repository][agent-configs]
 
 - `changes` (0.0 s). The worker substitutes both requirement flags for the
   PR-only `Classify the complete pull request diff` step, which fetches the two
@@ -148,4 +150,7 @@ deliverable. The Markdown rendered with all four tables and their links.
 
 - The same-SHA Actions comparison requires GitHub Actions access. Dispatch Checks with `full_browser_validation=true` at `08c962182a1f1b1c092916fc5b6e4b96a897529a`, using `main` if it still points there or a tag at the tested SHA. Fill the Actions result column and account for any differences.
 - The package audit is written on the dispatch host. Verify that allowed destinations are limited to `registry.npmjs.org` and `repo.maven.apache.org`, and that no Playwright or PowerShell download host appears.
-- The agent-configs image README update and parity sign-off require access to the other repository. Confirm the deployed SHA and image build date with the dispatcher, record the comparison, and close [agent-configs #38](https://github.com/the-grognard-codes/the-grognards-agent-configs/issues/38) once every difference has a documented cause.
+- Deployment provenance requires the dispatch host. Fill in the deployed agent-configs commit SHA and the build date of the `mutp-dispatch:local` image used for the original run at the tested MUTP SHA. The issue’s deployment details contain placeholders, and the runner checksum above identifies the installed script.
+- The agent-configs image README update and parity sign-off require access to the other repository. Record the comparison there and close [agent-configs #38](https://github.com/the-grognard-codes/the-grognards-agent-configs/issues/38) once every difference has a documented cause.
+
+[agent-configs]: https://github.com/the-grognard-codes/the-grognards-agent-configs
