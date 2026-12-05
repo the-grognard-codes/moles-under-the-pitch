@@ -280,11 +280,16 @@ public final class SetupSession {
 		this(server, document, new JsonObject(checkpoint.payload()), false);
 	}
 
+	static boolean supportsCompactSnapshot(JsonObject snapshot) {
+		return snapshot.get("retainedConcession") == null && snapshot.getInt("snapshotVersion", -1) == COMPACT_SNAPSHOT_VERSION
+			&& CompletedMatch.ENGINE_VERSION.equals(snapshot.getString("engineVersion", CompletedMatch.ENGINE_VERSION));
+	}
+
 	/** @throws IllegalArgumentException if the snapshot cannot be decoded or restored. */
 	static SetupSession restoreCompactSnapshot(FantasyFootballServer server, String snapshot) {
 		try {
 			JsonObject payload = new MatchJson().parse(snapshot, MAX_MATCH_ARTIFACT_BYTES, COMPACT_SNAPSHOT_DEPTH);
-			if (payload.getInt("snapshotVersion", -1) != COMPACT_SNAPSHOT_VERSION)
+			if (!supportsCompactSnapshot(payload))
 				throw new IllegalArgumentException("Unsupported compact snapshot version");
 			MatchDocument document = new MatchJson().readFrozenMatch(payload.get("matchId").asString(), payload.get("frozen").asObject());
 			return new SetupSession(server, document, payload, true);
@@ -353,7 +358,7 @@ public final class SetupSession {
             }
 			JsonValue savedMovement = null, savedSkillPolicy = null, savedDrive = null, savedDecisionLimit = null;
 			if (compact) {
-				payload.remove("snapshotVersion");
+				payload.remove("snapshotVersion").remove("engineVersion");
 				lastCapturedCommand = takeSnapshotField(payload, "lastCapturedCommand").asInt();
 				compactHistory = new CompactMatchWrite.History(takeSnapshotField(payload, "historyBoundary").asObject());
 				committedFormat4 = format4.restoreBaseline(takeSnapshotField(payload, "recordedView").asObject(),
@@ -596,7 +601,7 @@ public final class SetupSession {
 		Format4Records.Baseline baseline = pendingFormat4 == null ? committedFormat4 : pendingFormat4;
 		JsonArray selections = new JsonArray();
 		kickoffSelection.forEach(selections::add);
-		JsonObject payload = new JsonObject().add("snapshotVersion", COMPACT_SNAPSHOT_VERSION)
+		JsonObject payload = new JsonObject().add("snapshotVersion", COMPACT_SNAPSHOT_VERSION).add("engineVersion", CompletedMatch.ENGINE_VERSION)
 			.add("matchId", matchId).add("frozen", frozen()).add("revision", revision).add("drive", drive).add("failed", failed)
 			.add("native", compactNative()).add("dice", recoveryDice.snapshot()).add("testRolls", testRolls())
 			.add("turnTimeStarted", state.getTurnTimeStarted()).add("lastCommandNr", state.getLastCommandNr())

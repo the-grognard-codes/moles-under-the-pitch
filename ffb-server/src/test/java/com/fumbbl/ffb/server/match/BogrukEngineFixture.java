@@ -233,7 +233,7 @@ final class BogrukEngineFixture implements AutoCloseable {
 		gameState.getDiceRoller().setRecoveryRoll(sides -> dice.nextInt(sides) + 1);
 	}
 
-	private GameState nativeState() throws ReflectiveOperationException {
+	GameState nativeState() throws ReflectiveOperationException {
 		Field field = SetupSession.class.getDeclaredField("state");
 		field.setAccessible(true);
 		return (GameState) field.get(session);

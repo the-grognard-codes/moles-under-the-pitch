@@ -6,15 +6,13 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
 
@@ -59,17 +57,17 @@ final class CompactMatchStore {
 
     record Receipt(String actor, String requestId, String fingerprint, int revision, String code, String errors) { }
     record State(long generation, int revision, String snapshot, long snapshotBytes, Receipt receipt,
-        List<MatchHistory.TurnIndexEntry> turns) { }
+        List<MatchHistory.TurnIndexEntry> turns, boolean incompatible, boolean terminal, long playableUntil, String digest) { }
 
     CompactMatchWrite.Result commit(String id, long expected, SetupSession session, Receipt receipt, Runnable release) {
-        return commit(id, expected, session, receipt, bytes -> {}, release);
+        return commit(id, expected, session, receipt, bytes -> {}, release, new CompactMatchAdmission(System.currentTimeMillis(), Set.of(), false));
     }
 
-    CompactMatchWrite.Result commit(String id, long expected, SetupSession session, Receipt receipt, LongConsumer admit, Runnable release) {
+    CompactMatchWrite.Result commit(String id, long expected, SetupSession session, Receipt receipt, LongConsumer admit, Runnable release, CompactMatchAdmission admission) {
         CompactMatchWrite.History previous = session.compactHistory();
         CompactMatchWrite.Capture capture = session.compactCapture();
-        String digest = previous == null ? "0".repeat(64) : previous.digest();
-        if (capture != null) digest = advanceDigest(digest, capture.record());
+        String digest = previous == null ? CompactRecordDigest.SEED : previous.digest();
+        if (capture != null) digest = new CompactRecordDigest().advance(digest, bytes(capture.record()));
         CompactMatchWrite.Result result = null;
         try (Connection db = connections.open()) {
             // This is a watermark for the snapshot. A chat can commit after the read, before the CAS.
@@ -78,7 +76,7 @@ final class CompactMatchStore {
             result = session.writeCompactSnapshot(boundary, candidate -> {
                 admit.accept(new Utf8Size().bytes(candidate.snapshot()));
                 return write(db, id, expected, candidate, boundary, receipt, session.rowSummary(), session.compactTurnSummary(),
-                    session.computerWorkUntil(), session.isComplete());
+                    session.computerWorkUntil(), session.isComplete(), admission);
             }, release);
             return result;
         } catch (SQLException failure) {
@@ -88,8 +86,27 @@ final class CompactMatchStore {
         }
     }
 
+    CompactMatchWrite.Result concedeRetained(String id, State prior, CompactRetainedConcession concession,
+        CompactMatchWrite.Capture capture, Receipt receipt, int watermark, LongConsumer admit) throws SQLException {
+        String digest = new CompactRecordDigest().advance(prior.digest(), bytes(capture.record()));
+        var boundary = new CompactMatchWrite.History(capture.revision() + 1, watermark, digest);
+        var candidate = new CompactMatchWrite(concession.snapshot(boundary), capture);
+        admit.accept(new Utf8Size().bytes(candidate.snapshot()));
+        var turns = new MatchTurnIndex();
+        prior.turns().forEach(turns::add);
+        CompactMatchWrite.Result result = null;
+        try (Connection db = connections.open()) {
+            result = write(db, id, prior.generation(), candidate, boundary, receipt, concession.summary(), turns.json(),
+                0, true, null);
+            return result;
+        } catch (SQLException failure) {
+            if (result != null) return result;
+            throw failure;
+        }
+    }
+
     private CompactMatchWrite.Result write(Connection db, String id, long expected, CompactMatchWrite candidate,
-        CompactMatchWrite.History history, Receipt receipt, MatchRowSummary summary, JsonArray turns, long workUntil, boolean terminal) {
+        CompactMatchWrite.History history, Receipt receipt, MatchRowSummary summary, JsonArray turns, long workUntil, boolean terminal, CompactMatchAdmission admission) {
         boolean committing = false;
         try {
             db.setAutoCommit(false);
@@ -107,12 +124,13 @@ final class CompactMatchStore {
                 String indexedSummary = summary.json().add("turns", turns).toString();
                 if (expected == 0) {
                     if (revision != 0 || candidate.capture() == null) throw new IllegalArgumentException("Invalid seed");
+                    admission.reserve(db);
                     execute(db, "INSERT INTO compact_state(match_id,storage_version,generation,revision,snapshot,checksum,digest,summary,"
                         + "computer_work_until,terminal,playable_until) VALUES (?,4,?,?,?,?,?,?,?,?,?)",
                         id, generation, revision, bytes(candidate.snapshot()), checksum, history.digest(), indexedSummary, workUntil, terminal, summary.playableUntil());
                 } else {
                     if (execute(db, "UPDATE compact_state SET generation=?,revision=?,snapshot=?,checksum=?,digest=?,summary=?,computer_work_until=?,terminal=?,playable_until=? "
-                        + "WHERE match_id=? AND storage_version=4 AND generation=? AND revision=?",
+                        + "WHERE match_id=? AND storage_version=4 AND generation=? AND revision=? AND terminal=FALSE",
                         generation, revision, bytes(candidate.snapshot()), checksum, history.digest(), indexedSummary, workUntil, terminal, summary.playableUntil(), id, expected, priorRevision) != 1) {
                         db.rollback();
                         return CompactMatchWrite.Result.CONFLICT;
@@ -125,6 +143,10 @@ final class CompactMatchStore {
                 }
                 if (receipt != null) execute(db, "INSERT INTO compact_receipt VALUES (?,?,?,?,?,?,?)",
                     id, receipt.actor(), receipt.requestId(), receipt.fingerprint(), revision, receipt.code(), bytes(receipt.errors()));
+                if (terminal && !sealPreparation(db, id, summary, history, candidate.capture())) {
+                    db.rollback();
+                    return CompactMatchWrite.Result.CONFLICT;
+                }
                 committing = true;
                 db.commit();
                 return CompactMatchWrite.Result.DURABLE;
@@ -140,6 +162,29 @@ final class CompactMatchStore {
         }
     }
 
+    private boolean sealPreparation(Connection db, String id, MatchRowSummary summary, CompactMatchWrite.History history, CompactMatchWrite.Capture capture)
+        throws SQLException {
+        var codec = new BoundedJsonStorageCodec(BoundedJsonStorageCodec.PREPARED_ENCODED_LIMIT,
+            BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT);
+        var json = new MatchJson();
+        try (var query = db.prepareStatement("SELECT document_json FROM ffb_prepared_matches "
+            + "WHERE match_id=? AND document_version=3 FOR UPDATE")) {
+            query.setString(1, id);
+            try (var row = query.executeQuery()) {
+                if (!row.next()) return false;
+                MatchDocument active = json.decode(codec.decode(row.getString(1)), 3);
+                var seal = new JsonObject().add("formatVersion", 4).add("matchId", id)
+                    .add("finalRevision", summary.revision()).add("recordCount", history.recordCount())
+                    .add("digest", history.digest()).add("completedAt", JsonObject.readFrom(capture.record()).get("at"))
+                    .add("homeScore", summary.board().get("homeScore"))
+                    .add("awayScore", summary.board().get("awayScore"));
+                var result = active.completed(new CompletedMatch(seal, active));
+                return execute(db, "UPDATE ffb_prepared_matches SET document_version=4, document_json=? "
+                    + "WHERE match_id=? AND document_version=3", codec.encode(json.encodeText(result)), id) == 1;
+            }
+        }
+    }
+
     boolean contains(String id) throws SQLException {
         try (var db = connections.open(); var query = db.prepareStatement("SELECT 1 FROM compact_state WHERE match_id=?")) {
             query.setString(1, id);
@@ -151,16 +196,6 @@ final class CompactMatchStore {
         if (ids.isEmpty()) return Map.of();
         try (var db = connections.open()) {
             return new MatchRowSummaryReader().read(db, true, ids, budget);
-        }
-    }
-
-    private String advanceDigest(String prior, String record) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            digest.update(HexFormat.of().parseHex(prior));
-            return HexFormat.of().formatHex(digest.digest(bytes(record)));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
         }
     }
 
@@ -197,7 +232,7 @@ final class CompactMatchStore {
     /** Participant result facts from the sealed boundary, without opening the recovery snapshot. */
     ResultSummary resultSummary(String id) throws SQLException {
         try (Connection db = connections.open(); PreparedStatement query = db.prepareStatement(
-            "SELECT storage_version,revision,terminal,CASE WHEN OCTET_LENGTH(summary)<=4096 THEN summary END FROM compact_state WHERE match_id=?")) {
+            "SELECT storage_version,revision,terminal,CASE WHEN OCTET_LENGTH(summary)<=4096 THEN summary END,digest FROM compact_state WHERE match_id=?")) {
             query.setString(1, id);
             try (ResultSet row = query.executeQuery()) {
                 if (!row.next()) return null;
@@ -211,7 +246,7 @@ final class CompactMatchStore {
                     int home = board.get("homeScore").asInt(), away = board.get("awayScore").asInt();
                     if (!"FULL_TIME".equals(board.getString("phase", null)) || home < 0 || home > 100 || away < 0 || away > 100)
                         throw new IllegalArgumentException("Invalid terminal summary");
-                    return new ResultSummary(revision, home, away, turnIndex(summary, id, revision).json());
+                    return new ResultSummary(revision, home, away, turnIndex(summary, id, revision).json(), row.getString(5));
                 } catch (RuntimeException failure) {
                     throw new MatchService.Failure("RECOVERY_CORRUPT");
                 }
@@ -228,7 +263,7 @@ final class CompactMatchStore {
         return index;
     }
 
-    record ResultSummary(int revision, int home, int away, JsonArray turns) { }
+    record ResultSummary(int revision, int home, int away, JsonArray turns, String digest) { }
 
     Receipt receipt(String id, String actor, String requestId) throws SQLException {
         try (Connection db = connections.open()) {
@@ -259,7 +294,7 @@ final class CompactMatchStore {
             db.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             db.setAutoCommit(false);
             try (PreparedStatement query = db.prepareStatement("SELECT generation,revision,IF(OCTET_LENGTH(snapshot)<=?,snapshot,NULL),checksum,digest,storage_version,OCTET_LENGTH(snapshot), "
-                + "CASE WHEN OCTET_LENGTH(summary)<=4096 THEN summary END "
+                + "CASE WHEN OCTET_LENGTH(summary)<=4096 THEN summary END,terminal,playable_until "
                 + "FROM compact_state WHERE match_id=? FOR UPDATE WAIT 1")) {
                 query.setInt(1, CompletedMatch.MAX_BYTES);
                 query.setString(2, id);
@@ -279,6 +314,7 @@ final class CompactMatchStore {
                         throw new RecoveryRepository.CorruptRecord(id, generation);
                     JsonObject data = new MatchJson().parse(snapshot, CompletedMatch.MAX_BYTES, 96);
                     if (!id.equals(data.getString("matchId", null)) || revision != data.getInt("revision", -1)
+                        || revision == Integer.MAX_VALUE || revision + 1 != data.get("historyBoundary").asObject().getInt("recordCount", -1)
                         || !digest.equals(data.get("historyBoundary").asObject().getString("digest", null)))
                         throw new RecoveryRepository.CorruptRecord(id, generation);
                     validateTail(db, id, revision, generation);
@@ -290,7 +326,8 @@ final class CompactMatchStore {
                     } catch (RuntimeException malformed) {
                         throw new RecoveryRepository.CorruptRecord(id, generation);
                     }
-                    State state = new State(generation, revision, snapshot, size, receipt(db, id, actor, requestId), turns);
+                    State state = new State(generation, revision, snapshot, size, receipt(db, id, actor, requestId), turns,
+                        !SetupSession.supportsCompactSnapshot(data), row.getBoolean(9), row.getLong(10), digest);
                     db.commit();
                     return state;
                 }
