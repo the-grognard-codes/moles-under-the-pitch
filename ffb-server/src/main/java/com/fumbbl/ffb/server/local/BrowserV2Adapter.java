@@ -163,10 +163,9 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				}
 				AuthenticatedPrincipal principal = authenticator.authenticate(request.get("bearer").asString());
 				coachChanges = coachChanges && principal.hasScope(ApplicationScope.PLAYER);
-				// Negotiated coach sockets have independent cursors. Legacy and preparation sockets replace their own purpose.
 				for (BrowserConnection prior : new ArrayList<>(principals.keySet())) {
 					if (principals.get(prior).accountId().equals(principal.accountId())
-						&& purpose.equals(connectionPurposes.get(prior)) && !(coachChanges && publisher.usesCoachChanges(prior))) {
+						&& purpose.equals(connectionPurposes.get(prior))) {
 						retire(prior);
 					}
 				}
