@@ -527,7 +527,10 @@ export class V2Client {
     if (message.type === 'matchResult') {
       const decoded = this.observe('validate', () => decodeMatchResult(JSON.stringify({ ...message, version: 1 })));
       if (!request || request.type !== 'matchResult' || (decoded.result && decoded.result.matchId !== request.matchId)) throw Error('Foreign result');
-      message.result = decoded.result; message.event = decoded.event;
+      if (decoded.history && request.includeHistory !== true
+        || decoded.code === 'ACCEPTED' && (request.operation === 'replay'
+          ? decoded.event?.revision !== request.index : decoded.event !== null)) throw Error('Foreign replay event');
+      message.result = decoded.result; message.event = decoded.event; message.history = decoded.history;
     }
     if (message.type === 'matchRecordPage') {
       if (!request || message.code !== 'ACCEPTED' || message.matchId !== request.matchId
@@ -541,7 +544,7 @@ export class V2Client {
       const live = decoded.requestId === null;
       if (live ? !this.liveTranscript || !this.selection || this.selection.matchId !== decoded.matchId
         : !request || request.type !== 'matchTranscript' || decoded.matchId !== request.matchId
-          || this.selection && this.selection.matchId !== decoded.matchId || decoded.page.from !== request.from)
+          || this.selection && this.selection.matchId !== decoded.matchId || decoded.page.from !== request.from || decoded.page.records.length > request.limit)
         throw Error('Foreign transcript');
       message.page = decoded.page;
       for (const record of decoded.page.records) diagnostics?.transcript(record.revision);

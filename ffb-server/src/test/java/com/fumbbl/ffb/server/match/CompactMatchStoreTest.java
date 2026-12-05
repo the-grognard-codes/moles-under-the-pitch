@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -958,6 +959,47 @@ class CompactMatchStoreTest {
             () -> app.matchRecordPage(id, 1, 1)).code);
         execute("UPDATE compact_record SET keyframe=NULL WHERE revision=0");
         assertThrows(MatchService.Failure.class, () -> app.seekMatchRecords(id, 1, 1));
+    }
+
+    @Test void participantResultReadsTheBoundedTurnIndexWithoutOpeningTheSnapshot() throws Exception {
+        JsonObject request = new JsonObject().add("version", 1).add("type", "matchResult")
+            .add("operation", "load").add("matchId", id).add("requestId", "result").add("includeHistory", true);
+        var app = worker();
+        var endpoint = new MatchResultJson();
+        assertEquals("NOT_COMPLETED", endpoint.handle(matches, app, "home", request).getString("code", null));
+        JsonArray expected = new JsonArray();
+        Set<String> seen = new HashSet<>();
+        for (int index = 0; index < 24; index++) {
+            if (index == 12) app = worker();
+            JsonObject view = app.handle("home", request("inspect-" + index, "load")).get("state").asObject();
+            String role = view.getString("actor", null);
+            if ("away".equals(role)) view = app.handle(role, request("inspect-away-" + index, "load")).get("state").asObject();
+            JsonObject decision = app.handle(role, fixture.recordedDecision(view, "turn-index-" + index, index));
+            assertEquals("ACCEPTED", decision.getString("code", null));
+            JsonObject next = decision.get("state").asObject();
+            int half = next.getInt("half", -1);
+            int turn = next.getInt("home".equals(role) ? "homeTurn" : "awayTurn", -1);
+            if ("PLAY".equals(next.getString("phase", null)) && seen.add(half + ":" + role + ":" + turn))
+                expected.add(new JsonObject().add("revision", next.getInt("revision", -1)).add("half", half).add("actor", role).add("number", turn));
+        }
+        assertFalse(expected.isEmpty());
+        app = worker();
+        assertEquals("ACCEPTED", app.handle("home", request("finish", "concede").set("expectedRevision", 24)).getString("code", null));
+        try (var db = direct(); var query = db.createStatement();
+             var row = query.executeQuery("SELECT JSON_EXTRACT(summary, '$.turns'), playable_until FROM compact_state")) {
+            assertTrue(row.next());
+            assertEquals(expected, JsonArray.readFrom(row.getString(1)));
+            assertEquals(0, row.getLong(2));
+        }
+        execute("UPDATE compact_state SET snapshot='unreadable private snapshot'");
+        JsonObject result = endpoint.handle(matches, worker(), "away", request);
+        assertEquals("ACCEPTED", result.getString("code", null));
+        assertEquals(4, result.get("result").asObject().getInt("formatVersion", -1));
+        assertEquals(26, result.get("result").asObject().getInt("eventCount", -1));
+        assertEquals(expected, result.get("history").asObject().get("turns"));
+        execute("UPDATE compact_state SET summary=JSON_REMOVE(summary, '$.turns')");
+        assertEquals("RECOVERY_CORRUPT", endpoint.handle(matches, worker(), "away", request).getString("code", null));
+        assertEquals("AUTHENTICATION_REQUIRED", endpoint.handle(matches, worker(), null, request).getString("code", null));
     }
 
     @Test void aLargeStoredRecordTravelsAloneAndTheCursorStillAdvances() throws Exception {

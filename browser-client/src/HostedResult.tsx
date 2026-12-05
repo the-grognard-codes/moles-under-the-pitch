@@ -7,7 +7,7 @@ import { LiveDugouts } from './LiveDugouts.tsx';
 import { PlayerHoverCard } from './PlayerHoverCard.tsx';
 import { DiceFace } from './DiceFace.tsx';
 import { recordDice } from './dice-presentation.ts';
-import type { MatchResultMetadata, ReplayEvent } from './result-protocol.ts';
+import type { MatchResultMetadata, ReplayEvent, ReplayHistoryInfo } from './result-protocol.ts';
 import { MatchHistory } from './MatchHistory.tsx';
 import type { TranscriptRecord } from './transcript-protocol.ts';
 import type { ChatMessage } from './chat-protocol.ts';
@@ -17,13 +17,14 @@ import { GameMenu } from './GameMenu.tsx';
 import './coach-match.css';
 
 export function HostedResult({ matchId, result, event, index, pending, connected, onLoad, onReplay,
-  logRecords, logLoading, logUnavailable, chatMessages, chatLoading, chatUnavailable }: {
+  logRecords, logLoading, logUnavailable, chatMessages, chatLoading, chatUnavailable, history, playbackRecords, onLogPage, error }: {
   matchId: string; result: MatchResultMetadata | null; event: ReplayEvent | null; index: number | null;
   pending: boolean; connected: boolean; onLoad: () => void; onReplay: (index: number) => void;
   logRecords: TranscriptRecord[]; logLoading: boolean; logUnavailable: boolean;
+  error?: string; history?: ReplayHistoryInfo; playbackRecords?: TranscriptRecord[]; onLogPage?: (from: number, end: number) => void;
   chatMessages: ChatMessage[]; chatLoading: boolean; chatUnavailable: boolean;
 }) {
-  const ready = connected && !pending;
+  const ready = connected && !pending && !(history && logLoading);
   const debugAvailable = useDiagnostics()?.available ?? false;
   const [debugOpen, setDebugOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -38,7 +39,7 @@ export function HostedResult({ matchId, result, event, index, pending, connected
     onReplay(revision);
   };
   useEffect(() => { if (index !== null) setSeekInput(String(index + 1)); }, [index]);
-  useEffect(() => { if (!connected) setPlaying(false); }, [connected]);
+  useEffect(() => { if (!connected || error) setPlaying(false); }, [connected, error]);
   useEffect(() => { if (!event) { setReplayBusy(false); setDisplayRevision(null); } }, [event]);
   useEffect(() => {
     if (!playing || !ready || replayBusy || !result || index === null) return;
@@ -48,6 +49,11 @@ export function HostedResult({ matchId, result, event, index, pending, connected
   }, [playing, ready, replayBusy, result?.eventCount, index, speed]);
   const turnStops = useMemo(() => {
     const stops = [{ index: 0, label: 'Match start' }];
+    if (history) {
+      for (const turn of history.turns) stops.push({ index: turn.revision,
+        label: `Half ${turn.half} · ${matchTeamName({ homeTeamName: history.homeName, awayTeamName: history.awayName }, turn.actor)} turn ${turn.number}` });
+      return stops;
+    }
     const seen = new Set<string>();
     for (const record of logRecords) {
       if (record.index === 0 || record.actor === 'system' || record.state.phase !== 'PLAY') continue;
@@ -58,9 +64,14 @@ export function HostedResult({ matchId, result, event, index, pending, connected
       stops.push({ index: record.index, label: `Half ${record.state.half} · ${matchTeamName(record.state, record.actor)} turn ${turn}` });
     }
     return stops;
-  }, [logRecords]);
+  }, [history, logRecords]);
   const shownRevision = skipAnimations ? event?.revision ?? -1 : displayRevision ?? event?.revision ?? -1;
-  const names = event?.state ?? logRecords[0]?.state ?? {};
+  const names = event?.state ?? logRecords[0]?.state ?? { homeTeamName: history?.homeName, awayTeamName: history?.awayName };
+  const visibleRecords = logRecords.filter(record => record.revision <= shownRevision);
+  const logRange = history && onLogPage && shownRevision >= 0 && visibleRecords.length ? {
+    from: visibleRecords[0].revision, end: visibleRecords.at(-1)!.revision + 1, latest: shownRevision + 1,
+    busy: !ready, onPage: onLogPage,
+  } : undefined;
   return <section aria-label="Authoritative result" className="hosted-result">
     {debugAvailable && <><button type="button" aria-expanded={debugOpen} aria-controls="replay-debug" onClick={() => setDebugOpen(!debugOpen)}>Debug</button>
       {debugOpen && <section id="replay-debug" className="match-debug-drawer replay-debug" aria-label="Replay debug"><header><strong>Debug</strong><button type="button" onClick={() => setDebugOpen(false)}>Close debug panel</button></header><PerformanceControls/></section>}
@@ -97,12 +108,12 @@ export function HostedResult({ matchId, result, event, index, pending, connected
       {event ? <section aria-label="Replay event"><h2>Event {event.revision + 1} of {result.eventCount}: {event.kind}</h2>
         <p>Half {event.state.half} · Drive {event.state.drive} · {matchTeamName(event.state, 'home')} turn {event.state.homeTurn} · {matchTeamName(event.state, 'away')} turn {event.state.awayTurn} · {event.state.weather}</p>
         <div className="replay-menu"><GameMenu view={{ ...event.state, callerRole: 'spectator' }} replay connected={connected} pending={pending}
-          mutate={() => {}} records={logRecords.filter(record => record.revision <= shownRevision)} logLoading={logLoading} logUnavailable={logUnavailable}/></div>
-        <ReplayBoard event={event} records={logRecords} skipAnimations={skipAnimations} speed={speed}
+          mutate={() => {}} records={visibleRecords} logLoading={logLoading} logUnavailable={logUnavailable} logRange={logRange}/></div>
+        <ReplayBoard event={event} records={playbackRecords ?? logRecords} skipAnimations={skipAnimations} speed={speed}
           snapshotKey={seekRequest.revision === event.revision ? seekRequest.serial : undefined}
           interactionBlocked={!ready} onBusy={setReplayBusy} onRevision={setDisplayRevision}/>
       </section> : <p>Choose First or Last to view the recorded pitch.</p>}
-      {result.formatVersion >= 2 && <MatchHistory matchId={matchId} records={logRecords.filter(record => record.revision <= shownRevision)} logLoading={logLoading} logUnavailable={logUnavailable}
+      {result.formatVersion >= 2 && <MatchHistory matchId={matchId} records={visibleRecords} logLoading={logLoading} logUnavailable={logUnavailable} logRange={logRange}
         homeTeamName={matchTeamName(names, 'home')} awayTeamName={matchTeamName(names, 'away')}
         messages={chatMessages.filter(message => message.revision <= shownRevision)} chatLoading={chatLoading} chatUnavailable={chatUnavailable || result.formatVersion < 3}
         connected={connected} sending={false} canSend={false} onSend={() => {}} sendError="" sent={null}/>}
@@ -125,7 +136,8 @@ function ReplayBoardContent({ event, records, skipAnimations, speed, snapshotKey
   const hoveredPlayer = hover ? pitchView.players.find(player => player.id === hover.id) : null;
   useEffect(clearHover, [pitchView.revision, clearHover]);
   useEffect(() => { onBusy(playbackActive); onRevision(pitchView.revision); }, [playbackActive, pitchView.revision]);
-  const moments = records[pitchView.revision] ? recordDice(records[pitchView.revision]) : [];
+  const record = records.find(record => record.revision === pitchView.revision);
+  const moments = record ? recordDice(record) : [];
   // New polyhedra belong to the main pitch. Keep the compact summary's existing artwork.
   const summaryMoments = moments.filter(moment => !moment.rolls?.some(roll => roll.kind && roll.kind !== 'd6'));
   // Static seeks/skip retain their inspection result. Completed decorative

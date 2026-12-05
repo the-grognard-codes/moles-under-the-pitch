@@ -7,7 +7,8 @@ record CompactMatchWrite(String snapshot, Capture capture) {
     enum Result { DURABLE, FAILED, UNKNOWN, CONFLICT }
 
     /** Native outcomes are serialized at capture, before a later command can change referenced state. */
-    record Capture(int revision, int lastCapturedCommand, String nativeOutcomes, Format4Records.Encoded format4) {
+    record Capture(int revision, int lastCapturedCommand, String nativeOutcomes, Format4Records.Encoded format4,
+        MatchHistory.TurnIndexEntry turn) {
         String record() { return format4.record(); }
         String keyframe() { return format4.keyframe(); }
     }

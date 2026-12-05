@@ -27,9 +27,13 @@ record MatchRowSummary(String matchId, int revision, JsonObject board, String co
 	}
 
 	String encode() {
+		return json().toString();
+	}
+
+	JsonObject json() {
 		return new JsonObject().add("matchId", matchId).add("revision", revision).add("board", board)
 			.add("computerRole", computerRole).add("actor", actor).add("promptActor", promptActor)
 			.add("terminal", terminal).add("failed", failed).add("reactionDeadline", reactionDeadline)
-			.add("retention", retention == null ? JsonValue.NULL : retention.summaryJson()).toString();
+			.add("retention", retention == null ? JsonValue.NULL : retention.summaryJson());
 	}
 }

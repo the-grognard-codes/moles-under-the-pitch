@@ -110,3 +110,27 @@ A V2 `matchRecordPage` request carries `requestId`, `matchId`, `limit` (1–8), 
 Ordinary pages contain up to 512 KiB of records. A larger record travels alone, up to the storage limit of 8 MiB. A seek can also include an 8 MiB keyframe. A missing expected revision or keyframe fails the read. Pages contain the recorded public view. Player result and replay requests continue to require match membership.
 
 `V2Client.readMatchRecords(current, target?, limit?)` supplies the decoded page and the reconstructed views in the reply event. The client allows one outstanding record read per connection. Wait for its reply before requesting a different cursor. A seek includes the starting view. A continuation begins after the supplied view. The compact store is enabled through test activation until cutover. Legacy matches use the existing transcript and result readers.
+
+## Result navigation
+
+The participant result screen adds `includeHistory: true` to its V2
+`matchResult` load. Formats 2–4 return an additional `history` object with
+`homeName`, `awayName` and at most 36 `turns`. Each turn gives the first
+recorded `revision` for its `half`, acting side (`actor`) and turn `number`.
+Format 4 also includes a bounded `players` lookup from recorded IDs to names
+resolved from the frozen rosters and an `announcements` catalogue keyed by
+kickoff and weather codes. The catalogue uses the same rule text as live
+announcements. Result loads with the index send no gameplay records.
+
+The browser reads legacy transcript pages on demand for formats 2 and 3.
+Format 1 continues to use single-event replay. Format 4 seeks through
+`matchRecordPage` and the shared reducer. When a requested window starts at
+the keyframe's revision, its record is read separately to show the log and dice
+at that revision. Earlier and later Game Log pages can be read independently of
+the selected replay event. A reconnect discards pending reads and their views.
+If an older server supplies no index, formats 2 and 3 still assemble the turn
+list from the complete transcript and use single-event replay.
+
+Compact log entries can carry `decision.logPresentation.action.description`
+and a turnover announcement's `cause`. Each is a sequence of text fragments
+and player ID references. Replay resolves those IDs against the frozen roster.

@@ -98,6 +98,7 @@ public final class SetupSession {
 	private Format4Records.Baseline pendingFormat4;
 	private Format4Records.Baseline committedFormat4;
 	private CompactMatchWrite.History compactHistory;
+	private final MatchTurnIndex compactTurns = new MatchTurnIndex();
 	private JsonObject unfinishedMovement;
 	private boolean compactWriting;
 	private boolean released;
@@ -522,6 +523,16 @@ public final class SetupSession {
 		return compactHistory;
 	}
 
+	void restoreCompactTurns(List<MatchHistory.TurnIndexEntry> turns) {
+		requireCompactSession();
+		turns.forEach(compactTurns::add);
+	}
+
+	JsonArray compactTurnSummary() {
+		requireCompactSession();
+		return compactTurns.jsonWith(compactCapture == null ? null : compactCapture.turn());
+	}
+
 	/**
 	 * Attempts a compact write and releases the session unless the write is confirmed durable.
 	 * @throws IllegalStateException if the session or write boundary is invalid, or a write is reentrant
@@ -547,6 +558,7 @@ public final class SetupSession {
 				state.getGameLog().discardCapturedCommands(capturedCommandCount);
 				capturedCommandCount = 0;
 				compactHistory = boundary;
+				if (compactCapture != null) compactTurns.add(compactCapture.turn());
 				if (pendingFormat4 != null) {
 					committedFormat4 = pendingFormat4;
 					pendingFormat4 = null;
@@ -1979,11 +1991,11 @@ public final class SetupSession {
                 Format4Records.MatchSides sides = new Format4Records.MatchSides(matchId,
                     new Format4Records.NativeSide(game.getTeamHome().getId(), game.getTeamHome().getCoach()),
                     new Format4Records.NativeSide(game.getTeamAway().getId(), game.getTeamAway().getCoach()));
-                Format4Records.Captured captured = format4.capture(committedFormat4, format4.view(snapshot),
+                Format4Records.Captured captured = format4.capture(committedFormat4, snapshot,
                     System.currentTimeMillis(), kind, role, decision, nativeOutcomes, sides);
                 pendingFormat4 = captured.baseline();
                 compactCapture = new CompactMatchWrite.Capture(revision, lastCapturedCommand,
-                    ordered(nativeOutcomes).toString(), captured.encoded());
+                    ordered(nativeOutcomes).toString(), captured.encoded(), compactTurns.capture(snapshot, role));
             } else {
                 JsonValue accepted = JsonValue.NULL;
                 if (decision.isObject()) {

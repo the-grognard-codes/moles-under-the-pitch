@@ -3,6 +3,7 @@ package com.fumbbl.ffb.server.match;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.db.JdbcConnections;
 import com.fumbbl.ffb.server.local.BrowserRequestTiming;
+import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferenceService;
 
@@ -325,6 +326,7 @@ public final class SetupApplication {
 		SetupSession session;
 		try { session = SetupSession.restoreCompactSnapshot(server, state.snapshot()); }
 		catch (IllegalArgumentException invalid) { throw new RecoveryRepository.CorruptRecord(id, state.generation()); }
+		session.restoreCompactTurns(state.turns());
 		sessions.put(id, session);
 		generations.put(id, state.generation());
 		lastAccess.put(id, clock.millis());
@@ -1614,6 +1616,26 @@ public final class SetupApplication {
 	/** Bounded public history; the caller must authorize the viewer for this active match first. */
 	public JsonObject transcriptPage(String matchId, int from, int limit) throws SQLException {
 		return transcriptPage(matchId, from, limit, true);
+	}
+
+	/** Reads a participant's compact result and bounded navigation facts from the committed boundary. */
+	JsonObject compactResult(String owner, String matchId) throws SQLException {
+		if (compactStore == null) return null;
+		MatchDocument document = matches.load(owner, matchId).document;
+		if (document.documentVersion < 3) return null;
+		var summary = compactStore.resultSummary(matchId);
+		if (summary == null) return null;
+		FrozenTeam home = document.home.team, away = document.away.team;
+		JsonObject metadata = new JsonObject().add("formatVersion", 4).add("engineVersion", CompletedMatch.ENGINE_VERSION)
+			.add("ruleset", home.ruleset).add("catalogVersion", home.catalogVersion).add("presetId", home.presetId)
+			.add("presetVersion", home.presetVersion).add("matchId", matchId).add("homeScore", summary.home())
+			.add("awayScore", summary.away()).add("finalRevision", summary.revision()).add("eventCount", summary.revision() + 1);
+		JsonObject players = new JsonObject();
+		for (FrozenTeam team : List.of(home, away)) for (FrozenTeam.Player player : team.players)
+			players.add(team.sourceTeamId + ":" + player.id, player.playerName.isEmpty() ? player.id : player.playerName);
+		return new JsonObject().add("result", metadata).add("history", new JsonObject().add("turns", summary.turns())
+			.add("homeName", home.teamName).add("awayName", away.teamName).add("players", players)
+			.add("announcements", new MatchSplashRules().replayCatalogue()));
 	}
 
 	/** Reads the keyframe at or before the target and the first page after that keyframe.

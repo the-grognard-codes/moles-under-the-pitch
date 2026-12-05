@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { playbackBeats, failedRerollGate, withConfirmedBallChanges, withConfirmedMove, withBlockContext, withConfirmedPlayerChanges } from './pitch-playback.ts';
 import { blockFaceLabel, diceRollGroups, offeredBlockDice, isOfferedPartialReroll } from './dice-presentation.ts';
@@ -53,6 +53,8 @@ function viewAfterBeat(view: SetupState, beat: Exclude<PlaybackBeat, { kind: 'di
 /** Present native events in order before exposing decisions; never delay server processing. */
 export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], enabled: boolean, speed = 1,
   mode: 'live' | 'replay' = 'live', requestPending: string | null = null, snapshotKey?: number) {
+  const byRevision = useMemo<Record<number, TranscriptRecord>>(() => mode === 'live' ? records
+    : Object.fromEntries(records.map(record => [record.revision, record])), [mode, records]);
   const [pitchView, setPitchView] = useState(view);
   const [active, setActive] = useState(false);
   const [diceMoment, setDiceMoment] = useState<DiceMoment | null>(null);
@@ -182,14 +184,14 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
       || view.homeScore > presented.current.homeScore || view.awayScore > presented.current.awayScore;
     const responseKey = `${view.matchId}:${view.revision}`;
     const responseDice = () => {
-      const finalRecord = records[view.revision];
+      const finalRecord = byRevision[view.revision];
       const report = finalRecord?.revision === view.revision ? playbackBeats(finalRecord)
         .filter(beat => beat.kind === 'dice').map(beat => beat.dice)
         .filter(moment => multipleReveals.current.allows(moment, finalRecord.state)).at(-1) : null;
       const offered = mode === 'live' ? offeredBlockDice(view) : null;
       const target = view.activePlayerAction === 'multipleBlock' ? view.blockContext?.activeTargetPlayerId : undefined;
       if (target && (view.decisionKind === 'blockDie' || offered))
-        return multipleBlockRoll(view, records, target) ?? offered;
+        return multipleBlockRoll(view, byRevision, target) ?? offered;
       return report ?? offered;
     };
     const restoreResponse = () => {
@@ -246,7 +248,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     // A resolved response releases its pinned roll. Ordinary groups keep their
     // individual lifetimes across newer revisions of the same action.
     if (running.current) return;
-    const nextRecord = records[completed.current + 1];
+    const nextRecord = byRevision[completed.current + 1];
     const retainRoll = !!nextRecord && failedRerollGate(nextRecord, records);
     if (view.revision > diceRevision.current && pinnedDice.current && !retainRoll) {
       pinnedDice.current = false; diceStream.current!.release();
@@ -259,7 +261,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
       if (mode === 'live' && requiresResponse && responseDiceKey.current !== responseKey) restoreResponse();
       return;
     }
-    const record = records[completed.current + 1];
+    const record = byRevision[completed.current + 1];
     if (!record || record.revision !== completed.current + 1) {
       // Missing history can postpone a choice, but cannot interrupt an earlier splash.
       if (pendingAnnouncement.current) {
@@ -314,7 +316,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
         ? isBlockPoolFor(beat.dice, offered.subjectId)
         : beat.dice.selected === null && beat.dice.faces.some(face => blockFaceLabel(face)))))
       && (latest.current.activePlayerAction !== 'multipleBlock' || !offered.subjectId
-        || !multipleBlockRoll(latest.current, records, offered.subjectId))) {
+        || !multipleBlockRoll(latest.current, byRevision, offered.subjectId))) {
       beats.push({ kind: 'dice', dice: offered });
     }
     // Armour/injury/casualty in one report are separate logical rolls. Keep

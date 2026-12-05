@@ -479,7 +479,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			} else if (type == BrowserV2RequestType.MATCH_RESULT) {
 				// This endpoint only reads results and replays. Concessions commit through setup.
 				String role = playerRole(connection, principal, request.get("matchId").asString());
-				response = new MatchResultJson().handle(matches, role, request);
+				response = new MatchResultJson().handle(matches, setup, role, request);
 			}
 			else if (type == BrowserV2RequestType.PREPARED_MATCH) {
 				String operation = request.getString("operation", "");

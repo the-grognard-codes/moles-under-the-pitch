@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import type { MatchLogRange } from './MatchEventLog.tsx';
 import { MatchEventLog } from './MatchEventLog.tsx';
 import type { SetupState } from './setup-protocol.ts';
 import type { TranscriptRecord } from './transcript-protocol.ts';
@@ -17,9 +18,10 @@ import { useDicePreferences } from './use-dice-preferences.ts';
 
 type Tab = 'Game Options' | 'Game Settings' | 'Skills & Traits' | 'Interface' | 'Key Bindings' | 'Game Log';
 
-export function GameMenu({ view, connected, pending, mutate, records, logLoading, logUnavailable, interfaceControls, replay = false, skillUseControls }: {
+export function GameMenu({ view, connected, pending, mutate, records, logLoading, logUnavailable, logRange, interfaceControls, replay = false, skillUseControls }: {
   view: SetupState; connected: boolean; pending: boolean; mutate: (operation: string, fields?: Record<string, unknown>) => void;
   records: TranscriptRecord[]; logLoading: boolean; logUnavailable: boolean;
+  logRange?: MatchLogRange;
   interfaceControls?: ReactNode; replay?: boolean;
   skillUseControls?: SkillUseControls;
 }) {
@@ -129,7 +131,7 @@ export function GameMenu({ view, connected, pending, mutate, records, logLoading
                   <button type="button" onClick={() => setConfirmConcede(false)}>Keep playing</button></div>}
             </section>
           </>}
-          {tab === 'Game Log' && <MatchEventLog records={records} loading={logLoading} unavailable={logUnavailable}/>}
+          {tab === 'Game Log' && <MatchEventLog records={records} loading={logLoading} unavailable={logUnavailable} range={logRange}/>}
           {tab === 'Interface' && <section><h3>Pitch and interface</h3><div className="threat-settings"><div role="group" aria-label="Gameplay helpers"><label><input type="checkbox" checked={showLimitedActions} onChange={event => changeLimitedActions(event.target.checked)}/>Show limited action tags</label><label><input type="checkbox" checked={showConditions} onChange={event => changeConditions(event.target.checked)}/>Show negative condition markers</label></div>
             <div role="group" aria-label="Dice presentation">
               <label><input type="checkbox" checked={dicePreferences.showIcons} onChange={event => changeDicePreferences('showIcons', event.target.checked)}/>Show dice icons</label>
