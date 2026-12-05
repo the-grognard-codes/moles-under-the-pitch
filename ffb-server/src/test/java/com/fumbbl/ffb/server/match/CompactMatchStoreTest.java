@@ -1013,8 +1013,8 @@ class CompactMatchStoreTest {
         JsonObject change = new JsonObject().add("modelChangeId", "fieldModelSetPlayerState")
             .add("modelChangeKey", "p".repeat(200)).add("modelChangeValue", 0);
         for (int index = 0; index < 2048; index++) changes.add(change);
-        record.set("outcomes", new JsonArray().add(new JsonObject().add("commandNr", 1)
-            .add("modelChangeList", new JsonObject().add("modelChangeArray", changes))));
+        record.get("outcomes").asArray().get(0).asObject()
+            .set("modelChangeList", new JsonObject().add("modelChangeArray", changes));
         String encoded = new Format4Json().encode(record);
         assertTrue(encoded.length() > 512 * 1024);
         try (var db = direct(); var update = db.prepareStatement("UPDATE compact_record SET record_json=? WHERE revision=1")) {

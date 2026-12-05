@@ -116,6 +116,7 @@ class StepExecutor {
 
 	private void executeCurrentStep(Context ctx) {
 		if (ctx.mode == StepExecutionMode.Start) {
+			gameState.observeStepStart(fCurrentStep.getId());
 			fCurrentStep.start();
 		} else if (ctx.receivedCommand != null) {
 			handleCurrentCommand(ctx.receivedCommand);

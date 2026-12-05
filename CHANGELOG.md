@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compact match records now preserve turn phases and decision gates through recovery and replay.
+
 - Resume matches saved while waiting for a passing re-roll or an On the Ball decision.
 
 - Keep the next drive’s tracker hidden until the touchdown splash finishes.
