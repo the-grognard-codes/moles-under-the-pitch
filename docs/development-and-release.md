@@ -89,9 +89,11 @@ fix/<topic>       corrective work
 
 Open a pull request to `main`. The `Checks` workflow runs Maven baseline and
 Java 21 verification, browser-client installation/tests/production build,
-static-site validation, and DEV/PROD-shaped Hosting artifact validation. The
-workflow retains all Java, service, asset, unit, and artifact checks. Full
-browser execution runs locally for DEV and is required on GitHub for PROD.
+static-site validation, and DEV/PROD-shaped Hosting artifact validation.
+On PRs that can affect the browser or whose diff cannot be classified,
+`Browser verification` requires the hosted journeys and all four interaction
+shards to pass. On documentation-only PRs, the suite skips and the check
+passes. Full browser execution also runs locally for DEV and on GitHub for PROD.
 `Workflow and secret checks` additionally lints Actions
 files and scans history for committed secrets.
 

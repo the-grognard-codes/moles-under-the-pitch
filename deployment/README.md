@@ -178,10 +178,11 @@ Remove-Item Env:FFB_BROWSER_TEST_WORKERS
 ```
 
 PR and `main` GitHub checks retain Java, native state tests, assets, unit tests,
-Hosting artifact checks, service checks, and security checks. Their `Static
-delivery` result covers those static checks and browser inventory registration;
-it no longer claims that browsers ran. Fewer independent browser validations
-before DEV is an accepted tradeoff; PROD always requires the GitHub suite.
+Hosting artifact checks, service checks, and security checks. The `Static delivery`
+result covers static checks and browser inventory registration. On browser-relevant
+PRs or an inconclusive diff, `Browser verification` requires the hosted journeys
+and all four interaction shards to pass. Documentation-only PRs skip the suite
+and pass that check. PROD always requires the full GitHub browser suite.
 Local execution is enforced by the supported project CLI. GitHub verifies the
 requested SHA and fast Checks, but does not independently certify a local test
 pass. Direct low-level DEV workflow dispatch is an operator trust boundary,
