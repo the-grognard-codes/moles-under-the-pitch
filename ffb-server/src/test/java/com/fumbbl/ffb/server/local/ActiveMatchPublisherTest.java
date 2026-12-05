@@ -7,22 +7,30 @@ import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2PrincipalDirectory;
 
+import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -32,6 +40,152 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class ActiveMatchPublisherTest {
+	@Test void browserAppliesEveryEncodedMoveToTheServerRoleView(@TempDir Path scratch) throws Exception {
+		Path root = Path.of("").toAbsolutePath();
+		if (!Files.exists(root.resolve("browser-client"))) root = root.getParent();
+		JsonArray fixtures = JsonArray.readFrom(Files.readString(root.resolve("browser-client/test/fixtures/manual-skill-rerolls.json")));
+		JsonArray journeys = new JsonArray();
+		for (JsonValue fixture : fixtures) {
+			JsonArray frames = fixture.asObject().get("frames").asArray();
+			JsonObject initial = frames.get(0).asObject();
+			int first = initial.get("state").asObject().getInt("revision", -1);
+			JsonArray moves = new JsonArray();
+			journeys.add(new JsonObject().add("baseline", initial.get("records").asArray().get(first)).add("moves", moves));
+			SetupApplication setup = mock(SetupApplication.class);
+			for (int index = 1; index < frames.size(); index++) {
+				JsonObject frame = frames.get(index).asObject();
+				JsonObject view = frame.get("state").asObject();
+				String match = view.getString("matchId", "");
+				int revision = view.getInt("revision", -1);
+				JsonArray history = frame.get("records").asArray();
+				JsonObject pair = new JsonObject().add("formatVersion", 2).add("from", revision - 1).add("next", revision + 1)
+					.add("records", new JsonArray().add(history.get(revision - 1)).add(history.get(revision)));
+				when(setup.coachRecordPage(match, revision)).thenReturn(pair);
+				LiveMatchTranscript delivery = new LiveMatchTranscript(setup, match, view);
+				moves.add(new JsonObject().add("record", JsonObject.readFrom(delivery.coachRecord()))
+					.add("offer", delivery.offer(new JsonObject().add("requestId", "move"), view))
+					.add("expected", view).add("recorded", history.get(revision)));
+			}
+		}
+		Path input = scratch.resolve("coach-moves.json"), log = scratch.resolve("verification.log");
+		Files.writeString(input, journeys.toString());
+		Process verifier = new ProcessBuilder(System.getenv().getOrDefault("FFB_COMPUTER_POLICY_NODE", "node"),
+			root.resolve("tools/validation/coach-changes-parity.mjs").toString(), input.toString())
+			.redirectErrorStream(true).redirectOutput(log.toFile()).start();
+		try {
+			assertTrue(verifier.waitFor(30, TimeUnit.SECONDS), "Coach parity verification timed out");
+			assertEquals(0, verifier.exitValue(), Files.readString(log));
+		} finally {
+			if (verifier.isAlive()) verifier.destroyForcibly();
+		}
+	}
+
+	@Test void coachesShareOneCommittedRecordButEachReceivesTheirOwnOfferAndCorrelation() throws Exception {
+		SetupApplication setup = mock(SetupApplication.class);
+		V2MatchAccess access = mock(V2MatchAccess.class);
+		new PublicationTestGrants().allow(access, target -> "away");
+		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
+		BrowserConnection actor = mock(BrowserConnection.class), waiting = mock(BrowserConnection.class);
+		publisher.enrollPlayer(waiting, mock(AuthenticatedPrincipal.class), "match");
+		when(setup.supportsCoachChanges("match")).thenReturn(true);
+		publisher.enableCoachChanges(waiting);
+		assertTrue(publisher.enrollCoachChanges(waiting, "match"));
+		JsonObject previous = new JsonObject().add("revision", 0).add("matchId", "match").add("players", new JsonArray());
+		JsonObject current = new JsonObject(previous).set("revision", 1);
+		when(setup.coachRecordPage("match", 1)).thenReturn(new JsonObject().add("from", 0).add("next", 2).add("formatVersion", 2)
+			.add("records", new JsonArray().add(new JsonObject().add("state", previous)).add(new JsonObject().add("state", current))));
+		JsonObject home = new JsonObject(current).add("callerRole", "home").add("actions", new JsonArray().add("home-only"));
+		JsonObject away = new JsonObject(current).add("callerRole", "away").add("actions", new JsonArray().add("away-only"));
+		when(setup.residentPublication("match", "away", false)).thenReturn(new JsonObject().add("state", away));
+		LiveMatchTranscript transcript = publisher.transcript("match", home);
+		publisher.sendCoachChange(actor, new JsonObject().add("requestId", "own-request").add("state", home), transcript, () -> { });
+		publisher.publish("match", actor, home, transcript);
+		ArgumentCaptor<String> record = ArgumentCaptor.forClass(String.class), offer = ArgumentCaptor.forClass(String.class);
+		verify(actor).sendWithOptionalPredecessor(record.capture(), offer.capture());
+		verify(waiting).sendWithOptionalPredecessor(record.capture(), offer.capture());
+		assertEquals(record.getAllValues().getFirst(), record.getValue());
+		assertNotNull(record.getValue());
+		assertFalse(record.getValue().contains("-only"));
+		assertEquals("own-request", JsonObject.readFrom(offer.getAllValues().getFirst()).getString("requestId", null));
+		assertTrue(offer.getAllValues().getFirst().contains("home-only"));
+		assertTrue(offer.getValue().contains("away-only") && !offer.getValue().contains("home-only"));
+		assertEquals(JsonValue.NULL, JsonObject.readFrom(offer.getValue()).get("requestId"));
+		verify(setup).coachRecordPage("match", 1);
+		verify(setup, never()).publishedState("match", "away", false);
+	}
+
+	@Test void aCommittedActionKeepsItsReceiptWhenItsPublicationGrantExpires() throws Exception {
+		SetupApplication setup = mock(SetupApplication.class);
+		V2MatchAccess access = mock(V2MatchAccess.class);
+		new PublicationTestGrants().allow(access, target -> null);
+		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
+		BrowserConnection actor = mock(BrowserConnection.class);
+		publisher.enrollPlayer(actor, mock(AuthenticatedPrincipal.class), "match");
+		when(setup.supportsCoachChanges("match")).thenReturn(true);
+		publisher.enableCoachChanges(actor);
+		assertTrue(publisher.enrollCoachChanges(actor, "match"));
+		clearInvocations(setup);
+		JsonObject state = new JsonObject().add("matchId", "match").add("revision", 1).add("callerRole", "home");
+		publisher.acknowledgeCommit(actor, new JsonObject().add("state", state).add("requestId", "move"), publisher.transcript("match", state));
+		ArgumentCaptor<String> receipt = ArgumentCaptor.forClass(String.class);
+		verify(actor).send(receipt.capture());
+		var message = JsonObject.readFrom(receipt.getValue());
+		assertEquals("move", message.getString("requestId", null));
+		assertEquals("coachReceipt", message.getString("type", null));
+		assertNull(message.get("state"));
+		verifyNoInteractions(setup);
+	}
+
+	@Test void negotiatedCoachKeepsFullSnapshotsWhenTheMatchHasNoLegacyTranscript() throws Exception {
+		SetupApplication setup = mock(SetupApplication.class);
+		V2MatchAccess access = mock(V2MatchAccess.class);
+		new PublicationTestGrants().allow(access, target -> "away");
+		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
+		BrowserConnection actor = mock(BrowserConnection.class), peer = mock(BrowserConnection.class);
+		JsonObject state = new JsonObject().add("matchId", "match").add("revision", 1).add("callerRole", "home");
+		JsonObject reply = new JsonObject().add("type", "setupState").add("code", "ACCEPTED").add("state", state);
+		for (BrowserConnection coach : List.of(actor, peer)) {
+			publisher.enrollPlayer(coach, mock(AuthenticatedPrincipal.class), "match");
+			publisher.enableCoachChanges(coach);
+			publisher.sendCoachSnapshot(coach, "match", new JsonObject(reply).add("requestId", "load"),
+				publisher.transcript("match", state));
+		}
+		when(setup.publishedState("match", "away", false)).thenReturn(new JsonObject(reply));
+		var transcript = publisher.transcript("match", state);
+		publisher.acknowledgeCommit(actor, new JsonObject(reply).add("requestId", "move"), transcript);
+		publisher.publish("match", actor, state, transcript);
+
+		for (BrowserConnection coach : List.of(actor, peer)) {
+			ArgumentCaptor<String> frames = ArgumentCaptor.forClass(String.class);
+			verify(coach, times(2)).send(frames.capture());
+			for (String frame : frames.getAllValues()) {
+				JsonObject message = JsonObject.readFrom(frame);
+				assertEquals("setupState", message.getString("type", ""));
+				assertNull(message.get("coachChanges"));
+			}
+		}
+		verify(setup, never()).coachRecordPage("match", 1);
+	}
+
+	@Test void oversizedPublicRecordStillProducesTheSmallCorrelatedRepairEnvelope() throws Exception {
+		SetupApplication setup = mock(SetupApplication.class);
+		ActiveMatchPublisher publisher = new ActiveMatchPublisher(mock(V2MatchAccess.class), setup);
+		BrowserConnection connection = mock(BrowserConnection.class);
+		publisher.enableCoachChanges(connection);
+		JsonObject state = new JsonObject().add("matchId", "match").add("revision", 1).add("callerRole", "home");
+		JsonObject previous = new JsonObject(state).set("revision", 0);
+		JsonObject record = new JsonObject().add("state", state).add("native", "x".repeat(256 * 1024));
+		when(setup.coachRecordPage("match", 1)).thenReturn(new JsonObject().add("formatVersion", 2).add("from", 0).add("next", 2)
+			.add("records", new JsonArray().add(new JsonObject().add("state", previous)).add(record)));
+		publisher.sendCoachChange(connection, new JsonObject().add("state", state).add("requestId", "last"), publisher.transcript("match", state), () -> { });
+		ArgumentCaptor<String> offer = ArgumentCaptor.forClass(String.class);
+		verify(connection).sendWithOptionalPredecessor(isNull(), offer.capture());
+		JsonObject ack = JsonObject.readFrom(offer.getValue());
+		assertEquals("last", ack.getString("requestId", null));
+		assertEquals(JsonValue.NULL, ack.get("patch"));
+		assertEquals(1, ack.getInt("revision", -1));
+	}
+
 	@Test void terminalSaveStatusKeepsTheCoachShapeAndHidesProposalIdFromSpectators() throws Exception {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		SetupApplication setup = mock(SetupApplication.class);

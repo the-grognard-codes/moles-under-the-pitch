@@ -178,6 +178,14 @@ class BrowserV2AdapterTest {
 	private static final String SERVICE_HASH = "66d34fba71f8f450f7e45598853e53bfc23bbd129027cbb131a2f4ffd7878cd0";
 
 	@Test void freshSameAccountResumesAndReplacesOldSocketWhileMissingMembershipStaysNotFound() throws Exception {
+		assertPlaySocketReplacement(false);
+	}
+
+	@Test void secondNegotiatedDeviceReplacesTheFirstAndResumesTheMatch() throws Exception {
+		assertPlaySocketReplacement(true);
+	}
+
+	private void assertPlaySocketReplacement(boolean negotiated) throws Exception {
 		MatchMembershipRepository memberships = mock(MatchMembershipRepository.class);
 		when(memberships.find(MATCH, FIRST)).thenReturn(new MatchMembership(MATCH, FIRST, "home"));
 		V2PrincipalDirectory directory = mock(V2PrincipalDirectory.class);
@@ -190,12 +198,17 @@ class BrowserV2AdapterTest {
 		BrowserV2Adapter adapter = adapter(bearer -> principal("outsider".equals(bearer) ? SECOND : FIRST,
 			ApplicationScope.PLAYER), access, setup);
 		Connection original = new Connection(), fresh = new Connection(), outsider = new Connection();
-		adapter.receive(original, authenticate("original-auth", "same-account").toString());
+		adapter.receive(original, authenticate("original-auth", "same-account")
+			.add("liveTranscript", negotiated).add("coachChanges", negotiated).toString());
+		assertEquals(negotiated, JsonObject.readFrom(original.messages.getFirst()).getBoolean("coachChanges", false));
 		adapter.receive(original, setup("original-load").toString());
-		adapter.receive(fresh, authenticate("fresh-auth", "same-account").toString());
+		adapter.receive(fresh, authenticate("fresh-auth", "same-account")
+			.add("liveTranscript", negotiated).add("coachChanges", negotiated).toString());
+		assertEquals(negotiated, JsonObject.readFrom(fresh.messages.getFirst()).getBoolean("coachChanges", false));
 		adapter.receive(fresh, setup("fresh-load").toString());
 		assertEquals("CONNECTION_REPLACED", code(original, 2));
 		assertEquals(1008, original.closeStatusCode);
+		assertEquals(42, JsonObject.readFrom(fresh.messages.get(1)).get("state").asObject().getInt("revision", -1));
 		assertEquals(JsonObject.readFrom(original.messages.get(1)).get("state"),
 			JsonObject.readFrom(fresh.messages.get(1)).get("state"));
 		adapter.receive(original, setup("queued-old-action").set("operation", "concede").add("expectedRevision", 42).toString());

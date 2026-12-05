@@ -61,11 +61,16 @@ async function observe(context, role) {
   await context.addInitScript(() => {
     const Native = window.WebSocket;
     window.__acceptance = { socket: null, incoming: [], outgoing: [] };
+    (window.matchStateObserver ??= new EventTarget()).addEventListener('applied', ({ detail }) => {
+      if (window.__acceptance.lastWireType === 'coachRecord' || window.__acceptance.lastWireType === 'coachOffer')
+        window.__acceptance.incoming.push(detail.message);
+    });
     window.WebSocket = class extends Native {
       constructor(...args) {
         super(...args); window.__acceptance.socket = this;
         this.addEventListener('message', event => {
           const message = JSON.parse(event.data);
+          window.__acceptance.lastWireType = message.type;
           if (message.type !== 'error' || !/AUTHENTICATION/.test(message.code)) window.__acceptance.incoming.push(message);
         });
       }
@@ -81,7 +86,7 @@ async function observe(context, role) {
     page.on('websocket', socket => socket.on('framereceived', event => {
       const message = JSON.parse(String(event.payload));
       if (message.type !== 'setupState' || !message.state) return;
-      try { decodeSetupStateValue(message.state, message.state.callerRole === 'spectator'); }
+      try { decodeSetupStateValue(message.state, true); }
       catch (error) { invalidProjections.push({ reason: error.message, state: message.state }); }
     }));
   });
@@ -101,12 +106,16 @@ async function state(page) {
 }
 function canonical(view) {
   // Actor-only read-only forecasts differ by recipient, just like threats.
-  const { callerRole, clock, threats, blockPreview, savedFormations, ...fields } = view;
+  const { callerRole, clock, actions, prompt, threats, blockPreview, movementForecast, playerActionMenu, savedFormations, ...fields } = view;
+  if (fields.saveResume) {
+    const { proposalId, ...status } = fields.saveResume;
+    fields.saveResume = status;
+  }
   if (fields.reaction) {
     // Each recipient gets its own clock sample; the shared deadline and choice
     // remain authoritative and must still converge.
-    const { serverNow, ...reaction } = fields.reaction;
-    return { ...fields, reaction };
+    const { serverNow, id, ...reaction } = fields.reaction;
+    fields.reaction = reaction;
   }
   return fields;
 }
@@ -153,12 +162,16 @@ async function converge(revision) {
   for (const view of states) {
     assert.ok(view.revision >= revision); assert.equal(view.revision, states[0].revision);
     if (!computer) assert.equal(view.revision, revision);
+    if (view.callerRole !== view.actor) {
+      assert.deepEqual(view.actions, []);
+      assert.equal(view.prompt, null);
+    }
     assert.deepEqual(canonical(view), canonical(states[0]));
   }
   assert.deepEqual(states.map(view => view.callerRole), completedContinuation || (processRecoveryEnabled && pages.length === 2) ? (computer ? ['home'] : ['home', 'away'])
     : computer ? retainedSpectatorOnly ? ['home', 'spectator'] : ['home', 'spectator', 'spectator'] : ['home', 'away', 'spectator']);
-  lastState = states[0];
-  return states[0];
+  lastState = states.find(view => view.callerRole === view.actor) ?? states[0];
+  return lastState;
 }
 async function advanced(before, intent) {
   if (recovery?.pending) {

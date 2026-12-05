@@ -23,6 +23,10 @@ final class PublicationDelivery {
 		V2PublicationAuthorization.Target target();
 		void send(V2PublicationAuthorization.Snapshot authorization, int slot) throws SQLException;
 		void unavailable();
+		default boolean repairOnReadFailure() { return false; }
+		default void discarded(boolean replaced) {
+			if (!replaced) unavailable();
+		}
 		void delayed(V2PublicationAuthorization.Snapshot authorization, int slot, V2PublicationAuthorization.Family family);
 	}
 	private static final class Pending {
@@ -50,11 +54,13 @@ final class PublicationDelivery {
 	void publish(String matchId, V2PublicationAuthorization.Family family, List<Recipient> recipients, int characters) {
 		Deque<Pending> lane = pending.get(matchId);
 		int deferrals = 0;
-		// Current full state covers all viewers except its directly acknowledged source.
+		// Full-state recipients can coalesce. Delta recipients remember the missing base.
 		// Supersession must not reset the failed delivery chain's retry allowance.
 		if (family == V2PublicationAuthorization.Family.STATE && lane != null) {
 			for (Pending previous : new ArrayList<>(lane)) if (previous.family == family) {
-				deferrals = Math.max(deferrals, previous.deferrals); removed(previous);
+				deferrals = Math.max(deferrals, previous.deferrals);
+				discard(previous, true);
+				removed(previous);
 			}
 		}
 		if (recipients.isEmpty()) return;
@@ -64,7 +70,7 @@ final class PublicationDelivery {
 		drain(matchId, false);
 		if (!pending.containsKey(matchId) && attempt(publication, false)) return;
 		if (pendingCount >= MAX_PENDING || characters < 0 || characters > MAX_RETAINED_CHARACTERS - retainedCharacters) {
-			retire(publication); return;
+			discard(publication, false); return;
 		}
 		enqueue(publication);
 	}
@@ -126,8 +132,7 @@ final class PublicationDelivery {
 			authorization = access.publication(publication.matchId, publication.family,
 				publication.recipients.stream().map(Recipient::target).toList());
 		} catch (SQLException | RuntimeException failure) {
-			if (deferred(failure)) return false;
-			retire(publication); return true;
+			return handleAuthorizationFailure(publication, failure);
 		}
 		int slot = 0;
 		while (!publication.recipients.isEmpty()) {
@@ -148,24 +153,46 @@ final class PublicationDelivery {
 			authorization = access.publication(publication.matchId, publication.family,
 				publication.recipients.stream().map(Recipient::target).toList());
 		} catch (SQLException | RuntimeException failure) {
-			if (deferred(failure)) return false;
-			retire(publication); return true;
+			return handleAuthorizationFailure(publication, failure);
 		}
 		int slot = 0;
 		while (!publication.recipients.isEmpty()) {
 			Recipient recipient = publication.recipients.getFirst();
 			try { recipient.send(authorization, slot); }
 			catch (SQLException | RuntimeException failure) {
-				if (deferred(failure)) return false;
+				if (deferred(failure) || failure instanceof SQLException && recipient.repairOnReadFailure()) return false;
 				unavailable(recipient);
 			}
 			publication.recipients.removeFirst(); slot++;
 		}
 		return true;
 	}
+	private boolean handleAuthorizationFailure(Pending publication, Exception failure) {
+		if (deferred(failure)) return false;
+		if (!(failure instanceof SQLException)) {
+			retire(publication);
+			return true;
+		}
+		// A read failed before there was an authorization decision. Keep only recipients
+		// whose playback needs a later grant and repair, and send no data without that grant.
+		publication.recipients.removeIf(recipient -> {
+			if (recipient.repairOnReadFailure()) return false;
+			unavailable(recipient);
+			return true;
+		});
+		return publication.recipients.isEmpty();
+	}
+
 	private boolean deferred(Exception failure) {
 		return failure instanceof V2MatchAccess.PublicationDeferred || failure instanceof JdbcConnections.NotStarted
 			|| failure instanceof JdbcConnections.DeadlineExpired;
+	}
+	private void discard(Pending publication, boolean replaced) {
+		for (Recipient recipient : publication.recipients) {
+			try { if (recipient.enrolled()) recipient.discarded(replaced); }
+			catch (RuntimeException disconnected) { /* Other viewers still need their notices. */ }
+		}
+		publication.recipients.clear();
 	}
 	private void retire(Pending publication) { publication.recipients.forEach(this::unavailable); publication.recipients.clear(); }
 	private void unavailable(Recipient recipient) {

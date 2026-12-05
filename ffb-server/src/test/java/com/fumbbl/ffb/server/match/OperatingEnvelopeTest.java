@@ -41,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
@@ -148,7 +149,7 @@ class OperatingEnvelopeTest {
 						.add("heapBytes", ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed())
 						.add("processCpuNanos", os.getProcessCpuTime()).add("processCpuLoad", os.getProcessCpuLoad())); }
 				}, 0, 100, TimeUnit.MILLISECONDS);
-				Client home = connect("home"), away = connect("away");
+				Client home = connect("home", true), away = connect("away");
 				for (String id : ids) accepted(home, setup(id, "load"));
 				report.add("residentAfterLoad", probe.control(application::lifecycleMetrics));
 				assertEquals(32, report.get("residentAfterLoad").asObject().getInt("residentSessions", -1));
@@ -159,19 +160,36 @@ class OperatingEnvelopeTest {
 				for (int repeat = -1; repeat < 3; repeat++) {
 					beginPhase(probe, repeat < 0 ? "workload-warmup" : "healthy-" + repeat);
 					String id = ids.get(repeat < 0 ? ids.size() - 1 : repeat);
-					JsonObject state = accepted(home, setup(id, "load")).get("state").asObject(); accepted(away, setup(id, "load"));
+					JsonObject homeSnapshot = accepted(home, setup(id, "load"));
+					assertTrue(homeSnapshot.getBoolean("coachChanges", false));
+					JsonObject state = homeSnapshot.get("state").asObject();
+					JsonObject awayState = accepted(away, setup(id, "load")).get("state").asObject();
+					if ("away".equals(state.getString("actor", ""))) state = awayState;
 					accepted(spectator, request("watch").add("matchId", id));
 					for (int action = 0; action < 8; action++) {
-						JsonObject command = action(id, state);
 						Client actor = "home".equals(state.getString("actor", "")) ? home : away;
-						state = accepted(actor, command).get("state").asObject();
+						if (!state.get("actor").equals(state.get("callerRole")))
+							state = actor.publication(id, state.getInt("revision", -1));
+						JsonObject command = action(id, state);
+						JsonObject reply = accepted(actor, command);
+						if (actor == home) {
+							assertEquals("coachOffer", reply.getString("type", ""));
+							assertTrue(reply.get("patch").isObject());
+							state = away.publication(id, reply.getInt("revision", -1));
+						} else state = reply.get("state").asObject();
 						accepted(home, request("currentMatches").add("after", JsonValue.NULL));
 						accepted(spectator, request("browse").add("includeDetails", true));
 						Thread.sleep(2000);
 					}
 				}
-				beginPhase(probe, "reconnect"); String id = ids.get(3); JsonObject state = accepted(home, setup(id, "load")).get("state").asObject();
-				JsonObject durable = action(id, state); boolean homeActor = "home".equals(state.getString("actor", ""));
+				beginPhase(probe, "reconnect");
+				home.close();
+				probe.control(() -> null);
+				home = connect("home");
+				String id = ids.get(3); JsonObject state = accepted(home, setup(id, "load")).get("state").asObject();
+				boolean homeActor = "home".equals(state.getString("actor", ""));
+				if (!homeActor) state = accepted(away, setup(id, "load")).get("state").asObject();
+				JsonObject durable = action(id, state);
 				Client actor = homeActor ? home : away; JsonObject committed = accepted(actor, durable);
 				long reconnectStarted = System.nanoTime();
 				actor.close(); probe.control(() -> null); if (homeActor) home = connect("home"); else away = connect("away");
@@ -259,7 +277,7 @@ class OperatingEnvelopeTest {
 		try (Connection connection = DriverManager.getConnection(url, "root", password); Statement sql = connection.createStatement()) {
 			try (var rows = sql.executeQuery("SHOW TABLES")) { assertFalse(rows.next(), "Schema must be newly owned and empty"); }
 			sql.execute("CREATE TABLE ffb_local_schema(version INT PRIMARY KEY)"); sql.execute("INSERT INTO ffb_local_schema VALUES (8)");
-			for (String name : new String[] {"003-prepared-matches", "005-match-recovery", "006-v2-membership", "007-current-matches-index", "008-skill-use-preferences", "009-recovery-journal"})
+			for (String name : new String[] {"003-prepared-matches", "005-match-recovery", "006-v2-membership", "007-current-matches-index", "008-skill-use-preferences", "009-recovery-journal", "010-computer-job-availability", "011-expired-match-acknowledgement"})
 				try (var input = getClass().getResourceAsStream("/local-schema/" + name + ".sql")) {
 					for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)--[^\\r\\n]*", "").split(";")) if (!statement.isBlank()) sql.execute(statement);
 				}
@@ -280,7 +298,17 @@ class OperatingEnvelopeTest {
 			return setup(id, "action").add("expectedRevision", state.getInt("revision", -1)).add("actionId", value.asObject().get("id"));
 		throw new AssertionError("Expected a regular turn for declared workload");
 	}
-	private Client connect(String role) throws Exception { Client client = new Client(); clients.add(client); if (role != null) accepted(client, request("authenticate").add("bearer", role)); return client; }
+	private Client connect(String role) throws Exception { return connect(role, false); }
+	private Client connect(String role, boolean coachChanges) throws Exception {
+		Client client = new Client();
+		clients.add(client);
+		if (role != null) {
+			JsonObject auth = request("authenticate").add("bearer", role);
+			if (coachChanges) auth.add("liveTranscript", true).add("coachChanges", true);
+			assertEquals(coachChanges, accepted(client, auth).getBoolean("coachChanges", false));
+		}
+		return client;
+	}
 	private JsonObject accepted(Client client, JsonObject request) throws Exception { JsonObject response = call(client, request); assertEquals("ACCEPTED", response.getString("code", "missing"), response.toString()); return response; }
 	private JsonObject call(Client client, JsonObject request) throws Exception {
 		long start = System.nanoTime(); String code = "TIMEOUT_OR_CLOSED";
@@ -291,6 +319,15 @@ class OperatingEnvelopeTest {
 	private final class Client implements WebSocket.Listener, AutoCloseable {
 		private final Map<String, CompletableFuture<JsonObject>> pending = new ConcurrentHashMap<>();
 		private final StringBuilder text = new StringBuilder();
+		private final ArrayBlockingQueue<JsonObject> states = new ArrayBlockingQueue<>(64);
+		JsonObject publication(String matchId, int revision) throws InterruptedException {
+			long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+			while (true) {
+				JsonObject next = states.poll(until - System.nanoTime(), TimeUnit.NANOSECONDS);
+				if (next == null) throw new AssertionError("Acting coach did not receive revision " + revision);
+				if (matchId.equals(next.getString("matchId", "")) && next.getInt("revision", -1) == revision) return next;
+			}
+		}
 		private final CompletableFuture<Integer> closed = new CompletableFuture<>();
 		private final WebSocket socket;
         private CompletableFuture<WebSocket> writing;
@@ -298,7 +335,15 @@ class OperatingEnvelopeTest {
 		@Override public void onOpen(WebSocket opened) { opened.request(1); }
 		@Override public CompletionStage<?> onText(WebSocket opened, CharSequence part, boolean last) {
 			text.append(part); if (last) { JsonObject response = JsonObject.readFrom(text.toString()); text.setLength(0);
-				JsonValue key = response.get("requestId"); if (key != null && key.isString()) { var future = pending.remove(key.asString()); if (future != null) future.complete(response); } }
+				JsonValue key = response.get("requestId");
+				if (JsonValue.NULL.equals(key) && "setupState".equals(response.getString("type", "")) && response.get("state") instanceof JsonObject view)
+					states.offer(view);
+				if (JsonValue.NULL.equals(key) && "coachOffer".equals(response.getString("type", ""))) {
+					// The workload only needs the acting role's offered actions and their revision.
+					JsonObject sections = response.get("patch").asObject().get("sections").asObject();
+					states.offer(new JsonObject(sections).set("matchId", response.get("matchId")).set("revision", response.get("revision")));
+				}
+				if (key != null && key.isString()) { var future = pending.remove(key.asString()); if (future != null) future.complete(response); } }
 			opened.request(1); return null;
 		}
 		@Override public CompletionStage<?> onClose(WebSocket opened, int status, String reason) { closed.complete(status); fail(); return null; }

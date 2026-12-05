@@ -122,13 +122,46 @@ mkdirSync(resolve(output, 'screenshots'), { recursive: true });
 function instrument() {
   const prefs = (() => { try { return JSON.parse(localStorage.getItem('moles.diagnostics.preferences') ?? '{}') ?? {}; } catch { return {}; } })();
   try { localStorage.setItem('moles.diagnostics.preferences', JSON.stringify({ ...prefs, window: 60, details: true, probes: true })); } catch { /* optional */ }
-  const soak = window.__soak = { state: null, revision: -1, arrivals: [], outgoing: [], receipts: [], failures: [], seq: 0, exports: [], sockets: 0 };
+  const soak = window.__soak = { state: null, revision: -1, verifiedRevision: -1, checking: 0, arrivals: [], outgoing: [], receipts: [], failures: [], seq: 0, exports: [], sockets: 0 };
+  // Compare the browser's reduced public state with an independently authorized transcript read.
+  // Private offers and sampled clocks are outside the recorded projection (ADR 0014, decision 19).
+  const checks = new Map();
+  let playSocket, lastChecked = -1;
+  const stable = value => Array.isArray(value) ? value.map(stable)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
+  (window.matchStateObserver ??= new EventTarget()).addEventListener('applied', event => {
+    const { state, recorded } = event.detail;
+    if (!state) return;
+    soak.state = state; soak.revision = state.revision;
+    if (!playSocket || !recorded || recorded.matchId !== state.matchId || recorded.revision !== state.revision || recorded.revision <= lastChecked) return;
+    if (checks.size >= 16) { soak.drift = 'Applied-state check backlog'; return; }
+    lastChecked = recorded.revision;
+    const requestId = 'soak-check-' + crypto.randomUUID();
+    checks.set(requestId, recorded);
+    soak.checking = checks.size;
+    playSocket.send(JSON.stringify({ version: 2, type: 'matchTranscript', requestId, matchId: state.matchId, from: recorded.revision, limit: 1 }));
+  });
   const Native = window.WebSocket;
   window.WebSocket = class extends Native {
     constructor(...rest) {
       super(...rest); soak.sockets++;
       this.addEventListener('message', event => {
         let message; try { message = JSON.parse(event.data); } catch { return; }
+        if (message.type === 'authentication' && message.coachChanges) {
+          playSocket = this; checks.clear(); lastChecked = -1; soak.checking = 0; soak.verifiedRevision = -1;
+        }
+        const applied = checks.get(message.requestId);
+        if (applied && (message.type === 'matchTranscript' || message.type === 'error')) {
+          checks.delete(message.requestId);
+          soak.checking = checks.size;
+          if (JSON.stringify(stable(applied)) !== JSON.stringify(stable(message.page?.records?.[0]?.state)))
+            soak.drift = 'Applied-state comparison failed at revision ' + applied.revision;
+          else soak.verifiedRevision = Math.max(soak.verifiedRevision, applied.revision);
+        }
+        if (message.type === 'coachOffer') {
+          soak.arrivals.push({ at: performance.now(), wall: Date.now(), revision: message.revision, bytes: event.data.length });
+          if (soak.arrivals.length > 20_000) soak.arrivals.splice(0, 10_000);
+        }
         if (message.type === 'setupState' && message.state) {
           soak.state = message.state; soak.revision = message.state.revision;
           soak.arrivals.push({ at: performance.now(), wall: Date.now(), revision: message.state.revision, actor: message.state.prompt?.actor ?? message.state.actor,
@@ -532,6 +565,8 @@ while (Date.now() < deadline) {
     if (!browser.isConnected()) { log('browser-reconnect'); await closeChrome(); await launchChrome('about:blank'); await context.addInitScript(instrument); cdp = null; needMatch = true; }
     await retainedRequests.captureRefusals();
     if (needMatch) { await createMatch(); await ensureDiagnostics(); needMatch = false; unavailableSince = null; lastChange = Date.now(); lastView = null; }
+    const drift = await page.evaluate(() => window.__soak?.drift);
+    if (drift) throw Error(drift);
     const now = Date.now();
     if (now >= due.export) { await exportCapture(); due.export = now + every.export; }
     if (now >= due.metrics) { await metrics(); await flushArrivals(); due.metrics = now + every.metrics; }
@@ -550,6 +585,11 @@ while (Date.now() < deadline) {
     await maybeDecide();
     const view = lastView;
     if (view?.phase === 'FULL_TIME') {
+      const verdict = await page.waitForFunction(revision => {
+        const soak = window.__soak;
+        return soak.drift || (soak.checking === 0 && soak.verifiedRevision === revision);
+      }, view.revision, { timeout: 10_000 }).catch(() => null);
+      if (!verdict || await verdict.jsonValue() !== true) throw Error('Applied-state verification did not reach full time');
       completed++; recordMatch('match-completed', { revision: view.revision, score: [view.homeScore, view.awayScore] });
       await exportCapture().catch(() => {}); await flushArrivals().catch(() => {});
       await screenshot('full-time'); await sleep(10_000); await repeatRetainedRequest(); needMatch = true; continue;
@@ -566,6 +606,7 @@ while (Date.now() < deadline) {
     await retainedRequests.captureRefusals();
     errors++; consecutiveFailures++;
     log('error', { consecutive: consecutiveFailures, message: String(failure?.message ?? failure).split('\n')[0].slice(0, 300) });
+    if (/Applied-state/.test(failure?.message)) { process.exitCode = 1; break; }
     if (/NOT_SIGNED_IN|AUTHENTICATION_FAILED/.test(failure?.message)) break;
     if (/ERR_CONNECTION_REFUSED|ERR_CONNECTION_RESET|SERVER_UNAVAILABLE|NO_SAVED_TEAM/.test(failure?.message)) {
       // Server down or restarting (for example after an OOM exit): teams and the socket come back on their own.
@@ -586,4 +627,4 @@ await flushArrivals().catch(() => {});
 log('run-finished', { matches, completed, decisions, errors, retainedRetries: retainedRequests.counts(), exports: exportsSaved, traces: tracesSaved });
 writeFileSync(resolve(output, 'status.json'), JSON.stringify({ finished: new Date().toISOString(), matches, completed, decisions, errors, retainedRetries: retainedRequests.counts(), exports: exportsSaved, traces: tracesSaved }, null, 2));
 await closeChrome();
-process.exit(matches === 0 ? 1 : 0);
+process.exit(matches === 0 ? 1 : process.exitCode ?? 0);

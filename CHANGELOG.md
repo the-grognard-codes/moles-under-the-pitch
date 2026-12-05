@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Send coaches the changes from each move and their own available actions. A missed update triggers a match reload while playback catches up in order.
+
 - In the test-only compact match store, full time seals the score and replay history together. Finishing, abandonment and expiry free a recovery slot while preserving the match records.
 
 - Compact match records now preserve turn phases and decision gates through recovery and replay.

@@ -1,3 +1,4 @@
+import { applyViewPatch } from './match-view-patch.ts';
 import { validateRecordedView } from './match-record-protocol.ts';
 import type { MatchKeyframe, MatchRecord, MatchRecordPage, MatchStatus, RecordedView } from './match-record-protocol.ts';
 
@@ -17,26 +18,7 @@ export function applyMatchRecord(match: ReducedMatch, record: MatchRecord): Redu
   if (match.matchId !== record.matchId || (before?.revision ?? null) !== patch.baseRevision)
     throw Error('Format-4 record does not follow the current match revision');
 
-  const sections = { ...before, ...patch.sections };
-  for (const key of patch.removeSections) {
-    if (!Object.hasOwn(sections, key)) throw Error('Format-4 patch removes an absent section');
-    delete sections[key];
-  }
-
-  const players = new Map(before?.players.map(player => [player.id, player]));
-  for (const id of patch.removePlayers) {
-    if (!players.delete(id)) throw Error('Format-4 patch removes an absent player');
-  }
-  for (const player of patch.players) players.set(player.id, player);
-  const order = patch.playerOrder ?? before?.players.map(player => player.id) ?? [];
-  if (order.length !== players.size || new Set(order).size !== order.length)
-    throw Error('Format-4 patch has an incomplete player order');
-  const roster = order.map(id => {
-    const player = players.get(id);
-    if (!player) throw Error('Format-4 patch orders an absent player');
-    return player;
-  });
-  const view = validateRecordedView({ ...sections, matchId: match.matchId, revision: record.revision, players: roster });
+  const view = validateRecordedView(applyViewPatch(before, patch, match.matchId, record.revision));
   return { ...match, view };
 }
 

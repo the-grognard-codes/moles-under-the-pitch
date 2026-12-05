@@ -1,3 +1,4 @@
+import { isPermanentReadFailure, ReadBackoff } from './match-read-retry.ts';
 import { applyStagedPlacement, decodeSetupStateValue } from './setup-protocol.ts';
 import type { SetupState } from './setup-protocol.ts';
 import { decodeSavedTeam } from './saved-team-protocol.ts';
@@ -7,6 +8,7 @@ import { decodeMatchResult } from './result-protocol.ts';
 import { applyMatchRecordPage } from './match-record-reducer.ts';
 import type { ReducedMatch } from './match-record-reducer.ts';
 import { decodeMatchRecordPage } from './match-record-protocol.ts';
+import { CoachChanges } from './coach-changes.ts';
 import { decodeTranscript } from './transcript-protocol.ts';
 import { decodeRoutePreview } from './route-protocol.ts';
 import { decodeMovementRange, decodeMovementPreview } from './movement-protocol.ts';
@@ -47,6 +49,9 @@ export class V2Client {
   private preparationMatchId: string | null = null;
   private authenticationId = '';
   private offerLiveTranscript = true;
+  private offerCoachChanges = true;
+  private offeredCoachChanges = false;
+  private coachChangesNegotiated = false;
   private authenticationOfferedLiveTranscript = false;
   private lastAutomaticRefresh = 0;
   private includeBrowseDetails = true;
@@ -60,14 +65,25 @@ export class V2Client {
   private expiryAcknowledgements = new Map<string, ExpiryAcknowledgement>();
   accountId = '';
   state: SetupState | null = null;
+  playbackBaseline: SetupState | null = null;
   expiredMatchId: string | null = null;
   pending: PendingIntent | null = null;
   liveTranscript = false;
+  coachChanges = false;
+  private changes = new CoachChanges();
+  private repairRequest: string | null = null;
+  private repairTimer: ReturnType<typeof setTimeout> | null = null;
+  private repairBackoff = new ReadBackoff();
+  private repairRevision = -1;
   lastAcceptedActionId: string | null = null;
   skillUsePreferences: SkillUsePreferences | null = null;
   skillUsePending: string | null = null;
   skillUseError = '';
   skillUseSaved = false;
+
+  get appliedRecord(): Readonly<SetupState> | null {
+    return this.changes.recorded?.revision === this.state?.revision ? this.changes.recorded : null;
+  }
 
   get recoveryPending(): boolean {
     return this.pending !== null && !this.requests.has(this.pending.request.requestId);
@@ -136,9 +152,11 @@ export class V2Client {
       if (this.socket !== socket) return;
       this.authenticationId = crypto.randomUUID();
       this.authenticationOfferedLiveTranscript = this.options.purpose === 'play' && this.offerLiveTranscript;
+      this.offeredCoachChanges = this.authenticationOfferedLiveTranscript && this.offerCoachChanges && !this.selection?.watch;
       this.sendMessage(socket, { version: 2, type: 'authenticate', requestId: this.authenticationId, bearer,
         ...(this.options.purpose === 'preparation' ? { purpose: 'preparation' } : {}),
-        ...(this.authenticationOfferedLiveTranscript ? { liveTranscript: true } : {}) });
+        ...(this.authenticationOfferedLiveTranscript ? { liveTranscript: true } : {}),
+        ...(this.offeredCoachChanges ? { coachChanges: true } : {}) });
     } catch {
       if (this.socket === socket) {
         this.options.onChange({ type: 'error', code: 'AUTHENTICATION_TOKEN_UNAVAILABLE' });
@@ -160,6 +178,8 @@ export class V2Client {
       }
     }
     const socket = this.socket; this.socket = null; this.accountId = ''; this.state = null; this.requests.clear();
+    this.resetCoachRepair();
+    this.coachChangesNegotiated = false;
     this.liveTranscript = false;
     socket?.close(); this.options.onChange({ type: 'status', code: 'DISCONNECTED' });
   }
@@ -270,13 +290,59 @@ export class V2Client {
     if (!uuid.test(matchId)) throw Error('Enter a valid match ID.');
     for (const [id, request] of this.requests)
       if (request.type === 'preparedMatch' && request.operation === 'load') this.requests.delete(id);
+    this.resetCoachRepair();
     this.selection = { matchId, watch }; this.state = null; this.expiredMatchId = null;
     this.preparationMatchId = null;
     return this.request(watch ? 'watch' : 'setup', watch ? { matchId } : { matchId, operation: concessionOnly ? 'concessionStatus' : 'load' });
   }
 
+  private settleCoachReceipt(request: V2Message) {
+    if (this.pending?.request.requestId === request.requestId) {
+      this.pending = null; this.options.storage?.removeItem(v2PendingKey);
+    }
+    this.finishRequest(request.requestId);
+  }
+
+  private resetCoachRepair() {
+    if (this.repairTimer !== null) clearTimeout(this.repairTimer);
+    this.repairTimer = null;
+    this.repairRequest = null;
+    this.repairBackoff.reset();
+    this.repairRevision = -1;
+    this.coachChanges = false;
+    this.changes = new CoachChanges();
+    this.playbackBaseline = null;
+  }
+
+  private repairCoach(matchId: string, revision = -1) {
+    this.repairRevision = Math.max(this.repairRevision, revision);
+    if (this.repairRequest || this.repairTimer !== null || !this.accountId || this.selection?.matchId !== matchId || this.selection.watch) return;
+    const load = [...this.requests.values()].find(r => r.matchId === matchId && r.type === 'setup' && r.operation === 'load');
+    if (load) {
+      this.repairRequest = load.requestId;
+      return;
+    }
+    const requestId = crypto.randomUUID();
+    this.repairRequest = requestId;
+    try {
+      this.requestWithId('setup', { matchId, operation: 'load' }, false, requestId);
+    } catch {
+      this.finishRequest(requestId);
+      this.repairRequest = null;
+      if (this.socket?.readyState === 1) this.retryCoachRepair(matchId);
+    }
+  }
+
+  private retryCoachRepair(matchId: string) {
+    this.repairTimer = setTimeout(() => {
+      this.repairTimer = null;
+      this.repairCoach(matchId);
+    }, this.repairBackoff.nextDelay());
+  }
+
   restorePreparation(matchId: string) {
     if (!uuid.test(matchId)) throw Error('Enter a valid match ID.');
+    this.resetCoachRepair();
     this.selection = null; this.state = null; this.preparationMatchId = matchId;
     return this.request('preparedMatch', { operation: 'load', matchId });
   }
@@ -393,13 +459,15 @@ export class V2Client {
     if (message.type === 'diagnostics') return; // Late optional response after timeout/off/reconnect.
     const request = message.requestId === null ? undefined : this.requests.get(message.requestId);
     this.observe('validate', () => assertV2Projection(message, request?.type === 'currentMatches' && request.includeResumeDetails === true));
-    diagnostics?.response(message.requestId, message.state?.revision, message.type === 'error');
+    diagnostics?.response(message.requestId, message.type === 'coachOffer' ? message.revision : message.state?.revision, message.type === 'error');
     if (message.version !== 2 || typeof message.type !== 'string'
       || (!['catalog', 'teamValidation'].includes(message.type) && typeof message.code !== 'string')) throw Error('Invalid envelope');
     if (message.type === 'authentication') {
       if (message.requestId !== this.authenticationId || message.code !== 'ACCEPTED' || !uuid.test(message.accountId)) throw Error('Invalid authentication');
       if (message.liveTranscript && !this.authenticationOfferedLiveTranscript) throw Error('Unrequested live transcript');
       this.liveTranscript = message.liveTranscript === true;
+      if (message.coachChanges && !this.offeredCoachChanges) throw Error('Unrequested coach changes');
+      this.coachChangesNegotiated = message.coachChanges === true;
       if (this.acknowledgementAccountId !== message.accountId) {
         this.acknowledgementAccountId = message.accountId;
         this.expiryAcknowledgements.clear();
@@ -414,7 +482,8 @@ export class V2Client {
     }
     if (message.type === 'error' && message.requestId === this.authenticationId) {
       if (this.authenticationOfferedLiveTranscript && ['MALFORMED_MESSAGE', 'UNSUPPORTED_MESSAGE'].includes(message.code)) {
-        this.offerLiveTranscript = false;
+        if (this.offeredCoachChanges) this.offerCoachChanges = false;
+        else this.offerLiveTranscript = false;
         if (this.socket) void this.authenticate(this.socket);
         return;
       }
@@ -439,7 +508,9 @@ export class V2Client {
         if (![...this.requests.values()].some(pending => pending.type === 'preparedMatch' && pending.operation === 'load' && pending.matchId === message.matchId))
           this.request('preparedMatch', { operation: 'load', matchId: message.matchId });
       } else if (this.selection && message.matchId === this.selection.matchId) {
-        if (message.family === 'STATE') {
+        if (message.family === 'STATE' && this.coachChanges && !this.selection.watch) {
+          this.repairCoach(message.matchId);
+        } else if (message.family === 'STATE') {
           const type = this.selection.watch ? 'watch' : 'setup';
           if (![...this.requests.values()].some(pending => pending.matchId === message.matchId
             && (pending.type === 'watch' || pending.type === 'setup' && pending.operation === 'load')))
@@ -484,6 +555,52 @@ export class V2Client {
     }
     if (message.type === 'error' && ['AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'CONNECTION_REPLACED'].includes(message.code)) {
       this.disconnect(); this.options.onChange(message); return;
+    }
+    if (message.type === 'coachReceipt') {
+      if (!this.coachChanges || !request || request.type !== 'setup' || request.operation === 'load' || message.code !== 'ACCEPTED'
+        || request.matchId !== this.selection?.matchId || this.selection?.watch) throw Error('Invalid coach receipt');
+      this.settleCoachReceipt(request);
+      this.repairCoach(request.matchId);
+      this.options.onChange(message);
+      return;
+    }
+    if (message.type === 'coachRecord' || message.type === 'coachOffer') {
+      if (!this.coachChanges || !this.selection || this.selection.watch || this.selection.matchId !== message.matchId
+        || message.code !== 'ACCEPTED') throw Error('Foreign coach update');
+      if (message.type === 'coachRecord') {
+        if (message.requestId !== null) throw Error('Correlated public record');
+        const history = this.observe('validate', () => this.changes.record(message.matchId, message.record));
+        if (!history) return; // A missing base is repaired when the mandatory offer arrives.
+        diagnostics?.transcript(history.page.from);
+        this.options.onChange(history);
+        return;
+      }
+      if (!Number.isSafeInteger(message.revision) || message.revision < 0 || message.revision > 8192 || typeof message.duplicate !== 'boolean'
+        || !['home', 'away'].includes(message.role) || this.state && message.role !== this.state.callerRole
+        || request && (request.type !== 'setup' || request.matchId !== message.matchId || request.operation === 'load'))
+        throw Error('Invalid coach offer');
+      if (!this.state || this.state.revision <= message.revision) {
+        const next = this.state && this.changes.offer(message.matchId, message.revision, message.patch);
+        if (next) {
+          message.state = next;
+          if (message.state.callerRole !== message.role) throw Error('Wrong offer recipient');
+          message.type = 'setupState';
+        } else this.repairCoach(message.matchId, message.revision);
+      }
+      if (message.type === 'coachOffer') {
+        // Acceptance belongs to this request even when the optional record was dropped.
+        if (request) this.settleCoachReceipt(request);
+        this.options.onChange(message);
+        return;
+      }
+    }
+    if (request && message.requestId === this.repairRequest) {
+      this.repairRequest = null;
+      if (message.type === 'setupState' && message.code === 'ACCEPTED' && message.state?.revision >= this.repairRevision) {
+        this.repairBackoff.reset();
+        this.repairRevision = -1;
+      } else if (!isPermanentReadFailure(message.code))
+        this.retryCoachRepair(request.matchId);
     }
     if (message.type !== 'error') {
       const expected = request?.type === 'watch' || request?.type === 'setup' ? 'setupState'
@@ -547,6 +664,7 @@ export class V2Client {
           || this.selection && this.selection.matchId !== decoded.matchId || decoded.page.from !== request.from || decoded.page.records.length > request.limit)
         throw Error('Foreign transcript');
       message.page = decoded.page;
+      if (this.coachChangesNegotiated && this.selection?.matchId === decoded.matchId) this.changes.acceptPage(decoded.page.records);
       for (const record of decoded.page.records) diagnostics?.transcript(record.revision);
     }
     if (message.type === 'routePreview') {
@@ -616,6 +734,19 @@ export class V2Client {
       const state = this.observe('validate', () => decodeSetupStateValue(message.state, true));
       if (!this.selection || state.matchId !== this.selection.matchId || (request?.matchId && request.matchId !== state.matchId)) throw Error('Foreign match');
       if (this.selection.watch !== (state.callerRole === 'spectator')) throw Error('Wrong recipient role');
+      if (message.coachChanges) {
+        if (!this.coachChangesNegotiated || this.selection.watch || request?.type !== 'setup' || request.operation !== 'load')
+          throw Error('Unrequested match coach changes');
+        this.coachChanges = true;
+      }
+      if (this.coachChanges && request?.operation === 'load' && message.chatTotal === undefined) message.repairChat = true;
+      if (request?.operation === 'load' && this.coachChanges && !this.selection.watch
+        && this.changes.recorded?.revision !== state.revision
+        && ![...this.requests.values()].some(read => read.type === 'matchTranscript' && read.matchId === state.matchId && read.from === state.revision)) {
+        this.finishRequest(request.requestId); // Reuse this answered load's slot for its missing baseline.
+        this.request('matchTranscript', { matchId: state.matchId, from: state.revision, limit: 1 });
+      }
+      if (!this.state && this.coachChanges && !this.selection.watch) this.playbackBaseline = state;
       if (!this.state || state.revision > this.state.revision
         || state.revision === this.state.revision && (state.stageSeq ?? 0) >= (this.state.stageSeq ?? 0)) this.state = state;
     }
@@ -630,7 +761,10 @@ export class V2Client {
         this.options.storage?.removeItem(v2PendingKey);
       }
     }
-    if (message.code === 'NOT_FOUND' || message.code === 'VIEW_UNAVAILABLE') { this.state = null; this.preparationMatchId = null; }
+    if (message.requestId === null && message.code === 'VIEW_UNAVAILABLE' && this.coachChanges && this.selection && !this.selection.watch) {
+      this.repairCoach(this.selection.matchId);
+    }
+    if (message.code === 'NOT_FOUND' || message.code === 'VIEW_UNAVAILABLE' || message.code === 'AUTHORIZATION' && request?.type === 'setup') { this.state = null; this.preparationMatchId = null; }
     if (request?.type === 'setup' && request.operation === 'action' && message.code === 'ACCEPTED'
       && typeof request.actionId === 'string' && (message.state?.revision > request.expectedRevision
         || message.state?.stageSeq > 0))

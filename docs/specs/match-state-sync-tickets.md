@@ -307,7 +307,7 @@ The internal account ID belongs in the private receipt. See the [implementation 
 
 ## Live updates
 
-### 13. A coach plays on deltas
+### 13. A coach plays on deltas ([#672](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/672))
 
 **What it delivers:** A browser that negotiates it receives, for each accepted move, the record and its own role's envelope instead of the full state twice. It can always repair itself.
 
@@ -315,11 +315,17 @@ The internal account ID belongs in the private receipt. See the [implementation 
 
 - Every request still gets its own reply, even if the record is over 256 KiB or can't be queued.
 - The browser checks the match and the base revision, and detects duplicates and gaps. A replaced or dropped update always leads to a bounded, authorized snapshot, including when no further move follows and when the repair read itself fails (#519).
-- A snapshot and a page state the revision they start from, so nothing is applied twice. Joining and reloading get a snapshot and the latest page. The browser keeps the applied state and the last presented record as separate cursors, so playback continues across a repair without repeating or skipping a move, including when the base has left the tail. Until ticket 15, the missing records come from today's paged transcript for an old-format match, and from ticket 9a's range reader for a format-4 match, which exists before any real match uses format 4.
+- A snapshot and a page state the revision they start from, so nothing is applied twice. Joining and reloading get a snapshot and the latest page. The browser keeps the applied state and the last presented record as separate cursors, so playback continues across a repair without repeating or skipping a move, including when the base has left the tail. Until ticket 15, the missing records come from the legacy paged transcript.
 - Envelopes carry only that role's offers. Access is rechecked when an update is queued and after it was deferred. Publication still follows the commit, and staged placements keep their order.
 - Tests cover two rapid moves from different coaches, two devices on one seat, a slow connection, revocation during deferral, a reconnect with an unresolved move, and a terminal update with no later frame.
-- It works for matches in either storage. Bytes per move are reported against #650's baseline.
+- It works for legacy-storage matches with paged transcripts. Bytes per move are reported against #650's baseline.
 - A test and the soak check the browser's applied state against the server's (decision 19).
+
+### 13b. A coach in a format-4 match plays on changes ([#709](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/709))
+
+**What it delivers:** Format-4 matches use the same coach change protocol with repair from stored record ranges.
+
+**Blocked by:** tickets 9a and 13.
 
 ### 14. Spectators watch on deltas
 

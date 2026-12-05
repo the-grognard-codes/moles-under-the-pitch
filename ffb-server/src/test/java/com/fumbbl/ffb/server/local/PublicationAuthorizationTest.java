@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -417,6 +418,7 @@ class PublicationAuthorizationTest {
 	@Test void deferredPushRechecksRevocationExpiryAndEnrollmentBeforeAnyPayload() throws Exception {
 		for (String change : new String[] {"revoked", "expired", "replaced", "disconnected"}) {
 			Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.STATE, 2); fixture.reset();
+			enableCoachChanges(fixture, fixture.connections.getFirst());
 			fixture.withBudget(() -> { fixture.nanos.addAndGet(BrowserRequestTiming.REQUEST_BUDGET_NANOS); fixture.publish(V2PublicationAuthorization.Family.STATE); });
 			if ("revoked".equals(change)) fixture.directory.denied.addAll(fixture.principals.stream().map(AuthenticatedPrincipal::accountId).toList());
 			if ("expired".equals(change)) fixture.millis.set(10_000);
@@ -455,6 +457,73 @@ class PublicationAuthorizationTest {
 		});
 		assertEquals("VIEW_UNAVAILABLE", fixture.connections.getFirst().last().getString("code", ""));
 		fixture.reset(); fixture.withBudget(fixture.publisher::retryPublications); assertEquals(0, fixture.directory.batches);
+	}
+
+	@Test void supersededCoachRecordLeavesOneAuthorizedRepairNotice() throws Exception {
+		for (boolean revoked : List.of(false, true)) {
+			Fixture fixture = new Fixture();
+			fixture.enroll(V2PublicationAuthorization.Family.STATE, 1);
+			Connection connection = fixture.connections.getFirst();
+			fixture.publisher.liveTranscript(connection, true);
+			enableCoachChanges(fixture, connection);
+			when(fixture.setup.residentPublication(MATCH, "home", false)).thenReturn(state("home"));
+			fixture.withBudget(() -> {
+				fixture.nanos.addAndGet(BrowserRequestTiming.REQUEST_BUDGET_NANOS);
+				fixture.publish(V2PublicationAuthorization.Family.STATE);
+				fixture.publish(V2PublicationAuthorization.Family.STATE);
+			});
+			assertTrue(fixture.publisher.hasPending());
+			if (revoked) fixture.directory.denied.add(fixture.principals.getFirst().accountId());
+			fixture.withBudget(fixture.publisher::retryPublications);
+			fixture.withBudget(fixture.publisher::retryPublications);
+			assertEquals(revoked ? List.of("VIEW_UNAVAILABLE") : List.of("ACCEPTED", "PUBLICATION_DELAYED"),
+				connection.messages.stream().map(message -> message.getString("code", "")).toList());
+		}
+	}
+
+	@Test void oversizedDeferredTerminalStateStillNotifiesTheCoachWithoutAnotherMove() throws Exception {
+		Fixture fixture = new Fixture();
+		fixture.enroll(V2PublicationAuthorization.Family.STATE, 1);
+		Connection connection = fixture.connections.getFirst();
+		fixture.publisher.liveTranscript(connection, true);
+		enableCoachChanges(fixture, connection);
+		fixture.withBudget(() -> {
+			fixture.nanos.addAndGet(BrowserRequestTiming.REQUEST_BUDGET_NANOS);
+			fixture.publisher.publish(MATCH, null, new JsonObject().add("revision", 2).add("phase", "FULL_TIME")
+				.add("homeTeamName", "x".repeat(PublicationDelivery.MAX_RETAINED_CHARACTERS / 2)));
+		});
+		assertTrue(connection.messages.isEmpty());
+		fixture.withBudget(fixture.publisher::retryPublications);
+		assertEquals("PUBLICATION_DELAYED", connection.last().getString("code", ""));
+	}
+
+	@Test void terminalBatchKeepsTheCoachEnrolledUntilAuthorizationCanBeReadAgain() throws Exception {
+		for (boolean revoked : List.of(false, true)) {
+			Fixture fixture = new Fixture();
+			fixture.enroll(V2PublicationAuthorization.Family.STATE, 1);
+			Connection coach = fixture.connections.getFirst();
+			enableCoachChanges(fixture, coach);
+			fixture.directory.requestRefusal = new JdbcConnections.Unavailable();
+			fixture.withBudget(() -> fixture.publisher.publish(MATCH, null,
+				new JsonObject().add("revision", 2).add("phase", "FULL_TIME")));
+			fixture.withBudget(fixture.publisher::retryPublications);
+			fixture.withBudget(fixture.publisher::retryPublications);
+			assertTrue(coach.messages.isEmpty());
+			assertTrue(fixture.publisher.hasPending());
+
+			fixture.directory.requestRefusal = null;
+			if (revoked) fixture.directory.denied.add(fixture.principals.getFirst().accountId());
+			fixture.withBudget(fixture.publisher::retryPublications);
+			assertEquals(1, coach.messages.size());
+			assertEquals(revoked ? "VIEW_UNAVAILABLE" : "PUBLICATION_DELAYED", coach.last().getString("code", ""));
+			assertFalse(fixture.publisher.hasPending());
+		}
+	}
+
+	private void enableCoachChanges(Fixture fixture, Connection connection) {
+		when(fixture.setup.supportsCoachChanges(MATCH)).thenReturn(true);
+		fixture.publisher.enableCoachChanges(connection);
+		assertTrue(fixture.publisher.enrollCoachChanges(connection, MATCH));
 	}
 
 	private static JsonObject state(String role) { return new JsonObject().add("type", "setupState").add("code", "ACCEPTED").add("state", new JsonObject().add("revision", 1).add("phase", "PLAY").add("callerRole", role)); }

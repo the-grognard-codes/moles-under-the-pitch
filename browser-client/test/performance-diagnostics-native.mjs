@@ -17,9 +17,14 @@ const errors = [], clients = [];
 try {
   for (const role of ['home', 'away']) {
     const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } }); const page = await context.newPage();
-    const client = { role, page, state: null }; clients.push(client);
+    const client = { role, page }; clients.push(client);
     page.on('pageerror', error => errors.push(error.message));
-    page.on('websocket', socket => socket.on('framereceived', event => { const message = JSON.parse(String(event.payload)); if (message.type === 'setupState' && message.state) client.state = message.state; }));
+    await page.addInitScript(() => {
+      (window.matchStateObserver ??= new EventTarget()).addEventListener('applied', ({ detail }) => {
+        if (detail.state) window.latestDiagnosticsState = detail.state;
+      });
+    });
+
     await page.goto(`${origin}/login`);
     await page.evaluate(async token => {
       const { authentication } = await import('/assets/auth-client.js');
@@ -28,7 +33,7 @@ try {
     }, tokens[role].token);
     await page.goto(`${origin}/play/match?matchId=${retained.matchId}`); await page.getByLabel('Live match pitch').waitFor();
   }
-  const view = clients[0].state; assert.equal(view.phase, 'PLAY'); assert.equal(view.saveResume.status, 'ACTIVE');
+  const view = await clients[0].page.evaluate(() => window.latestDiagnosticsState); assert.equal(view.phase, 'PLAY'); assert.equal(view.saveResume.status, 'ACTIVE');
   const client = clients.find(client => client.role === view.actor), page = client.page;
   await page.bringToFront();
   await page.getByRole('button', { name: 'Debug', exact: true }).click();
@@ -49,7 +54,7 @@ try {
     await profileSession.send('Profiler.enable'); await profileSession.send('Profiler.start');
     await profileSession.send('Tracing.start', { categories: 'devtools.timeline,blink.user_timing', transferMode: 'ReportEvents' });
   }
-  const before = client.state.revision;
+  const before = view.revision;
   await page.getByRole('button', { name: 'End Turn', exact: true }).click();
   const confirmation = page.getByText('Unactivated players remain. Confirm to end this turn.', { exact: true });
   if (await confirmation.isVisible()) await page.getByRole('button', { name: 'Confirmed!', exact: true }).click();
@@ -62,7 +67,7 @@ try {
     await writeFile(resolve(output, 'native-response.cpuprofile'), JSON.stringify(profile));
     await writeFile(resolve(output, 'native-response-trace.json'), JSON.stringify({ traceEvents, truncated: traceTruncated }));
   }
-  assert.ok(client.state.revision > before, 'An authorized UI action advanced the native revision');
+  assert.ok(await page.evaluate(() => window.latestDiagnosticsState?.revision) > before, 'An authorized UI action advanced the native revision');
   await overlay.getByRole('button', { name: 'Pause', exact: true }).click();
   const downloadWait = page.waitForEvent('download'); await overlay.getByRole('button', { name: 'Export JSON', exact: true }).click();
   const download = await downloadWait, capture = JSON.parse(await readFile(await download.path(), 'utf8'));

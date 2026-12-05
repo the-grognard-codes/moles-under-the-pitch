@@ -1,3 +1,4 @@
+import { isPermanentReadFailure, ReadBackoff } from './match-read-retry.ts';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GameView } from './GameView.tsx';
@@ -54,6 +55,10 @@ function acknowledgementError(code: string | undefined, connected: boolean): str
   if (code === 'ACKNOWLEDGEMENT_OUTCOME_UNKNOWN') return 'Removal could not be confirmed. Try again.';
   if (code === 'RATE_LIMITED') return 'Match removal is busy. Wait a moment, then try again.';
   return 'The expired match could not be removed. Try again.';
+}
+
+declare global {
+  interface Window { matchStateObserver?: EventTarget }
 }
 
 export function mountPlay(element: HTMLElement, options: { url: string; getToken: () => Promise<string>; environment?: string }) {
@@ -215,6 +220,8 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         if (replaySession === session) { readingReplay = false; setLogLoading(false); }
       }
     };
+    let logRetryTimer: number | undefined;
+    const logBackoff = new ReadBackoff();
     let includeResumeDetails = true;
     let currentMatchesRequest: string | null = null;
     let matchesInProgress: LobbyMatch[] = [];
@@ -263,13 +270,25 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       chatMessagesRef.current = [...indexed.values()].sort((left, right) => left.index - right.index);
       setChatMessages(chatMessagesRef.current);
     };
+    const logReadFailed = (code: string) => {
+      if (connection.coachChanges && !watchRoute && !isPermanentReadFailure(code) && logBackoff.attempts < 3) {
+        logRetryTimer = window.setTimeout(() => {
+          logRetryTimer = undefined;
+          requestLog(logHistory.current.records.length);
+        }, logBackoff.nextDelay());
+      } else {
+        logUnavailableRef.current = true;
+        setLogUnavailable(true);
+        setLogLoading(false);
+      }
+    };
     const requestLog = (from: number) => {
       if (!(matchRoute || resultRoute) || connection.expiredMatchId === matchId || !matchIdPattern.test(matchId)
-        || logRequestRef.current || logUnavailableRef.current) return;
+        || logRetryTimer !== undefined || logRequestRef.current || logUnavailableRef.current) return;
       try {
         logRequestRef.current = connection.request('matchTranscript', { matchId, from, limit: 8 });
         setLogLoading(true);
-      } catch { setLogLoading(false); }
+      } catch { logReadFailed('SEND_FAILED'); }
     };
     const appendLog = (page: TranscriptPage) => {
       if (!logHistory.current.accept(page)) return false;
@@ -292,6 +311,10 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       if (message.type === 'pending' && message.mutation && message.requestType === 'setup'
         && ['action', 'route', 'movement'].includes(message.operation)
         && !connection.liveTranscript && connection.state?.matchId === matchId) requestLog(logHistory.current.records.length);
+      if (window.matchStateObserver && (message.type === 'setupState' && message.state || message.type === 'matchTranscript'))
+        window.matchStateObserver.dispatchEvent(new CustomEvent('applied', {
+          detail: { state: connection.state, recorded: connection.appliedRecord, message },
+        }));
       if (message.type === 'status') {
         resultRequest = null;
         replaySession = null; readingReplay = false;
@@ -301,6 +324,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
           logHistory.current = new TranscriptHistory();
           setReplayHistory(undefined); setReplayRecords([]); setLogRecords([]);
         }
+        window.clearTimeout(logRetryTimer); logRetryTimer = undefined; logBackoff.reset();
         currentMatchesRequest = null; refreshQueued = false;
         includeResumeDetails = true;
         shownMatches = []; window.clearTimeout(countdownTimer);
@@ -362,7 +386,10 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       }
       if (message.type === 'setupState' && message.state?.matchId === matchId && !logRequestRef.current
         && logHistory.current.records.length <= message.state.revision) requestLog(logHistory.current.records.length);
-      if (message.type === 'setupState' && message.state?.matchId === matchId && !chatInitializedRef.current) requestChat();
+      if (message.type === 'setupState' && message.state?.matchId === matchId) {
+        chatTotalRef.current = Math.max(chatTotalRef.current, message.chatTotal ?? 0);
+        if (!chatInitializedRef.current || chatTotalRef.current > chatLoadedRef.current || message.repairChat) requestChat();
+      }
       if (message.type === 'publicationDelayed' && message.family === 'CHAT' && message.matchId === matchId) requestChat();
       if (message.type === 'setupState') setSetupErrors(message.code === 'ILLEGAL_SETUP'
         ? message.setupErrors?.length ? message.setupErrors : ['This setup is not legal. Adjust the formation and confirm again.'] : []);
@@ -370,7 +397,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         || chatSendRef.current !== null && message.requestId === chatSendRef.current);
       if (message.type === 'matchChat' && message.matchId === matchId) {
         addChat(message.page.messages);
-        chatTotalRef.current = message.page.total;
+        chatTotalRef.current = Math.max(chatTotalRef.current, message.page.total);
         if (message.requestId === chatRequestRef.current) {
           chatRequestRef.current = null; chatLoadedRef.current = message.page.next; chatInitializedRef.current = true;
           if (chatLoadedRef.current < chatTotalRef.current) requestChat();
@@ -436,15 +463,16 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         if (!appendLog(message.page)) requestLog(logHistory.current.records.length);
       }
       if (message.type === 'matchTranscript' && message.requestId !== null && message.requestId === logRequestRef.current) {
-        logRequestRef.current = null;
+        logRequestRef.current = null; logRetryTimer = undefined; logBackoff.reset();
         const page = message.page;
         if (!appendLog(page) || page.next <= page.from && page.next < page.total) throw Error('Transcript page gap');
         setLogLoading(false);
         if (logHistory.current.records.length < Math.max(page.total, (connection.state?.revision ?? -1) + 1))
           requestLog(logHistory.current.records.length);
       }
-      if (message.type === 'error' && message.requestId === logRequestRef.current) {
-        logRequestRef.current = null; logUnavailableRef.current = true; setLogUnavailable(true); setLogLoading(false);
+      if (message.type === 'error' && message.requestId != null && message.requestId === logRequestRef.current) {
+        logRequestRef.current = null;
+        logReadFailed(message.code);
       }
       const failedLaunch = message.type === 'error' && activationWindow.current?.requestId === message.requestId ? activationWindow.current : null;
       if (failedLaunch) { failedLaunch.popup?.close(); activationWindow.current = null; }
@@ -549,7 +577,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
     else if (matchRoute && connection.pending?.request.type === 'setup' && (connection.pending.request.matchId !== matchId || watchRoute))
       location.replace(matchUrl(connection.pending.request.matchId, false));
     else connection.connect();
-    return () => { rangeQueue.current?.reset(); window.clearInterval(currentMatchesTimer); window.clearTimeout(countdownTimer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); activationWindow.current?.popup?.close(); activationWindow.current = null; refreshCurrentMatches.current = null; client.current = null; connection.disconnect(); concessionRef.current = null; };
+    return () => { window.clearTimeout(logRetryTimer); rangeQueue.current?.reset(); window.clearInterval(currentMatchesTimer); window.clearTimeout(countdownTimer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); activationWindow.current?.popup?.close(); activationWindow.current = null; refreshCurrentMatches.current = null; client.current = null; connection.disconnect(); concessionRef.current = null; };
   }, [options]);
   const connection = client.current;
   const connected = status === 'Connected';
@@ -735,7 +763,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         load: () => connection.loadSkillUsePreferences(),
         update: (useCase, mode) => connection.updateSkillUsePreference(useCase, mode),
       }}
-      logRecords={logRecords} logLoading={logLoading} logUnavailable={logUnavailable}
+      playbackBaseline={connection.playbackBaseline ?? undefined} logRecords={logRecords} logLoading={logLoading} logUnavailable={logUnavailable}
       chatMessages={chatMessages} chatLoading={chatLoading} chatUnavailable={chatUnavailable} chatSendError={chatSendError} chatSent={chatSent}
       chatSending={connection.pending?.request.type === 'matchChat'} sendChat={text => run(() => {
         setChatSendError(''); chatSendRef.current = connection.request('matchChat', { operation: 'send', matchId, text }, true);

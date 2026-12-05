@@ -82,6 +82,23 @@ try {
     if (reduced) assert.ok(frames.every(frame => frame.duration <= 16));
     console.log(`PASS burst reduced=${reduced} boardLagMs=${boardLagMs.toFixed(1)} drainMs=${drainMs.toFixed(1)} revisions=30 rolls=${rolls} fullSplashes=3`);
 
+    // A terminal snapshot repairs the live board before the missing playback page arrives.
+    await reset(false);
+    const terminal = { ...state(4), phase: 'FULL_TIME' };
+    const repaired = { view: terminal, enabled: true, mode: 'live', playbackBaseline: state(0) };
+    await publish({ ...repaired, records: [records[0]] });
+    await page.waitForFunction(() => document.querySelector('#playback-state').dataset.synchronizing === 'true');
+    await page.waitForTimeout(1000);
+    assert.equal(await page.locator('#playback-state').getAttribute('data-revision'), '0');
+    await publish({ ...repaired, records: records.slice(0, 5) });
+    await page.waitForFunction(() => {
+      const { revision, active } = document.querySelector('#playback-state').dataset;
+      return revision === '4' && active === 'false';
+    });
+    const repairedRevisions = await page.evaluate(() => window.playbackFrames.map(frame => frame.revision)
+      .filter((revision, index, all) => revision > 0 && revision !== all[index - 1]));
+    assert.deepEqual(repairedRevisions, [1, 2, 3, 4]);
+
     await reset(true);
     await publish({ view: state(30), records, enabled: true, mode: 'live' });
     await page.locator('.match-splash-shade').waitFor();

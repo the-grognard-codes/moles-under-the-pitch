@@ -85,6 +85,8 @@ public final class MatchChat {
 		return new Outcome(messages.get(prior.index).asObject(), true);
 	}
 
+	int size() { return messages.size(); }
+
 	public JsonObject page(int from, int limit) {
 		rules.validatePage(from, limit, messages.size());
 		JsonArray selected = new JsonArray();

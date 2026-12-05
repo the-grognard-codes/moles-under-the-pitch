@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class Format4RecordsTest {
     private final Format4Json codec = new Format4Json();
+    private final MatchViewPatch patches = new MatchViewPatch();
     private final Format4Records records = new Format4Records();
 
     @Test
@@ -35,8 +36,8 @@ class Format4RecordsTest {
         JsonObject first = codec.readKeyframe(fixtures.get("initialKeyframe").toString()).get("view").asObject();
         JsonObject turn = codec.readRecord(fixtures.get("turn").toString());
         JsonObject end = codec.validateView(fixtures.get("after").asObject());
-        assertEquals(codec.encode(initial.get("patch").asObject()), codec.encode(records.patch(null, first)));
-        assertEquals(codec.encode(turn.get("patch").asObject()), codec.encode(records.patch(first, end)));
+        assertEquals(codec.encode(initial.get("patch").asObject()), codec.encode(patches.between(null, first)));
+        assertEquals(codec.encode(turn.get("patch").asObject()), codec.encode(patches.between(first, end)));
         assertEquals("SUSPENDED", codec.readStatus(fixtures.get("saved").toString()).get("saveResume").asObject().getString("status", null));
         assertTrue(codec.readStatus(fixtures.get("resumed").toString()).get("reaction").isNull());
     }
@@ -221,7 +222,7 @@ class Format4RecordsTest {
             assertEquals(1, next.getInt("revision", -1));
             assertTrue(next.get("at").asLong() >= codec.readRecord(start.record()).get("at").asLong());
             JsonObject after = JsonObject.readFrom(commit(restored)).get("recordedView").asObject();
-            assertEquals(codec.encode(records.patch(atStart, after)), codec.encode(next.get("patch").asObject()));
+            assertEquals(codec.encode(patches.between(atStart, after)), codec.encode(next.get("patch").asObject()));
         }
     }
 
@@ -234,18 +235,18 @@ class Format4RecordsTest {
             JsonObject changed = new JsonObject(original);
             JsonValue replacement = original.get(field).isNull() ? JsonValue.valueOf("changed") : JsonValue.NULL;
             changed.set(field, replacement);
-            JsonObject patch = records.patch(original, changed);
+            JsonObject patch = patches.between(original, changed);
             assertEquals(replacement, patch.get("sections").asObject().get(field), field);
             assertTrue(patch.get("removeSections").asArray().isEmpty(), field);
         }
         JsonObject canonical = JsonObject.readFrom(codec.encode(original));
-        JsonObject reordered = records.patch(canonical, original);
+        JsonObject reordered = patches.between(canonical, original);
         assertTrue(reordered.get("sections").asObject().isEmpty());
         assertTrue(reordered.get("players").asArray().isEmpty());
 
         JsonObject changed = JsonObject.readFrom(original.toString());
         JsonObject player = changed.get("players").asArray().get(1).asObject().set("state", "prone");
-        JsonArray players = records.patch(original, changed).get("players").asArray();
+        JsonArray players = patches.between(original, changed).get("players").asArray();
         assertEquals(1, players.size());
         assertEquals(player, players.get(0));
     }

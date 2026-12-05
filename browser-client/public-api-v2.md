@@ -380,3 +380,14 @@ During `SELECT_BLITZ_TARGET`, the active blitzer can read its range and preview 
 The reviewed plan commits through the existing version-2 `setup` request with `operation:"movement"`, `matchId`, `expectedRevision`, `playerId`, `kind`, `targetPlayerId`, and canonical `waypoints`. The server revalidates the intent at that revision, declares Move, Blitz, Foul, Pass or Hand Off if needed, executes each native move step, and starts the attack or transfer on arrival without another confirmation. Blitz selects its native target before moving. An already active mover may continue a native movement action with `kind:"move"`; this does not change its declared action. Native prompts pause the committed route, whose remaining intent is saved in the match checkpoint and resumed after the required decision. Exact request retries use the existing setup idempotency history. Spectators cannot call these reads or commit movement.
 
 During native `HIT_AND_RUN` square selection, offered `hitAndRun` actions carry canonical square targets and `hitAndRunDecline` declines the optional move. The browser renders the destinations with the pushback/follow-up arrow graphic, and submits the exact offered action on selection. The command bar labels decline as **Decline Hit and Run**. Pending, spectator and waiting-coach views cannot submit these choices.
+
+
+## Negotiated coach changes
+
+A play socket may include both `liveTranscript: true` and `coachChanges: true` when authenticating. The server echoes the capabilities it grants. Each negotiated device keeps its own match revision and pending request. An authorized load of a supported legacy match returns a full `setupState` with `coachChanges: true`, its revision, the latest transcript page when it fits, and the chat count when available. A match whose initial load omits the flag continues with full-state delivery.
+
+For a committed format-2 move, `coachRecord` is an optional, public, uncorrelated frame. It contains the stored record with a whole-section and whole-player patch in place of its state. The base is the previous **recorded** revision. Staged placements, clocks and private offers do not advance this baseline.
+
+The mandatory `coachOffer` names the match, revision and recipient role. Its patch changes the public state at that revision into the role's live state. The acting socket receives its original request ID. Other sockets receive a null ID. A null patch or a missing base triggers one authorized setup load. Transient read failures retry with backoff. When the actor's post-commit grant is unavailable, a correlated `coachReceipt` confirms acceptance without disclosing match data.
+
+Forward playback keeps its own completed revision while the live state repairs. Missing records are read from the paged transcript. A reconnect establishes a new playback baseline and preserves the unresolved mutation's request ID for an explicit retry.
