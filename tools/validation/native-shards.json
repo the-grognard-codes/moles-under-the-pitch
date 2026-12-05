@@ -80,6 +80,7 @@
       "com.fumbbl.ffb.server.match.OperatingEnvelopeTest",
       "com.fumbbl.ffb.server.match.OptionalBlockSkillUseTest",
       "com.fumbbl.ffb.server.match.OptionalReactionSkillUseTest",
+      "com.fumbbl.ffb.server.match.PassPromptRecoveryTest",
       "com.fumbbl.ffb.server.match.PreviewCopyTest",
       "com.fumbbl.ffb.server.match.PreviewCopyWorkloadTest",
       "com.fumbbl.ffb.server.match.ReactiveDecisionAllowanceTest",
