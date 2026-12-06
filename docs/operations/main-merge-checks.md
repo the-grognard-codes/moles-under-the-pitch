@@ -108,9 +108,23 @@ links, the base and head SHAs, and the merge panel as seen by the maintainer.
 | Edit time (UTC) | PR or push and head SHA | Outstanding checks | Reason | Temporary edit | Restore time (UTC) | Verification link |
 | --- | --- | --- | --- | --- | --- | --- |
 
+## Applied configuration
+
+Version `61234341` (2026-12-05 13:00:42 -05:00) allowed the admin bypass and had
+strict checks disabled. Version `61278856` (2026-12-05 22:44:20 -05:00) removed
+all bypass actors and enabled strict checks. All 15 required contexts stayed the
+same.
+See the [ruleset change recorded in #728](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/728#:~:text=61278856).
+
 ## Roll back the rollout (maintainer)
 
 Restore the strict-check flag and the admin bypass entry in
-`main-branch-protection` to their exact values in `main-protection-before.json`.
+`main-branch-protection` to their exact values in version `61234341`. The
+following command retrieves that version.
+
+```sh
+gh api repos/the-grognard-codes/moles-under-the-pitch/rulesets/27794548/history/61234341
+```
+
 Save, export again, and compare with that baseline, accounting for independently
 authorized changes since rollout. Record the reason and verification in #728.
