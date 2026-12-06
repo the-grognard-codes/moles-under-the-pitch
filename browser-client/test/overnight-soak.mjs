@@ -145,6 +145,7 @@ function instrument() {
   window.WebSocket = class extends Native {
     constructor(...rest) {
       super(...rest); soak.sockets++;
+      let precedingRecord;
       this.addEventListener('message', event => {
         let message; try { message = JSON.parse(event.data); } catch { return; }
         if (message.type === 'authentication' && message.coachChanges) {
@@ -152,14 +153,20 @@ function instrument() {
         }
         const applied = checks.get(message.requestId);
         if (applied && (message.type === 'matchTranscript' || message.type === 'error')) {
+          event.stopImmediatePropagation(); // This independently correlated read belongs to the observer.
           checks.delete(message.requestId);
           soak.checking = checks.size;
           if (JSON.stringify(stable(applied)) !== JSON.stringify(stable(message.page?.records?.[0]?.state)))
             soak.drift = 'Applied-state comparison failed at revision ' + applied.revision;
           else soak.verifiedRevision = Math.max(soak.verifiedRevision, applied.revision);
         }
+        if (message.type === 'coachRecord') {
+          precedingRecord = { matchId: message.matchId, revision: message.record.revision, bytes: new TextEncoder().encode(event.data).length };
+        }
         if (message.type === 'coachOffer') {
-          soak.arrivals.push({ at: performance.now(), wall: Date.now(), revision: message.revision, bytes: event.data.length });
+          const recordBytes = precedingRecord?.matchId === message.matchId && precedingRecord.revision === message.revision ? precedingRecord.bytes : 0;
+          precedingRecord = undefined;
+          soak.arrivals.push({ at: performance.now(), wall: Date.now(), revision: message.revision, bytes: recordBytes + new TextEncoder().encode(event.data).length });
           if (soak.arrivals.length > 20_000) soak.arrivals.splice(0, 10_000);
         }
         if (message.type === 'setupState' && message.state) {

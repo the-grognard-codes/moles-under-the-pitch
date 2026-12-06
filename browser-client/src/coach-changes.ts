@@ -41,14 +41,14 @@ export class CoachChanges {
     if (!object(value)) throw Error('Invalid coach record');
     const { patch: changes, ...record } = value;
     const revision = record.revision;
-    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 || revision > 8192)
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 || revision > 2_147_483_646)
       throw Error('Invalid coach revision');
     const update = patch(changes, revision - 1);
     const before = this.recorded;
     if (!before || before.matchId !== matchId || before.revision !== revision - 1) return null;
     const state = applyViewPatch(before, update, matchId, revision);
     const page = { formatVersion: 2, from: revision, next: revision + 1, total: revision + 1, records: [{ ...record, state }] };
-    const history = decodeTranscript(JSON.stringify({ version: 2, type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId, page }), true);
+    const history = decodeTranscript(JSON.stringify({ version: 2, type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId, page }), true, true);
     this.acceptPage(history.page.records);
     return history;
   }

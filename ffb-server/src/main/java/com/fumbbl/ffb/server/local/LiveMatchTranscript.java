@@ -33,24 +33,16 @@ final class LiveMatchTranscript {
 	}
 
 	String coachRecord() {
-		if (coachLoaded || revision < 1 || revision > 8192) return coachRecord;
+		if (coachLoaded || revision < 1) return coachRecord;
 		coachLoaded = true;
 		try {
-			JsonObject page = setup.coachRecordPage(matchId, revision);
-			if (page.getInt("formatVersion", -1) != 2 || page.getInt("from", -1) != revision - 1
-				|| page.getInt("next", -1) != revision + 1) return null;
-			JsonArray records = page.get("records").asArray();
-			JsonObject previous = records.get(0).asObject().get("state").asObject();
-			JsonObject record = new JsonObject(records.get(1).asObject());
-			JsonObject current = record.get("state").asObject();
-			if (!matchId.equals(previous.getString("matchId", "")) || previous.getInt("revision", -1) != revision - 1
-				|| !matchId.equals(current.getString("matchId", "")) || current.getInt("revision", -1) != revision) return null;
-			record.remove("state").add("patch", new MatchViewPatch().between(previous, current));
+			var change = setup.coachChange(matchId, revision);
+			if (change == null) return coachRecord;
 			String encoded = new JsonObject().add("version", 2).add("type", "coachRecord")
-				.add("matchId", matchId).add("requestId", JsonValue.NULL).add("code", "ACCEPTED").add("record", record).toString();
+				.add("matchId", matchId).add("requestId", JsonValue.NULL).add("code", "ACCEPTED").add("record", change.record()).toString();
 			if (encoded.getBytes(StandardCharsets.UTF_8).length <= BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES) {
 				coachRecord = encoded;
-				recordedState = current;
+				recordedState = change.state();
 			}
 		} catch (SQLException | RuntimeException unavailable) {
 			// The mandatory envelope will request snapshot repair.
@@ -61,9 +53,12 @@ final class LiveMatchTranscript {
 	JsonObject offer(JsonObject response, JsonObject state) {
 		JsonValue patch = recordedState == null || state.getInt("revision", -1) != revision ? JsonValue.NULL
 			: new MatchViewPatch().between(recordedState, state);
-		return new JsonObject().add("version", 2).add("type", "coachOffer").add("requestId", response.get("requestId"))
+		JsonObject offer = new JsonObject().add("version", 2).add("type", "coachOffer").add("requestId", response.get("requestId"))
 			.add("code", "ACCEPTED").add("duplicate", response.getBoolean("duplicate", false)).add("matchId", matchId)
 			.add("revision", state.getInt("revision", -1)).add("role", state.getString("callerRole", "")).add("patch", patch);
+		if (response.get("status") != null) offer.add("status", response.get("status"));
+		if (response.get("acceptedRevision") != null) offer.add("acceptedRevision", response.get("acceptedRevision"));
+		return offer;
 	}
 
 	String frame(JsonObject state) {

@@ -40,7 +40,7 @@ export function decodeRoutePreviewValue(value: unknown, allowEmpty = false): Rou
     || route.steps.length < (allowEmpty ? 0 : 1) || route.steps.length > 20) throw Error('Invalid route preview');
   const from = point(route.from);
   const remaining = integer(route.remaining, 0, 20);
-  const revision = integer(route.revision, 0, 8192);
+  const revision = integer(route.revision, 0, 2_147_483_646);
   const steps = route.steps.map(value => decodeRouteStep(value, route.routeVersion as 1 | 2 | 3 | 4));
   if (route.routeVersion !== 4 && steps.some(isJumpStep)) throw Error('Jump route unavailable');
   if (routeCost(steps) > remaining) throw Error('Route exceeds remaining movement');
