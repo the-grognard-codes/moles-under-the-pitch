@@ -195,14 +195,15 @@ test('actual CI gate requires current native reports, all server suites, and suc
     }));
     const writeReport = report => writeFile(join(directory, `native-${report.shard}.json`), JSON.stringify(report));
     await Promise.all(nativeReports.map(writeReport));
-    const runGate = result => spawnSync(process.execPath, ['tools/validation/coverage-gate.mjs', 'native', directory], {
+    const runGate = (result, contractResult = 'success') => spawnSync(process.execPath, ['tools/validation/coverage-gate.mjs', 'native', directory], {
       cwd: root, encoding: 'utf8', windowsHide: true,
       env: { ...process.env, GITHUB_SHA: 'current', GITHUB_STEP_SUMMARY: '',
-        VALIDATION_NEEDS: JSON.stringify({ changes: { result: 'failure' }, 'target-shards': { result } }) },
+        VALIDATION_NEEDS: JSON.stringify({ changes: { result: 'failure' }, 'target-shards': { result }, 'persistence-contracts': { result: contractResult } }) },
     });
     const passed = runGate('success');
     assert.equal(passed.status, 0, passed.stderr);
     assert.match(passed.stdout, /PASS complete native validation coverage/);
+    assert.match(runGate('success', 'failure').stderr, /Required job persistence-contracts: failure/);
     assert.match(runGate('cancelled').stderr, /Required job target-shards: cancelled/);
     const first = nativeReports[0];
     await writeReport({ ...first, schemaVersion: 1 });

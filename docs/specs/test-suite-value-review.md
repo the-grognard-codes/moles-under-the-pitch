@@ -61,6 +61,17 @@ Suggested fix: split by purpose.
   the default test source set (a Maven profile or a `@Tag("acceptance")`
   excluded by default) and document the command next to the spec they evidence.
 
+Issue #578 implements the database gate. Run `mutp-ci persistence-contracts` to execute the same inventory as the required Java check. The runner provisions a distinct loopback schema for every class, including classes sharing the M6 variables, and checks each fresh Surefire report. The native shards enforce the reasoned default skip allowlist for both Java test modules. [Contract inventory](../../tools/validation/persistence-contracts.json) · [Measurement exclusions](../../tools/validation/measurement-suites.txt)
+
+| Additional suite | Classification and reason |
+| --- | --- |
+| `CompactMatchStoreTest` | Contract covering durable format-4 writes, concurrent admission and process death. |
+| `StateSyncFullTimeTest` | Measurement collecting timed state-sync traces and retained-fixture results. |
+| `R5CompletedFixtureGeneratorTest` | Outside the inventory. Generates a retained current-dev acceptance fixture. |
+| `R5RestoredContinuationTest` | Outside the inventory. Requires a restored R5 acceptance database. |
+| `RecoveryArtifactInspectionTest` | Outside the inventory. Inspects an externally supplied artifact in a separate JVM. |
+
+
 `ProtocolIdLookupTest` and `BrowserV2RouteTest` also use assumptions, but only
 to guard platform capabilities (allocation tracking, IPv6 loopback). They run
 in CI; leave them.

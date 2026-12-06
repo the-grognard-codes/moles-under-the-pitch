@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.test;
 
 import com.eclipsesource.json.JsonObject;
+import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.match.MatchHistory;
 import com.fumbbl.ffb.server.match.MatchJson;
 import com.fumbbl.ffb.server.match.MatchRepository;
@@ -57,12 +58,12 @@ class RecoveryApplicationTest {
 	}
 
 	@Test void isolatedJdbcLifecyclePressure() throws Exception {
-		String url = System.getenv("R4_TEST_JDBC_URL");
+		String url = ContractDatabase.url("R4_TEST_JDBC_URL");
 		org.junit.jupiter.api.Assumptions.assumeTrue(url != null, "Opt-in isolated R4 database required");
 		System.out.println("R4_MEASUREMENT_PID=" + java.lang.ProcessHandle.current().pid());
 		assertTrue(url.startsWith("jdbc:mariadb://127.0.0.1:"));
 		String password = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(System.getenv("R4_TEST_PASSWORD_FILE"))), java.nio.charset.StandardCharsets.UTF_8).trim();
-		com.fumbbl.ffb.server.match.JdbcMatchRepository.Connections connections = () -> java.sql.DriverManager.getConnection(url, "root", password);
+		com.fumbbl.ffb.server.match.JdbcMatchRepository.Connections connections = () -> java.sql.DriverManager.getConnection(url, ContractDatabase.user(), password);
 		String databaseVersion;
 		JsonObject databaseConfig;
 		try (java.sql.Connection connection = connections.open(); java.sql.Statement statement = connection.createStatement();
@@ -123,11 +124,11 @@ class RecoveryApplicationTest {
 	}
 
 	@Test void isolatedJdbcRetentionSerializesLastSlotAndPreservesExistingCheckpoint() throws Exception {
-		String url = System.getenv("R4_TEST_JDBC_URL");
+		String url = ContractDatabase.url("R4_TEST_JDBC_URL");
 		org.junit.jupiter.api.Assumptions.assumeTrue(url != null, "Opt-in isolated R4 database required");
-		assertEquals("jdbc:mariadb://127.0.0.1:23320/ffb_local", url);
+		if (!ContractDatabase.provisioned()) assertEquals("jdbc:mariadb://127.0.0.1:23320/ffb_local", url);
 		String password = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(System.getenv("R4_TEST_PASSWORD_FILE"))), java.nio.charset.StandardCharsets.UTF_8).trim();
-		com.fumbbl.ffb.server.match.JdbcRecoveryRepository.Connections connections = () -> java.sql.DriverManager.getConnection(url, "root", password);
+		com.fumbbl.ffb.server.match.JdbcRecoveryRepository.Connections connections = () -> java.sql.DriverManager.getConnection(url, ContractDatabase.user(), password);
 		int before;
 		try (java.sql.Connection connection = connections.open(); java.sql.Statement statement = connection.createStatement();
 			java.sql.ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM ffb_match_recovery")) { assertTrue(rows.next()); before = rows.getInt(1); }

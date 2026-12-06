@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.FactoryType;
+import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted;
 import com.fumbbl.ffb.server.db.JdbcRequestConnections;
 import com.fumbbl.ffb.server.factory.SequenceGeneratorFactory;
@@ -63,7 +64,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class CompactMatchStoreTest {
-    private static final String URL = System.getenv("COMPACT_MATCH_TEST_JDBC_URL");
+    private static final String URL = ContractDatabase.url("COMPACT_MATCH_TEST_JDBC_URL");
     private static final String PASSWORD = System.getenv("COMPACT_MATCH_TEST_JDBC_PASSWORD");
     private static final String COACH = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     private static final String SPECTATOR = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
@@ -79,7 +80,7 @@ class CompactMatchStoreTest {
     private final CompactMatchStore store = new CompactMatchStore(this::connection, () -> admit.get() ? CompactMatchStore.RESERVATION_BYTES : 0);
 
     private static Connection direct() throws SQLException {
-        return DriverManager.getConnection(URL, "root", PASSWORD);
+        return DriverManager.getConnection(URL, ContractDatabase.user(), PASSWORD);
     }
 
     // Interpose at the driver's acknowledgement boundary. All SQL runs on real InnoDB connections.
@@ -111,7 +112,7 @@ class CompactMatchStoreTest {
 
     @BeforeAll static void requireTestDatabase() {
         assumeTrue(URL != null && PASSWORD != null, "Dedicated compact match schema required");
-        assertTrue(URL.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/(mutp_compact_match|ffb_compact_match_test)"));
+        assertTrue(ContractDatabase.provisioned() || URL.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/(mutp_compact_match|ffb_compact_match_test)"));
     }
 
     @BeforeEach void setup() throws Exception {
@@ -1217,7 +1218,7 @@ class CompactMatchStoreTest {
         long[][] timings = new long[anchors.length][101];
         var reader = historyReader(4);
         String pooledUrl = URL + "?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1";
-        try (var pool = new JdbcRequestConnections(pooledUrl, "root", PASSWORD, true)) {
+        try (var pool = new JdbcRequestConnections(pooledUrl, ContractDatabase.user(), PASSWORD, true)) {
             var history = new CompactMatchHistory(pool::open, id, last + 1);
             for (int anchor : anchors) {
                 long before = handlerReads(pool);

@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.local;
 
 import com.fumbbl.ffb.server.FantasyFootballServer;
+import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.db.DbConnectionManager;
 
 import org.junit.jupiter.api.Assumptions;
@@ -27,14 +28,14 @@ import static org.mockito.Mockito.mock;
 class BrowserSchemaMariaDbTest {
 
 	@Test void freshBootstrapCreatesAndVerifiesOnlyBrowserTables() throws Exception {
-		String url = System.getenv("BROWSER_ONLY_TEST_JDBC_URL");
+		String url = ContractDatabase.url("BROWSER_ONLY_TEST_JDBC_URL");
 		String passwordFile = System.getenv("BROWSER_ONLY_TEST_PASSWORD_FILE");
 		Assumptions.assumeTrue(url != null && passwordFile != null, "Dedicated empty browser schema required");
-		if (!url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_browser_only_test"))
+		if (!ContractDatabase.provisioned() && !url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_browser_only_test"))
 			throw new IllegalArgumentException("Only the isolated browser schema is allowed");
 		DbConnectionManager manager = new DbConnectionManager(mock(FantasyFootballServer.class));
 		manager.setDbUrl(url);
-		manager.setDbUser("root");
+		manager.setDbUser(ContractDatabase.user());
 		manager.setDbPassword(Files.readString(Path.of(passwordFile), StandardCharsets.UTF_8).trim());
 		try (Connection connection = manager.openDbConnection(); Statement sql = connection.createStatement();
 			 ResultSet tables = sql.executeQuery("SHOW TABLES")) {

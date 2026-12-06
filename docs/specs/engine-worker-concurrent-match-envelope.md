@@ -152,3 +152,7 @@ checks rather than an unrelated rebuild. Preserve the exact measured revision.
 The [runbook](../operations/operating-envelope-runbook.md) and [results](engine-worker-concurrent-match-envelope-outcome.md) record the declared workload, exact revisions, full-task timing, resources, outcomes, cleanup and limitations. Baseline and integrated captures are complete; target failures remain explicit and require follow-up. The revised request is linked from #39, and the TODO mirror is retained. Issue closure awaits independent review.
 
 PR #521 review corrections and current validation are recorded in the [final review outcome](../reviews/2026-11-11-pr521-final-review.md). Historical captures remain separate. The current repeated series retains all healthy reads as admitted work, includes a discarded workload warmup and records contention. Full-verification and latency target failures remain explicit.
+
+## Measurement command
+
+Run `node tools/diagnostics/run-operating-envelope.mjs <fresh-output-directory>` on the sized measurement environment. It explicitly selects `OperatingEnvelopeTest` and collects external resource samples.

@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 
@@ -30,11 +31,11 @@ class JdbcAuthorizationMariaDbTest {
 	private static final String OTHER = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 
 	@Test void joinedRefreshPreservesImmediatePermissionsAndReducesRoundTrips() throws Exception {
-		String url = System.getenv("CAPTURE_AUTH_TEST_JDBC_URL"), password = System.getenv("CAPTURE_AUTH_TEST_PASSWORD");
+		String url = ContractDatabase.url("CAPTURE_AUTH_TEST_JDBC_URL"), password = System.getenv("CAPTURE_AUTH_TEST_PASSWORD");
 		Assumptions.assumeTrue(url != null && password != null, "Opt-in empty capture authorization database required");
-		if (!url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_capture_auth_test"))
+		if (!ContractDatabase.provisioned() && !url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_capture_auth_test"))
 			throw new IllegalArgumentException("Only the isolated capture authorization test database is allowed");
-		JdbcV2PrincipalDirectory.Connections connections = () -> DriverManager.getConnection(url, "root", password);
+		JdbcV2PrincipalDirectory.Connections connections = () -> DriverManager.getConnection(url, ContractDatabase.user(), password);
 		try (Connection connection = connections.open(); Statement sql = connection.createStatement(); ResultSet rows = sql.executeQuery("SHOW TABLES")) {
 			assertFalse(rows.next(), "Test schema must be empty before writes");
 		}

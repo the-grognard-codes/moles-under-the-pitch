@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server.local;
 
+import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.db.DbConnectionManager;
 
 import org.junit.jupiter.api.Assumptions;
@@ -83,7 +84,7 @@ class Marker6SchemaTest {
 
 	@Test
 	void verifiesOptInMarkerSixMariaDbTargetReadOnly() throws Exception {
-		String url = System.getenv("M6_TEST_JDBC_URL");
+		String url = ContractDatabase.url("M6_TEST_JDBC_URL");
 		String passwordFile = System.getenv("M6_TEST_PASSWORD_FILE");
 		Assumptions.assumeTrue((url != null && !url.trim().isEmpty()) || (passwordFile != null && !passwordFile.trim().isEmpty()),
 			"Marker-6 MariaDB target is not configured");
@@ -92,9 +93,9 @@ class Marker6SchemaTest {
 		assertTrue(Files.isRegularFile(Paths.get(passwordFile)), "Marker-6 MariaDB password file is unavailable");
 		String password = new String(Files.readAllBytes(Paths.get(passwordFile)), StandardCharsets.UTF_8).trim();
 		Assumptions.assumeTrue(!password.isEmpty(), "Marker-6 MariaDB password is empty");
-		try (Connection connection = DriverManager.getConnection(url, "root", password)) { new Marker6Schema().verify(connection); }
+		try (Connection connection = DriverManager.getConnection(url, ContractDatabase.user(), password)) { new Marker6Schema().verify(connection); }
 		DbConnectionManager manager = new DbConnectionManager(mock(com.fumbbl.ffb.server.FantasyFootballServer.class));
-		manager.setDbUrl(url); manager.setDbUser("root"); manager.setDbPassword(password); manager.setDbType("mariadb");
+		manager.setDbUrl(url); manager.setDbUser(ContractDatabase.user()); manager.setDbPassword(password); manager.setDbType("mariadb");
 		new LocalSchema().initialize(manager);
 	}
 

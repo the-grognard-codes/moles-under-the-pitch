@@ -91,3 +91,7 @@ Small fixture checks caught an action-field lookup mismatch, an uninitialized sa
 The first large preparation attempt exhausted a 768 MiB heap while holding multiple complete states for round-trip checking. Preparation and verification were isolated in larger JVMs. An earlier timed loop also accumulated inline Mockito bookkeeping between completed synthetic lifetimes; disposing that bookkeeping outside the timed interval allowed the unchanged 768 MiB measurements to finish. Neither harness failure is presented as proof of a production memory leak or production out-of-memory condition.
 
 An initial direct full-checkpoint fallback control showed history growth but excluded the journal cursor's compaction work. The final experiment instead forces the actual journal boundary with journaling enabled. Only the final three runs supply the tables above; earlier controls and incomplete runs are excluded. No timing threshold, correctness assertion or measurement heap was relaxed to obtain the final result.
+
+## Measurement command
+
+Run `node tools/diagnostics/run-history-scaling.mjs --smoke` to select the generation, verification and measurement cases of `HistoryScalingWorkloadTest`. On Linux, set `CAPTURE_POWERSHELL` to the path to `pwsh`. Omit `--smoke` for the full cohorts.
