@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
 
 import com.eclipsesource.json.JsonObject;
@@ -32,11 +33,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Real transactions only in the explicitly provisioned, empty, loopback test database. */
 class RecoveryJournalMariaDbTest {
 	@Test void additiveMigrationCasCrashReconciliationAndCompactionPreserveNativeState() throws Exception {
-		String url = System.getenv("RECOVERY_JOURNAL_TEST_JDBC_URL"), password = System.getenv("RECOVERY_JOURNAL_TEST_PASSWORD");
+		String url = ContractDatabase.url("RECOVERY_JOURNAL_TEST_JDBC_URL"), password = System.getenv("RECOVERY_JOURNAL_TEST_PASSWORD");
 		Assumptions.assumeTrue(url != null && password != null, "Opt-in empty recovery journal test database required");
-		if (!url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_recovery_journal_test"))
+		if (!ContractDatabase.provisioned() && !url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_recovery_journal_test"))
 			throw new IllegalArgumentException("Only the isolated recovery journal test database is allowed");
-		JdbcRecoveryRepository.Connections connections = () -> DriverManager.getConnection(url, "root", password);
+		JdbcRecoveryRepository.Connections connections = () -> DriverManager.getConnection(url, ContractDatabase.user(), password);
 		try (Connection connection = connections.open(); Statement sql = connection.createStatement()) {
 			try (ResultSet tables = sql.executeQuery("SHOW TABLES")) { assertFalse(tables.next(), "Test schema must be empty before any write"); }
 		}
@@ -124,11 +125,11 @@ class RecoveryJournalMariaDbTest {
 	}
 
 	@Test void savedComputerJobStaysOffTheInventoryAcrossRestartAndReturnsOnResume() throws Exception {
-		String url = System.getenv("RECOVERY_JOURNAL_TEST_JDBC_URL"), password = System.getenv("RECOVERY_JOURNAL_TEST_PASSWORD");
+		String url = ContractDatabase.url("RECOVERY_JOURNAL_TEST_JDBC_URL"), password = System.getenv("RECOVERY_JOURNAL_TEST_PASSWORD");
 		Assumptions.assumeTrue(url != null && password != null, "Opt-in empty recovery journal test database required");
-		if (!url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_recovery_journal_test"))
+		if (!ContractDatabase.provisioned() && !url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_recovery_journal_test"))
 			throw new IllegalArgumentException("Only the isolated recovery journal test database is allowed");
-		JdbcRecoveryRepository.Connections connections = () -> DriverManager.getConnection(url, "root", password);
+		JdbcRecoveryRepository.Connections connections = () -> DriverManager.getConnection(url, ContractDatabase.user(), password);
 		try (Connection connection = connections.open(); Statement sql = connection.createStatement();
 			ResultSet tables = sql.executeQuery("SHOW TABLES")) {
 			assertFalse(tables.next(), "Test schema must be empty before any write");

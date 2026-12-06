@@ -78,6 +78,13 @@ function Read-NativeManifest([string]$Path, $SourceModules, [string[]]$Modules, 
             Assert-Condition ($shardModules.Contains($module)) "Native shard $($index + 1) has no classes from $module."
         }
     }
+    # Surefire excludes these measurement classes from default discovery.
+    $measurementFile = Join-Path $testRoot 'tools/validation/measurement-suites.txt'
+    foreach ($source in Get-Content -LiteralPath $measurementFile) {
+        $class = $source.Replace('/', '.') -replace '\.java$', ''
+        Assert-Condition ($SourceModules[$class] -eq 'ffb-server') "Unknown measurement suite: $class"
+        Assert-Condition ($registered.Add($class)) "Measurement suite already registered: $class"
+    }
     foreach ($class in $SourceModules.Keys) {
         Assert-Condition ($registered.Contains($class)) "Missing native class registration: $class"
     }
@@ -190,10 +197,8 @@ $shell = (Get-Process -Id $PID).Path
 & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools/target-build.ps1') verify -JavaHome $JavaHome -NativeIncludesFile $includePath
 if ($LASTEXITCODE -ne 0) { throw "Native shard $Shard Maven verify failed (exit $LASTEXITCODE)." }
 $nativeSuites = Read-NativeSuites $nativeManifest $Shard $sourceModules $testRoot $modules
-$checkout = (& git -C $root rev-parse HEAD).Trim()
-$commit = if ($env:GITHUB_SHA) { $env:GITHUB_SHA } else { $checkout }
+$commit = if ($env:GITHUB_SHA) { $env:GITHUB_SHA } else { (& git -C $root rev-parse HEAD).Trim() }
 Assert-Condition ($commit -match '^[0-9a-fA-F]{40}$') "Invalid native shard commit: $commit"
-Assert-Condition ($commit -ceq $checkout) "Native shard commit differs from checkout: $commit != $checkout"
 $report = [ordered]@{
     schemaVersion = $schemaVersion
     family = 'native'

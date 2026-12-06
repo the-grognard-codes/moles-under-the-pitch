@@ -212,10 +212,91 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  persistence-contracts:
+    name: MariaDB persistence contracts
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.java_required != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      mariadb:
+        image: mariadb:11.8.9@sha256:2439dcd7d14010ecd1ff7a4e1c5abe8e208c34fe35290744deeeaac3569043c3
+        env:
+          # Root is socket-local to the disposable container. Rotate its password
+          # before reporting healthy and keep it out of the container logs.
+          MARIADB_ROOT_HOST: localhost
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
+        ports:
+          - 127.0.0.1:3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized &&
+          { test -f /run/mutp-initialized || {
+          umask 077 && od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]' > /run/mutp-new &&
+          sed \"s/.*/SET PASSWORD FOR 'root'@'localhost' = PASSWORD('&');/\" /run/mutp-new | mariadb --protocol=socket -uroot &&
+          mv /run/mutp-new /run/mutp-bootstrap && touch /run/mutp-initialized; }; }"
+          --health-interval=3s --health-timeout=5s --health-retries=30
+    env:
+      PERSISTENCE_CONTRACTS_REQUIRED: 'true'
+      MARIADB_HOST: 127.0.0.1
+      MARIADB_PORT: '3306'
+      MARIADB_ADMIN_USER: root
+    steps:
+      - uses: actions/checkout@v6
+      - name: Ensure the MariaDB client is available
+        run: |
+          if ! command -v mariadb >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y mariadb-client
+          fi
+      - name: Verify scoped database account
+        run: |
+          if [[ "$MARIADB_ADMIN_USER" != mutp_ci && -z "${MARIADB_ADMIN_PASSWORD+x}" ]]; then
+            BOOTSTRAP_CONTAINER=$(docker ps --filter publish=3306 --format '{{.ID}}')
+            export BOOTSTRAP_CONTAINER
+            MARIADB_ADMIN_PASSWORD=$(docker exec "$BOOTSTRAP_CONTAINER" cat /run/mutp-bootstrap)
+            docker exec "$BOOTSTRAP_CONTAINER" rm /run/mutp-bootstrap
+            echo "::add-mask::$MARIADB_ADMIN_PASSWORD"
+            export MARIADB_ADMIN_PASSWORD
+          fi
+          python3 tools/validation/persistence_contracts.py setup
+      - name: Read target Java version
+        id: toolchain
+        shell: pwsh
+        run: |
+          $toolchain = Get-Content tools/target-build-toolchain.json -Raw | ConvertFrom-Json
+          "java-version=$($toolchain.java.ciVersion)" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ steps.toolchain.outputs.java-version }}
+      - name: Cache project-local Maven archive
+        uses: actions/cache@v5
+        with:
+          path: .tools/downloads
+          key: ${{ runner.os }}-maven-archive-${{ hashFiles('tools/target-build-toolchain.json') }}
+      - name: Bootstrap project Maven with Java 21
+        shell: pwsh
+        run: ./tools/bootstrap.ps1 -JavaHome $env:JAVA_HOME
+      - name: Restore project-local Maven repository
+        # Let the full reactor builds in the shards populate the shared cache.
+        uses: actions/cache/restore@v5
+        with:
+          path: .tools/repository
+          key: ${{ runner.os }}-java21-${{ hashFiles('tools/target-build-toolchain.json', '**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-java21-
+      - name: Exercise persistence gate failure cases
+        run: python3 tools/validation/test_persistence_contracts.py
+      - name: Run persistence inventory
+        timeout-minutes: 24
+        run: python3 tools/validation/persistence_contracts.py run
+      - name: Drop this invocation's schemas
+        if: ${{ always() }}
+        run: python3 tools/validation/persistence_contracts.py cleanup
+
   target:
-    # The required check confirms when Java is not required or validates all four shards.
+    # Preserve the required context for both Java validation and the docs-only skip.
     name: Java 21 target verification
-    needs: [changes, target-shards]
+    needs: [changes, target-shards, persistence-contracts]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -225,13 +306,14 @@ jobs:
       - name: Confirm Java not required
         if: env.JAVA_REQUIRED == 'false'
         env:
+          CONTRACT_RESULT: ${{ needs.persistence-contracts.result }}
           SHARD_RESULT: ${{ needs.target-shards.result }}
         run: |
-          if [[ "$SHARD_RESULT" != skipped ]]; then
-            echo "::error::Expected the Java shards to be skipped, got $SHARD_RESULT."
+          if [[ "$SHARD_RESULT" != skipped || "$CONTRACT_RESULT" != skipped ]]; then
+            echo "::error::Expected skipped shards and contracts, got $SHARD_RESULT and $CONTRACT_RESULT."
             exit 1
           fi
-          echo "Java not required for this pull request. The Java shards were intentionally skipped."
+          echo "Java not required for this pull request. The Java shards and persistence contracts were intentionally skipped."
       - uses: actions/checkout@v4
         if: env.JAVA_REQUIRED != 'false'
       - uses: actions/setup-node@v4

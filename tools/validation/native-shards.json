@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "shards": [
     [
+      "com.fumbbl.ffb.server.db.ContractDatabaseTest",
       "com.fumbbl.ffb.server.Bb2025RegistrationTest",
-      "com.fumbbl.ffb.server.db.JdbcProbeMariaDbTest",
       "com.fumbbl.ffb.server.injury.injuryType.InjuryTypeBlockBB2025Test",
       "com.fumbbl.ffb.server.local.ActiveMatchPublisherTest",
       "com.fumbbl.ffb.server.local.BrowserDiagnosticTraceTest",
@@ -65,19 +65,16 @@
       "com.fumbbl.ffb.server.local.BrowserV2LiveTranscriptTest",
       "com.fumbbl.ffb.server.local.BrowserV2RouteTest",
       "com.fumbbl.ffb.server.local.BrowserV2TransportPolicyTest",
-      "com.fumbbl.ffb.server.local.JdbcPoolMariaDbTest",
       "com.fumbbl.ffb.server.local.LocalAcceptanceTokenMintTest",
       "com.fumbbl.ffb.server.local.LocalSchemaTest",
       "com.fumbbl.ffb.server.match.ApothecaryPresentationTest",
       "com.fumbbl.ffb.server.match.BallAndFoulActionsTest",
-      "com.fumbbl.ffb.server.match.FirebaseJdbcBudgetMariaDbTest",
       "com.fumbbl.ffb.server.match.FoulBribeFlowTest",
       "com.fumbbl.ffb.server.match.JdbcMatchMembershipRepositoryTest",
       "com.fumbbl.ffb.server.match.JdbcMatchRepositoryTest",
       "com.fumbbl.ffb.server.match.JumpUpBlockPreviewTest",
       "com.fumbbl.ffb.server.match.KickoffPresentationTest",
       "com.fumbbl.ffb.server.match.LimitedActionTagsTest",
-      "com.fumbbl.ffb.server.match.OperatingEnvelopeTest",
       "com.fumbbl.ffb.server.match.OptionalBlockSkillUseTest",
       "com.fumbbl.ffb.server.match.OptionalReactionSkillUseTest",
       "com.fumbbl.ffb.server.match.PassPromptRecoveryTest",
@@ -127,10 +124,7 @@
       "com.fumbbl.ffb.server.match.DriveTrackerMatchTest",
       "com.fumbbl.ffb.server.match.DriveTrackerPresentationTest",
       "com.fumbbl.ffb.server.match.FirebaseProviderPolicyTest",
-      "com.fumbbl.ffb.server.match.HistoryScalingWorkloadTest",
-      "com.fumbbl.ffb.server.match.JdbcHealthyWorkerMariaDbTest",
       "com.fumbbl.ffb.server.match.JdbcLobbyReadMariaDbTest",
-      "com.fumbbl.ffb.server.match.JdbcRecoveryBudgetMariaDbTest",
       "com.fumbbl.ffb.server.match.JumpPlanningTest",
       "com.fumbbl.ffb.server.match.MatchAnnouncementPresentationTest",
       "com.fumbbl.ffb.server.match.MatchMemoryIsolationTest",
@@ -144,7 +138,6 @@
       "com.fumbbl.ffb.server.match.SetupSessionMovementTest",
       "com.fumbbl.ffb.server.match.SkillMarkerProjectionTest",
       "com.fumbbl.ffb.server.match.SpecialBlockActionsTest",
-      "com.fumbbl.ffb.server.match.StateSyncFullTimeTest",
       "com.fumbbl.ffb.server.match.StateSyncProjectionTest",
       "com.fumbbl.ffb.server.match.TrainingEngineHostTest",
       "com.fumbbl.ffb.server.match.Utf8SizeTest",
@@ -174,7 +167,6 @@
       "com.fumbbl.ffb.server.local.BrowserTeamJsonTest",
       "com.fumbbl.ffb.server.local.BrowserV2AdapterTest",
       "com.fumbbl.ffb.server.local.FirebaseOwnedTransportCandidateTest",
-      "com.fumbbl.ffb.server.local.JdbcBoundsMariaDbTest",
       "com.fumbbl.ffb.server.local.PublicationAuthorizationTest",
       "com.fumbbl.ffb.server.local.PublicationDeliveryTest",
       "com.fumbbl.ffb.server.match.BlockHighlightJsonTest",
@@ -222,9 +214,6 @@
     ]
   ],
   "allowedSkips": {
-    "com.fumbbl.ffb.server.db.JdbcProbeMariaDbTest": {
-      "preparedCreateRecoversThroughNestedTeamLoadWithinTheSingleProbeTask": "org.opentest4j.TestAbortedException: Assumption failed: Explicit synthetic JDBC bounds database required"
-    },
     "com.fumbbl.ffb.server.local.BrowserSchemaMariaDbTest": {
       "freshBootstrapCreatesAndVerifiesOnlyBrowserTables": "org.opentest4j.TestAbortedException: Assumption failed: Dedicated empty browser schema required"
     },
@@ -234,29 +223,14 @@
     "com.fumbbl.ffb.server.local.SkillUsePreferenceSchemaIntegrationTest": {
       "migrationPersistsIndependentAccountCasesAcrossConnectionsAndRejectsInvalidRows": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in empty skill use test database required"
     },
-    "com.fumbbl.ffb.server.match.FirebaseJdbcBudgetMariaDbTest": {
-      "realProviderAndJdbcShareTheAbsoluteRequestDeadlineIncludingLateLockWait": "org.opentest4j.TestAbortedException: Assumption failed: Explicit synthetic database and real DEV Firebase acceptance token required"
-    },
-    "com.fumbbl.ffb.server.match.HistoryScalingWorkloadTest": {
-      "verifyFixtures": "Environment variable [HISTORY_SCALING_RUN] does not exist",
-      "generateFixtures": "Environment variable [HISTORY_SCALING_RUN] does not exist",
-      "measureFixtures": "Environment variable [HISTORY_SCALING_RUN] does not exist"
-    },
     "com.fumbbl.ffb.server.match.JdbcAuthorizationMariaDbTest": {
       "joinedRefreshPreservesImmediatePermissionsAndReducesRoundTrips": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in empty capture authorization database required"
-    },
-    "com.fumbbl.ffb.server.match.JdbcHealthyWorkerMariaDbTest": {
-      "successfulHealthyAndColdProviderPathsMeasureFreshConnectionsAndFullWorkerOccupancy": "org.opentest4j.TestAbortedException: Assumption failed: Explicit synthetic JDBC bounds database required",
-      "actualFirebaseAndJdbcMeasureNativeCheckpointAndMatchedPublicationWithinOneWorkerBudget": "org.opentest4j.TestAbortedException: Assumption failed: Explicit real DEV acceptance tokens required"
     },
     "com.fumbbl.ffb.server.match.JdbcLobbyReadMariaDbTest": {
       "maximumNonresidentPageHasFixedQueriesAndPreservesPublicContent": "org.opentest4j.TestAbortedException: Assumption failed: Explicit synthetic lobby database required"
     },
     "com.fumbbl.ffb.server.match.MatchMemoryWorkloadTest": {
       "longHistoryRestoresAndSerializesWithinTheDeploymentHeap": "Environment variable [MATCH_MEMORY_WORKLOAD] does not exist"
-    },
-    "com.fumbbl.ffb.server.match.OperatingEnvelopeTest": {
-      "captureIntegratedEnvelope": "org.opentest4j.TestAbortedException: Assumption failed: Explicit isolated envelope schema required"
     },
     "com.fumbbl.ffb.server.match.PreviewCopyWorkloadTest": {
       "measureCopyAtRevision50AndBeforeFullTime": "Environment variable [PREVIEW_COPY_WORKLOAD] does not exist"
@@ -268,9 +242,6 @@
     "com.fumbbl.ffb.server.match.SessionRetentionMemoryTest": {
       "lateSessionFitsItsRetainedBudgetAndIsCollectableAfterCompletionAndIdleEviction": "Environment variable [SESSION_RETENTION_MEMORY_RUN] does not exist",
       "measureNearLimitCheckpointAndResultWithOtherResidents": "Environment variable [SESSION_RETENTION_MEMORY_RUN] does not exist"
-    },
-    "com.fumbbl.ffb.server.match.StateSyncFullTimeTest": {
-      "captureFullTimeAndCompletedLoad": "org.opentest4j.TestAbortedException: Assumption failed: Set STATE_SYNC_FULL_TIME to opt in"
     },
     "com.fumbbl.ffb.server.match.V2PreparationJdbcTest": {
       "createsJoinsRetriesReleasesAndExpiresInvitationsOnIsolatedMarker6Target": "org.opentest4j.TestAbortedException: Assumption failed: Set isolated M6_TEST_JDBC_URL and M6_TEST_PASSWORD_FILE to run MariaDB acceptance"
@@ -295,23 +266,11 @@
     }
   },
   "allowedEmptySuites": {
-    "com.fumbbl.ffb.server.local.JdbcBoundsMariaDbTest": [
-      "JDBC_BOUNDS_TEST_URL",
-      "JDBC_BOUNDS_TEST_PASSWORD"
-    ],
-    "com.fumbbl.ffb.server.local.JdbcPoolMariaDbTest": [
-      "JDBC_BOUNDS_TEST_URL",
-      "JDBC_BOUNDS_TEST_PASSWORD"
-    ],
     "com.fumbbl.ffb.server.match.CompactMatchStoreTest": [
       "COMPACT_MATCH_TEST_JDBC_URL",
       "COMPACT_MATCH_TEST_JDBC_PASSWORD"
     ],
     "com.fumbbl.ffb.server.match.JdbcPublicationMariaDbTest": [
-      "JDBC_BOUNDS_TEST_URL",
-      "JDBC_BOUNDS_TEST_PASSWORD"
-    ],
-    "com.fumbbl.ffb.server.match.JdbcRecoveryBudgetMariaDbTest": [
       "JDBC_BOUNDS_TEST_URL",
       "JDBC_BOUNDS_TEST_PASSWORD"
     ]

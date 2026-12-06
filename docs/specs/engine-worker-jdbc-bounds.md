@@ -267,3 +267,13 @@ validated and committed before B began. The [outcome report](engine-worker-jdbc-
 records settings, failure classification, matched connection/p99 evidence, the
 #506 sequencing decision, real MariaDB fault outcomes, review fixes and validation.
 Independent slice acceptance does not claim production-provider integration.
+
+## Measurement command
+
+With the synthetic loopback schema and fixture variables described in the outcome, run the bounds measurement with the pinned Java toolchain.
+
+```powershell
+./tools/target-build.ps1 test -Module ffb-server -Test JdbcBoundsMariaDbTest
+```
+
+The same selector accepts `JdbcPoolMariaDbTest`, `JdbcProbeMariaDbTest`, `JdbcRecoveryBudgetMariaDbTest`, `JdbcHealthyWorkerMariaDbTest`, or `FirebaseJdbcBudgetMariaDbTest`. The real-provider cases also require DEV tokens.

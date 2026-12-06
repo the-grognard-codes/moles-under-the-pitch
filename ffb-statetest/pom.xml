@@ -16,6 +16,13 @@
     <dependencies>
         <dependency>
             <groupId>com.fumbbl.ffb</groupId>
+            <artifactId>ffb-server</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.fumbbl.ffb</groupId>
             <artifactId>ffb-common</artifactId>
             <version>${project.version}</version>
         </dependency>

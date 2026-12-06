@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.db.JdbcRequestConnections;
 import com.fumbbl.ffb.server.local.BrowserConnection;
 import com.fumbbl.ffb.server.local.BrowserSavedTeamJson;
@@ -35,11 +36,11 @@ import static org.mockito.Mockito.when;
 /** Opt-in real-driver page capture. The runner owns an empty synthetic schema. */
 class JdbcLobbyReadMariaDbTest {
 	@Test void maximumNonresidentPageHasFixedQueriesAndPreservesPublicContent() throws Exception {
-		String url = System.getenv("LOBBY_READ_TEST_URL"), password = System.getenv("LOBBY_READ_TEST_PASSWORD");
+		String url = ContractDatabase.url("LOBBY_READ_TEST_URL"), password = System.getenv("LOBBY_READ_TEST_PASSWORD");
 		Assumptions.assumeTrue(url != null && password != null, "Explicit synthetic lobby database required");
-		if (!url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_lobby_read_test")) throw new IllegalArgumentException("Synthetic schema only");
+		if (!ContractDatabase.provisioned() && !url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_lobby_read_test")) throw new IllegalArgumentException("Synthetic schema only");
 		url += "?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1";
-		try (Connection connection = DriverManager.getConnection(url, "root", password); var sql = connection.createStatement()) {
+		try (Connection connection = DriverManager.getConnection(url, ContractDatabase.user(), password); var sql = connection.createStatement()) {
 			try (var rows = sql.executeQuery("SHOW TABLES")) { assertFalse(rows.next()); }
 			sql.execute("CREATE TABLE ffb_local_schema(version INT PRIMARY KEY)");
 			sql.execute("INSERT INTO ffb_local_schema VALUES (8)");
@@ -53,7 +54,7 @@ class JdbcLobbyReadMariaDbTest {
 		AtomicInteger opens = new AtomicInteger();
 		JsonArray samples = new JsonArray();
 		JsonArray lanes = new JsonArray();
-		try (JdbcRequestConnections connections = new JdbcRequestConnections(url, "root", password)) {
+		try (JdbcRequestConnections connections = new JdbcRequestConnections(url, ContractDatabase.user(), password)) {
 			JdbcMatchRepository prepared = new JdbcMatchRepository(() -> { opens.incrementAndGet(); return connections.open(); });
 			SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
 			List<String> ids = new ArrayList<>();

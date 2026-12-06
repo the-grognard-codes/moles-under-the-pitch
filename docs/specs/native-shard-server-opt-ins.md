@@ -2,6 +2,8 @@
 
 For issue #621, the server test sources and Surefire reports were checked against the 19 method allowances and four class allowances added to [the native shard manifest](../../tools/validation/native-shards.json). These prerequisites were already part of the tests. Checks provides neither the isolated MariaDB fixtures and DEV credentials nor the diagnostic workload opt-ins. The validator compares method names and observed skip reasons to the manifest exactly. [Issue #621](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/621) · [PR #625](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/625)
 
+The table records the #621 review. Issue #578 subsequently moved the measurement suites behind explicit selectors and added a required database job for the persistence contracts. [Current contract coverage](persistence-contracts-outcome.md)
+
 ## Method allowances
 
 | Server class | Allowed method | Reason for opting in |
