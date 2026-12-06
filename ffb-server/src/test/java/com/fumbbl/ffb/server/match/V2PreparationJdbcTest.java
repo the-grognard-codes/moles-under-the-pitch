@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
 import com.eclipsesource.json.JsonObject;
+import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.team.JdbcSavedTeamRepository;
 import com.fumbbl.ffb.server.team.SavedTeamService;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
@@ -31,11 +32,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class V2PreparationJdbcTest {
 	@Test
 	void createsJoinsRetriesReleasesAndExpiresInvitationsOnIsolatedMarker6Target() throws Exception {
-		String url = System.getenv("M6_TEST_JDBC_URL"), passwordFile = System.getenv("M6_TEST_PASSWORD_FILE");
+		String url = ContractDatabase.url("M6_TEST_JDBC_URL"), passwordFile = System.getenv("M6_TEST_PASSWORD_FILE");
 		Assumptions.assumeTrue(url != null && passwordFile != null, "Set isolated M6_TEST_JDBC_URL and M6_TEST_PASSWORD_FILE to run MariaDB acceptance");
 		Path passwordPath = Paths.get(passwordFile); if (!passwordPath.isAbsolute()) throw new IllegalArgumentException("M6_TEST_PASSWORD_FILE must be absolute");
 		String password = new String(Files.readAllBytes(passwordPath)).trim();
-		V2PreparationService.Connections connections = () -> DriverManager.getConnection(url, "root", password);
+		V2PreparationService.Connections connections = () -> DriverManager.getConnection(url, ContractDatabase.user(), password);
 		RosterCatalog catalog = new RosterCatalog(); String home = UUID.randomUUID().toString(), away = UUID.randomUUID().toString(), other = UUID.randomUUID().toString();
 		insertAccount(connections, home); insertAccount(connections, away); insertAccount(connections, other);
 		SavedTeamService teams = new SavedTeamService(new JdbcSavedTeamRepository(connections::open, true), catalog);

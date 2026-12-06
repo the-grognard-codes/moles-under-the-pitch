@@ -1,0 +1,81 @@
+[
+  {
+    "suite": "com.fumbbl.ffb.server.local.SkillUsePreferenceSchemaIntegrationTest",
+    "module": "ffb-server",
+    "url": "SKILL_USE_TEST_JDBC_URL",
+    "password": "SKILL_USE_TEST_PASSWORD"
+  },
+  {
+    "suite": "com.fumbbl.ffb.server.local.Marker6SchemaTest",
+    "module": "ffb-server",
+    "url": "M6_TEST_JDBC_URL",
+    "password": "M6_TEST_PASSWORD_FILE",
+    "marker": 12
+  },
+  {
+    "suite": "com.fumbbl.ffb.server.local.BrowserSchemaMariaDbTest",
+    "module": "ffb-server",
+    "url": "BROWSER_ONLY_TEST_JDBC_URL",
+    "password": "BROWSER_ONLY_TEST_PASSWORD_FILE"
+  },
+  {
+    "suite": "com.fumbbl.ffb.server.match.RecoveryJournalMariaDbTest",
+    "module": "ffb-server",
+    "url": "RECOVERY_JOURNAL_TEST_JDBC_URL",
+    "password": "RECOVERY_JOURNAL_TEST_PASSWORD"
+  },
+  {
+    "suite": "com.fumbbl.ffb.server.match.CompactMatchStoreTest",
+    "module": "ffb-server",
+    "url": "COMPACT_MATCH_TEST_JDBC_URL",
+    "password": "COMPACT_MATCH_TEST_JDBC_PASSWORD"
+  },
+  {
+    "suite": "com.fumbbl.ffb.server.match.JdbcAuthorizationMariaDbTest",
+    "module": "ffb-server",
+    "url": "CAPTURE_AUTH_TEST_JDBC_URL",
+    "password": "CAPTURE_AUTH_TEST_PASSWORD"
+  },
+  {
+    "suite": "com.fumbbl.ffb.server.match.JdbcPublicationMariaDbTest",
+    "module": "ffb-server",
+    "url": "JDBC_BOUNDS_TEST_URL",
+    "password": "JDBC_BOUNDS_TEST_PASSWORD"
+  },
+  {
+    "suite": "com.fumbbl.ffb.server.match.JdbcLobbyReadMariaDbTest",
+    "module": "ffb-server",
+    "url": "LOBBY_READ_TEST_URL",
+    "password": "LOBBY_READ_TEST_PASSWORD"
+  },
+  {
+    "suite": "com.fumbbl.ffb.server.match.V2PreparationJdbcTest",
+    "module": "ffb-server",
+    "url": "M6_TEST_JDBC_URL",
+    "password": "M6_TEST_PASSWORD_FILE",
+    "marker": 12
+  },
+  {
+    "suite": "com.fumbbl.ffb.test.V2RuntimeIntegrationTest",
+    "module": "ffb-statetest",
+    "url": "M6_TEST_JDBC_URL",
+    "password": "M6_TEST_PASSWORD_FILE",
+    "marker": 12,
+    "cases": [
+      "twoAccountsAndViewerShareNativeStateAndRecoverWithoutReexecuting",
+      "lostResultAcknowledgementPublishesFullTimeOnceAndExactRetryKeepsTheCheckpoint",
+      "uncertainTerminalCommitPublishesOneFinalFrameAfterExactRetry"
+    ]
+  },
+  {
+    "suite": "com.fumbbl.ffb.test.RecoveryApplicationTest",
+    "module": "ffb-statetest",
+    "url": "R4_TEST_JDBC_URL",
+    "password": "R4_TEST_PASSWORD_FILE",
+    "marker": 6,
+    "cases": [
+      "isolatedJdbcLifecyclePressure",
+      "isolatedJdbcRetentionSerializesLastSlotAndPreservesExistingCheckpoint"
+    ]
+  }
+]

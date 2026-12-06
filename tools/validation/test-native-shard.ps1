@@ -19,6 +19,12 @@ function New-TestSource([string]$Sources, [string]$Class) {
 }
 foreach ($class in ($serverClasses + $extraServer)) { New-TestSource $serverSources $class }
 foreach ($class in $stateClasses) { New-TestSource $stateSources $class }
+$measurement = 'com.fumbbl.ffb.server.MeasurementTest'
+New-TestSource $serverSources $measurement
+$measurementDirectory = Join-Path $fixture 'tools/validation'
+New-Item -ItemType Directory -Force -Path $measurementDirectory | Out-Null
+$measurementSource = $measurement.Replace('.', '/') + '.java'
+Set-Content -LiteralPath (Join-Path $measurementDirectory 'measurement-suites.txt') -Value $measurementSource -Encoding Ascii
 $reason = 'org.opentest4j.TestAbortedException: Assumption failed: intentional fixture'
 $original = [ordered]@{
     schemaVersion = 2

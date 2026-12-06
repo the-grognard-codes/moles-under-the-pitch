@@ -13,7 +13,7 @@ const needs = JSON.parse(process.env.VALIDATION_NEEDS);
 // An inconclusive classification requires Java. Only execution dependencies count in this gate.
 if (family === 'native') delete needs.changes;
 const dependencies = {
-  native: ['target-shards'],
+  native: ['target-shards', 'persistence-contracts'],
   static: ['static-checks', 'hosted-browser', 'browser-interactions'],
   browser: ['resolve', 'hosted-browser', 'browser-interactions'],
 };

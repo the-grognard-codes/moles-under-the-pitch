@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.db.JdbcRequestConnections;
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
 import com.fumbbl.ffb.server.local.BrowserMatchServlet;
@@ -77,9 +78,9 @@ class JdbcPublicationMariaDbTest {
 	private JdbcV2PrincipalDirectory directory;
 
 	@BeforeAll void schema() throws Exception {
-		base = System.getenv("JDBC_BOUNDS_TEST_URL"); password = System.getenv("JDBC_BOUNDS_TEST_PASSWORD");
+		base = ContractDatabase.url("JDBC_BOUNDS_TEST_URL"); password = System.getenv("JDBC_BOUNDS_TEST_PASSWORD");
 		Assumptions.assumeTrue(base != null && password != null, "Explicit synthetic publication database required");
-		if (!base.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_jdbc_bounds_test")) throw new IllegalArgumentException("Only synthetic JDBC bounds schema allowed");
+		if (!ContractDatabase.provisioned() && !base.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_jdbc_bounds_test")) throw new IllegalArgumentException("Only synthetic JDBC bounds schema allowed");
 		url = base + "?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1";
 		try (Connection connection = direct(); Statement sql = connection.createStatement()) {
 			try (var rows = sql.executeQuery("SHOW TABLES")) { assertFalse(rows.next(), "Synthetic schema must start empty"); }
@@ -91,7 +92,7 @@ class JdbcPublicationMariaDbTest {
 			sql.executeUpdate("INSERT INTO ffb_prepared_matches VALUES ('" + MATCH + "',3,'{}')");
 		}
 		when(clock.millis()).thenAnswer(ignored -> millis.get());
-		connections = new JdbcRequestConnections(url, "root", password, true);
+		connections = new JdbcRequestConnections(url, ContractDatabase.user(), password, true);
 		directory = new JdbcV2PrincipalDirectory(this::counted, clock);
 	}
 	@BeforeEach void identities() throws Exception {
@@ -287,7 +288,7 @@ class JdbcPublicationMariaDbTest {
 		return targets;
 	}
 	private String account(int index) { return "aaaaaaaa-aaaa-aaaa-aaaa-%012d".formatted(index); }
-	private Connection direct() throws Exception { return DriverManager.getConnection(url, "root", password); }
+	private Connection direct() throws Exception { return DriverManager.getConnection(url, ContractDatabase.user(), password); }
 	private void change(String command) throws Exception { try (Connection connection = direct(); Statement sql = connection.createStatement()) { sql.executeUpdate(command); } }
 	private Connection counted() throws java.sql.SQLException {
 		Connection raw = connections.open();

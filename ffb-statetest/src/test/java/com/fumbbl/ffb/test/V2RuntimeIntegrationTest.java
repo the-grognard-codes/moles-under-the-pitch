@@ -3,6 +3,7 @@ package com.fumbbl.ffb.test;
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.db.JdbcConnections;
 import com.fumbbl.ffb.server.local.BrowserConnection;
 import com.fumbbl.ffb.server.local.BrowserSavedTeamJson;
@@ -56,11 +57,11 @@ class V2RuntimeIntegrationTest {
 	private static final int SCHEMA_VERSION = 12;
 
 	@Test void twoAccountsAndViewerShareNativeStateAndRecoverWithoutReexecuting() throws Exception {
-		String url = System.getenv("M6_TEST_JDBC_URL");
+		String url = ContractDatabase.url("M6_TEST_JDBC_URL");
 		assumeTrue(url != null, "Opt-in isolated current-schema database required");
 		assertTrue(url.startsWith("jdbc:mariadb://127.0.0.1:"));
 		String password = new String(Files.readAllBytes(Paths.get(System.getenv("M6_TEST_PASSWORD_FILE"))), StandardCharsets.UTF_8).trim();
-		JdbcConnections connections = () -> DriverManager.getConnection(url, "root", password);
+		JdbcConnections connections = () -> DriverManager.getConnection(url, ContractDatabase.user(), password);
 		try (Connection connection = connections.open(); java.sql.Statement statement = connection.createStatement(); java.sql.ResultSet rows = statement.executeQuery("SELECT version FROM ffb_local_schema")) {
 			assertTrue(rows.next()); assertEquals(SCHEMA_VERSION, rows.getInt(1));
 		}
@@ -144,11 +145,11 @@ class V2RuntimeIntegrationTest {
 	}
 
 	private void assertTerminalPublication(boolean loseCheckpointAcknowledgement) throws Exception {
-		String url = System.getenv("M6_TEST_JDBC_URL");
+		String url = ContractDatabase.url("M6_TEST_JDBC_URL");
 		assumeTrue(url != null, "Opt-in isolated current-schema database required");
 		assertTrue(url.startsWith("jdbc:mariadb://127.0.0.1:"));
 		String password = new String(Files.readAllBytes(Paths.get(System.getenv("M6_TEST_PASSWORD_FILE"))), StandardCharsets.UTF_8).trim();
-		JdbcConnections connections = () -> DriverManager.getConnection(url, "root", password);
+		JdbcConnections connections = () -> DriverManager.getConnection(url, ContractDatabase.user(), password);
 		try (Connection connection = connections.open(); java.sql.Statement statement = connection.createStatement();
 			java.sql.ResultSet rows = statement.executeQuery("SELECT version FROM ffb_local_schema")) {
 			assertTrue(rows.next()); assertEquals(SCHEMA_VERSION, rows.getInt(1));

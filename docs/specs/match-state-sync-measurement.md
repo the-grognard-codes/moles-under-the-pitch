@@ -115,3 +115,7 @@ Also in scope, from #548: the scripts share the statistics and file helpers that
 
 - Unit, browser and game-server build tests should be performed after code changes are complete.
 - Failures in these tests should prompt one or more debug session rounds until the code is clear, a roadblock is encountered, or user input is needed.
+
+## Measurement command
+
+With the isolated state-sync schema and capture environment configured, run `./tools/target-build.ps1 test -Module ffb-server -Test StateSyncFullTimeTest` to capture full-time and subsequent load timings.

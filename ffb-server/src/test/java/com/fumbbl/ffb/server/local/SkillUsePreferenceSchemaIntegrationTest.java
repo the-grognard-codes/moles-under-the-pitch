@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server.local;
 
+import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.db.JdbcConnections;
 
 import com.fumbbl.ffb.server.match.JdbcMatchMembershipRepository;
@@ -38,11 +39,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Opt-in real MariaDB check; refuses every database except an empty dedicated test schema. */
 class SkillUsePreferenceSchemaIntegrationTest {
 	@Test void migrationPersistsIndependentAccountCasesAcrossConnectionsAndRejectsInvalidRows() throws Exception {
-		String url = System.getenv("SKILL_USE_TEST_JDBC_URL"), password = System.getenv("SKILL_USE_TEST_PASSWORD");
+		String url = ContractDatabase.url("SKILL_USE_TEST_JDBC_URL"), password = System.getenv("SKILL_USE_TEST_PASSWORD");
 		Assumptions.assumeTrue(url != null && password != null, "Opt-in empty skill use test database required");
-		if (!url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_skill_use_preferences_test"))
+		if (!ContractDatabase.provisioned() && !url.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_skill_use_preferences_test"))
 			throw new IllegalArgumentException("Only the isolated loopback skill use test database is allowed");
-		try (Connection connection = DriverManager.getConnection(url, "root", password); Statement statement = connection.createStatement()) {
+		try (Connection connection = DriverManager.getConnection(url, ContractDatabase.user(), password); Statement statement = connection.createStatement()) {
 			try (ResultSet tables = statement.executeQuery("SHOW TABLES")) { assertFalse(tables.next(), "Test schema must be empty before any write"); }
 			try {
 				LocalAcceptanceBootstrap.executeResource(statement, "/local-schema/006-v2-membership.sql");
@@ -53,9 +54,9 @@ class SkillUsePreferenceSchemaIntegrationTest {
 				String first = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", second = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 				statement.execute("INSERT INTO ffb_v2_account VALUES ('" + first + "','ACTIVE'),('" + second + "','ACTIVE')");
 				SavedTeamService teams = new SavedTeamService(new JdbcSavedTeamRepository(
-					() -> DriverManager.getConnection(url, "root", password), true), new RosterCatalog());
+					() -> DriverManager.getConnection(url, ContractDatabase.user(), password), true), new RosterCatalog());
 				String teamId = teams.create(first, "before_migration", draft("Before Migration")).document.teamId;
-				JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(() -> DriverManager.getConnection(url, "root", password));
+				JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(() -> DriverManager.getConnection(url, ContractDatabase.user(), password));
 				String retained = "33333333-3333-3333-3333-333333333333", fresh = "44444444-4444-4444-4444-444444444444";
 				assertTrue(recovery.save(new RecoveryRepository.Record(retained, 1, "{}"), 0));
 				LocalAcceptanceBootstrap.executeResource(statement, "/local-schema/008-skill-use-preferences.sql");
@@ -74,7 +75,7 @@ class SkillUsePreferenceSchemaIntegrationTest {
 					() -> teams.create(first, "duplicate_name", draft("AFTER MIGRATION"))).code);
 				statement.execute("INSERT INTO ffb_v2_match_members VALUES ('11111111-1111-1111-1111-111111111111','" + first + "','home'),('22222222-2222-2222-2222-222222222222','" + first + "','away')");
 				JdbcConnections connections = () -> {
-					Connection opened = DriverManager.getConnection(url, "root", password); opened.setAutoCommit(false); return opened;
+					Connection opened = DriverManager.getConnection(url, ContractDatabase.user(), password); opened.setAutoCommit(false); return opened;
 				};
 				JdbcSkillUsePreferenceRepository deviceOne = new JdbcSkillUsePreferenceRepository(connections);
 				JdbcSkillUsePreferenceRepository deviceTwo = new JdbcSkillUsePreferenceRepository(connections);
