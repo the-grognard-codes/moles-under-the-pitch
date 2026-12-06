@@ -6,6 +6,7 @@
 [Prior worker run](mutp-worker-pr-71-wsl.md) ·
 [Agent-configs parity issue #38](https://github.com/the-grognard-codes/the-grognards-agent-configs/issues/38) ·
 [Runner update #82](https://github.com/the-grognard-codes/the-grognards-agent-configs/issues/82)
+· [Rerun after agent-configs #87](mutp-ci-parity-7a2b37bb7.md)
 
 ## Dispatcher and image
 
