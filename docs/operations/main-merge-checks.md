@@ -120,10 +120,12 @@ See the [ruleset change recorded in #728](https://github.com/the-grognard-codes/
 
 Restore the strict-check flag and the admin bypass entry in
 `main-branch-protection` to their exact values in version `61234341`. The
-following command retrieves that version.
+following command saves the ruleset state from that version as the rollback
+baseline.
 
 ```sh
-gh api repos/the-grognard-codes/moles-under-the-pitch/rulesets/27794548/history/61234341
+gh api repos/the-grognard-codes/moles-under-the-pitch/rulesets/27794548/history/61234341 \
+  --jq '.state' > main-protection-rollback-baseline.json
 ```
 
 Save, export again, and compare with that baseline, accounting for independently
