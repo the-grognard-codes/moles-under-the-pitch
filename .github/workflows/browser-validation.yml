@@ -52,6 +52,11 @@ jobs:
           BROWSER_COMMIT: ${{ needs.resolve.outputs.commit }}
         run: node tools/validation/resolve-browser-commit.mjs --checkout
       - run: npm ci --prefix browser-client
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('browser-client/package-lock.json') }}
       - run: npx playwright install --with-deps chromium
         working-directory: browser-client
       - run: npm run build --prefix site
@@ -91,6 +96,11 @@ jobs:
           BROWSER_COMMIT: ${{ needs.resolve.outputs.commit }}
         run: node tools/validation/resolve-browser-commit.mjs --checkout
       - run: npm ci --prefix browser-client
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('browser-client/package-lock.json') }}
       - run: npx playwright install --with-deps chromium
         working-directory: browser-client
       - name: Run the complete assigned interaction shard
