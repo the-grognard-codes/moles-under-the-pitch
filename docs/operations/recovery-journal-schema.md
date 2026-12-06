@@ -149,3 +149,62 @@ The scope follows the [reader and writer ownership list](https://github.com/the-
 Run `bash tools/test/compact-match-backup.sh` from the repository root to repeat
 the binary backup, interruption, rollback and parity checks. It starts a private
 socket-only MariaDB instance and removes the temporary data after the check.
+
+### Rehearse the storage cutover on a disposable copy (#679)
+
+Use Linux, Bash, the MariaDB server and clients, JDK 21, Python 3, Node,
+curl, OpenSSL and unzip. The acceptance profile requires loopback port 23318
+to be free. Build two server distributions. For marker 11 use commit
+`f892fa5173d4e2a2b06d2ea636d620011bd1dcda` (the parent of the marker-12
+change). For marker 12 use the candidate checkout. In each checkout run
+`mvn -pl ffb-server -am package -DskipTests`. Keep the resulting
+`ffb-server/target/ffb-server.zip` files separately and record both revisions.
+
+Run the following from the candidate root. The first command takes only the two
+distribution files. It creates a private data directory, starts its own MariaDB
+on loopback, and timestamps the steps in UTC. It uses a synthetic Firebase
+credential to initialize the server and probes the loopback engine health route.
+The other commands exercise the maximum binary snapshot and the application
+readers on dedicated contract schemas.
+
+```sh
+bash tools/test/storage-cutover.sh "$MARKER11_ZIP" "$MARKER12_ZIP"
+bash tools/test/compact-match-backup.sh
+mutp-ci persistence-contracts
+```
+
+1. Bootstrap marker 11 with its own build. Seed memberships (including a
+   non-null expiry acknowledgement), account identity and scope, teams,
+   preferences, historical settings and legacy match data. Start the server,
+   require HTTP 204 from engine health, then stop it and take the marker-11
+   backup with all writers stopped.
+2. Restore to a copy and interrupt the migration after its first committed
+   `CREATE TABLE`. Check marker 11 and the backup tool's refusal. Leave the
+   partial copy alone. Restore to a fresh database, check dump parity and retry
+   the complete migration.
+3. Add compact rows and a post-backup settings write. Back up marker 12, restore
+   it to the empty service database and compare the entire dump. Start the
+   marker-12 build, require HTTP 204 from engine health, stop it and read both
+   storage formats. In the contract run, check `mixedWorkerKeepsChatInEachMatchStorage`
+   and `mixedColdLobbyAndComputerProbesReadOnlyCommittedSummaries` for application
+   routing, and `completedPreparationAgreesWithTheFinalRecordAndRejectsAChangedSeal`
+   for the result reader. These cases use the test-only compact writer.
+4. On the restored marker-12 copy, check the review tool's inventory, external
+   references and triggers. Run its game-only delete transaction. Verify every
+   selected table is empty and compare ordered dumps of every retained table
+   before and after, including both memberships and the acknowledgement value.
+   If the clear or comparison fails, restore the verified marker-12 dump into a
+   fresh empty database before retrying.
+5. Stop the candidate. Pair the older distribution with a fresh restore of the
+   marker-11 backup. Verify whole-database parity, restart that build and
+   require HTTP 204 from engine health. Compare the settings value with the
+   retained marker-12 copy.
+   The recovery point is the marker-11 backup. **All later writes, including
+   account and settings changes, are absent from the rolled-back database.**
+   Keep the newer database for reconciliation. Get the maintainer's agreement
+   to the recovery point before reopening writes on any eventual cutover.
+   If either build verification or dump parity fails, keep writers stopped,
+   check the distribution and dump identities, and restore a known matching pair
+   into a fresh database. The rehearsal removes its synthetic copies on exit.
+
+[Recorded rehearsal](../specs/match-state-sync-11a-outcome.md)

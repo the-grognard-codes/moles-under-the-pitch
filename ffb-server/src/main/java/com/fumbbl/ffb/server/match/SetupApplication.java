@@ -52,7 +52,7 @@ public final class SetupApplication {
 	private final RecoveryRepository recovery;
 	private final boolean defaultSetup;
 	private final boolean saveResume;
-	private final Clock clock;
+	private final MatchClock clock;
 	private SkillUsePreferenceService skillUsePreferences;
 	public interface StorageAdmission { void requireAvailable() throws SQLException; }
 	private StorageAdmission storageAdmission = () -> { };
@@ -232,11 +232,17 @@ public final class SetupApplication {
 
 	/** Production injects the policy shared by repositories and an explicitly configured OOM tracker. */
 	public SetupApplication(FantasyFootballServer server, MatchService matches, RecoveryRepository recovery, boolean defaultSetup, Clock clock, boolean saveResume, MatchMemoryBudget memoryBudget, MatchSafetyJournal safety) {
+		this(server, matches, recovery, defaultSetup, clock, saveResume, memoryBudget, safety, null);
+	}
+
+	SetupApplication(FantasyFootballServer server, MatchService matches, RecoveryRepository recovery, boolean defaultSetup,
+		Clock clock, boolean saveResume, MatchMemoryBudget memoryBudget, MatchSafetyJournal safety, CompactMatchStore compactStore) {
 		if ((defaultSetup || saveResume) && recovery == null) throw new IllegalArgumentException("Versioned setup requires recovery");
 		if (saveResume && !defaultSetup) throw new IllegalArgumentException("Save/resume requires the default checkpoint runtime");
 		this.defaultSetup = defaultSetup;
 		this.saveResume = saveResume;
-		this.clock = Objects.requireNonNull(clock);
+		this.compactStore = compactStore;
+		this.clock = new MatchClock(Objects.requireNonNull(clock));
 		this.memoryBudget = Objects.requireNonNull(memoryBudget);
 		this.safety = Objects.requireNonNull(safety);
 		safety.configureResidentMatches(this::trackedMatches);
@@ -251,12 +257,11 @@ public final class SetupApplication {
 
 	static SetupApplication compactForTests(FantasyFootballServer server, MatchService matches, Clock clock,
 		CompactMatchStore store, RecoveryRepository legacy) {
-		SetupApplication application = new SetupApplication(server, matches, legacy, false, new MatchClock(clock), false);
-		application.compactStore = Objects.requireNonNull(store);
-		return application;
+		return new SetupApplication(server, matches, legacy, false, clock, false, new MatchMemoryBudget(),
+			new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED), Objects.requireNonNull(store));
 	}
 
-	private CompactMatchStore compactStore;
+	private final CompactMatchStore compactStore;
 	private boolean usesCompactStorage(String id) throws SQLException {
 		if (compactStore == null) return false;
 		var resident = sessions.get(id);
@@ -1623,7 +1628,7 @@ public final class SetupApplication {
 
 	/** Use the same time for lobby expiry, the client countdown and serialized admission. */
 	public long retentionTime(long sample) {
-		return clock instanceof MatchClock monotonic ? monotonic.observe(sample) : sample;
+		return clock.observe(sample);
 	}
 
 	private Map<String, JsonObject> browseStates(List<String> ids, Map<String, MatchDocument> resumeDocuments, long now,

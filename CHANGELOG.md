@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep match expiry time from moving backward when the server clock is corrected.
+
 - Require the MariaDB persistence contracts to pass on pull requests that need Java validation.
 
 - Send coaches the changes from each move and their own available actions. A missed update triggers a match reload while playback catches up in order.
