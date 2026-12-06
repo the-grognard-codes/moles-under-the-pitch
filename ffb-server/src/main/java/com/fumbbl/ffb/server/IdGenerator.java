@@ -5,6 +5,7 @@ package com.fumbbl.ffb.server;
  * @author Kalimar
  */
 public class IdGenerator {
+	// Throwaway change for the #728 merge-enforcement test. Do not merge.
 
 	private long fLastId;
 
