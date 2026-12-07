@@ -42,3 +42,8 @@ The unsharded Maven test and clean-install runs lost a test JVM to exit 137 on
 both the candidate and base. The site browser command and all four interaction
 shards encountered Chromium page crashes or timeouts on both revisions.
 The disposable-server rehearsal completed on the worker.
+
+On 2026-12-07, the local `mutp-ci --base HEAD^ browser-verification` rerun
+passed on PR #744 head `5c5f4c4e5`. All 13 hosted suites and all 76
+interaction suites across four shards passed. The coverage gate verified the
+reports against that commit. The run took 25 minutes 30 seconds.
