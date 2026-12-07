@@ -66,7 +66,7 @@ function decodeRangeValue(input: unknown): MovementRange {
   const fullKeys = new Set(full.map(square => `${square.x},${square.y}`));
   if (normal.some(square => !fullKeys.has(`${square.x},${square.y}`))) throw Error('Normal range outside full range');
   return { rangeVersion: 2, playerId: playerId(value.playerId), from, remaining,
-    normalRemaining, normal, full, revision: integer(value.revision, 8192) };
+    normalRemaining, normal, full, revision: integer(value.revision, 2_147_483_646) };
 }
 
 export function decodeMovementPreview(json: string): MovementPreviewResponse {

@@ -334,6 +334,7 @@ export class V2Client {
   }
 
   private retryCoachRepair(matchId: string) {
+    if (this.repairTimer !== null) return;
     this.repairTimer = setTimeout(() => {
       this.repairTimer = null;
       this.repairCoach(matchId);
@@ -417,7 +418,9 @@ export class V2Client {
     const diagnostics = this.options.diagnostics;
     const at = diagnostics?.detailsEnabled ? diagnostics.now() : undefined;
     const message = parseV2Response(raw, diagnostics?.enabled ? bytes => diagnostics.payload('in', bytes) : undefined,
-      () => this.expectsRecordPage()) as V2Message;
+      () => this.expectsRecordPage(), id => this.coachChanges && (id === undefined
+        ? [...this.requests.values()].some(r => r.type === 'matchTranscript')
+        : typeof id === 'string' && this.requests.get(id)?.type === 'matchTranscript')) as V2Message;
     const previous = this.processingId, optional = this.processingOptional; this.processingId = message.requestId;
     this.processingOptional = ['diagnosticsTrace','diagnosticsTiming','diagnostics'].includes(message.type) || this.diagnosticRequests.has(message.requestId);
     if (at !== undefined && !this.processingOptional) diagnostics?.processing(message.requestId, 'parse', at, diagnostics.now() - at);
@@ -575,7 +578,7 @@ export class V2Client {
         this.options.onChange(history);
         return;
       }
-      if (!Number.isSafeInteger(message.revision) || message.revision < 0 || message.revision > 8192 || typeof message.duplicate !== 'boolean'
+      if (!Number.isSafeInteger(message.revision) || message.revision < 0 || message.revision > 2_147_483_646 || typeof message.duplicate !== 'boolean'
         || !['home', 'away'].includes(message.role) || this.state && message.role !== this.state.callerRole
         || request && (request.type !== 'setup' || request.matchId !== message.matchId || request.operation === 'load'))
         throw Error('Invalid coach offer');
@@ -597,11 +600,16 @@ export class V2Client {
     if (request && message.requestId === this.repairRequest) {
       this.repairRequest = null;
       if (message.type === 'setupState' && message.code === 'ACCEPTED' && message.state?.revision >= this.repairRevision) {
-        this.repairBackoff.reset();
+        if (this.changes.recorded?.revision === message.state.revision) this.repairBackoff.reset();
         this.repairRevision = -1;
       } else if (!isPermanentReadFailure(message.code))
         this.retryCoachRepair(request.matchId);
     }
+    if (this.coachChanges && request?.type === 'matchTranscript' && this.selection?.matchId === request.matchId
+      && request.from === this.state?.revision && this.changes.recorded?.revision !== request.from
+      && (message.type === 'error' && !isPermanentReadFailure(message.code)
+        || message.type === 'matchTranscript' && message.page?.records?.length === 0))
+      this.retryCoachRepair(request.matchId);
     if (message.type !== 'error') {
       const expected = request?.type === 'watch' || request?.type === 'setup' ? 'setupState'
         : request?.type === 'validateTeam' ? 'teamValidation' : request?.type;
@@ -657,7 +665,7 @@ export class V2Client {
       if (base) message.history = applyMatchRecordPage(base, message.page);
     }
     if (message.type === 'matchTranscript') {
-      const decoded = this.observe('validate', () => decodeTranscript(raw, this.liveTranscript));
+      const decoded = this.observe('validate', () => decodeTranscript(raw, this.liveTranscript, this.coachChanges && request?.type === 'matchTranscript'));
       const live = decoded.requestId === null;
       if (live ? !this.liveTranscript || !this.selection || this.selection.matchId !== decoded.matchId
         : !request || request.type !== 'matchTranscript' || decoded.matchId !== request.matchId
@@ -665,6 +673,7 @@ export class V2Client {
         throw Error('Foreign transcript');
       message.page = decoded.page;
       if (this.coachChangesNegotiated && this.selection?.matchId === decoded.matchId) this.changes.acceptPage(decoded.page.records);
+      if (this.changes.recorded && this.changes.recorded.revision === this.state?.revision) this.repairBackoff.reset();
       for (const record of decoded.page.records) diagnostics?.transcript(record.revision);
     }
     if (message.type === 'routePreview') {

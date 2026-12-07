@@ -103,7 +103,8 @@ final class ActiveMatchPublisher {
 		if ("ACCEPTED".equals(response.getString("code", "")) && enrollCoachChanges(connection, matchId)) {
 			response.add("coachChanges", true);
 			try {
-				response.set("chatTotal", setup.chatWatermark(matchId));
+				JsonValue watermark = response.get("state").asObject().get("chatWatermark");
+				response.set("chatTotal", watermark == null ? setup.chatWatermark(matchId) : watermark.asInt());
 			} catch (SQLException | RuntimeException unavailable) {
 				// The client reads from its own chat cursor when the watermark is unavailable.
 			}

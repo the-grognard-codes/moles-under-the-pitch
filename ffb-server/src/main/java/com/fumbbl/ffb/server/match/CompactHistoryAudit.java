@@ -9,8 +9,6 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /** Offline, read-only audit of the sealed history. Run against a consistent database snapshot. */
 public final class CompactHistoryAudit {
@@ -48,8 +46,8 @@ public final class CompactHistoryAudit {
         String digest = CompactRecordDigest.SEED;
         int revision = 0;
         long at = -1;
-        JsonObject view = new JsonObject().add("matchId", id);
-        Map<String, JsonObject> players = new LinkedHashMap<>();
+        JsonObject view = new JsonObject().add("matchId", id).add("revision", JsonValue.NULL).add("players", new JsonArray());
+        MatchViewPatch patches = new MatchViewPatch();
         try (var query = db.prepareStatement("SELECT revision,record_json,keyframe FROM compact_record WHERE match_id=? ORDER BY revision")) {
             query.setString(1, id);
             query.setFetchSize(1);
@@ -63,8 +61,7 @@ public final class CompactHistoryAudit {
                     if (nextTime < at) throw corrupt();
                     at = nextTime;
                     digest = chain.advance(digest, bytes);
-                    view.set("revision", revision);
-                    apply(view, players, record.get("patch").asObject());
+                    view = patches.apply(view, record);
                     byte[] frame = rows.getBytes(3);
                     if (revision % Format4Json.KEYFRAME_INTERVAL == 0) {
                         var rebuilt = new JsonObject().add("formatVersion", 4).add("view", view);
@@ -77,29 +74,6 @@ public final class CompactHistoryAudit {
         if (at != seal.getLong("completedAt", -1) || revision != seal.getInt("recordCount", -1) || !digest.equals(seal.getString("digest", null))
             || !"FULL_TIME".equals(format.validateView(view).getString("phase", null)) || !seal.get("homeScore").equals(view.get("homeScore"))
             || !seal.get("awayScore").equals(view.get("awayScore"))) throw corrupt();
-    }
-
-    private void apply(JsonObject view, Map<String, JsonObject> players, JsonObject patch) {
-        for (var field : patch.get("sections").asObject()) view.set(field.getName(), field.getValue());
-        for (var name : patch.get("removeSections").asArray()) view.remove(name.asString());
-        for (var id : patch.get("removePlayers").asArray()) players.remove(id.asString());
-        for (var value : patch.get("players").asArray()) {
-            var player = value.asObject();
-            players.put(player.get("id").asString(), player);
-        }
-        if (patch.get("playerOrder") instanceof JsonArray order) {
-            Map<String, JsonObject> ordered = new LinkedHashMap<>();
-            for (JsonValue id : order) {
-                JsonObject player = players.get(id.asString());
-                if (player == null || ordered.put(id.asString(), player) != null) throw corrupt();
-            }
-            if (ordered.size() != players.size()) throw corrupt();
-            players.clear();
-            players.putAll(ordered);
-        }
-        JsonArray roster = new JsonArray();
-        players.values().forEach(roster::add);
-        view.set("players", roster);
     }
 
     private MatchService.Failure corrupt() { return new MatchService.Failure("RECOVERY_CORRUPT"); }
