@@ -1568,8 +1568,10 @@ public final class SetupApplication {
 		// Called on the engine worker immediately after a successful checkpoint. Publication
 		// must not expire decisions, refresh preferences or checkpoint the same state again.
 		JsonObject response = session.decorateSaveResume(session.reply("broadcast", "ACCEPTED", false, role));
-		if (session.usesCompactStorage() && !computer)
+		if (session.usesCompactStorage() && !computer) {
+			publicView.withChatWatermark(response.get("state").asObject(), snapshotChatWatermark(session));
 			response.add("status", JsonObject.readFrom(session.format4Status(generations.get(matchId), clock.millis())));
+		}
 		if (computer) {
 			Long generation = generations.get(matchId);
 			if (generation != null) response.add("storageGeneration", generation);
@@ -1747,20 +1749,39 @@ public final class SetupApplication {
 
 	/** Best-effort history accompanying an authorized durable state; never restores or executes a native session. */
 	public JsonObject liveTranscriptPage(String matchId, int revision) throws SQLException {
+		SetupSession session = sessions.get(matchId);
+		if (session != null && session.usesCompactStorage()) return null;
 		return transcriptPage(matchId, revision, 1, false);
 	}
 
-	/** Only a resident legacy session with a paged transcript can negotiate coach changes. */
+	@FunctionalInterface
+	public interface CoachReadAccess {
+		void check() throws SQLException;
+	}
+
+	/** The adapter has authorized this coach. Renew the grant at every bounded history read. */
+	public JsonObject coachTranscriptPage(String matchId, int from, int limit, CoachReadAccess access) throws SQLException {
+		if (!usesCompactStorage(matchId)) return transcriptPage(matchId, from, limit);
+		access.check();
+		var history = openRecordHistory(matchId);
+		access.check();
+		var document = matches.load("home", matchId).document;
+		return new CompactCoachTranscript(document).page(history, from, limit, access);
+	}
+
+	/** Negotiation requires a resident session with readable committed history. */
 	public boolean supportsCoachChanges(String matchId) {
 		SetupSession session = sessions.get(matchId);
-		return session != null && session.supportsLegacyTranscript() && !session.isFailed();
+		return session != null && (session.usesCompactStorage() || session.supportsLegacyTranscript()) && !session.isFailed();
 	}
 
 	/** Read a bounded publication range once for all recipients, without restoring the engine. */
-	public JsonObject coachRecordPage(String matchId, int revision) throws SQLException {
+	public CoachChange coachChange(String matchId, int revision) throws SQLException {
 		SetupSession session = sessions.get(matchId);
-		if (session != null && !session.isFailed()) return session.transcriptPage(revision - 1, 2);
-		return transcriptPage(matchId, revision - 1, 2, false);
+		if (session != null && session.usesCompactStorage()) return session.compactCoachChange(revision);
+		JsonObject page = session != null && !session.isFailed() ? session.transcriptPage(revision - 1, 2)
+			: transcriptPage(matchId, revision - 1, 2, false);
+		return CoachChange.fromTranscript(matchId, revision, page);
 	}
 
 	private JsonObject transcriptPage(String matchId, int from, int limit, boolean restoreMissing) throws SQLException {

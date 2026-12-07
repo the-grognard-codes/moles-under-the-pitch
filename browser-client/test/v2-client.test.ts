@@ -1027,6 +1027,28 @@ test('rapid coach records, overlapping history and stage-free public baselines c
   client.disconnect();
 });
 
+test('failed baseline read retries a terminal repair past the legacy revision limit', async () => {
+  const { client, connect } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
+  const socket = await connect(true, account, true);
+  const revision = 16384;
+  const terminal = { ...state, callerRole: 'home', phase: 'FULL_TIME', prompt: null, revision };
+  const loaded = () => socket.reply({ type: 'setupState', requestId: socket.sent.at(-1).requestId,
+    code: 'ACCEPTED', duplicate: false, coachChanges: true, state: terminal });
+  loaded();
+  assert.equal(socket.sent.at(-1).type, 'matchTranscript');
+  socket.reply({ type: 'error', requestId: socket.sent.at(-1).requestId, code: 'PERSISTENCE_FAILED' });
+  await new Promise(done => setTimeout(done, 350));
+  assert.equal(socket.sent.at(-1).operation, 'load');
+  loaded();
+  const record = { revision, index: revision, state: terminal, actor: 'home', at: 1, decision: { operation: 'concede' },
+    kind: 'FULL_TIME', native: [], presentation: [] };
+  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: socket.sent.at(-1).requestId, matchId: match,
+    page: { formatVersion: 2, from: revision, next: revision + 1, total: revision + 1, records: [record] } });
+  assert.equal(client.appliedRecord?.revision, revision);
+  assert.equal(socket.closed, false);
+  client.disconnect();
+});
+
 test('a missing terminal record acknowledges its request and retries the authorized repair without another move', async () => {
   const { client, connect } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
   const socket = await connect(true, account, true);

@@ -98,6 +98,7 @@ public final class SetupSession {
 	private final MatchPhases phases;
 	private Format4Records.Baseline pendingFormat4;
 	private Format4Records.Baseline committedFormat4;
+	private String committedCoachRecord;
 	private CompactMatchWrite.History compactHistory;
 	private final MatchTurnIndex compactTurns = new MatchTurnIndex();
 	private JsonObject unfinishedMovement;
@@ -604,6 +605,9 @@ public final class SetupSession {
 				compactHistory = boundary;
 				if (compactCapture != null) compactTurns.add(compactCapture.turn());
 				if (pendingFormat4 != null) {
+					// Larger records can only travel through an authorized history read.
+					String record = compactCapture.record();
+					committedCoachRecord = record.length() <= 256 * 1024 ? record : null;
 					committedFormat4 = pendingFormat4;
 					pendingFormat4 = null;
 				}
@@ -1509,6 +1513,12 @@ public final class SetupSession {
 	}
 
 	boolean usesCompactStorage() { return compact; }
+	CoachChange compactCoachChange(int revision) {
+		if (failed || committedCoachRecord == null || revision != this.revision) return null;
+		var transcript = new CompactCoachTranscript(document);
+		return transcript.change(JsonObject.readFrom(committedCoachRecord), committedFormat4.view());
+	}
+
 	boolean supportsLegacyTranscript() { return !compact && transcriptV2; }
 
 	MatchRowSummary rowSummary() {
