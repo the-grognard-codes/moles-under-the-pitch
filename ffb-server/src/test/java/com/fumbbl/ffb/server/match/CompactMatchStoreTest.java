@@ -1293,6 +1293,33 @@ class CompactMatchStoreTest {
         assertThrows(MatchService.Failure.class, () -> app.seekMatchRecords(id, 1, 1));
     }
 
+    @Test void completedPreparationAgreesWithTheFinalRecordAndRejectsAChangedSeal() throws Exception {
+        var service = new MatchService(new JdbcMatchRepository(CompactMatchStoreTest::direct), null, null);
+        var app = SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
+        assertEquals("ACCEPTED", app.handle("home", request("finish", "concede")).getString("code", null));
+        MatchDocument completed = service.load("away", id).document;
+        assertEquals(MatchDocument.Lifecycle.COMPLETED, completed.lifecycle);
+        var request = new JsonObject().add("version", 1).add("type", "matchResult")
+            .add("operation", "load").add("matchId", id).add("requestId", "result");
+        var endpoint = new MatchResultJson();
+        var reply = endpoint.handle(service, app, "away", request);
+        assertEquals("ACCEPTED", reply.getString("code", null));
+        assertEquals(1, reply.get("result").asObject().getInt("finalRevision", -1));
+        var record = app.matchRecordPage(id, 1, 1).get("records").asArray().get(0).asObject();
+        assertEquals("FULL_TIME", record.getString("kind", null));
+        assertEquals(record.get("at").asLong(), app.compactCompletedAt(completed).orElseThrow());
+
+        JsonObject tampered = new MatchJson().encode(completed);
+        tampered.get("completion").asObject().set("digest", "0".repeat(64));
+        try (var db = direct(); var update = db.prepareStatement(
+            "UPDATE ffb_prepared_matches SET document_json=? WHERE match_id=?")) {
+            update.setString(1, tampered.toString());
+            update.setString(2, id);
+            assertEquals(1, update.executeUpdate());
+        }
+        assertEquals("RECOVERY_CORRUPT", endpoint.handle(service, app, "away", request).getString("code", null));
+    }
+
     @Test void participantResultReadsTheBoundedTurnIndexWithoutOpeningTheSnapshot() throws Exception {
         JsonObject request = new JsonObject().add("version", 1).add("type", "matchResult")
             .add("operation", "load").add("matchId", id).add("requestId", "result").add("includeHistory", true);

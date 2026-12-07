@@ -2,6 +2,7 @@ package com.fumbbl.ffb.server.match;
 
 import com.eclipsesource.json.JsonObject;
 
+import java.time.Clock;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +20,13 @@ import static org.mockito.Mockito.when;
 
 class SetupBrowseSummaryTest {
 	private static final String MATCH = "12345678-1234-1234-1234-123456789abc";
+
+	@Test void productionSetupKeepsRetentionTimeWhenTheWallClockMovesBack() {
+		var setup = new SetupApplication(null, mock(MatchService.class), mock(RecoveryRepository.class),
+			true, Clock.systemUTC(), true, new MatchMemoryBudget(), new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED));
+		assertEquals(2000, setup.retentionTime(2000));
+		assertEquals(2000, setup.retentionTime(1000));
+	}
 
 	@Test void suspendedRowCannotCertifyAWaitEvenWithAnActiveHumanClock() {
 		long now = 1000;
