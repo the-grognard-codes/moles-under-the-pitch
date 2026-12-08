@@ -52,7 +52,7 @@ export function decodeChat(json: string): ChatResponse {
       } else if (message.spectatorNumber !== null) throw Error('Coach has a spectator number');
     }
     priorTime = at;
-    integer(message.revision, 8192);
+    integer(message.revision, 2_147_483_646);
     return message as ChatMessage;
   });
   return { ...response, page: { formatVersion: page.formatVersion, from, next, total, messages } } as ChatResponse;

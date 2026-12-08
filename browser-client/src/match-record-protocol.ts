@@ -210,14 +210,23 @@ function validateMatchRecord(source: unknown): MatchRecord {
     commands.add(last);
     checkOutcomeTeams(outcome, record.matchId);
   }
-  record.presentation.forEach((marker, ordinal) => {
+  checkMarkerOrder(record.presentation, record.matchId, revision, commands);
+  return record;
+}
+
+export function validatePresentation(value: unknown, match: string, revision: number, commands: Set<number>) {
+  checked(value, schemas.record.required.presentation, 'record.presentation');
+  checkMarkerOrder(value as PresentationMarker[], match, revision, commands);
+}
+
+function checkMarkerOrder(markers: PresentationMarker[], match: string, revision: number, commands: Set<number>) {
+  markers.forEach((marker, ordinal) => {
     if (marker.kind === 'gate') {
-      if (ordinal !== record.presentation.length - 1 || marker.commandNr !== null
-        || marker.gateRef !== record.matchId + ':' + revision + ':gate') throw invalid('record.presentation gate');
+      if (ordinal !== markers.length - 1 || marker.commandNr !== null
+        || marker.gateRef !== match + ':' + revision + ':gate') throw invalid('record.presentation gate');
     } else if (marker.gateRef !== undefined) throw invalid('record.presentation gate');
     if (marker.ordinal !== ordinal || marker.commandNr !== null && !commands.has(marker.commandNr)) throw invalid('record.presentation order');
   });
-  return record;
 }
 
 function checkOutcomeTeams(outcome: MatchRecord['outcomes'][number], match: string) {

@@ -352,16 +352,24 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				String id = request.get("matchId").asString();
 				if (!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) throw new IllegalArgumentException();
 				int revision = request.get(seek ? "target" : "from").asInt(), limit = request.get("limit").asInt();
-				if (revision < 0 || (!compact && revision > 8193) || limit < 1 || limit > 8) throw new IllegalArgumentException();
+				boolean coach = publisher.usesCoachChanges(connection);
+				if (revision < 0 || limit < 1 || limit > 8) throw new IllegalArgumentException();
 				try { if (playerRole(connection, principal, id) == null) throw new MatchService.Failure("NOT_FOUND"); }
 				catch (MatchService.Failure membership) {
 					if (!"NOT_FOUND".equals(membership.code) && !"AUTHORIZATION".equals(membership.code)) throw membership;
+					coach = false;
 					spectatorTranscript(connection, principal, id);
 				}
+				if (!compact && !coach && revision > 8193) throw new IllegalArgumentException();
 				JsonObject page;
 				if (seek) page = setup.seekMatchRecords(id, revision, limit);
 				else if (compact) page = setup.matchRecordPage(id, revision, limit);
-				else page = setup.transcriptPage(id, revision, limit);
+				else if (coach) {
+					var reader = principal;
+					page = setup.coachTranscriptPage(id, revision, limit, () -> {
+						if (playerRole(connection, reader, id) == null) throw new MatchService.Failure("NOT_FOUND");
+					});
+				} else page = setup.transcriptPage(id, revision, limit);
 				send(connection, new JsonObject().add("type", type.wireName()).add("requestId", requestId)
 					.add("code", "ACCEPTED").add("matchId", id).add("page", page));
 				return;
@@ -796,7 +804,9 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.RESPONSE_SERIALIZE)) { message = response.set("version", 2).toString(); }
 		timing.reply(connection, response, () -> {
 			admission.run();
-			if ("matchRecordPage".equals(response.getString("type", null))) connection.sendRecordPage(message);
+			if ("matchRecordPage".equals(response.getString("type", null))
+				|| "matchTranscript".equals(response.getString("type", null)) && publisher.usesCoachChanges(connection))
+				connection.sendRecordPage(message);
 			else connection.send(message);
 		});
 	}

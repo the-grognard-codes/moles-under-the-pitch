@@ -83,9 +83,9 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
     allowed.push('setupErrors');
   }
   // Format-4 status and retry receipts are part of ticket #664.
-  if (message.type === 'setupState' && Object.hasOwn(message, 'status')) {
+  if ((message.type === 'setupState' || message.type === 'coachOffer') && Object.hasOwn(message, 'status')) {
     const status = validateMatchStatus(message.status);
-    const state = message.state as Record<string, unknown> | null | undefined;
+    const state = message.type === 'coachOffer' ? message : message.state as Record<string, unknown> | null | undefined;
     if (state?.matchId !== status.matchId || state.revision !== status.revision)
       throw Error('Status does not match the snapshot');
     allowed.push('status');

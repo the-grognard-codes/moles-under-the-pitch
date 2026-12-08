@@ -71,7 +71,7 @@ final class ActiveMatchPublisher {
 		JsonObject view = setup.spectatorView(matchId);
 		enroll(connection, new Viewer(principal, matchId, true));
 		Viewer viewer = viewers.get(connection);
-		viewer.spectatorDelivery = changes && liveTranscriptConnections.contains(connection) && setup.supportsCoachChanges(matchId);
+		viewer.spectatorDelivery = changes && liveTranscriptConnections.contains(connection) && setup.supportsSpectatorChanges(matchId);
 		return spectatorSnapshot(requestId, view, viewer);
 	}
 
@@ -166,7 +166,8 @@ final class ActiveMatchPublisher {
 		if ("ACCEPTED".equals(response.getString("code", "")) && enrollCoachChanges(connection, matchId)) {
 			response.add("coachChanges", true);
 			try {
-				response.set("chatTotal", setup.chatWatermark(matchId));
+				JsonValue watermark = response.get("state").asObject().get("chatWatermark");
+				response.set("chatTotal", watermark == null ? setup.chatWatermark(matchId) : watermark.asInt());
 			} catch (SQLException | RuntimeException unavailable) {
 				// The client reads from its own chat cursor when the watermark is unavailable.
 			}

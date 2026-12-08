@@ -87,7 +87,7 @@ class BrowserV2LiveTranscriptTest {
 	@Test void watchSnapshotRechecksTheSpectatorGrantBeforeQueueingEitherFrame() throws Exception {
 		Fixture fixture = new Fixture();
 		Connection viewer = fixture.connect("spectator", true);
-		when(fixture.setup.supportsCoachChanges(MATCH)).thenReturn(true);
+		when(fixture.setup.supportsSpectatorChanges(MATCH)).thenReturn(true);
 		new PublicationTestGrants().allow(fixture.access, target -> null);
 		JsonObject watch = request("watch", "watch").add("matchId", MATCH).add("spectatorChanges", true);
 		viewer.messages.clear();

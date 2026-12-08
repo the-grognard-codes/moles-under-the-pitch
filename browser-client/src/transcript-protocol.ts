@@ -1,7 +1,8 @@
-import type { PresentationMarker } from './match-record-protocol.ts';
+import { validatePresentation, type PresentationMarker } from './match-record-protocol.ts';
 import { parseUniqueJson } from './saved-team-protocol.ts';
 import { decodeLogActors, decodeLogBlock, decodeLogOutcomes, decodeLogPresentation, decodeLogRoll, decodeLogTest } from './log-presentation.ts';
 import { decodeSetupStateValue } from './setup-protocol.ts';
+import { recordPageLimit } from './v2-response.ts';
 import type { SetupState } from './setup-protocol.ts';
 import { decodeBlockContext } from './block-context.ts';
 import { decodeMatchAnnouncements } from './match-announcements.ts';
@@ -25,8 +26,8 @@ function integer(value: unknown, maximum: number) {
   return value as number;
 }
 
-export function decodeTranscript(json: string, allowLive = false): TranscriptResponse {
-  if (new TextEncoder().encode(json).length > 512 * 1024 + 256 * 1024) throw Error('Transcript page too large');
+export function decodeTranscript(json: string, allowLive = false, coachPage = false): TranscriptResponse {
+  if (new TextEncoder().encode(json).length > (coachPage ? recordPageLimit : 768 * 1024)) throw Error('Transcript page too large');
   const response = object(parseUniqueJson(json), ['version', 'type', 'requestId', 'code', 'matchId', 'page']);
   if (response.version !== 2 || response.type !== 'matchTranscript' || response.code !== 'ACCEPTED'
     || !(allowLive && response.requestId === null
@@ -34,14 +35,15 @@ export function decodeTranscript(json: string, allowLive = false): TranscriptRes
     || typeof response.matchId !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(response.matchId))
     throw Error('Invalid transcript response');
   const page = object(response.page, ['formatVersion', 'from', 'next', 'total', 'records']);
-  const from = integer(page.from, 8193), next = integer(page.next, 8193), total = integer(page.total, 8193);
+  const maximum = coachPage ? 2_147_483_647 : 8193;
+  const from = integer(page.from, maximum), next = integer(page.next, maximum), total = integer(page.total, maximum);
   if (page.formatVersion !== 2 || next < from || next > total || !Array.isArray(page.records)
     || page.records.length > 8 || page.records.length !== next - from) throw Error('Invalid transcript page');
   if (response.requestId === null && (page.records.length !== 1 || next !== total)) throw Error('Invalid live transcript page');
   let priorTime = 0;
   let priorCommand = 0;
   const records = page.records.map((entry, offset) => {
-    const record = object(entry, ['index', 'revision', 'kind', 'actor', 'at', 'decision', 'native', 'state']);
+    const record = object(entry, ['index', 'revision', 'kind', 'actor', 'at', 'decision', 'native', 'state', ...(entry && typeof entry === 'object' && 'presentation' in entry ? ['presentation'] : [])]);
     const systemSizeLimit = record.actor === 'system' && record.kind === 'FULL_TIME'
       && record.decision !== null && typeof record.decision === 'object'
       && (record.decision as Record<string, unknown>).operation === 'sizeLimit'
@@ -57,7 +59,7 @@ export function decodeTranscript(json: string, allowLive = false): TranscriptRes
     priorTime = at;
     if (record.decision && Object.hasOwn(record.decision, 'logPresentation'))
       decodeLogPresentation((record.decision as Record<string, unknown>).logPresentation, Number(record.revision));
-    if (!Array.isArray(record.native) || record.native.length > 512) throw Error('Invalid native outcome list');
+    if (!Array.isArray(record.native) || record.native.length > (coachPage && record.presentation !== undefined ? 4096 : 512)) throw Error('Invalid native outcome list');
     const state = decodeSetupStateValue(record.state);
     const native = record.native.map(value => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid native outcome');
@@ -81,6 +83,8 @@ export function decodeTranscript(json: string, allowLive = false): TranscriptRes
       }
       return command;
     });
+    if (record.presentation !== undefined)
+      validatePresentation(record.presentation, response.matchId as string, from + offset, new Set(native.map(item => Number(item.commandNr))));
     if (state.matchId !== response.matchId || state.revision !== record.revision || state.callerRole !== 'home'
       || state.actions.length || state.prompt !== null) throw Error('Invalid transcript snapshot');
     return { ...record, decision: record.decision as Record<string, unknown> | null, native, state } as TranscriptRecord;

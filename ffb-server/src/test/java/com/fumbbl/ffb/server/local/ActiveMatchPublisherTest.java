@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.local;
 
 import com.fumbbl.ffb.server.match.ApplicationScope;
+import com.fumbbl.ffb.server.match.CoachChange;
 import com.fumbbl.ffb.server.match.AuthenticatedPrincipal;
 import com.fumbbl.ffb.server.match.MatchMembershipRepository;
 import com.fumbbl.ffb.server.match.PublicMatchView;
@@ -67,7 +68,7 @@ class ActiveMatchPublisherTest {
 				JsonArray history = frame.get("records").asArray();
 				JsonObject pair = new JsonObject().add("formatVersion", 2).add("from", revision - 1).add("next", revision + 1)
 					.add("records", new JsonArray().add(history.get(revision - 1)).add(history.get(revision)));
-				when(setup.coachRecordPage(match, revision)).thenReturn(pair);
+				when(setup.coachChange(match, revision)).thenReturn(CoachChange.fromTranscript(match, revision, pair));
 				LiveMatchTranscript delivery = new LiveMatchTranscript(setup, match, view);
 				JsonObject publicView = new PublicMatchView().live(view, "spectator");
 				moves.add(new JsonObject().add("spectator", JsonObject.readFrom(delivery.spectatorChange(publicView))).add("publicView", publicView)
@@ -101,8 +102,8 @@ class ActiveMatchPublisherTest {
 		assertTrue(publisher.enrollCoachChanges(waiting, "match"));
 		JsonObject previous = new JsonObject().add("revision", 0).add("matchId", "match").add("players", new JsonArray());
 		JsonObject current = new JsonObject(previous).set("revision", 1);
-		when(setup.coachRecordPage("match", 1)).thenReturn(new JsonObject().add("from", 0).add("next", 2).add("formatVersion", 2)
-			.add("records", new JsonArray().add(new JsonObject().add("state", previous)).add(new JsonObject().add("state", current))));
+		when(setup.coachChange("match", 1)).thenReturn(CoachChange.fromTranscript("match", 1, new JsonObject().add("from", 0).add("next", 2).add("formatVersion", 2)
+			.add("records", new JsonArray().add(new JsonObject().add("state", previous)).add(new JsonObject().add("state", current)))));
 		JsonObject home = new JsonObject(current).add("callerRole", "home").add("actions", new JsonArray().add("home-only"));
 		JsonObject away = new JsonObject(current).add("callerRole", "away").add("actions", new JsonArray().add("away-only"));
 		when(setup.residentPublication("match", "away", false)).thenReturn(new JsonObject().add("state", away));
@@ -119,7 +120,7 @@ class ActiveMatchPublisherTest {
 		assertTrue(offer.getAllValues().getFirst().contains("home-only"));
 		assertTrue(offer.getValue().contains("away-only") && !offer.getValue().contains("home-only"));
 		assertEquals(JsonValue.NULL, JsonObject.readFrom(offer.getValue()).get("requestId"));
-		verify(setup).coachRecordPage("match", 1);
+		verify(setup).coachChange("match", 1);
 		verify(setup, never()).publishedState("match", "away", false);
 	}
 
@@ -127,12 +128,12 @@ class ActiveMatchPublisherTest {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		new PublicationTestGrants().allow(access, target -> "spectator");
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.supportsCoachChanges("match")).thenReturn(true);
+		when(setup.supportsSpectatorChanges("match")).thenReturn(true);
 		JsonObject previous = new JsonObject().add("matchId", "match").add("revision", 0);
 		JsonObject current = new JsonObject(previous).set("revision", 1).add("actor", "home").add("decisionKind", "setup");
 		JsonObject record = new JsonObject().add("state", current).add("native", new JsonArray().add("splash-cue"));
-		when(setup.coachRecordPage("match", 1)).thenReturn(new JsonObject().add("formatVersion", 2).add("from", 0).add("next", 2)
-			.add("records", new JsonArray().add(new JsonObject().add("state", previous)).add(record)));
+		when(setup.coachChange("match", 1)).thenReturn(CoachChange.fromTranscript("match", 1, new JsonObject().add("formatVersion", 2).add("from", 0).add("next", 2)
+			.add("records", new JsonArray().add(new JsonObject().add("state", previous)).add(record))));
 		when(setup.spectatorView("match")).thenReturn(previous);
 		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
 		BrowserConnection first = mock(BrowserConnection.class), second = mock(BrowserConnection.class), legacy = mock(BrowserConnection.class);
@@ -152,7 +153,7 @@ class ActiveMatchPublisherTest {
 		assertFalse(frame.getValue().contains("private-lineup"));
 		verify(legacy).send(frame.capture());
 		assertEquals("setupState", JsonObject.readFrom(frame.getValue()).getString("type", ""));
-		verify(setup).coachRecordPage("match", 1);
+		verify(setup).coachChange("match", 1);
 		clearInvocations(first, second);
 		doThrow(new SQLException("temporarily unavailable")).when(access).publication(any(), any(), any());
 		publisher.publish("match", null, coach);
@@ -175,7 +176,7 @@ class ActiveMatchPublisherTest {
 	@Test void deferredTerminalRepairUsesOneAuthorizedPublicRecordAfterLiveWatchingEnds() throws Exception {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.supportsCoachChanges("match")).thenReturn(true);
+		when(setup.supportsSpectatorChanges("match")).thenReturn(true);
 		when(setup.spectatorView("match")).thenReturn(new JsonObject());
 		AuthenticatedPrincipal principal = mock(AuthenticatedPrincipal.class);
 		BrowserConnection socket = mock(BrowserConnection.class);
@@ -211,9 +212,10 @@ class ActiveMatchPublisherTest {
 		JsonObject page = new JsonObject().add("formatVersion", 2).add("from", revision - 1).add("next", revision + 1)
 			.add("records", new JsonArray().add(records.get(revision - 1)).add(records.get(revision)));
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.coachRecordPage(match, revision)).thenReturn(page);
+		when(setup.coachChange(match, revision)).thenReturn(CoachChange.fromTranscript(match, revision, page));
 		when(setup.spectatorView(match)).thenReturn(view);
 		when(setup.supportsCoachChanges(match)).thenReturn(true);
+		when(setup.supportsSpectatorChanges(match)).thenReturn(true);
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		AuthenticatedPrincipal home = mock(AuthenticatedPrincipal.class), away = mock(AuthenticatedPrincipal.class);
 		new PublicationTestGrants().allow(access, target -> target.principal() == home ? "home" : target.principal() == away ? "away" : "spectator");
@@ -321,7 +323,7 @@ class ActiveMatchPublisherTest {
 				assertNull(message.get("coachChanges"));
 			}
 		}
-		verify(setup, never()).coachRecordPage("match", 1);
+		verify(setup, never()).coachChange("match", 1);
 	}
 
 	@Test void oversizedPublicRecordStillProducesTheSmallCorrelatedRepairEnvelope() throws Exception {
@@ -332,8 +334,8 @@ class ActiveMatchPublisherTest {
 		JsonObject state = new JsonObject().add("matchId", "match").add("revision", 1).add("callerRole", "home");
 		JsonObject previous = new JsonObject(state).set("revision", 0);
 		JsonObject record = new JsonObject().add("state", state).add("native", "x".repeat(256 * 1024));
-		when(setup.coachRecordPage("match", 1)).thenReturn(new JsonObject().add("formatVersion", 2).add("from", 0).add("next", 2)
-			.add("records", new JsonArray().add(new JsonObject().add("state", previous)).add(record)));
+		when(setup.coachChange("match", 1)).thenReturn(CoachChange.fromTranscript("match", 1, new JsonObject().add("formatVersion", 2).add("from", 0).add("next", 2)
+			.add("records", new JsonArray().add(new JsonObject().add("state", previous)).add(record))));
 		publisher.sendCoachChange(connection, new JsonObject().add("state", state).add("requestId", "last"), publisher.transcript("match", state), () -> { });
 		ArgumentCaptor<String> offer = ArgumentCaptor.forClass(String.class);
 		verify(connection).sendWithOptionalPredecessor(isNull(), offer.capture());

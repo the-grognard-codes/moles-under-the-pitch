@@ -4,6 +4,12 @@
 
 - Spectators can follow each move from public changes, including decisions and splash cues. Missed changes reload the spectator view.
 
+- Show the unavailable match view when a coach reconnects to a corrupt record range.
+
+- Keep match expiry time from moving backward when the server clock is corrected.
+
+- Coaches in test-only compact matches now receive per-move changes and can recover missed moves from stored keyframes.
+
 - Require the MariaDB persistence contracts to pass on pull requests that need Java validation.
 
 - Send coaches the changes from each move and their own available actions. A missed update triggers a match reload while playback catches up in order.

@@ -16,3 +16,11 @@ test('large family budgets do not permit duplicate envelope keys or non-object m
   for (const value of ['null', '[]', '"setupState"']) assert.throws(() => parseV2Response(value), /Invalid envelope/);
   assert.throws(() => parseV2Response(JSON.stringify({ type: 'unknown', text: 'x'.repeat(256 * 1024) })), /Oversized response/);
 });
+
+test('only a correlated coach repair gets the large record page budget', () => {
+  const frame = JSON.stringify({ type: 'matchTranscript', requestId: 'repair', text: 'x'.repeat(2 * 1024 * 1024) });
+  const expecting = (id?: unknown) => id === undefined || id === 'repair';
+  assert.equal(parseV2Response(frame, undefined, undefined, expecting).requestId, 'repair');
+  assert.throws(() => parseV2Response(frame), /Oversized response/);
+  assert.throws(() => parseV2Response(frame.replace('"repair"', '"foreign"'), undefined, undefined, expecting), /Oversized response/);
+});

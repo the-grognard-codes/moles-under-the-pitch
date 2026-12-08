@@ -21,10 +21,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -34,6 +37,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -712,6 +716,182 @@ class CompactMatchStoreTest {
         assertEquals(joined, app.handle("home", request("reload", "load")).get("state").asObject());
     }
 
+    @Test void twoCoachesApplyCommittedChangesAndRepairFromAStoredKeyframe(@TempDir Path scratch) throws Exception {
+        Clock clock = Clock.fixed(Instant.now(), ZoneOffset.UTC);
+        String pooledUrl = URL + "?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1";
+        try (var pool = new JdbcRequestConnections(pooledUrl, ContractDatabase.user(), PASSWORD, true)) {
+            var pooled = new CompactMatchStore(pool::open, () -> CompactMatchStore.RESERVATION_BYTES);
+            playCoachChanges(clock, SetupApplication.compactForTests(fixture.server, matches, clock, pooled), scratch);
+        }
+    }
+
+    private void playCoachChanges(Clock clock, SetupApplication app, Path scratch) throws Exception {
+        var adapter = coachAdapter(clock, app, new AtomicReference<>("away"));
+        var seats = new HashMap<>(Map.of("home", new ChatSocket(adapter, COACH, true), "away", new ChatSocket(adapter, SPECTATOR, true)));
+        var moves = Map.of("home", new JsonArray(), "away", new JsonArray());
+        JsonArray journeys = new JsonArray();
+        for (var seat : seats.entrySet()) {
+            var load = seat.getValue().exchange(request("join", "load"));
+            assertTrue(load.getBoolean("coachChanges", false), load::toString);
+            var start = seat.getValue().exchange(transcriptRequest(0)).get("page").asObject().get("records").asArray().get(0);
+            journeys.add(new JsonObject().add("baseline", start).add("sampledLater", true).add("moves", moves.get(seat.getKey())));
+        }
+        assertFalse(app.supportsSpectatorChanges(id), "Compact spectators still need a watch snapshot");
+        boolean staged = false;
+        long[] warmedMoves = new long[41];
+        for (int revision = 1; revision <= 51; revision++) {
+            var home = app.handle("home", request("inspect", "load")).get("state").asObject();
+            var role = home.get("actor").asString();
+            var view = "home".equals(role) ? home : app.handle(role, request("inspect", "load")).get("state").asObject();
+            String key = "move-" + revision;
+            var input = revision == 51 ? request(key, "concede").set("expectedRevision", 50) : fixture.recordedDecision(view, key, revision - 1);
+            var actor = seats.get(role);
+            if (!staged && "SETUP".equals(view.getString("phase", null))) {
+                var players = view.get("players").asArray().values().stream().map(JsonValue::asObject)
+                    .filter(player -> role.equals(player.getString("role", null)) && player.get("x").isNumber()).toList();
+                var peer = seats.get("home".equals(role) ? "away" : "home");
+                for (int sequence = 1; sequence <= 2; sequence++) {
+                    var square = players.get(2 - sequence);
+                    var placement = request("stage-" + sequence, "place").set("expectedRevision", revision - 1)
+                        .add("playerId", players.getFirst().get("id")).add("to", new JsonObject().add("x", square.get("x")).add("y", square.get("y")));
+                    assertEquals("ACCEPTED", actor.exchange(placement).getString("code", ""));
+                    assertEquals("stagedPlacement", peer.reply.getString("type", ""));
+                    assertEquals(sequence, peer.reply.getInt("stageSeq", -1));
+                    assertEquals(revision - 1, peer.reply.getInt("baseRevision", -1));
+                }
+                staged = true;
+            }
+            var waiting = seats.get("home".equals(role) ? "away" : "home");
+            waiting.dropRecord = revision == 4;
+            long start = System.nanoTime();
+            actor.exchange(input);
+            if (revision > 10) warmedMoves[revision - 11] = System.nanoTime() - start;
+            long bytes = 0;
+            for (var seat : seats.entrySet()) {
+                var socket = seat.getValue();
+                var record = socket.predecessor;
+                var offer = socket.reply;
+                assertEquals("coachOffer", offer.getString("type", null), offer::toString);
+                assertEquals(actor == socket ? JsonValue.valueOf(key) : JsonValue.NULL, offer.get("requestId"));
+                if (socket.dropRecord) assertNull(record);
+                else assertEquals(revision, record.get("record").asObject().getInt("revision", -1));
+                var expected = app.handle(seat.getKey(), request("inspect", "load")).get("state").asObject();
+                var recorded = socket.exchange(transcriptRequest(revision)).get("page").asObject().get("records").asArray().get(0);
+                moves.get(seat.getKey()).add(new JsonObject().add("record", record == null ? JsonValue.NULL : record).add("offer", offer)
+                    .add("expected", expected).add("recorded", recorded));
+                bytes += (record == null ? 0 : new Utf8Size().bytes(record.toString())) + new Utf8Size().bytes(offer.toString());
+            }
+            waiting.dropRecord = false;
+            if (revision == 2) {
+                var replacement = new ChatSocket(adapter, "home".equals(role) ? COACH : SPECTATOR, true);
+                seats.put(role, replacement);
+                assertEquals("CONNECTION_REPLACED", actor.reply.getString("code", ""));
+                assertNull(actor.exchange(input));
+                assertTrue(replacement.exchange(request("rejoin", "load")).getBoolean("coachChanges", false));
+                var retry = replacement.exchange(input);
+                assertTrue(retry.getBoolean("duplicate", false), retry::toString);
+                assertEquals(revision, retry.getInt("acceptedRevision", -1));
+            }
+            if (revision == 50 || revision == 51) System.out.println("Compact coach bytes at revision " + revision + " = " + bytes);
+        }
+        Arrays.sort(warmedMoves);
+        System.out.printf("Compact two-coach move p99 after ten warm-ups = %.2f ms%n", warmedMoves[warmedMoves.length - 1] / 1e6);
+        assertTrue(staged);
+        // The new worker has no live delivery frames. The terminal repair still reads only public rows.
+        execute("UPDATE compact_state SET snapshot='unreadable'");
+        var cold = worker();
+        var checks = new AtomicLong();
+        assertThrows(SQLException.class, () -> cold.coachTranscriptPage(id, 51, 1, () -> {
+            if (checks.incrementAndGet() == 5) throw new SQLException("Grant unavailable");
+        }));
+        assertEquals(51, cold.coachTranscriptPage(id, 51, 1, () -> {}).get("records").asArray().get(0).asObject().getInt("revision", -1));
+        var canonical = new CanonicalJson();
+        for (int from : new int[]{28, 32}) {
+            var page = cold.coachTranscriptPage(id, from, 8, () -> {});
+            var records = page.get("records").asArray();
+            assertEquals(from, page.getInt("from", -1));
+            assertEquals(from + 8, page.getInt("next", -1));
+            assertEquals(52, page.getInt("total", -1));
+            assertEquals(8, records.size());
+            for (int index = 0; index < records.size(); index++) {
+                int revision = from + index;
+                var single = cold.coachTranscriptPage(id, revision, 1, () -> {}).get("records").asArray().get(0);
+                // A keyframe and a patched view can have different JSON object field order.
+                assertEquals(canonical.encode(single, 512 * 1024), canonical.encode(records.get(index), 512 * 1024),
+                    "Coach transcript revision " + revision);
+            }
+        }
+        Path root = Path.of("").toAbsolutePath();
+        if (!Files.exists(root.resolve("browser-client"))) root = root.getParent();
+        var input = scratch.resolve("compact.json");
+        Files.writeString(input, journeys.toString());
+        var log = scratch.resolve("parity.log");
+        var verifier = new ProcessBuilder(System.getenv().getOrDefault("FFB_COMPUTER_POLICY_NODE", "node"),
+            root.resolve("tools/validation/coach-changes-parity.mjs").toString(), input.toString())
+            .redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        try {
+            assertTrue(verifier.waitFor(30, TimeUnit.SECONDS));
+            assertEquals(0, verifier.exitValue(), Files.readString(log));
+        } finally { verifier.destroyForcibly(); }
+    }
+
+    private BrowserV2Adapter coachAdapter(Clock clock, SetupApplication app, AtomicReference<String> awayGrant) throws Exception {
+        var memberships = mock(MatchMembershipRepository.class);
+        when(memberships.find(id, COACH)).thenReturn(new MatchMembership(id, COACH, "home"));
+        when(memberships.find(id, SPECTATOR)).thenReturn(new MatchMembership(id, SPECTATOR, "away"));
+        var directory = mock(V2PrincipalDirectory.class);
+        when(directory.reauthorize(any())).thenAnswer(call -> call.getArgument(0));
+        when(directory.authorizePublication(anyString(), any(), any())).thenAnswer(call -> {
+            List<V2PublicationAuthorization.Target> targets = call.getArgument(2);
+            var roles = new HashMap<Integer, String>();
+            for (int i = 0; i < targets.size(); i++)
+                if (COACH.equals(targets.get(i).principal().accountId())) roles.put(i, "home");
+                else if (awayGrant.get().equals("unavailable")) throw new SQLException("Grant unavailable");
+                else if (awayGrant.get().equals("away")) roles.put(i, "away");
+            return new V2PublicationAuthorization.Snapshot(roles);
+        });
+        return new BrowserV2Adapter(bearer -> new AuthenticatedPrincipal(bearer, Set.of(ApplicationScope.PLAYER),
+            Long.MAX_VALUE), new V2MatchAccess(memberships, directory, clock), app, matches, null, null);
+    }
+
+    @Test void terminalCoachRepairRechecksADeferredGrantWithoutAnotherMove() throws Exception {
+        terminalCoachRepair(false);
+    }
+
+    @Test void aCoachRevokedDuringTerminalDeferralReceivesNoBoard() throws Exception {
+        terminalCoachRepair(true);
+    }
+
+    private void terminalCoachRepair(boolean revoked) throws Exception {
+        var clock = Clock.systemUTC();
+        var app = worker(clock);
+        var grant = new AtomicReference<>("away");
+        var adapter = coachAdapter(clock, app, grant);
+        var home = new ChatSocket(adapter, COACH, true);
+        var away = new ChatSocket(adapter, SPECTATOR, true);
+        home.exchange(request("join", "load"));
+        var before = away.exchange(request("join", "load"));
+        grant.set("unavailable");
+        assertEquals("coachOffer", home.exchange(request("last", "concede")).getString("type", ""));
+        for (int retry = 0; retry < 3; retry++) adapter.retryPublications();
+        assertTrue(adapter.hasPendingPublications());
+        assertEquals(before, away.reply);
+        grant.set(revoked ? "denied" : "away");
+        adapter.retryPublications();
+        assertFalse(adapter.hasPendingPublications());
+        assertEquals(revoked ? "VIEW_UNAVAILABLE" : "PUBLICATION_DELAYED", away.reply.getString("code", ""));
+        if (!revoked) {
+            assertEquals(1, away.exchange(request("repair", "load")).get("state").asObject().getInt("revision", -1));
+            var page = away.exchange(transcriptRequest(1)).get("page").asObject();
+            assertEquals("FULL_TIME", page.get("records").asArray().get(0).asObject().getString("kind", ""));
+        }
+    }
+
+    private JsonObject transcriptRequest(int from) {
+        return new JsonObject().add("type", "matchTranscript").add("requestId", "page-" + from)
+            .add("matchId", id).add("from", from).add("limit", 1);
+    }
+
     @Test void coachAndSpectatorChatShareThePageAndReconnectKeepsTheSpeakerNumber() throws Exception {
         var now = new AtomicLong(System.currentTimeMillis());
         Clock clock = mock(Clock.class);
@@ -772,13 +952,27 @@ class CompactMatchStoreTest {
         private final BrowserV2Adapter adapter;
         private JsonObject reply;
 
+        private JsonObject predecessor;
+        private boolean dropRecord;
+
         ChatSocket(BrowserV2Adapter adapter, String account) {
+            this(adapter, account, false);
+        }
+
+        ChatSocket(BrowserV2Adapter adapter, String account, boolean changes) {
             this.adapter = adapter;
-            var authentication = exchange(new JsonObject().add("type", "authenticate").add("requestId", "auth").add("bearer", account));
+            var authenticate = new JsonObject().add("type", "authenticate").add("requestId", "auth").add("bearer", account);
+            if (changes) authenticate.add("liveTranscript", true).add("coachChanges", true);
+            var authentication = exchange(authenticate);
             assertEquals("ACCEPTED", authentication.getString("code", null), authentication::toString);
         }
 
         @Override public void send(String frame) { reply = JsonObject.readFrom(frame); }
+
+        @Override public void sendWithOptionalPredecessor(String optional, String mandatory) {
+            predecessor = optional == null || dropRecord ? null : JsonObject.readFrom(optional);
+            send(mandatory);
+        }
 
         JsonObject send(String key, String content) {
             return exchange(chatRequest("send", key).add("text", content));
@@ -1116,6 +1310,33 @@ class CompactMatchStoreTest {
         assertThrows(MatchService.Failure.class, () -> app.seekMatchRecords(id, 1, 1));
     }
 
+    @Test void completedPreparationAgreesWithTheFinalRecordAndRejectsAChangedSeal() throws Exception {
+        var service = new MatchService(new JdbcMatchRepository(CompactMatchStoreTest::direct), null, null);
+        var app = SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
+        assertEquals("ACCEPTED", app.handle("home", request("finish", "concede")).getString("code", null));
+        MatchDocument completed = service.load("away", id).document;
+        assertEquals(MatchDocument.Lifecycle.COMPLETED, completed.lifecycle);
+        var request = new JsonObject().add("version", 1).add("type", "matchResult")
+            .add("operation", "load").add("matchId", id).add("requestId", "result");
+        var endpoint = new MatchResultJson();
+        var reply = endpoint.handle(service, app, "away", request);
+        assertEquals("ACCEPTED", reply.getString("code", null));
+        assertEquals(1, reply.get("result").asObject().getInt("finalRevision", -1));
+        var record = app.matchRecordPage(id, 1, 1).get("records").asArray().get(0).asObject();
+        assertEquals("FULL_TIME", record.getString("kind", null));
+        assertEquals(record.get("at").asLong(), app.compactCompletedAt(completed).orElseThrow());
+
+        JsonObject tampered = new MatchJson().encode(completed);
+        tampered.get("completion").asObject().set("digest", "0".repeat(64));
+        try (var db = direct(); var update = db.prepareStatement(
+            "UPDATE ffb_prepared_matches SET document_json=? WHERE match_id=?")) {
+            update.setString(1, tampered.toString());
+            update.setString(2, id);
+            assertEquals(1, update.executeUpdate());
+        }
+        assertEquals("RECOVERY_CORRUPT", endpoint.handle(service, app, "away", request).getString("code", null));
+    }
+
     @Test void participantResultReadsTheBoundedTurnIndexWithoutOpeningTheSnapshot() throws Exception {
         JsonObject request = new JsonObject().add("version", 1).add("type", "matchResult")
             .add("operation", "load").add("matchId", id).add("requestId", "result").add("includeHistory", true);
@@ -1184,6 +1405,42 @@ class CompactMatchStoreTest {
         execute("DELETE FROM compact_record WHERE revision=2");
         assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
             () -> app.matchRecordPage(id, 0, 8)).code);
+    }
+
+    @Test void reconstructedCoachPageStopsAtTheByteLimitAndResumesAtTheOmittedRecord() throws Exception {
+        worker().handle("home", request("finish", "concede"));
+        var app = worker();
+        var raw = app.matchRecordPage(id, 0, 8).get("records").asArray();
+        var second = raw.get(1).asObject();
+        var changes = new JsonArray();
+        second.get("outcomes").asArray().get(0).asObject()
+            .set("modelChangeList", new JsonObject().add("modelChangeArray", changes));
+        var codec = new Format4Json();
+        var size = new Utf8Size();
+        int limit = 512 * 1024;
+        // Fill the stored page just below its cap so reconstructing the full boards pushes it over.
+        var change = new JsonObject().add("modelChangeId", "fieldModelSetPlayerState")
+            .add("modelChangeKey", "é".repeat(100)).add("modelChangeValue", 0);
+        long room = limit - size.bytes(codec.encode(raw.get(0).asObject())) - size.bytes(codec.encode(second));
+        long changeBytes = size.bytes(codec.encode(change)) + 1;
+        for (int index = 0; index < room / changeBytes; index++) changes.add(change);
+        try (var db = direct(); var update = db.prepareStatement("UPDATE compact_record SET record_json=? WHERE revision=1")) {
+            update.setBytes(1, codec.encode(second).getBytes(StandardCharsets.UTF_8));
+            assertEquals(1, update.executeUpdate());
+        }
+        assertEquals(2, app.matchRecordPage(id, 0, 8).getInt("next", -1), "Both stored records fit in one page");
+
+        var first = app.coachTranscriptPage(id, 0, 1, () -> {}).get("records").asArray();
+        var last = app.coachTranscriptPage(id, 1, 1, () -> {}).get("records").asArray();
+        assertTrue(size.bytes(first.get(0).toString()) + size.bytes(last.get(0).toString()) > limit,
+            "The reconstructed coach records exceed the page cap together");
+        var page = app.coachTranscriptPage(id, 0, 8, () -> {});
+        assertEquals(first, page.get("records"));
+        assertEquals(2, page.getInt("total", -1));
+        assertEquals(1, page.getInt("next", -1));
+        var continuation = app.coachTranscriptPage(id, page.getInt("next", -1), 8, () -> {});
+        assertEquals(last, continuation.get("records"));
+        assertEquals(2, continuation.getInt("next", -1));
     }
 
     private long handlerReads(JdbcRequestConnections pool) throws SQLException {

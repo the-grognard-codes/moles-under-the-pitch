@@ -77,6 +77,8 @@ export class V2Client {
   private repairTimer: ReturnType<typeof setTimeout> | null = null;
   private repairBackoff = new ReadBackoff();
   private repairRevision = -1;
+  private baselineRequests = new Set<string>();
+  private baselineUnavailable = false;
   lastAcceptedActionId: string | null = null;
   skillUsePreferences: SkillUsePreferences | null = null;
   skillUsePending: string | null = null;
@@ -313,6 +315,8 @@ export class V2Client {
     this.repairRequest = null;
     this.repairBackoff.reset();
     this.repairRevision = -1;
+    this.baselineRequests.clear();
+    this.baselineUnavailable = false;
     this.coachChanges = false;
     this.spectatorChanges = false;
     this.changes = new CoachChanges();
@@ -320,6 +324,7 @@ export class V2Client {
   }
 
   private repairMatch(matchId: string, revision = -1) {
+    if (this.baselineUnavailable) return;
     this.repairRevision = Math.max(this.repairRevision, revision);
     if (this.repairRequest || this.repairTimer !== null || !this.accountId || this.selection?.matchId !== matchId) return;
     const load = [...this.requests.values()].find(r => r.matchId === matchId && (this.selection?.watch ? r.type === 'watch' : r.type === 'setup' && r.operation === 'load'));
@@ -340,6 +345,7 @@ export class V2Client {
   }
 
   private retryMatchRepair(matchId: string) {
+    if (this.baselineUnavailable || this.repairTimer !== null) return;
     this.repairTimer = setTimeout(() => {
       this.repairTimer = null;
       this.repairMatch(matchId);
@@ -423,7 +429,9 @@ export class V2Client {
     const diagnostics = this.options.diagnostics;
     const at = diagnostics?.detailsEnabled ? diagnostics.now() : undefined;
     const message = parseV2Response(raw, diagnostics?.enabled ? bytes => diagnostics.payload('in', bytes) : undefined,
-      () => this.expectsRecordPage()) as V2Message;
+      () => this.expectsRecordPage(), id => this.coachChanges && (id === undefined
+        ? [...this.requests.values()].some(r => r.type === 'matchTranscript')
+        : typeof id === 'string' && this.requests.get(id)?.type === 'matchTranscript')) as V2Message;
     const previous = this.processingId, optional = this.processingOptional; this.processingId = message.requestId;
     this.processingOptional = ['diagnosticsTrace','diagnosticsTiming','diagnostics'].includes(message.type) || this.diagnosticRequests.has(message.requestId);
     if (at !== undefined && !this.processingOptional) diagnostics?.processing(message.requestId, 'parse', at, diagnostics.now() - at);
@@ -610,7 +618,7 @@ export class V2Client {
         this.options.onChange(history);
         return;
       }
-      if (!Number.isSafeInteger(message.revision) || message.revision < 0 || message.revision > 8192 || typeof message.duplicate !== 'boolean'
+      if (!Number.isSafeInteger(message.revision) || message.revision < 0 || message.revision > 2_147_483_646 || typeof message.duplicate !== 'boolean'
         || !['home', 'away'].includes(message.role) || this.state && message.role !== this.state.callerRole
         || request && (request.type !== 'setup' || request.matchId !== message.matchId || request.operation === 'load'))
         throw Error('Invalid coach offer');
@@ -632,7 +640,7 @@ export class V2Client {
     if (request && message.requestId === this.repairRequest) {
       this.repairRequest = null;
       if (message.type === 'setupState' && message.code === 'ACCEPTED' && message.state?.revision >= this.repairRevision) {
-        this.repairBackoff.reset();
+        if (this.changes.recorded?.revision === message.state.revision) this.repairBackoff.reset();
         this.repairRevision = -1;
       } else if (request.type === 'watch' && message.code === 'NOT_FOUND' && this.state?.matchId === request.matchId
         && this.state?.phase === 'FULL_TIME') {
@@ -642,6 +650,20 @@ export class V2Client {
         return;
       } else if (!isPermanentReadFailure(message.code))
         this.retryMatchRepair(request.matchId);
+    }
+    const baselineRead = this.baselineRequests.delete(message.requestId);
+    if ((this.coachChanges || this.spectatorChanges) && request?.type === 'matchTranscript' && this.selection?.matchId === request.matchId
+      && request.from === this.state?.revision && this.changes.recorded?.revision !== request.from) {
+      if (baselineRead && message.type === 'error' && message.code === 'RECOVERY_CORRUPT') {
+        this.baselineUnavailable = true;
+        if (this.repairTimer !== null) clearTimeout(this.repairTimer);
+        this.repairTimer = null;
+        this.playbackBaseline = null;
+        message.code = 'VIEW_UNAVAILABLE';
+      } else if (message.type === 'error' && !isPermanentReadFailure(message.code)
+        || message.type === 'matchTranscript' && message.page?.records?.length === 0) {
+        this.retryMatchRepair(request.matchId);
+      }
     }
     if (message.type !== 'error') {
       const expected = request?.type === 'watch' || request?.type === 'setup' ? 'setupState'
@@ -698,7 +720,7 @@ export class V2Client {
       if (base) message.history = applyMatchRecordPage(base, message.page);
     }
     if (message.type === 'matchTranscript') {
-      const decoded = this.observe('validate', () => decodeTranscript(raw, this.liveTranscript));
+      const decoded = this.observe('validate', () => decodeTranscript(raw, this.liveTranscript, this.coachChanges && request?.type === 'matchTranscript'));
       const live = decoded.requestId === null;
       if (live ? !this.liveTranscript || !this.selection || this.selection.matchId !== decoded.matchId
         : !request || request.type !== 'matchTranscript' || decoded.matchId !== request.matchId
@@ -709,6 +731,7 @@ export class V2Client {
         pending.type === 'watch' && pending.spectatorChanges && pending.matchId === decoded.matchId));
       if ((this.coachChangesNegotiated || watching) && this.selection?.matchId === decoded.matchId)
         this.changes.acceptPage(decoded.page.records);
+      if (this.changes.recorded && this.changes.recorded.revision === this.state?.revision) this.repairBackoff.reset();
       for (const record of decoded.page.records) diagnostics?.transcript(record.revision);
     }
     if (message.type === 'routePreview') {
@@ -790,15 +813,18 @@ export class V2Client {
       }
       const snapshot = this.spectatorChanges && request?.type === 'watch' || this.coachChanges && request?.operation === 'load';
       if (snapshot && message.chatTotal === undefined) message.repairChat = true;
-      if (snapshot && request
-        && this.changes.recorded?.revision !== state.revision
-        && ![...this.requests.values()].some(read => read.type === 'matchTranscript' && read.matchId === state.matchId && read.from === state.revision)) {
+      if (!this.baselineUnavailable && snapshot && request
+        && this.changes.recorded?.revision !== state.revision) {
+        const read = [...this.requests.values()].find(pending => pending.type === 'matchTranscript'
+          && pending.matchId === state.matchId && pending.from === state.revision);
         this.finishRequest(request.requestId); // Reuse this answered load's slot for its missing baseline.
-        this.request('matchTranscript', { matchId: state.matchId, from: state.revision, limit: 1 });
+        this.baselineRequests.add(read?.requestId ?? this.request('matchTranscript', { matchId: state.matchId, from: state.revision, limit: 1 }));
       }
-      if (!this.state && (this.coachChanges || this.spectatorChanges)) this.playbackBaseline = state;
-      if (!this.state || state.revision > this.state.revision
-        || state.revision === this.state.revision && (state.stageSeq ?? 0) >= (this.state.stageSeq ?? 0)) this.state = state;
+      if (!this.baselineUnavailable) {
+        if (!this.state && (this.coachChanges || this.spectatorChanges)) this.playbackBaseline = state;
+        if (!this.state || state.revision > this.state.revision
+          || state.revision === this.state.revision && (state.stageSeq ?? 0) >= (this.state.stageSeq ?? 0)) this.state = state;
+      }
     }
     if (this.options.initialMatch && this.selection && !this.selection.watch
       && (this.state?.saveResume?.status === 'ABANDONED' || request?.type === 'setup' && request.matchId === this.selection.matchId
