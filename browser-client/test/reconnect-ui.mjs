@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
@@ -110,6 +111,13 @@ try {
     let connections = 0;
     let publish;
     let revision = 0;
+    const queuedLoad = Promise.withResolvers();
+    if (corruptBaseline) await page.addInitScript(() => {
+      window.matchStateObserver = new EventTarget();
+      window.matchStateObserver.addEventListener('applied', ({ detail }) => {
+        if (detail.message.type === 'setupState' && detail.state === null) window.staleLoadReceived = true;
+      });
+    });
     await page.routeWebSocket('**/unused', socket => {
       connections++;
       const send = message => socket.send(JSON.stringify({ version: 2, ...message }));
@@ -124,12 +132,14 @@ try {
           const isAction = request.operation === 'action';
           if (isAction) revision++;
           const fullTime = finishOnRetry && isAction;
-          send({ type: 'setupState', requestId: request.requestId, code: 'ACCEPTED', duplicate: false,
+          const response = { type: 'setupState', requestId: request.requestId, code: 'ACCEPTED', duplicate: false,
             ...(coachChanges ? { coachChanges: true } : {}),
             state: { matchId, revision, callerRole: 'home', actor: 'home', phase: fullTime ? 'FULL_TIME' : 'PLAY', prompt: null,
               players: [], actions: [], weather: 'NICE', homeRerolls: 0, awayRerolls: 0, turn: 1,
               turnMode: fullTime ? 'END_GAME' : 'REGULAR', ball: null, activePlayerId: null, half: 2, drive: 2,
-              homeTurn: 1, awayTurn: 0, homeScore: 0, awayScore: 0 } });
+              homeTurn: 1, awayTurn: 0, homeScore: 0, awayScore: 0 } };
+          if (coachChanges && requests.some(({ request: prior }) => prior.type === 'matchTranscript')) queuedLoad.resolve(() => send(response));
+          else send(response);
         }
       });
     });
@@ -138,14 +148,20 @@ try {
     if (retained) await page.addInitScript(pending => sessionStorage.setItem('ffb.intent.v2', JSON.stringify(pending)), pending);
     await page.goto(`http://127.0.0.1:${address.port}/play/match?matchId=${matchId}`);
     await page.getByLabel('Live match pitch').waitFor();
+    let replyToQueuedLoad;
     if (corruptBaseline) {
       const baseline = requests.find(({ request }) => request.type === 'matchTranscript' && request.limit === 1);
       assert.ok(baseline);
+      publish({ type: 'coachOffer', requestId: null, code: 'ACCEPTED', duplicate: false, role: 'home', matchId, revision: 1, patch: null });
+      replyToQueuedLoad = await Promise.race([queuedLoad.promise, delay(10000, undefined, { ref: false })]);
+      assert.ok(replyToQueuedLoad, 'A missing coach offer queues a repair load');
       publish({ type: 'error', requestId: baseline.request.requestId, code: 'RECOVERY_CORRUPT' });
     } else publish({ type: 'error', requestId: null, code: 'VIEW_UNAVAILABLE' });
     const panel = page.getByRole('region', { name: 'Match connection', exact: true });
     await panel.getByRole('alert').filter({ hasText: 'VIEW UNAVAILABLE' }).waitFor();
     if (corruptBaseline) {
+      replyToQueuedLoad();
+      await page.waitForFunction(() => window.staleLoadReceived);
       const { x, y, width, height } = await panel.boundingBox();
       assert.ok(x >= 0 && y >= 0 && x + width <= viewport.width && y + height <= viewport.height);
       assert.equal(await panel.evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(16, 28, 43)');
@@ -159,7 +175,8 @@ try {
     assert.equal(requests.filter(({ request }) => request.type === 'authenticate').length, 2, 'The replacement socket authenticates');
     assert.deepEqual(requests.filter(({ request }) => request.type === 'setup' && request.operation === 'load')
       .map(({ connection, request }) => ({ connection, matchId: request.matchId })),
-    [{ connection: 1, matchId }, { connection: 2, matchId }], 'The selected match reloads after authentication');
+    [1, ...(corruptBaseline ? [1] : []), 2].map(connection => ({ connection, matchId })),
+    'The selected match reloads after authentication');
     assert.deepEqual(requests.filter(({ request }) => request.type === 'setup' && request.operation !== 'load'), [],
       'Restoring the view never automatically replays gameplay');
     assert.equal(await page.getByRole('alert').filter({ hasText: 'VIEW UNAVAILABLE' }).count(), 0);

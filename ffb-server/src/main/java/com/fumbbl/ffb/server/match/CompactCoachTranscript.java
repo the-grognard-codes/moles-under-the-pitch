@@ -153,7 +153,7 @@ final class CompactCoachTranscript {
         event.set("headline", details.get("headline")).set("reason", details.get("reason"));
     }
 
-    JsonObject page(MatchRecordHistory history, int from, int limit, SetupApplication.CoachReadAccess access) throws SQLException {
+    JsonObject page(MatchRecordHistory history, int from, int limit, SetupApplication.HistoryReadAccess access) throws SQLException {
         // The requested record owns its outcomes, even when it coincides with the keyframe.
         access.check();
         var wanted = history.recordPage(from, limit);

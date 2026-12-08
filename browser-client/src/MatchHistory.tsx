@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
-import type { MatchLogRange } from './MatchEventLog.tsx';
+import type { MatchHistoryRange } from './MatchEventLog.tsx';
 import { MatchEventLog } from './MatchEventLog.tsx';
 import { MatchWindowControls } from './MatchWindowControls.tsx';
 import { readMatchWindowSize, saveMatchWindowSize } from './match-window-size.ts';
@@ -10,6 +10,7 @@ import { useMatchHistoryDock } from './useMatchHistoryDock.ts';
 import { MatchTextSizeControls, matchTextPixels, readMatchTextSize, saveMatchTextSize } from './MatchTextSizeControls.tsx';
 import type { MatchTextSize } from './MatchTextSizeControls.tsx';
 import type { ChatMessage } from './chat-protocol.ts';
+import { chatPageSize } from './chat-history.ts';
 import { chatSpeaker } from './chat-speaker.ts';
 import type { TranscriptRecord } from './transcript-protocol.ts';
 import './match-chat.css';
@@ -18,9 +19,10 @@ type Props = {
   stacked?: boolean;
   overlay?: boolean;
   matchId: string; records: TranscriptRecord[]; logLoading: boolean; logUnavailable: boolean;
-  logRange?: MatchLogRange;
+  logRange?: MatchHistoryRange; chatRange?: MatchHistoryRange;
   homeTeamName?: string; awayTeamName?: string;
   messages: ChatMessage[]; chatLoading: boolean; chatUnavailable: boolean;
+  retryChat?: () => void;
   connected: boolean; sending: boolean; canSend: boolean; onSend: (text: string) => void;
   sendError: string; sent: { text: string; id: string } | null;
 };
@@ -39,12 +41,14 @@ export function MatchHistory(props: Props) {
   const seen = useRef<number | null>(null);
   const logTab = useRef<HTMLButtonElement>(null);
   const chatTab = useRef<HTMLButtonElement>(null);
+  const chatCount = props.chatRange?.latest ?? props.messages.length;
   useEffect(() => {
     if (props.chatLoading) return;
-    if (seen.current === null) { seen.current = props.messages.length; return; }
-    if (tab === 'chat' || props.stacked) { seen.current = props.messages.length; setUnread(0); }
-    else if (props.messages.length > seen.current) setUnread(props.messages.length - seen.current);
-  }, [props.messages.length, props.chatLoading, props.stacked, tab]);
+    if (props.chatRange?.resetKey !== undefined) { setUnread(0); return; }
+    if (seen.current === null) { seen.current = chatCount; return; }
+    if (tab === 'chat' || props.stacked) { seen.current = chatCount; setUnread(0); }
+    else if (chatCount > seen.current) setUnread(chatCount - seen.current);
+  }, [chatCount, props.chatLoading, props.chatRange?.resetKey, props.stacked, tab]);
   if (props.stacked) return <div ref={dock} className="match-history" aria-label="Match history">
     <section className="match-history-log" data-window-size={docked ? sizes.log : undefined} aria-label="Game log"><MatchEventLog records={props.records} loading={props.logLoading} unavailable={props.logUnavailable} range={props.logRange} showSettings={!props.overlay}
       minimized={docked && sizes.log === 'minimized'} headerControls={docked && <MatchWindowControls subject="game log" size={sizes.log} onChange={size => changeSize('log', size)}/>}/></section>
@@ -70,13 +74,19 @@ export function MatchHistory(props: Props) {
   </section>;
 }
 
-function MatchChatPanel({ matchId, messages, chatLoading, chatUnavailable, connected, sending, canSend, onSend, sendError, sent, active,
+function MatchChatPanel({ matchId, messages: received, chatRange, chatLoading, chatUnavailable, retryChat, connected, sending, canSend, onSend, sendError, sent, active,
   homeTeamName, awayTeamName, overlay, windowSize, onWindowSize }: Props & {
     active: boolean; overlay: boolean; windowSize?: MatchWindowSize; onWindowSize?: (size: MatchWindowSize) => void;
   }) {
   const fontKey = 'ffb.match.chat.font-size';
   const draftKey = `ffb.match.chat.draft.${matchId}`;
-  const scrollKey = `ffb.match.chat.scroll.${matchId}`;
+  const [reading, setReading] = useState<{ messages: ChatMessage[]; range: MatchHistoryRange } | null>(null);
+  const pin = reading && chatRange && reading.range.resetKey === chatRange.resetKey ? reading : null;
+  const messages = pin?.messages ?? received;
+  const range = pin && chatRange ? { ...chatRange, from: pin.range.from, end: pin.range.end } : chatRange;
+  const latest = range?.latest ?? messages.length;
+  const atLatest = !range || range.end >= range.latest;
+  const pendingPage = useRef<{ from: number; end: number; latest: boolean } | null>(null);
   const [draft, setDraft] = useState(() => { try { return sessionStorage.getItem(draftKey) ?? ''; } catch { return ''; } });
   const [entryOpen, setEntryOpen] = useState(false);
   const [fontSize, setFontSize] = useState<MatchTextSize>(() => readMatchTextSize(fontKey));
@@ -86,7 +96,7 @@ function MatchChatPanel({ matchId, messages, chatLoading, chatUnavailable, conne
   const previousFocus = useRef<HTMLElement | null>(null);
   const follow = useRef(true);
   const restored = useRef(false);
-  const previousCount = useRef(0);
+  const previousMessages = useRef(messages);
   const previousActive = useRef(active);
   const position = useRef(0);
   const seenCount = useRef<number | null>(null);
@@ -94,8 +104,8 @@ function MatchChatPanel({ matchId, messages, chatLoading, chatUnavailable, conne
   const markRead = () => {
     const element = pane.current;
     if (!active || !element || chatLoading || element.clientHeight === 0) return;
-    if (element.scrollHeight - element.scrollTop - element.clientHeight <= 1) {
-      seenCount.current = messages.length;
+    if (atLatest && element.scrollHeight - element.scrollTop - element.clientHeight <= 1) {
+      seenCount.current = latest;
       setHasUnread(false);
     }
   };
@@ -103,33 +113,48 @@ function MatchChatPanel({ matchId, messages, chatLoading, chatUnavailable, conne
     const element = pane.current;
     if (!element) return;
     if (!active) { previousActive.current = false; return; }
-    if (!restored.current && !chatLoading) {
+    const requested = pendingPage.current;
+    if (requested && !chatLoading) {
+      if (range && (requested.latest ? atLatest : range.from === requested.from && range.end === requested.end)) {
+        element.scrollTop = requested.latest ? element.scrollHeight : 0;
+        follow.current = requested.latest;
+        restored.current = true;
+      }
+      if (!retryChat) pendingPage.current = null;
+    } else if (!restored.current && !chatLoading) {
       restored.current = true;
-      let saved = 0;
-      try { saved = Number(sessionStorage.getItem(scrollKey)); } catch { /* Use the latest message. */ }
-      if (Number.isFinite(saved) && saved > 0) { element.scrollTop = saved; follow.current = false; }
-      else element.scrollTop = element.scrollHeight;
-    } else if (!previousActive.current) element.scrollTop = position.current;
-    else if (messages.length > previousCount.current && follow.current) element.scrollTop = element.scrollHeight;
+      element.scrollTop = element.scrollHeight;
+    } else if (!previousActive.current) element.scrollTop = follow.current ? element.scrollHeight : position.current;
+    else if (messages !== previousMessages.current && follow.current) element.scrollTop = element.scrollHeight;
     previousActive.current = true;
     position.current = element.scrollTop;
     follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 36;
-    previousCount.current = messages.length;
-  }, [messages.length, chatLoading, scrollKey, active]);
+    previousMessages.current = messages;
+  }, [messages, chatLoading, active, range?.from, range?.end, retryChat]);
   useLayoutEffect(() => {
-    if (chatLoading) return;
-    if (seenCount.current === null) seenCount.current = messages.length;
-    else if (messages.length > seenCount.current) setHasUnread(true);
+    if (seenCount.current === null && !chatLoading) seenCount.current = latest;
+    if (seenCount.current !== null) setHasUnread(latest > seenCount.current);
     markRead();
-  }, [messages.length, chatLoading, active]);
+  }, [latest, chatLoading, active, atLatest]);
+  useLayoutEffect(() => {
+    setReading(null);
+    pendingPage.current = null;
+    follow.current = true;
+    seenCount.current = null;
+  }, [chatRange?.resetKey]);
   useEffect(() => {
     const element = pane.current;
     if (!element || !active) return;
     const observer = new ResizeObserver(markRead);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [active, messages.length, chatLoading]);
-  useEffect(() => { if (!active) setEntryOpen(false); }, [active]);
+  }, [active, latest, atLatest, chatLoading]);
+  useEffect(() => {
+    if (!active) {
+      setEntryOpen(false);
+      if (range && !pin && !pendingPage.current && atLatest && !follow.current) setReading({ messages, range });
+    }
+  }, [active]);
   const setText = (value: string) => {
     setDraft(value);
     try { sessionStorage.setItem(draftKey, value); } catch { /* Draft remains in memory. */ }
@@ -173,6 +198,12 @@ function MatchChatPanel({ matchId, messages, chatLoading, chatUnavailable, conne
     if (!text || !canSend || !connected || sending) return;
     onSend(text);
   };
+  const pageChat = (from: number, end: number) => {
+    if (!range) return;
+    pendingPage.current = { from, end, latest: end === range.latest };
+    setReading(null);
+    range.onPage(from, end);
+  };
   return <div ref={root} className={`match-chat${overlay && entryOpen ? ' composing' : ''}`} data-font-size={fontSize} tabIndex={overlay ? -1 : undefined}>
     <header><h3>{windowSize ? 'Chat' : 'Match chat'}</h3>
       {windowSize && hasUnread && <span className="match-chat-unread" role="status" aria-label="Unread chat messages" title="Unread chat messages">
@@ -180,12 +211,30 @@ function MatchChatPanel({ matchId, messages, chatLoading, chatUnavailable, conne
       </span>}
       {windowSize !== 'minimized' && <MatchTextSizeControls subject="chat" size={fontSize} onChange={chooseFontSize}/>}
       {windowSize && onWindowSize && <MatchWindowControls subject="chat" size={windowSize} onChange={onWindowSize}/>}</header>
-    <div ref={pane} role="log" aria-label="Match chat messages" aria-live="polite" className="match-chat-scroll"
+    {active && range && (range.from > 0 || !atLatest) && <nav className="match-log-history" aria-label="Chat history">
+      <button type="button" aria-label="Earlier chat messages" disabled={range.busy || range.from === 0}
+        onClick={() => pageChat(Math.max(0, range.from - chatPageSize), range.from)}>Earlier</button>
+      <span>{range.from + 1} to {range.end} of {range.latest}</span>
+      <button type="button" aria-label="Later chat messages" disabled={range.busy || atLatest}
+        onClick={() => pageChat(range.end, Math.min(range.end + chatPageSize, range.latest))}>Later</button>
+      <button type="button" aria-label="Latest chat messages" disabled={range.busy || atLatest}
+        onClick={() => pageChat(Math.max(0, range.latest - chatPageSize), range.latest)}>Latest</button>
+    </nav>}
+    <div ref={pane} role="log" aria-label="Match chat messages" aria-live={pin || !atLatest ? 'off' : 'polite'} className="match-chat-scroll"
       style={{ fontSize: `${matchTextPixels[fontSize]}px` }} onClick={openEntry}
-      onScroll={event => { if (!active) return; const element = event.currentTarget; position.current = element.scrollTop;
-        follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 36; markRead();
-        try { sessionStorage.setItem(scrollKey, String(element.scrollTop)); } catch { /* Scroll position remains in memory. */ } }}>
-      {(chatUnavailable || chatLoading) && <p role="status"><strong data-speaker-role="system">Match</strong> {chatUnavailable ? 'Chat is unavailable for this match.' : 'Loading conversation…'}</p>}
+      onScroll={event => {
+        if (!active) return;
+        const element = event.currentTarget;
+        position.current = element.scrollTop;
+        follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 36;
+        if (range && !pin && !pendingPage.current && atLatest && !follow.current) setReading({ messages, range });
+        if (pin && follow.current && chatRange?.end === latest && received[0]?.index <= pin.range.end) setReading(null);
+        markRead();
+      }}>
+      {(chatUnavailable || chatLoading && !messages.length) && <p role="status"><strong data-speaker-role="system">Match</strong> {chatUnavailable ? 'Chat is unavailable for this match.' : 'Loading conversation…'}</p>}
+      {retryChat && !chatUnavailable && <div role="status">Chat history could not be loaded. <button type="button" onClick={event => {
+        event.stopPropagation(); retryChat();
+      }}>Retry chat history</button></div>}
       {messages.map(message => <p key={message.index}><time dateTime={new Date(message.at).toISOString()}>{new Date(message.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
         <strong data-speaker-role={message.role}>{chatSpeaker(message, homeTeamName, awayTeamName)}</strong>
         <span>{message.text}</span></p>)}

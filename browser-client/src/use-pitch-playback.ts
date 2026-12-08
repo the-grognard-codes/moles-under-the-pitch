@@ -55,8 +55,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
   mode: 'live' | 'replay' = 'live', requestPending: string | null = null, snapshotKey?: number, playbackBaseline?: SetupState) {
   const initial = playbackBaseline ?? view;
   const orderedLive = !!playbackBaseline;
-  const byRevision = useMemo<Record<number, TranscriptRecord>>(() => mode === 'live' ? records
-    : Object.fromEntries(records.map(record => [record.revision, record])), [mode, records]);
+  const byRevision = useMemo<Record<number, TranscriptRecord>>(() => Object.fromEntries(records.map(record => [record.revision, record])), [records]);
   const [pitchView, setPitchView] = useState(initial);
   const [active, setActive] = useState(false);
   const [diceMoment, setDiceMoment] = useState<DiceMoment | null>(null);
@@ -269,6 +268,11 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
       if (pendingAnnouncement.current) {
         setActive(true);
         setSynchronizing(true);
+        return;
+      }
+      // A connected browser can fall behind the bounded playback buffer.
+      if (mode === 'live' && records[0]?.revision > completed.current + 1 && records.at(-1)?.revision === view.revision) {
+        snapshot();
         return;
       }
       if (orderedLive) {

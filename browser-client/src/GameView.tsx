@@ -12,6 +12,7 @@ import { ReactionCountdown } from './ReactionCountdown.tsx';
 import { MatchDecisionDialog } from './MatchDecisionDialog.tsx';
 import { MatchHistory } from './MatchHistory.tsx';
 import type { TranscriptRecord } from './transcript-protocol.ts';
+import type { MatchHistoryRange } from './MatchEventLog.tsx';
 import type { ChatMessage } from './chat-protocol.ts';
 import { usePitchPlayback } from './use-pitch-playback.ts';
 import { playerActionMenu, activeMenuAction, endTurnNeedsConfirmation, isEndTurnShortcut } from './player-action-menu.ts';
@@ -56,15 +57,17 @@ type SmartIntent = { kind: 'move' | 'block' | 'blitz' | 'foul'; playerId: string
 
 /** The same board and decisions for players and read-only spectators. */
 function GameViewContent({ view, connected, pending: requestPending, mutate, acceptedActionId = null, results = true, resultUrl, hosted = false,
-  playbackBaseline, logRecords = [], logLoading = false, logUnavailable = false, chatMessages = [], chatLoading = false,
-  chatUnavailable = false, chatSendError = '', chatSent = null, chatSending = false, sendChat = () => {},
+  playbackBaseline, logRecords = [], logRange, playbackRecords = logRecords, logLoading = false, logUnavailable = false, playbackUnavailable = logUnavailable, chatMessages = [], chatRange, chatLoading = false,
+  chatUnavailable = false, retryChat, chatSendError = '', chatSent = null, chatSending = false, sendChat = () => {},
   routePreview = null, routeError = '', requestRoutePreview, movementPlan = null,
   movementError = '', requestMovementPreview, movementRange = null, requestMovementRange, matchControls, setupErrors = [], skillUseControls }: {
   view: SetupState; connected: boolean; pending: string | null; results?: boolean; resultUrl?: string; hosted?: boolean;
   acceptedActionId?: string | null;
   skillUseControls?: SkillUseControls;
-  playbackBaseline?: SetupState; logRecords?: TranscriptRecord[]; logLoading?: boolean; logUnavailable?: boolean;
+  playbackBaseline?: SetupState; playbackRecords?: TranscriptRecord[]; playbackUnavailable?: boolean;
+  logRange?: MatchHistoryRange; chatRange?: MatchHistoryRange; logRecords?: TranscriptRecord[]; logLoading?: boolean; logUnavailable?: boolean;
   chatMessages?: ChatMessage[]; chatLoading?: boolean; chatUnavailable?: boolean; chatSendError?: string;
+  retryChat?: () => void;
   chatSent?: { text: string; id: string } | null; chatSending?: boolean; sendChat?: (text: string) => void;
   routePreview?: RoutePreview | null; routeError?: string;
   requestRoutePreview?: (points: RoutePoint[]) => void;
@@ -151,7 +154,7 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
   const [x, setX] = useState(0); const [y, setY] = useState(0);
   const { pitchView, presentationRevision, provisionalActive, playbackActive, diceMoment, diceSnapshot, synchronizing, movement, beginProvisional,
     splash, announcement, announcementExiting, touchdownPending } =
-    usePitchPlayback(view, logRecords, hosted && connected && !logUnavailable, 1, 'live', requestPending, undefined, playbackBaseline);
+    usePitchPlayback(view, playbackRecords, hosted && connected && !playbackUnavailable, 1, 'live', requestPending, undefined, playbackBaseline);
   useDiagnosticPresentation(view.revision, pitchView.revision, playbackActive, synchronizing, !!announcement, !!requestPending, 'live', 1, view.matchId, presentationRevision, provisionalActive);
   const pending = requestPending || (playbackActive ? 'playback' : null);
   const displayedRevision = useRef(view.revision);
@@ -193,7 +196,7 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
   const reserveDropIds = new Set([...draggableIds].filter(id => canDropSetupPlayer(view, id, null)));
   const pushChoices = hosted ? [...pitchPushChoices(view, availableActions), ...pitchHitAndRunChoices(view, availableActions)] : [];
   const hitAndRun = view.phase === 'PLAY' && view.turnMode === 'HIT_AND_RUN';
-  const decision = hosted ? withProTest(matchDecision(view, availableActions), logRecords, view.revision) : null;
+  const decision = hosted ? withProTest(matchDecision(view, availableActions), playbackRecords, view.revision) : null;
   const onTheBallMovement = isOnTheBallMovement(view, availableActions);
   const onTheBallPlayer = onTheBallMovement ? view.activePlayerId : null;
   useLayoutEffect(() => {
@@ -1180,13 +1183,13 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
         draggableIds={draggableIds} draggingPlayerId={draggingPlayerId} onStartDrag={setDraggingPlayerId} onEndDrag={() => setDraggingPlayerId('')} reserveDropIds={reserveDropIds} onDropReserve={dropReserve}/><aside className="match-side" aria-label="Match decisions and players">
         {matchControls?.error && <p role="alert">{matchControls.error}</p>}
         {abandoned && <p role="alert">This match was abandoned and can no longer be resumed.</p>}
-        <MatchHistory overlay stacked matchId={view.matchId} records={logRecords} logLoading={logLoading} logUnavailable={logUnavailable}
+        <MatchHistory overlay stacked matchId={view.matchId} records={logRecords} logRange={logRange} logLoading={logLoading} logUnavailable={logUnavailable}
           homeTeamName={view.homeTeamName} awayTeamName={view.awayTeamName}
-          messages={chatMessages} chatLoading={chatLoading} chatUnavailable={chatUnavailable}
+          messages={chatMessages} chatRange={chatRange} chatLoading={chatLoading} chatUnavailable={chatUnavailable} retryChat={retryChat}
           connected={connected} sending={chatSending} canSend={view.phase !== 'FULL_TIME'} onSend={sendChat}
           sendError={chatSendError} sent={chatSent}/>
           {debugAvailable && <button type="button" className="match-debug-toggle" aria-expanded={debugOpen} aria-controls="match-debug" onClick={() => setDebugOpen(!debugOpen)}>Debug</button>}
-        <div className="match-menu-triggers"><div ref={setCameraButtonsHost}/><GameMenu view={view} connected={connected} pending={!!pending} mutate={mutate} records={logRecords} logLoading={logLoading} logUnavailable={logUnavailable}
+        <div className="match-menu-triggers"><div ref={setCameraButtonsHost}/><GameMenu view={view} connected={connected} pending={!!pending} mutate={mutate} records={logRecords} logRange={logRange} logLoading={logLoading} logUnavailable={logUnavailable}
           skillUseControls={skillUseControls} interfaceControls={<>{matchControls && <div className="interface-window-controls">
             <button type="button" onClick={matchControls.toggleFullscreen}>{matchControls.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</button>
             <button type="button" onClick={matchControls.exitMatch}>Exit match</button></div>}<button type="button" aria-pressed={targetAssist} onClick={() => { setTargetAssist(!targetAssist); setSmartIntent(null); setActionId(''); }}>Target assist: {targetAssist ? 'on' : 'off'}</button>

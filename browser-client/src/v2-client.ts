@@ -419,11 +419,15 @@ export class V2Client {
     return [...this.requests.values()].some(request => request.type === 'matchRecordPage');
   }
 
+  private get expectsExpandedTranscript() {
+    return this.coachChanges || this.liveTranscript && this.state?.chatWatermark !== undefined;
+  }
+
   private receive(raw: string) {
     const diagnostics = this.options.diagnostics;
     const at = diagnostics?.detailsEnabled ? diagnostics.now() : undefined;
     const message = parseV2Response(raw, diagnostics?.enabled ? bytes => diagnostics.payload('in', bytes) : undefined,
-      () => this.expectsRecordPage(), id => this.coachChanges && (id === undefined
+      () => this.expectsRecordPage(), id => this.expectsExpandedTranscript && (id === undefined
         ? [...this.requests.values()].some(r => r.type === 'matchTranscript')
         : typeof id === 'string' && this.requests.get(id)?.type === 'matchTranscript')) as V2Message;
     const previous = this.processingId, optional = this.processingOptional; this.processingId = message.requestId;
@@ -679,7 +683,7 @@ export class V2Client {
       if (base) message.history = applyMatchRecordPage(base, message.page);
     }
     if (message.type === 'matchTranscript') {
-      const decoded = this.observe('validate', () => decodeTranscript(raw, this.liveTranscript, this.coachChanges && request?.type === 'matchTranscript'));
+      const decoded = this.observe('validate', () => decodeTranscript(raw, this.liveTranscript, this.expectsExpandedTranscript && request?.type === 'matchTranscript'));
       const live = decoded.requestId === null;
       if (live ? !this.liveTranscript || !this.selection || this.selection.matchId !== decoded.matchId
         : !request || request.type !== 'matchTranscript' || decoded.matchId !== request.matchId
@@ -739,7 +743,7 @@ export class V2Client {
       if (this.selection && decoded.matchId !== this.selection.matchId
         || !this.selection && !request
         || request && (request.type !== 'matchChat' || decoded.matchId !== request.matchId
-          || request.operation === 'load' && decoded.page.from !== request.from
+          || request.operation === 'load' && (decoded.page.from !== request.from || decoded.page.messages.length > request.limit)
           || request.operation === 'send' && (decoded.page.messages.length !== 1
             || decoded.page.messages[0].authorId !== this.accountId || decoded.page.messages[0].text !== request.text))
         || !request && decoded.requestId !== null) throw Error('Foreign chat response');
