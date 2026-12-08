@@ -11,3 +11,7 @@ Regression coverage includes cache eviction and overlapping pages, bounded repla
 The browser unit tests, Static delivery, the Java endpoint baseline, and MariaDB persistence contracts passed. The database run included 52 compact-store tests, with coverage for a spectator reading a public compact range and losing access after registration is removed.
 
 The hosted browser tests passed across separate Chromium runs. The interaction shards could not finish because of Chromium renderer crashes, Playwright interception errors, and timeouts, which also occurred on the base commit. Maven packaging succeeded with tests skipped. The full reactor and native gate stalled or exhausted memory in `RoutePlannerTest` on this checkout and the base.
+
+The merge keeps main’s keyframe and byte-limit transcript tests on the viewer-authorized history reader. Live history reads use the state accepted by the client. The desktop and mobile reconnect tests deliver a queued setup response after the server reports a corrupt baseline and verify that the unavailable view stays connected until the coach chooses to reconnect. The live catch-up test verifies that gap recovery reuses an already-pushed record. [PR #749](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/749)
+
+After the merge resolution, Static delivery, 629 browser unit tests, and the full MariaDB persistence inventory passed. The inventory included all 53 compact-store tests. Focused Chromium runs passed the reconnect, catch-up, sparse live history, and replay checks.

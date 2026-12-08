@@ -526,14 +526,15 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       if (message.type === 'computer' && ['READY', 'UNAVAILABLE'].includes(message.code)) {
         setComputerAvailable(message.code === 'READY');
       }
-      if (message.type === 'setupState' && message.state?.matchId === matchId) {
-        const end = connection.state!.revision + 1;
+      const currentState = connection.state;
+      if (message.type === 'setupState' && message.state?.matchId === matchId && currentState?.matchId === matchId) {
+        const end = currentState.revision + 1;
         liveEnd = Math.max(liveEnd, end);
         setLiveLogEnd(liveEnd);
         liveCursor ??= Math.max(0, end - replayPageSize);
         if (!document.hidden) requestLog();
         else liveCursor = null;
-        const total = message.chatTotal ?? message.state.chatWatermark;
+        const total = message.chatTotal ?? currentState.chatWatermark;
         if (total !== undefined && total > (chat.total ?? -1)) {
           chat.total = total;
           requestChat();

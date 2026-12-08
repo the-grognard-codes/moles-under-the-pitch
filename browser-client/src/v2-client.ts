@@ -75,6 +75,8 @@ export class V2Client {
   private repairTimer: ReturnType<typeof setTimeout> | null = null;
   private repairBackoff = new ReadBackoff();
   private repairRevision = -1;
+  private baselineRequests = new Set<string>();
+  private baselineUnavailable = false;
   lastAcceptedActionId: string | null = null;
   skillUsePreferences: SkillUsePreferences | null = null;
   skillUsePending: string | null = null;
@@ -309,12 +311,15 @@ export class V2Client {
     this.repairRequest = null;
     this.repairBackoff.reset();
     this.repairRevision = -1;
+    this.baselineRequests.clear();
+    this.baselineUnavailable = false;
     this.coachChanges = false;
     this.changes = new CoachChanges();
     this.playbackBaseline = null;
   }
 
   private repairCoach(matchId: string, revision = -1) {
+    if (this.baselineUnavailable) return;
     this.repairRevision = Math.max(this.repairRevision, revision);
     if (this.repairRequest || this.repairTimer !== null || !this.accountId || this.selection?.matchId !== matchId || this.selection.watch) return;
     const load = [...this.requests.values()].find(r => r.matchId === matchId && r.type === 'setup' && r.operation === 'load');
@@ -334,7 +339,7 @@ export class V2Client {
   }
 
   private retryCoachRepair(matchId: string) {
-    if (this.repairTimer !== null) return;
+    if (this.baselineUnavailable || this.repairTimer !== null) return;
     this.repairTimer = setTimeout(() => {
       this.repairTimer = null;
       this.repairCoach(matchId);
@@ -609,11 +614,20 @@ export class V2Client {
       } else if (!isPermanentReadFailure(message.code))
         this.retryCoachRepair(request.matchId);
     }
+    const baselineRead = this.baselineRequests.delete(message.requestId);
     if (this.coachChanges && request?.type === 'matchTranscript' && this.selection?.matchId === request.matchId
-      && request.from === this.state?.revision && this.changes.recorded?.revision !== request.from
-      && (message.type === 'error' && !isPermanentReadFailure(message.code)
-        || message.type === 'matchTranscript' && message.page?.records?.length === 0))
-      this.retryCoachRepair(request.matchId);
+      && request.from === this.state?.revision && this.changes.recorded?.revision !== request.from) {
+      if (baselineRead && message.type === 'error' && message.code === 'RECOVERY_CORRUPT') {
+        this.baselineUnavailable = true;
+        if (this.repairTimer !== null) clearTimeout(this.repairTimer);
+        this.repairTimer = null;
+        this.playbackBaseline = null;
+        message.code = 'VIEW_UNAVAILABLE';
+      } else if (message.type === 'error' && !isPermanentReadFailure(message.code)
+        || message.type === 'matchTranscript' && message.page?.records?.length === 0) {
+        this.retryCoachRepair(request.matchId);
+      }
+    }
     if (message.type !== 'error') {
       const expected = request?.type === 'watch' || request?.type === 'setup' ? 'setupState'
         : request?.type === 'validateTeam' ? 'teamValidation' : request?.type;
@@ -753,15 +767,18 @@ export class V2Client {
         this.coachChanges = true;
       }
       if (this.coachChanges && request?.operation === 'load' && message.chatTotal === undefined) message.repairChat = true;
-      if (request?.operation === 'load' && this.coachChanges && !this.selection.watch
-        && this.changes.recorded?.revision !== state.revision
-        && ![...this.requests.values()].some(read => read.type === 'matchTranscript' && read.matchId === state.matchId && read.from === state.revision)) {
+      if (!this.baselineUnavailable && request?.operation === 'load' && this.coachChanges && !this.selection.watch
+        && this.changes.recorded?.revision !== state.revision) {
+        const read = [...this.requests.values()].find(pending => pending.type === 'matchTranscript'
+          && pending.matchId === state.matchId && pending.from === state.revision);
         this.finishRequest(request.requestId); // Reuse this answered load's slot for its missing baseline.
-        this.request('matchTranscript', { matchId: state.matchId, from: state.revision, limit: 1 });
+        this.baselineRequests.add(read?.requestId ?? this.request('matchTranscript', { matchId: state.matchId, from: state.revision, limit: 1 }));
       }
-      if (!this.state && this.coachChanges && !this.selection.watch) this.playbackBaseline = state;
-      if (!this.state || state.revision > this.state.revision
-        || state.revision === this.state.revision && (state.stageSeq ?? 0) >= (this.state.stageSeq ?? 0)) this.state = state;
+      if (!this.baselineUnavailable) {
+        if (!this.state && this.coachChanges && !this.selection.watch) this.playbackBaseline = state;
+        if (!this.state || state.revision > this.state.revision
+          || state.revision === this.state.revision && (state.stageSeq ?? 0) >= (this.state.stageSeq ?? 0)) this.state = state;
+      }
     }
     if (this.options.initialMatch && this.selection && !this.selection.watch
       && (this.state?.saveResume?.status === 'ABANDONED' || request?.type === 'setup' && request.matchId === this.selection.matchId
