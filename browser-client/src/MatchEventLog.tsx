@@ -12,8 +12,8 @@ import type { MatchTextSize } from './MatchTextSizeControls.tsx';
 import { replayPageSize } from './replay-range.ts';
 import './match-log.css';
 
-export type MatchLogRange = {
-  from: number; end: number; latest: number; busy: boolean; onPage: (from: number, end: number) => void;
+export type MatchHistoryRange = {
+  from: number; end: number; latest: number; busy: boolean; onPage: (from: number, end: number) => void; resetKey?: number;
 };
 
 const fontKey = 'ffb.match.log.font-size';
@@ -40,10 +40,15 @@ function LogText({ line }: { line: MatchLogLine }) {
   return <>{parts.map((part, index) => <Fragment key={index}>{part}</Fragment>)}</>;
 }
 
-export function MatchEventLog({ records, loading, unavailable, showSettings = true, minimized = false, headerControls, range }: {
+export function MatchEventLog({ records: received, loading, unavailable, showSettings = true, minimized = false, headerControls, range: receivedRange }: {
   records: TranscriptRecord[]; loading: boolean; unavailable: boolean; showSettings?: boolean;
-  minimized?: boolean; headerControls?: ReactNode; range?: MatchLogRange;
+  minimized?: boolean; headerControls?: ReactNode; range?: MatchHistoryRange;
 }) {
+  const [reading, setReading] = useState<{ records: TranscriptRecord[]; range: MatchHistoryRange } | null>(null);
+  const pin = reading && receivedRange && reading.range.resetKey === receivedRange.resetKey
+    && reading.records[0]?.state.matchId === received[0]?.state.matchId && !minimized ? reading : null;
+  const records = pin?.records ?? received;
+  const range = pin && receivedRange ? { ...receivedRange, from: pin.range.from, end: pin.range.end } : receivedRange;
   const [preferences, setPreferences] = useState(readMatchLogPreferences);
   const signature = JSON.stringify(preferences);
   const cache = useRef<{ records: TranscriptRecord[]; signature: string; lines: MatchLogLine[] }>({ records: [], signature: '', lines: [] });
@@ -77,7 +82,9 @@ export function MatchEventLog({ records, loading, unavailable, showSettings = tr
     const line = lines[Math.max(0, end - 1)];
     setHistoryEnd(end >= lines.length || !line ? null : { matchId, key: line.key, revision: line.revision, source: 'paged' });
   };
-  useLayoutEffect(() => { anchor.current = null; follow.current = true; }, [matchId]);
+  useLayoutEffect(() => {
+    anchor.current = null; follow.current = true; setReading(null); setHistoryEnd(null);
+  }, [matchId, receivedRange?.resetKey, minimized]);
   const rememberPosition = () => {
     const element = pane.current;
     if (!element || minimized) return;
@@ -85,13 +92,17 @@ export function MatchEventLog({ records, loading, unavailable, showSettings = tr
       follow.current = true;
       anchor.current = null;
       // Only a reading pin resumes automatically; paged history requires Later or Latest.
-      if (retainedEnd?.source === 'reading' && lines.length - windowEnd <= mountedLogLimit) setHistoryEnd(null);
+      if (retainedEnd?.source === 'reading' && lines.length - windowEnd <= mountedLogLimit) {
+        setHistoryEnd(null);
+        setReading(null);
+      }
       return;
     }
     follow.current = false;
     // Retain the mounted window while a coach reads, even after more than 100 new events.
     if (!retainedEnd && lines[windowEnd - 1]) {
       const last = lines[windowEnd - 1];
+      if (range && range.end === range.latest) setReading({ records, range });
       setHistoryEnd({ matchId, key: last.key, revision: last.revision, source: 'reading' });
     }
     const paneTop = element.getBoundingClientRect().top;
@@ -120,10 +131,11 @@ export function MatchEventLog({ records, loading, unavailable, showSettings = tr
     if (JSON.stringify(next) === signature) return;
     rememberPosition();
     setPreferences(next);
-  }), [signature, lines, historyEnd]);
+  }), [signature, lines, historyEnd, range]);
   const hasEarlier = !!range && range.from > 0;
   const hasLater = !!range && range.end < range.latest;
   const selectRange = (from: number, end: number) => {
+    setReading(null);
     showHistory(lines.length);
     range?.onPage(from, end);
   };
@@ -149,7 +161,7 @@ export function MatchEventLog({ records, loading, unavailable, showSettings = tr
           else if (range) selectRange(range.end, Math.min(range.end + replayPageSize, range.latest)); }}>Later</button>
       <button type="button" aria-label="Latest log events" disabled={range?.busy || !retainedEnd && !hasLater}
         onClick={() => { if (range && hasLater) selectRange(Math.max(0, range.latest - replayPageSize), range.latest);
-          else showHistory(lines.length); }}>Latest</button>
+          else { setReading(null); showHistory(lines.length); } }}>Latest</button>
     </nav>}
     <div ref={pane} tabIndex={0} role="log" aria-label="Authoritative match events" aria-live={retainedEnd ? 'off' : 'polite'} className="match-event-scroll"
       style={{ fontSize: `${matchTextPixels[fontSize]}px`, lineHeight: 1.5 }}

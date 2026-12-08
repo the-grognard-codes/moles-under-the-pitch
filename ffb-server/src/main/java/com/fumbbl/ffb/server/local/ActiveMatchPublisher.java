@@ -115,6 +115,8 @@ final class ActiveMatchPublisher {
 
 	void enableCoachChanges(BrowserConnection connection) { coachChanges.add(connection); }
 
+	boolean usesLiveTranscript(BrowserConnection connection) { return liveTranscriptConnections.contains(connection); }
+
 	boolean usesCoachChanges(BrowserConnection connection) { return coachChanges.contains(connection); }
 
 	boolean enrollCoachChanges(BrowserConnection connection, String matchId) {

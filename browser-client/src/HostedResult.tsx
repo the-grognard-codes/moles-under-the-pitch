@@ -10,6 +10,7 @@ import { recordDice } from './dice-presentation.ts';
 import type { MatchResultMetadata, ReplayEvent, ReplayHistoryInfo } from './result-protocol.ts';
 import { MatchHistory } from './MatchHistory.tsx';
 import type { TranscriptRecord } from './transcript-protocol.ts';
+import type { MatchHistoryRange } from './MatchEventLog.tsx';
 import type { ChatMessage } from './chat-protocol.ts';
 import { usePitchPlayback } from './use-pitch-playback.ts';
 import { matchTeamName } from './match-team-name.ts';
@@ -17,14 +18,14 @@ import { GameMenu } from './GameMenu.tsx';
 import './coach-match.css';
 
 export function HostedResult({ matchId, result, event, index, pending, connected, onLoad, onReplay,
-  logRecords, logLoading, logUnavailable, chatMessages, chatLoading, chatUnavailable, history, playbackRecords, onLogPage, error }: {
+  logRecords, logLoading, logUnavailable, chatMessages, chatRange, chatLoading, chatUnavailable, history, playbackRecords, onLogPage, error }: {
   matchId: string; result: MatchResultMetadata | null; event: ReplayEvent | null; index: number | null;
-  pending: boolean; connected: boolean; onLoad: () => void; onReplay: (index: number) => void;
+  pending: boolean; connected: boolean; onLoad: () => void; onReplay: (index: number, seek?: boolean) => void;
   logRecords: TranscriptRecord[]; logLoading: boolean; logUnavailable: boolean;
   error?: string; history?: ReplayHistoryInfo; playbackRecords?: TranscriptRecord[]; onLogPage?: (from: number, end: number) => void;
-  chatMessages: ChatMessage[]; chatLoading: boolean; chatUnavailable: boolean;
+  chatMessages: ChatMessage[]; chatRange?: MatchHistoryRange; chatLoading: boolean; chatUnavailable: boolean;
 }) {
-  const ready = connected && !pending && !(history && logLoading);
+  const ready = connected && !pending && !logLoading;
   const debugAvailable = useDiagnostics()?.available ?? false;
   const [debugOpen, setDebugOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -36,7 +37,7 @@ export function HostedResult({ matchId, result, event, index, pending, connected
   const [seekRequest, setSeekRequest] = useState({ revision: -1, serial: 0 });
   const seek = (revision: number) => {
     setSeekRequest(previous => ({ revision, serial: previous.serial + 1 }));
-    onReplay(revision);
+    onReplay(revision, true);
   };
   useEffect(() => { if (index !== null) setSeekInput(String(index + 1)); }, [index]);
   useEffect(() => { if (!connected || error) setPlaying(false); }, [connected, error]);
@@ -68,9 +69,9 @@ export function HostedResult({ matchId, result, event, index, pending, connected
   const shownRevision = skipAnimations ? event?.revision ?? -1 : displayRevision ?? event?.revision ?? -1;
   const names = event?.state ?? logRecords[0]?.state ?? { homeTeamName: history?.homeName, awayTeamName: history?.awayName };
   const visibleRecords = logRecords.filter(record => record.revision <= shownRevision);
-  const logRange = history && onLogPage && shownRevision >= 0 && visibleRecords.length ? {
+  const logRange = onLogPage && shownRevision >= 0 && visibleRecords.length ? {
     from: visibleRecords[0].revision, end: visibleRecords.at(-1)!.revision + 1, latest: shownRevision + 1,
-    busy: !ready, onPage: onLogPage,
+    busy: !ready, onPage: onLogPage, resetKey: seekRequest.serial,
   } : undefined;
   return <section aria-label="Authoritative result" className="hosted-result">
     {debugAvailable && <><button type="button" aria-expanded={debugOpen} aria-controls="replay-debug" onClick={() => setDebugOpen(!debugOpen)}>Debug</button>
@@ -99,7 +100,7 @@ export function HostedResult({ matchId, result, event, index, pending, connected
           <button type="submit" disabled={!ready}>Seek</button>
         </form>
         <button type="button" onClick={() => { if (playing) setPlaying(false);
-          else { if (index === null || index >= result.eventCount - 1) onReplay(0); setPlaying(true); } }} disabled={!ready}>{playing ? 'Pause' : 'Play'}</button>
+          else { if (index === null || index >= result.eventCount - 1) seek(0); setPlaying(true); } }} disabled={!ready}>{playing ? 'Pause' : 'Play'}</button>
         <label>Speed <select value={speed} onChange={choice => setSpeed(Number(choice.target.value))}>
           {[0.5, 1, 2, 4].map(value => <option key={value} value={value}>{value}×</option>)}
         </select></label>
@@ -115,7 +116,7 @@ export function HostedResult({ matchId, result, event, index, pending, connected
       </section> : <p>Choose First or Last to view the recorded pitch.</p>}
       {result.formatVersion >= 2 && <MatchHistory matchId={matchId} records={visibleRecords} logLoading={logLoading} logUnavailable={logUnavailable} logRange={logRange}
         homeTeamName={matchTeamName(names, 'home')} awayTeamName={matchTeamName(names, 'away')}
-        messages={chatMessages.filter(message => message.revision <= shownRevision)} chatLoading={chatLoading} chatUnavailable={chatUnavailable || result.formatVersion < 3}
+        messages={chatMessages.filter(message => message.revision <= shownRevision)} chatRange={chatRange && { ...chatRange, resetKey: seekRequest.serial }} chatLoading={chatLoading} chatUnavailable={chatUnavailable || result.formatVersion < 3}
         connected={connected} sending={false} canSend={false} onSend={() => {}} sendError="" sent={null}/>}
     </>}
   </section>;

@@ -399,7 +399,7 @@ test('completed replay keeps the selected event, native dice, log and chat toget
         if (request.type === 'matchTranscript') send({ type: 'matchTranscript', requestId: request.requestId, code: 'ACCEPTED', matchId,
           page: { formatVersion: 2, from: request.from, next: records.length, total: records.length, records: records.slice(request.from) } });
         if (request.type === 'matchChat') send({ type: 'matchChat', requestId: request.requestId, code: 'ACCEPTED', matchId, duplicate: false,
-          page: { formatVersion: 1, from: request.from, next: messages.length, total: messages.length, messages: messages.slice(request.from) } });
+          page: { formatVersion: 1, from: request.from, next: Math.min(request.from + request.limit, messages.length), total: messages.length, messages: messages.slice(request.from, request.from + request.limit) } });
       });
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/play/result?matchId=${matchId}`);

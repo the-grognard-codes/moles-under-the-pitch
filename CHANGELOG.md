@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Load recent Game Log events and chat when joining a match, and fetch earlier pages as you browse. Replay seeks load the history near the selected event.
+
 - Keep match expiry time from moving backward when the server clock is corrected.
 
 - Coaches in test-only compact matches now receive per-move changes and can recover missed moves from stored keyframes.

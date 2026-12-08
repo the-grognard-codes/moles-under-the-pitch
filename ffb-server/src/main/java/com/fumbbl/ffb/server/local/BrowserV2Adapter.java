@@ -348,22 +348,25 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				String id = request.get("matchId").asString();
 				if (!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) throw new IllegalArgumentException();
 				int revision = request.get(seek ? "target" : "from").asInt(), limit = request.get("limit").asInt();
-				boolean coach = publisher.usesCoachChanges(connection);
+				boolean player = true;
 				if (revision < 0 || limit < 1 || limit > 8) throw new IllegalArgumentException();
 				try { if (playerRole(connection, principal, id) == null) throw new MatchService.Failure("NOT_FOUND"); }
 				catch (MatchService.Failure membership) {
 					if (!"NOT_FOUND".equals(membership.code) && !"AUTHORIZATION".equals(membership.code)) throw membership;
-					coach = false;
+					player = false;
 					spectatorTranscript(connection, principal, id);
 				}
-				if (!compact && !coach && revision > 8193) throw new IllegalArgumentException();
+				boolean compactTranscript = !compact && publisher.usesLiveTranscript(connection) && setup.usesCompactStorage(id);
+				if (!compact && !compactTranscript && revision > 8193) throw new IllegalArgumentException();
 				JsonObject page;
 				if (seek) page = setup.seekMatchRecords(id, revision, limit);
 				else if (compact) page = setup.matchRecordPage(id, revision, limit);
-				else if (coach) {
+				else if (compactTranscript) {
 					var reader = principal;
-					page = setup.coachTranscriptPage(id, revision, limit, () -> {
-						if (playerRole(connection, reader, id) == null) throw new MatchService.Failure("NOT_FOUND");
+					boolean participant = player;
+					page = setup.authorizedTranscriptPage(id, revision, limit, () -> {
+						if (!participant) spectatorTranscript(connection, reader, id);
+						else if (playerRole(connection, reader, id) == null) throw new MatchService.Failure("NOT_FOUND");
 					});
 				} else page = setup.transcriptPage(id, revision, limit);
 				send(connection, new JsonObject().add("type", type.wireName()).add("requestId", requestId)
@@ -801,7 +804,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		timing.reply(connection, response, () -> {
 			admission.run();
 			if ("matchRecordPage".equals(response.getString("type", null))
-				|| "matchTranscript".equals(response.getString("type", null)) && publisher.usesCoachChanges(connection))
+				|| "matchTranscript".equals(response.getString("type", null)) && publisher.usesLiveTranscript(connection))
 				connection.sendRecordPage(message);
 			else connection.send(message);
 		});

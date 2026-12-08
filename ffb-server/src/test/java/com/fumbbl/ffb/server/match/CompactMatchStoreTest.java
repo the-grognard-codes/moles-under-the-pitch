@@ -800,10 +800,10 @@ class CompactMatchStoreTest {
         execute("UPDATE compact_state SET snapshot='unreadable'");
         var cold = worker();
         var checks = new AtomicLong();
-        assertThrows(SQLException.class, () -> cold.coachTranscriptPage(id, 51, 1, () -> {
+        assertThrows(SQLException.class, () -> cold.authorizedTranscriptPage(id, 51, 1, () -> {
             if (checks.incrementAndGet() == 5) throw new SQLException("Grant unavailable");
         }));
-        assertEquals(51, cold.coachTranscriptPage(id, 51, 1, () -> {}).get("records").asArray().get(0).asObject().getInt("revision", -1));
+        assertEquals(51, cold.authorizedTranscriptPage(id, 51, 1, () -> {}).get("records").asArray().get(0).asObject().getInt("revision", -1));
         Path root = Path.of("").toAbsolutePath();
         if (!Files.exists(root.resolve("browser-client"))) root = root.getParent();
         var input = scratch.resolve("compact.json");
@@ -909,13 +909,20 @@ class CompactMatchStoreTest {
         assertEquals("CHAT_RATE_LIMIT", spectator.send("later", "Another message").getString("code", null));
         assertThrows(IllegalArgumentException.class, () -> app.sendChat(id, SPECTATOR, "spectator", "long", "x".repeat(301)));
         now.incrementAndGet();
-        var reconnected = new ChatSocket(adapter, SPECTATOR);
+        var reconnected = new ChatSocket(adapter, SPECTATOR, true);
         assertEquals(1, chatMessage(reconnected.send("later", "Another message")).getInt("spectatorNumber", -1));
         var joined = coach.exchange(request("join", "load"));
         assertEquals("ACCEPTED", joined.getString("code", null), joined::toString);
         assertEquals(4, joined.get("state").asObject().getInt("chatWatermark", -1));
         var watched = reconnected.exchange(new JsonObject().add("type", "watch").add("requestId", "join").add("matchId", id));
         assertEquals(4, watched.get("state").asObject().getInt("chatWatermark", -1));
+        var transcript = reconnected.exchange(transcriptRequest(0));
+        assertEquals("ACCEPTED", transcript.getString("code", null), transcript::toString);
+        var recorded = transcript.get("page").asObject().get("records").asArray().get(0).asObject();
+        assertEquals(0, recorded.getInt("revision", -1));
+        assertTrue(recorded.get("state").asObject().get("actions").asArray().isEmpty());
+        when(memberships.hasMatch(id)).thenReturn(false);
+        assertEquals("NOT_FOUND", reconnected.exchange(transcriptRequest(0)).getString("code", null));
         var page = coach.exchange(chatRequest("load", "page").add("from", 2).add("limit", 2)).get("page").asObject();
         assertEquals(4, page.getInt("total", -1));
         assertEquals(2, page.get("messages").asArray().get(0).asObject().getInt("spectatorNumber", -1));

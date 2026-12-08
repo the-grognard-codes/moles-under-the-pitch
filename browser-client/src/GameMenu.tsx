@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import type { MatchLogRange } from './MatchEventLog.tsx';
+import type { MatchHistoryRange } from './MatchEventLog.tsx';
 import { MatchEventLog } from './MatchEventLog.tsx';
 import type { SetupState } from './setup-protocol.ts';
 import type { TranscriptRecord } from './transcript-protocol.ts';
@@ -21,7 +21,7 @@ type Tab = 'Game Options' | 'Game Settings' | 'Skills & Traits' | 'Interface' | 
 export function GameMenu({ view, connected, pending, mutate, records, logLoading, logUnavailable, logRange, interfaceControls, replay = false, skillUseControls }: {
   view: SetupState; connected: boolean; pending: boolean; mutate: (operation: string, fields?: Record<string, unknown>) => void;
   records: TranscriptRecord[]; logLoading: boolean; logUnavailable: boolean;
-  logRange?: MatchLogRange;
+  logRange?: MatchHistoryRange;
   interfaceControls?: ReactNode; replay?: boolean;
   skillUseControls?: SkillUseControls;
 }) {

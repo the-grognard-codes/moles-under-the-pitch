@@ -1,0 +1,13 @@
+# Match log and chat caches
+
+The browser opens a live match with up to eight recent gameplay records and 32 recent chat messages. The Game Log and Chat page controls read older ranges on demand. The caches accept overlapping pages, retain a bounded set of records and messages in memory, and keep the displayed window steady while the reader scrolls. A fresh load and a different browser start from the same recent window. [Issue #675](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/675) · [ADR 0014](../adr/0014-match-state-records-and-live-sync.md#match-log-chat-and-replay)
+
+Live pitch playback reads its own bounded buffer, so reviewing earlier Game Log events does not delay the current board. A reconnect or visibility recovery starts playback from the current state. Compact history pages renew the viewer's grant during the read, including spectator reads. Compact snapshots and live state messages carry state and chat watermarks. Chat entries travel in the chat message family, and the Game Log is derived from public records. The legacy recovery and transcript formats are preserved. [Coach repair outcome](coach-match-changes-outcome.md) · [Chat storage outcome](compact-match-chat-outcome.md)
+
+Replay seeks reuse cached record windows and read the remaining gaps through the transcript or compact keyframe reader. Chat looks up the last message at or before the chosen revision through indexed reads and opens its surrounding page. Indexed servers still return the complete turn list in the result metadata. With older servers, the turn menu shows the turns discovered in the loaded window. [Replay ranges outcome](match-replay-ranges-outcome.md)
+
+Regression coverage includes cache eviction and overlapping pages, bounded replay chat reads, late live joins and reloads, older-page navigation, and live chat arriving while the reader is scrolled back. Headless Chromium exercised the match layout at 1440 × 1080 and 390 × 844, including the spectator path in a fresh browser context.
+
+The browser unit tests, Static delivery, the Java endpoint baseline, and MariaDB persistence contracts passed. The database run included 52 compact-store tests, with coverage for a spectator reading a public compact range and losing access after registration is removed.
+
+The hosted browser tests passed across separate Chromium runs. The interaction shards could not finish because of Chromium renderer crashes, Playwright interception errors, and timeouts, which also occurred on the base commit. Maven packaging succeeded with tests skipped. The full reactor and native gate stalled or exhausted memory in `RoutePlannerTest` on this checkout and the base.
