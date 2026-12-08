@@ -18,12 +18,13 @@ import { GameMenu } from './GameMenu.tsx';
 import './coach-match.css';
 
 export function HostedResult({ matchId, result, event, index, pending, connected, onLoad, onReplay,
-  logRecords, logLoading, logUnavailable, chatMessages, chatRange, chatLoading, chatUnavailable, history, playbackRecords, onLogPage, error }: {
+  logRecords, logLoading, logUnavailable, chatMessages, chatRange, chatLoading, chatUnavailable, retryChat, history, playbackRecords, onLogPage, error }: {
   matchId: string; result: MatchResultMetadata | null; event: ReplayEvent | null; index: number | null;
   pending: boolean; connected: boolean; onLoad: () => void; onReplay: (index: number, seek?: boolean) => void;
   logRecords: TranscriptRecord[]; logLoading: boolean; logUnavailable: boolean;
   error?: string; history?: ReplayHistoryInfo; playbackRecords?: TranscriptRecord[]; onLogPage?: (from: number, end: number) => void;
   chatMessages: ChatMessage[]; chatRange?: MatchHistoryRange; chatLoading: boolean; chatUnavailable: boolean;
+  retryChat?: () => void;
 }) {
   const ready = connected && !pending && !logLoading;
   const debugAvailable = useDiagnostics()?.available ?? false;
@@ -116,7 +117,7 @@ export function HostedResult({ matchId, result, event, index, pending, connected
       </section> : <p>Choose First or Last to view the recorded pitch.</p>}
       {result.formatVersion >= 2 && <MatchHistory matchId={matchId} records={visibleRecords} logLoading={logLoading} logUnavailable={logUnavailable} logRange={logRange}
         homeTeamName={matchTeamName(names, 'home')} awayTeamName={matchTeamName(names, 'away')}
-        messages={chatMessages.filter(message => message.revision <= shownRevision)} chatRange={chatRange && { ...chatRange, resetKey: seekRequest.serial }} chatLoading={chatLoading} chatUnavailable={chatUnavailable || result.formatVersion < 3}
+        messages={chatMessages.filter(message => message.revision <= shownRevision)} chatRange={chatRange && { ...chatRange, resetKey: seekRequest.serial }} chatLoading={chatLoading} chatUnavailable={chatUnavailable || result.formatVersion < 3} retryChat={retryChat}
         connected={connected} sending={false} canSend={false} onSend={() => {}} sendError="" sent={null}/>}
     </>}
   </section>;

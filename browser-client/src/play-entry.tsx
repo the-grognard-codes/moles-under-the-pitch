@@ -10,6 +10,7 @@ import type { SavedTeamSummary } from './saved-team-protocol.ts';
 import type { MatchResultMetadata, ReplayEvent, ReplayHistoryInfo } from './result-protocol.ts';
 import type { TranscriptPage, TranscriptRecord } from './transcript-protocol.ts';
 import { HistoryCache } from './history-cache.ts';
+import { validateTranscriptOrder } from './transcript-history.ts';
 import { ChatHistory, chatPageSize } from './chat-history.ts';
 import type { MatchRecordPage } from './match-record-protocol.ts';
 import { readReplayRange, replayPageSize } from './replay-range.ts';
@@ -133,6 +134,8 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatLoading, setChatLoading] = useState(matchRoute || resultRoute);
   const [chatUnavailable, setChatUnavailable] = useState(false);
+  const [chatReadFailed, setChatReadFailed] = useState(false);
+  const retryChatRead = useRef<() => void>(() => {});
   const [chatSendError, setChatSendError] = useState('');
   const [chatSent, setChatSent] = useState<{ text: string; id: string } | null>(null);
   const [chatLatest, setChatLatest] = useState(0);
@@ -158,8 +161,8 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
   useEffect(() => {
     let resultRequest: { id: string; indexed: boolean } | null = null;
     const historyReads = new Map<string, { receive: (message: V2Message) => void; reject: (error: Error) => void }>();
-    const logCache = new HistoryCache<TranscriptRecord>(liveHistoryLimit);
-    const playbackCache = new HistoryCache<TranscriptRecord>(liveHistoryLimit);
+    const logCache = new HistoryCache<TranscriptRecord>(liveHistoryLimit, matchRoute ? validateTranscriptOrder : undefined);
+    const playbackCache = new HistoryCache<TranscriptRecord>(liveHistoryLimit, validateTranscriptOrder);
     const chat = new ChatHistory();
     let historyGeneration = 0;
     let replaySession: ReplaySession | null = null;
@@ -175,20 +178,14 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       historyReads.set(id, { receive: message => resolve(message.page as T), reject });
     });
     const transcript = (from: number, limit: number) => readPage<TranscriptPage>('matchTranscript', { from, limit });
-    const readWindow = async (session: ReplaySession, from: number, end: number) => {
-      logCache.retain(from, end);
-      for (let cursor = from; cursor < end;) {
-        const missing = logCache.missing(cursor, end, end - cursor);
-        if (missing.from === end) break;
+    const readWindow = (session: ReplaySession, from: number, end: number) =>
+      logCache.fill(from, end, end - from, async (from, limit) => {
         const records = await readReplayRange({
           transcript, records: (position, limit) => readPage<MatchRecordPage>('matchRecordPage', { ...position, limit }),
-        }, session.metadata.eventCount, missing.from, missing.next, session.history ?? { turns: [], homeName: '', awayName: '' }, session.metadata.formatVersion === 4);
-        if (replaySession !== session) return [];
-        logCache.accept(records);
-        cursor = missing.next;
-      }
-      return logCache.suffix(end, end - from);
-    };
+        }, session.metadata.eventCount, from, from + limit, session.history ?? { turns: [], homeName: '', awayName: '' }, session.metadata.formatVersion === 4);
+        if (replaySession !== session) throw Error('Replay session closed');
+        return records;
+      });
     const replay = async (index: number, seek = false) => {
       if (readingReplay || resultRequest) return;
       const session = replaySession;
@@ -293,6 +290,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
     let refreshChat = false;
     let probeChat = false;
     let chatSnapshotSeen = false;
+    let chatInitialized = false;
     let chatRetryTimer: number | undefined;
     const chatBackoff = new ReadBackoff();
     const chatRead = (from: number, limit: number) => readPage<ChatPage>('matchChat', { operation: 'load', from, limit });
@@ -305,24 +303,33 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       const probing = probeChat || chat.total === null;
       probeChat = false;
       chatBusy = true;
+      if (!chatInitialized) setChatLoading(true);
+      const read = async (from: number, limit: number) => {
+        const page = await chatRead(from, limit);
+        if (historyGeneration !== generation) throw Error('Chat session closed');
+        return page;
+      };
       try {
-        if (probing) chat.accept(await chatRead(chat.total ?? 0, 1));
+        if (probing) chat.accept(await read(chat.total ?? 0, 1));
         const end = revision === null ? chat.total! : chatReplayEnd?.revision === revision ? chatReplayEnd.end
-          : await chat.endAt(revision, chatRead);
+          : await chat.endAt(revision, read);
         if (revision !== null) chatReplayEnd = { revision, end };
         const visibleEnd = selection ? Math.min(end, selection.end) : end;
         const from = selection ? Math.min(visibleEnd, selection.from) : Math.max(0, visibleEnd - chatPageSize);
-        const messages = await chat.window(from, visibleEnd, chatRead);
+        const messages = await chat.window(from, visibleEnd, read);
         if (historyGeneration !== generation || chatSelection !== selection || chatRevision !== revision) return;
         setChatMessages(current => sameHistory(current, messages) ? current : messages);
         setChatLatest(end);
+        setChatReadFailed(false);
+        chatInitialized = true;
         chatBackoff.reset();
         if (revision === null && chat.total! > end) refreshChat = true;
       } catch (failure) {
-        if (historyGeneration !== generation) return;
+        if (historyGeneration !== generation || chatSelection !== selection || chatRevision !== revision) return;
         const code = failure instanceof Error ? failure.message : '';
         if (['CHAT UNAVAILABLE', 'REPLAY UNSUPPORTED', 'NOT FOUND', 'AUTHORIZATION'].includes(code)) {
           chatUnavailable = true;
+          refreshChat = false;
           setChatUnavailable(true);
         } else if (connection.accountId && chatBackoff.attempts < 3) {
           probeChat ||= probing;
@@ -331,11 +338,15 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
             chatRetryTimer = undefined;
             void updateChat();
           }, chatBackoff.nextDelay());
+        } else {
+          probeChat ||= probing;
+          setChatReadFailed(true);
+          chatBackoff.reset();
         }
       } finally {
         if (historyGeneration === generation) {
           chatBusy = false;
-          setChatLoading(false);
+          if (!refreshChat) setChatLoading(false);
           void updateChat();
         }
       }
@@ -347,12 +358,21 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
     };
     const showReplayChat = (revision: number, seek: boolean) => {
       chatRevision = revision;
-      if (seek) chatSelection = null;
+      if (seek) {
+        chatSelection = null;
+        if (!chatUnavailable) setChatLoading(true);
+      }
       requestChat();
     };
     chatPageAction.current = (from, end) => {
+      if (chatUnavailable) return;
       const latest = chatRevision === null ? chat.total : chatReplayEnd?.end;
       chatSelection = end === latest && from === Math.max(0, end - chatPageSize) ? null : { from, end };
+      setChatLoading(true);
+      requestChat();
+    };
+    retryChatRead.current = () => {
+      setChatReadFailed(false);
       setChatLoading(true);
       requestChat();
     };
@@ -407,18 +427,14 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       readingOlderLog = true;
       setLogLoading(true);
       try {
-        logCache.retain(from, end);
-        for (let cursor = from; cursor < end;) {
-          const missing = logCache.missing(cursor, end, replayPageSize);
-          if (missing.from === end) break;
-          const page = await transcript(missing.from, missing.next - missing.from);
-          if (historyGeneration !== generation) return;
-          if (page.next <= missing.from) throw Error('Incomplete recorded history');
-          logCache.accept(page.records);
-          cursor = page.next;
-        }
+        const records = await logCache.fill(from, end, replayPageSize, async (from, limit) => {
+          const page = await transcript(from, limit);
+          if (historyGeneration !== generation) throw Error('Live session closed');
+          return page.records;
+        });
+        if (historyGeneration !== generation) return;
         liveLogSelection = { from, end };
-        setLogRecords(logCache.suffix(end, end - from));
+        setLogRecords(records);
         setLogUnavailable(false);
       } catch {
         if (historyGeneration === generation) setLogUnavailable(true);
@@ -473,6 +489,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         setCurrentMatches([]); setCurrentMatchesLoading(false);
         liveRead = null; liveCursor = null; emptyLiveRead = false; readingOlderLog = false; setLogLoading(false);
         chatBusy = false; refreshChat = false; probeChat = false; chatSnapshotSeen = false; chatUnavailable = false; setChatUnavailable(false); chatSendRef.current = null; setChatLoading(false);
+        chatInitialized = false; setChatReadFailed(false);
         routeRequestRef.current = null; setRoutePreview(null); setRouteError('');
         if (message.code === 'DISCONNECTED') { activationWindow.current?.popup?.close(); activationWindow.current = null; }
         setComputerAvailable(false);
@@ -644,7 +661,8 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
             replaySession = { metadata: message.result, history: message.history, records: [], index: null, browsingLog: false };
             setReplayHistory(message.history);
             setReplayRecords([]); setReplayEvent(null); setReplayIndex(null); setLogRecords([]);
-            setChatMessages([]); setChatLatest(0); setChatLoading(false);
+            setChatMessages([]); setChatLatest(0); setChatLoading(false); setChatReadFailed(false);
+            chatInitialized = false;
             chatRevision = -1; chatSelection = null;
           }
           setError('');
@@ -730,8 +748,9 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
   const connection = client.current;
   const chatRange: MatchHistoryRange | undefined = chatMessages.length ? {
     from: chatMessages[0].index, end: chatMessages.at(-1)!.index + 1, latest: chatLatest,
-    busy: chatLoading, onPage: (from, end) => chatPageAction.current(from, end),
+    busy: chatLoading || chatUnavailable, onPage: (from, end) => chatPageAction.current(from, end),
   } : undefined;
+  const retryChat = chatReadFailed && !chatLoading && !chatUnavailable ? retryChatRead.current : undefined;
   const liveLogRange: MatchHistoryRange | undefined = logRecords.length ? {
     from: logRecords[0].revision, end: logRecords.at(-1)!.revision + 1, latest: liveLogEnd,
     busy: logLoading, onPage: (from, end) => liveLogAction.current(from, end),
@@ -922,6 +941,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       playbackBaseline={connection.playbackBaseline ?? undefined} playbackRecords={liveRecords} playbackUnavailable={liveReadFailed}
       logRecords={logRecords} logLoading={logLoading} logUnavailable={logUnavailable} logRange={liveLogRange}
       chatMessages={chatMessages} chatRange={chatRange} chatLoading={chatLoading} chatUnavailable={chatUnavailable} chatSendError={chatSendError} chatSent={chatSent}
+      retryChat={retryChat}
       chatSending={connection.pending?.request.type === 'matchChat'} sendChat={text => run(() => {
         setChatSendError(''); chatSendRef.current = connection.request('matchChat', { operation: 'send', matchId, text }, true);
       })}
@@ -952,6 +972,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
     {resultRoute && <HostedResult matchId={matchId} result={result} event={replayEvent} index={replayIndex} pending={resultPending} connected={connected}
       logRecords={logRecords} logLoading={logLoading} logUnavailable={logUnavailable}
       chatMessages={chatMessages} chatRange={chatRange} chatLoading={chatLoading} chatUnavailable={chatUnavailable}
+      retryChat={retryChat}
       error={error} history={replayHistory} playbackRecords={replayRecords}
       onLogPage={(from, end) => run(() => resultActions.current?.log(from, end))}
       onLoad={() => run(() => resultActions.current?.load())}

@@ -58,7 +58,7 @@ type SmartIntent = { kind: 'move' | 'block' | 'blitz' | 'foul'; playerId: string
 /** The same board and decisions for players and read-only spectators. */
 function GameViewContent({ view, connected, pending: requestPending, mutate, acceptedActionId = null, results = true, resultUrl, hosted = false,
   playbackBaseline, logRecords = [], logRange, playbackRecords = logRecords, logLoading = false, logUnavailable = false, playbackUnavailable = logUnavailable, chatMessages = [], chatRange, chatLoading = false,
-  chatUnavailable = false, chatSendError = '', chatSent = null, chatSending = false, sendChat = () => {},
+  chatUnavailable = false, retryChat, chatSendError = '', chatSent = null, chatSending = false, sendChat = () => {},
   routePreview = null, routeError = '', requestRoutePreview, movementPlan = null,
   movementError = '', requestMovementPreview, movementRange = null, requestMovementRange, matchControls, setupErrors = [], skillUseControls }: {
   view: SetupState; connected: boolean; pending: string | null; results?: boolean; resultUrl?: string; hosted?: boolean;
@@ -67,6 +67,7 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
   playbackBaseline?: SetupState; playbackRecords?: TranscriptRecord[]; playbackUnavailable?: boolean;
   logRange?: MatchHistoryRange; chatRange?: MatchHistoryRange; logRecords?: TranscriptRecord[]; logLoading?: boolean; logUnavailable?: boolean;
   chatMessages?: ChatMessage[]; chatLoading?: boolean; chatUnavailable?: boolean; chatSendError?: string;
+  retryChat?: () => void;
   chatSent?: { text: string; id: string } | null; chatSending?: boolean; sendChat?: (text: string) => void;
   routePreview?: RoutePreview | null; routeError?: string;
   requestRoutePreview?: (points: RoutePoint[]) => void;
@@ -1184,7 +1185,7 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
         {abandoned && <p role="alert">This match was abandoned and can no longer be resumed.</p>}
         <MatchHistory overlay stacked matchId={view.matchId} records={logRecords} logRange={logRange} logLoading={logLoading} logUnavailable={logUnavailable}
           homeTeamName={view.homeTeamName} awayTeamName={view.awayTeamName}
-          messages={chatMessages} chatRange={chatRange} chatLoading={chatLoading} chatUnavailable={chatUnavailable}
+          messages={chatMessages} chatRange={chatRange} chatLoading={chatLoading} chatUnavailable={chatUnavailable} retryChat={retryChat}
           connected={connected} sending={chatSending} canSend={view.phase !== 'FULL_TIME'} onSend={sendChat}
           sendError={chatSendError} sent={chatSent}/>
           {debugAvailable && <button type="button" className="match-debug-toggle" aria-expanded={debugOpen} aria-controls="match-debug" onClick={() => setDebugOpen(!debugOpen)}>Debug</button>}

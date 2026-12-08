@@ -91,8 +91,8 @@ export function MatchEventLog({ records: received, loading, unavailable, showSet
     if (element.scrollHeight - element.scrollTop - element.clientHeight <= 36) {
       follow.current = true;
       anchor.current = null;
-      // Only a reading pin resumes automatically; paged history requires Later or Latest.
-      if (retainedEnd?.source === 'reading' && lines.length - windowEnd <= mountedLogLimit) {
+      const contiguous = !pin || receivedRange && receivedRange.from <= pin.range.end && receivedRange.end === receivedRange.latest;
+      if (contiguous && retainedEnd?.source === 'reading' && lines.length - windowEnd <= mountedLogLimit) {
         setHistoryEnd(null);
         setReading(null);
       }

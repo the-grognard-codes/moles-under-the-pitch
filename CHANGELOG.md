@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Load recent Game Log events and chat when joining a match, and fetch earlier pages as you browse. Replay seeks load the history near the selected event.
+- Load recent Game Log events and chat when joining a match, and fetch earlier pages as you browse. Replay seeks load the history near the selected event. For older servers without a turn index, the replay turn menu fills in as you browse.
 
 - Show the unavailable match view when a coach reconnects to a corrupt record range.
 

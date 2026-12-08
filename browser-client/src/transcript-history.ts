@@ -10,6 +10,18 @@ export function sameValue(left: unknown, right: unknown): boolean {
     && keys.every(key => Object.hasOwn(b, key) && sameValue(a[key], b[key]));
 }
 
+/** Pages validate their own native commands. Check order between retained records, including across holes. */
+export function validateTranscriptOrder(records: readonly Pick<TranscriptRecord, 'at' | 'native'>[]) {
+  let time = 0, command = 0;
+  for (const record of records) {
+    if (record.at < time) throw Error('Public history time moved backward');
+    time = record.at;
+    if (!record.native.length) continue;
+    if (Number(record.native[0].commandNr) <= command) throw Error('Public history commands moved backward');
+    command = Number(record.native.at(-1)!.commandNr);
+  }
+}
+
 /** A contiguous immutable window of public history, starting at any revision. */
 export class TranscriptHistory {
   private entries: TranscriptRecord[] = [];

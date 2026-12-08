@@ -240,6 +240,8 @@
   .play-runtime .coach-match.hosted-match .match-history > section { width: 45%; }
   .play-runtime .coach-match.hosted-match .match-history-chat { left: 10px; }
   .play-runtime .coach-match.hosted-match .match-history-log { right: 10px; }
+  .play-runtime .coach-match.hosted-match .match-log-history { gap: 2px; font-size: 8px; }
+  .play-runtime .coach-match.hosted-match .match-log-history button { padding-inline: 2px; }
   .play-runtime .coach-match.hosted-match .match-log-count, .play-runtime .coach-match.hosted-match .match-chat-count { font-size: 8px; }
   .play-runtime .coach-match.hosted-match .match-event-scroll, .play-runtime .coach-match.hosted-match .match-chat-scroll { font-size: 11px; }
   .play-runtime .coach-match.hosted-match .live-player-hover.dock-left, .play-runtime .coach-match.hosted-match .live-player-hover.dock-right { bottom: 250px; width: min(310px,calc(100vw - 24px)); max-height: calc(100dvh - 270px); }

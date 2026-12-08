@@ -12,17 +12,12 @@ export class ChatHistory {
     this.total = Math.max(this.total ?? 0, page.total);
   }
 
-  async window(from: number, end: number, read: (from: number, limit: number) => Promise<ChatPage>) {
-    this.cache.retain(from, end);
-    for (let cursor = from; cursor < end;) {
-      const missing = this.cache.missing(cursor, end, chatPageSize);
-      if (missing.from === end) break;
-      const page = await read(missing.from, missing.next - missing.from);
-      if (page.next <= missing.from) throw Error('Incomplete chat history');
-      this.accept(page);
-      cursor = page.next;
-    }
-    return this.cache.suffix(end, end - from);
+  window(from: number, end: number, read: (from: number, limit: number) => Promise<ChatPage>) {
+    return this.cache.fill(from, end, chatPageSize, async (from, limit) => {
+      const page = await read(from, limit);
+      this.total = Math.max(this.total ?? 0, page.total);
+      return page.messages;
+    });
   }
 
   /** Chat indices are ordered by committed revision. Find a replay cursor without scanning chat. */
