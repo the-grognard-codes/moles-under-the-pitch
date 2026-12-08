@@ -84,6 +84,24 @@ class BrowserV2LiveTranscriptTest {
 		verify(setup).liveTranscriptPage(MATCH, 10);
 	}
 
+	@Test void watchSnapshotRechecksTheSpectatorGrantBeforeQueueingEitherFrame() throws Exception {
+		Fixture fixture = new Fixture();
+		Connection viewer = fixture.connect("spectator", true);
+		when(fixture.setup.supportsCoachChanges(MATCH)).thenReturn(true);
+		new PublicationTestGrants().allow(fixture.access, target -> null);
+		JsonObject watch = request("watch", "watch").add("matchId", MATCH).add("spectatorChanges", true);
+		viewer.messages.clear();
+		fixture.adapter.receive(viewer, watch.toString());
+		assertEquals(1, viewer.messages.size());
+		assertEquals("VIEW_UNAVAILABLE", viewer.messages.getFirst().getString("code", ""));
+		batchGrants(fixture.access);
+		fixture.adapter.receive(viewer, watch.set("requestId", "rejoin").toString());
+		JsonObject joined = viewer.messages.getLast();
+		assertEquals("rejoin", joined.getString("requestId", ""));
+		assertTrue(joined.getBoolean("spectatorChanges", false));
+		assertNull(joined.get("coachChanges"));
+	}
+
 	@Test void capabilityIsStrictlyBooleanAndEchoedOnlyWhenEnabled() throws Exception {
 		Fixture fixture = new Fixture();
 		for (JsonValue invalid : new JsonValue[] { JsonValue.NULL, JsonValue.valueOf("true"), JsonValue.valueOf(1) }) {

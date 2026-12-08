@@ -21,6 +21,7 @@ const fields: Record<string, string[]> = {
   preparationChanged: ['code', 'matchId'], setupState: ['code', 'duplicate', 'state'],
   matchResult: ['code', 'result', 'event'],
   matchRecordPage: ['code', 'matchId', 'page'],
+  spectatorChange: ['code', 'matchId', 'record', 'status'],
   coachReceipt: ['code'],
   coachRecord: ['code', 'matchId', 'record'],
   coachOffer: ['code', 'matchId', 'revision', 'role', 'duplicate', 'patch'],
@@ -60,6 +61,11 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
           || message.duplicate !== false || message.requestId === null) throw Error('Invalid unchanged probe');
       allowed.push('revision');
     }
+  }
+  if (message.type === 'setupState' && Object.hasOwn(message, 'spectatorChanges')) {
+    if (message.code !== 'ACCEPTED' || message.spectatorChanges !== true || message.requestId === null)
+      throw Error('Invalid match spectator changes');
+    allowed.push('spectatorChanges');
   }
   if (message.type === 'setupState' && Object.hasOwn(message, 'coachChanges')) {
     if (message.code !== 'ACCEPTED' || message.coachChanges !== true || message.requestId === null)

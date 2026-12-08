@@ -335,11 +335,15 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				return;
 			}
 			if (type == BrowserV2RequestType.WATCH) {
-				fields(request, "version", "type", "requestId", "matchId");
+				boolean changes = request.get("spectatorChanges") != null;
+				if (changes) {
+					fields(request, "version", "type", "requestId", "matchId", "spectatorChanges");
+					if (!JsonValue.TRUE.equals(request.get("spectatorChanges"))) throw new IllegalArgumentException();
+				} else fields(request, "version", "type", "requestId", "matchId");
 				String id = request.get("matchId").asString();
-				JsonObject state = publisher.watch(connection, principal, id, requestId);
+				JsonObject state = publisher.watch(connection, principal, id, requestId, changes);
 				preparationSubscriptions.remove(connection);
-				publisher.sendState(connection, state, publisher.transcript(id, state.get("state").asObject())); return;
+				publisher.sendWatchSnapshot(connection, id, state); return;
 			}
 			if (type == BrowserV2RequestType.MATCH_TRANSCRIPT || type == BrowserV2RequestType.MATCH_RECORD_PAGE) {
 				boolean compact = type == BrowserV2RequestType.MATCH_RECORD_PAGE;

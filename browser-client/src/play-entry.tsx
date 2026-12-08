@@ -271,7 +271,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       setChatMessages(chatMessagesRef.current);
     };
     const logReadFailed = (code: string) => {
-      if (connection.coachChanges && !watchRoute && !isPermanentReadFailure(code) && logBackoff.attempts < 3) {
+      if ((connection.coachChanges || connection.spectatorChanges) && !isPermanentReadFailure(code) && logBackoff.attempts < 3) {
         logRetryTimer = window.setTimeout(() => {
           logRetryTimer = undefined;
           requestLog(logHistory.current.records.length);

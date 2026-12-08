@@ -1094,3 +1094,67 @@ test('an uncorrelated coach offer settles only the pending move of the socket th
   actor.client.disconnect();
   peer.client.disconnect();
 });
+
+test('watch changes advance public playback once and repair a missed base through watch', async () => {
+  const { client, connect, events } = fixture(new Map(), { matchId: match, watch: true }, false, 'play');
+  const socket = await connect(true);
+  const watches = () => socket.sent.filter(request => request.type === 'watch');
+  assert.equal(watches()[0].spectatorChanges, true);
+  const initial = { ...state, revision: 0, prompt: null, callerRole: 'home' };
+  const entry = { index: 0, revision: 0, kind: 'START', at: 1, native: [], decision: null, actor: 'system', state: initial };
+  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId: match,
+    page: { formatVersion: 2, from: 0, next: 1, total: 1, records: [entry] } });
+  const snapshot = { type: 'setupState', code: 'ACCEPTED', duplicate: false, spectatorChanges: true,
+    state: { ...initial, callerRole: 'spectator' } };
+  socket.reply({ ...snapshot, requestId: watches()[0].requestId });
+  const change = (revision: number) => ({
+    type: 'spectatorChange', code: 'ACCEPTED', requestId: null, matchId: match,
+    record: { revision, index: revision, actor: 'home', at: 2, decision: { operation: 'action' }, kind: 'ACTION', native: [],
+      patch: { baseRevision: revision - 1, sections: { actor: 'away' }, removeSections: [], players: [], removePlayers: [] } },
+    status: { baseRevision: revision, sections: { callerRole: 'spectator' }, removeSections: [], players: [], removePlayers: [] }
+  });
+  socket.reply(change(1));
+  socket.reply(change(1));
+  assert.equal(client.state?.revision, 1);
+  assert.equal(client.state?.actor, 'away');
+  assert.equal(client.state?.callerRole, 'spectator');
+  assert.deepEqual(events.filter(event => event.type === 'matchTranscript').map(event => event.page.from), [0, 1]);
+  socket.reply(change(3));
+  socket.reply(change(4));
+  assert.equal(watches().length, 2);
+  socket.reply({ ...snapshot, requestId: watches()[1].requestId, state: { ...snapshot.state, revision: 4 } });
+  assert.equal(client.state?.revision, 4);
+  assert.equal(client.playbackBaseline?.revision, 0);
+  socket.reply({ type: 'coachOffer', code: 'ACCEPTED', requestId: null, role: 'home', revision: 4, duplicate: false, patch: null, matchId: match });
+  assert.equal(events.at(-1).code, 'INVALID_RESPONSE');
+});
+
+test('an older server can decline spectator changes and still serve a snapshot', async () => {
+  const { client, connect } = fixture(new Map(), { matchId: match, watch: true }, false, 'play');
+  const socket = await connect(true);
+  socket.reply({ type: 'error', code: 'MALFORMED_MESSAGE', requestId: socket.sent.find(request => request.type === 'watch').requestId });
+  const retry = socket.sent.at(-1);
+  assert.equal(retry.type, 'watch');
+  assert.equal(retry.spectatorChanges, undefined);
+  socket.reply({ type: 'setupState', code: 'ACCEPTED', duplicate: false, state, requestId: retry.requestId });
+  assert.equal(client.state?.callerRole, 'spectator');
+  assert.equal(client.spectatorChanges, false);
+  client.disconnect();
+});
+
+test('a deferred spectator retries a failed repair and keeps full time if it arrives during the read', async () => {
+  const { client, connect } = fixture(new Map(), { matchId: match, watch: true }, false, 'play');
+  const socket = await connect(true);
+  const watches = () => socket.sent.filter(request => request.type === 'watch');
+  socket.reply({ type: 'setupState', requestId: watches()[0].requestId, code: 'ACCEPTED', duplicate: false, state, spectatorChanges: true });
+  socket.reply({ type: 'publicationDelayed', requestId: null, code: 'PUBLICATION_DELAYED', family: 'STATE', matchId: match });
+  socket.reply({ type: 'error', requestId: watches()[1].requestId, code: 'PERSISTENCE_FAILED' });
+  await new Promise(done => setTimeout(done, 350));
+  assert.equal(watches().length, 3);
+  socket.reply({ type: 'setupState', requestId: null, code: 'ACCEPTED', duplicate: false,
+    state: { ...state, phase: 'FULL_TIME', revision: 3, prompt: null } });
+  socket.reply({ type: 'error', requestId: watches()[2].requestId, code: 'NOT_FOUND' });
+  assert.equal(client.state?.phase, 'FULL_TIME');
+  assert.equal(client.state?.revision, 3);
+  client.disconnect();
+});

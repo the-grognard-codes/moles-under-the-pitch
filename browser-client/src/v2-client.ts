@@ -70,6 +70,8 @@ export class V2Client {
   pending: PendingIntent | null = null;
   liveTranscript = false;
   coachChanges = false;
+  spectatorChanges = false;
+  private offerSpectatorChanges = true;
   private changes = new CoachChanges();
   private repairRequest: string | null = null;
   private repairTimer: ReturnType<typeof setTimeout> | null = null;
@@ -82,6 +84,7 @@ export class V2Client {
   skillUseSaved = false;
 
   get appliedRecord(): Readonly<SetupState> | null {
+    if (this.selection?.watch && !this.spectatorChanges) return null;
     return this.changes.recorded?.revision === this.state?.revision ? this.changes.recorded : null;
   }
 
@@ -178,7 +181,7 @@ export class V2Client {
       }
     }
     const socket = this.socket; this.socket = null; this.accountId = ''; this.state = null; this.requests.clear();
-    this.resetCoachRepair();
+    this.resetMatchRepair();
     this.coachChangesNegotiated = false;
     this.liveTranscript = false;
     socket?.close(); this.options.onChange({ type: 'status', code: 'DISCONNECTED' });
@@ -199,7 +202,8 @@ export class V2Client {
     if (!this.accountId || this.socket?.readyState !== 1) throw Error('Reconnect before continuing.');
     if (type === 'matchRecordPage' && this.expectsRecordPage()) throw Error('A match history read is already in progress.');
     const browseFields = type === 'browse' && this.options.browseOnly && this.includeBrowseDetails ? { includeDetails: true } : {};
-    const request = { ...fields, ...browseFields, version: 2, type, requestId };
+    const watchFields = type === 'watch' && this.liveTranscript && this.offerSpectatorChanges ? { spectatorChanges: true } : {};
+    const request = { ...fields, ...browseFields, ...watchFields, version: 2, type, requestId };
     if (isLobbyRead(type)) {
       const key = lobbyRequestKey(request);
       const pending = [...this.requests.values()].find(pending => isLobbyRead(pending.type) && lobbyRequestKey(pending) === key);
@@ -290,7 +294,7 @@ export class V2Client {
     if (!uuid.test(matchId)) throw Error('Enter a valid match ID.');
     for (const [id, request] of this.requests)
       if (request.type === 'preparedMatch' && request.operation === 'load') this.requests.delete(id);
-    this.resetCoachRepair();
+    this.resetMatchRepair();
     this.selection = { matchId, watch }; this.state = null; this.expiredMatchId = null;
     this.preparationMatchId = null;
     return this.request(watch ? 'watch' : 'setup', watch ? { matchId } : { matchId, operation: concessionOnly ? 'concessionStatus' : 'load' });
@@ -303,21 +307,22 @@ export class V2Client {
     this.finishRequest(request.requestId);
   }
 
-  private resetCoachRepair() {
+  private resetMatchRepair() {
     if (this.repairTimer !== null) clearTimeout(this.repairTimer);
     this.repairTimer = null;
     this.repairRequest = null;
     this.repairBackoff.reset();
     this.repairRevision = -1;
     this.coachChanges = false;
+    this.spectatorChanges = false;
     this.changes = new CoachChanges();
     this.playbackBaseline = null;
   }
 
-  private repairCoach(matchId: string, revision = -1) {
+  private repairMatch(matchId: string, revision = -1) {
     this.repairRevision = Math.max(this.repairRevision, revision);
-    if (this.repairRequest || this.repairTimer !== null || !this.accountId || this.selection?.matchId !== matchId || this.selection.watch) return;
-    const load = [...this.requests.values()].find(r => r.matchId === matchId && r.type === 'setup' && r.operation === 'load');
+    if (this.repairRequest || this.repairTimer !== null || !this.accountId || this.selection?.matchId !== matchId) return;
+    const load = [...this.requests.values()].find(r => r.matchId === matchId && (this.selection?.watch ? r.type === 'watch' : r.type === 'setup' && r.operation === 'load'));
     if (load) {
       this.repairRequest = load.requestId;
       return;
@@ -325,24 +330,25 @@ export class V2Client {
     const requestId = crypto.randomUUID();
     this.repairRequest = requestId;
     try {
-      this.requestWithId('setup', { matchId, operation: 'load' }, false, requestId);
+      if (this.selection.watch) this.requestWithId('watch', { matchId }, false, requestId);
+      else this.requestWithId('setup', { matchId, operation: 'load' }, false, requestId);
     } catch {
       this.finishRequest(requestId);
       this.repairRequest = null;
-      if (this.socket?.readyState === 1) this.retryCoachRepair(matchId);
+      if (this.socket?.readyState === 1) this.retryMatchRepair(matchId);
     }
   }
 
-  private retryCoachRepair(matchId: string) {
+  private retryMatchRepair(matchId: string) {
     this.repairTimer = setTimeout(() => {
       this.repairTimer = null;
-      this.repairCoach(matchId);
+      this.repairMatch(matchId);
     }, this.repairBackoff.nextDelay());
   }
 
   restorePreparation(matchId: string) {
     if (!uuid.test(matchId)) throw Error('Enter a valid match ID.');
-    this.resetCoachRepair();
+    this.resetMatchRepair();
     this.selection = null; this.state = null; this.preparationMatchId = matchId;
     return this.request('preparedMatch', { operation: 'load', matchId });
   }
@@ -508,8 +514,8 @@ export class V2Client {
         if (![...this.requests.values()].some(pending => pending.type === 'preparedMatch' && pending.operation === 'load' && pending.matchId === message.matchId))
           this.request('preparedMatch', { operation: 'load', matchId: message.matchId });
       } else if (this.selection && message.matchId === this.selection.matchId) {
-        if (message.family === 'STATE' && this.coachChanges && !this.selection.watch) {
-          this.repairCoach(message.matchId);
+        if (message.family === 'STATE' && (this.coachChanges || this.spectatorChanges)) {
+          this.repairMatch(message.matchId);
         } else if (message.family === 'STATE') {
           const type = this.selection.watch ? 'watch' : 'setup';
           if (![...this.requests.values()].some(pending => pending.matchId === message.matchId
@@ -556,11 +562,40 @@ export class V2Client {
     if (message.type === 'error' && ['AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'CONNECTION_REPLACED'].includes(message.code)) {
       this.disconnect(); this.options.onChange(message); return;
     }
+    if (message.type === 'error' && request?.type === 'watch' && request.spectatorChanges && this.selection?.watch
+      && request.matchId === this.selection.matchId && ['MALFORMED_MESSAGE', 'UNSUPPORTED_MESSAGE'].includes(message.code)) {
+      this.offerSpectatorChanges = false;
+      this.finishRequest(request.requestId);
+      if (this.repairRequest === request.requestId) {
+        this.repairRequest = null;
+        this.repairMatch(request.matchId);
+      } else this.request('watch', { matchId: request.matchId });
+      return;
+    }
+    if (message.type === 'spectatorChange') {
+      if (!this.spectatorChanges || !this.selection?.watch || message.matchId !== this.selection.matchId
+        || message.requestId !== null || message.code !== 'ACCEPTED') throw Error('Foreign spectator update');
+      const revision = message.record?.revision;
+      if (!Number.isSafeInteger(revision) || revision < 1 || revision > 8192) throw Error('Invalid spectator revision');
+      if (this.state && revision < this.state.revision) return;
+      const history = this.changes.record(message.matchId, message.record);
+      if (this.changes.recorded?.revision !== revision || !this.state || this.state.revision < revision - 1) {
+        this.repairMatch(message.matchId, revision);
+        return;
+      }
+      message.state = this.changes.offer(message.matchId, revision, message.status);
+      delete message.status;
+      delete message.record;
+      message.duplicate = false;
+      message.type = 'setupState';
+      diagnostics?.transcript(revision);
+      if (history) this.options.onChange(history);
+    }
     if (message.type === 'coachReceipt') {
       if (!this.coachChanges || !request || request.type !== 'setup' || request.operation === 'load' || message.code !== 'ACCEPTED'
         || request.matchId !== this.selection?.matchId || this.selection?.watch) throw Error('Invalid coach receipt');
       this.settleCoachReceipt(request);
-      this.repairCoach(request.matchId);
+      this.repairMatch(request.matchId);
       this.options.onChange(message);
       return;
     }
@@ -585,7 +620,7 @@ export class V2Client {
           message.state = next;
           if (message.state.callerRole !== message.role) throw Error('Wrong offer recipient');
           message.type = 'setupState';
-        } else this.repairCoach(message.matchId, message.revision);
+        } else this.repairMatch(message.matchId, message.revision);
       }
       if (message.type === 'coachOffer') {
         // Acceptance belongs to this request even when the optional record was dropped.
@@ -599,8 +634,14 @@ export class V2Client {
       if (message.type === 'setupState' && message.code === 'ACCEPTED' && message.state?.revision >= this.repairRevision) {
         this.repairBackoff.reset();
         this.repairRevision = -1;
+      } else if (request.type === 'watch' && message.code === 'NOT_FOUND' && this.state?.matchId === request.matchId
+        && this.state?.phase === 'FULL_TIME') {
+        // The final push arrived while the watch repair was in flight and ended the live enrollment.
+        this.finishRequest(request.requestId);
+        this.repairRevision = -1;
+        return;
       } else if (!isPermanentReadFailure(message.code))
-        this.retryCoachRepair(request.matchId);
+        this.retryMatchRepair(request.matchId);
     }
     if (message.type !== 'error') {
       const expected = request?.type === 'watch' || request?.type === 'setup' ? 'setupState'
@@ -664,7 +705,10 @@ export class V2Client {
           || this.selection && this.selection.matchId !== decoded.matchId || decoded.page.from !== request.from || decoded.page.records.length > request.limit)
         throw Error('Foreign transcript');
       message.page = decoded.page;
-      if (this.coachChangesNegotiated && this.selection?.matchId === decoded.matchId) this.changes.acceptPage(decoded.page.records);
+      const watching = this.selection?.watch && (this.spectatorChanges || [...this.requests.values()].some(pending =>
+        pending.type === 'watch' && pending.spectatorChanges && pending.matchId === decoded.matchId));
+      if ((this.coachChangesNegotiated || watching) && this.selection?.matchId === decoded.matchId)
+        this.changes.acceptPage(decoded.page.records);
       for (const record of decoded.page.records) diagnostics?.transcript(record.revision);
     }
     if (message.type === 'routePreview') {
@@ -739,14 +783,20 @@ export class V2Client {
           throw Error('Unrequested match coach changes');
         this.coachChanges = true;
       }
-      if (this.coachChanges && request?.operation === 'load' && message.chatTotal === undefined) message.repairChat = true;
-      if (request?.operation === 'load' && this.coachChanges && !this.selection.watch
+      if (request?.type === 'watch' || message.spectatorChanges) {
+        if (message.spectatorChanges && (!this.selection.watch || !request?.spectatorChanges))
+          throw Error('Unrequested spectator changes');
+        this.spectatorChanges = message.spectatorChanges === true;
+      }
+      const snapshot = this.spectatorChanges && request?.type === 'watch' || this.coachChanges && request?.operation === 'load';
+      if (snapshot && message.chatTotal === undefined) message.repairChat = true;
+      if (snapshot && request
         && this.changes.recorded?.revision !== state.revision
         && ![...this.requests.values()].some(read => read.type === 'matchTranscript' && read.matchId === state.matchId && read.from === state.revision)) {
         this.finishRequest(request.requestId); // Reuse this answered load's slot for its missing baseline.
         this.request('matchTranscript', { matchId: state.matchId, from: state.revision, limit: 1 });
       }
-      if (!this.state && this.coachChanges && !this.selection.watch) this.playbackBaseline = state;
+      if (!this.state && (this.coachChanges || this.spectatorChanges)) this.playbackBaseline = state;
       if (!this.state || state.revision > this.state.revision
         || state.revision === this.state.revision && (state.stageSeq ?? 0) >= (this.state.stageSeq ?? 0)) this.state = state;
     }
@@ -762,9 +812,9 @@ export class V2Client {
       }
     }
     if (message.requestId === null && message.code === 'VIEW_UNAVAILABLE' && this.coachChanges && this.selection && !this.selection.watch) {
-      this.repairCoach(this.selection.matchId);
+      this.repairMatch(this.selection.matchId);
     }
-    if (message.code === 'NOT_FOUND' || message.code === 'VIEW_UNAVAILABLE' || message.code === 'AUTHORIZATION' && request?.type === 'setup') { this.state = null; this.preparationMatchId = null; }
+    if (message.code === 'NOT_FOUND' || message.code === 'VIEW_UNAVAILABLE' || message.code === 'AUTHORIZATION' && (request?.type === 'setup' || request?.type === 'watch')) { this.state = null; this.preparationMatchId = null; }
     if (request?.type === 'setup' && request.operation === 'action' && message.code === 'ACCEPTED'
       && typeof request.actionId === 'string' && (message.state?.revision > request.expectedRevision
         || message.state?.stageSeq > 0))

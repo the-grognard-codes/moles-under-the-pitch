@@ -58,6 +58,14 @@ final class LiveMatchTranscript {
 		return coachRecord;
 	}
 
+	String spectatorChange(JsonObject publicView) {
+		String record = coachRecord();
+		if (record == null) return null;
+		String encoded = JsonObject.readFrom(record).set("type", "spectatorChange")
+			.add("status", new MatchViewPatch().between(recordedState, publicView)).toString();
+		return encoded.getBytes(StandardCharsets.UTF_8).length <= BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES ? encoded : null;
+	}
+
 	JsonObject offer(JsonObject response, JsonObject state) {
 		JsonValue patch = recordedState == null || state.getInt("revision", -1) != revision ? JsonValue.NULL
 			: new MatchViewPatch().between(recordedState, state);
