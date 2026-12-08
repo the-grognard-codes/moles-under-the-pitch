@@ -3,10 +3,15 @@ import { readFile } from 'node:fs/promises';
 
 import { assertV2Projection } from '../../browser-client/src/v2-projection.ts';
 import { CoachChanges } from '../../browser-client/src/coach-changes.ts';
+import { decodeMatchKeyframe, decodeMatchRecord } from '../../browser-client/src/match-record-protocol.ts';
+import { readReplayRange } from '../../browser-client/src/replay-range.ts';
 import { decodeSetupStateValue } from '../../browser-client/src/setup-protocol.ts';
 
+const { journeys = [], replay } = JSON.parse(await readFile(process.argv[2], 'utf8'));
+assert.ok(journeys.length || replay, 'Expected coach journeys or a format-4 replay fixture');
+
 // The Java test emits production wire frames alongside the fixture's independent role and transcript views.
-for (const journey of JSON.parse(await readFile(process.argv[2], 'utf8'))) {
+for (const journey of journeys) {
   const changes = new CoachChanges();
   changes.acceptPage([journey.baseline]);
   for (const { record, offer, expected, recorded } of journey.moves) {
@@ -37,4 +42,51 @@ for (const journey of JSON.parse(await readFile(process.argv[2], 'utf8'))) {
     }
     assert.deepEqual(actual, reference);
   }
+}
+
+if (replay) {
+  const coachJourneys = journeys.map(({ baseline, moves }) => [baseline, ...moves.map(move => move.recorded)]);
+  if (replay.coachRecords) coachJourneys.push(replay.coachRecords);
+  await assertReplayText(replay, coachJourneys);
+}
+
+async function assertReplayText({ label, records, keyframes, history }, coachJourneys) {
+  const raw = records.map(record => decodeMatchRecord(JSON.stringify(record)));
+  const frames = keyframes.map(frame => decodeMatchKeyframe(JSON.stringify(frame)));
+  const total = raw.length;
+  const presented = [];
+  assert.equal(frames[0]?.view.revision, 0, label);
+  for (const [index, keyframe] of frames.entries()) {
+    const start = keyframe.view.revision;
+    const end = frames[index + 1]?.view.revision ?? total;
+    const reads = {
+      transcript: () => assert.fail('Expected format-4 replay'),
+      records: async (cursor, limit) => {
+        const seek = 'target' in cursor;
+        if (seek) assert.equal(cursor.target, start);
+        const from = seek ? start + 1 : cursor.from;
+        const records = raw.slice(from, from + limit);
+        return { formatVersion: 4, from, next: from + records.length, total, records, ...(seek && { keyframe }) };
+      },
+    };
+    presented.push(...await readReplayRange(reads, total, start, end, history, true));
+  }
+  assert.equal(presented.length, total, label);
+  assert.ok(coachJourneys.length, label);
+  for (const coachRecords of coachJourneys) {
+    assert.equal(coachRecords.length, total, label);
+    for (const [index, record] of presented.entries()) {
+      assert.deepEqual(gameLogText(record), gameLogText(coachRecords[index]), `${label}, revision ${record.revision}`);
+    }
+  }
+}
+
+function gameLogText({ revision, decision, native, state }) {
+  return {
+    revision,
+    label: decision?.logPresentation?.action?.label,
+    announcements: native.flatMap(outcome => outcome.matchAnnouncements?.events ?? []),
+    teams: [state.homeTeamName, state.awayTeamName],
+    players: state.players.map(({ id, name }) => ({ id, name })),
+  };
 }

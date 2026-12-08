@@ -26,7 +26,6 @@ import org.junit.jupiter.api.io.TempDir;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.sql.Connection;
@@ -804,18 +803,24 @@ class CompactMatchStoreTest {
             if (checks.incrementAndGet() == 5) throw new SQLException("Grant unavailable");
         }));
         assertEquals(51, cold.coachTranscriptPage(id, 51, 1, () -> {}).get("records").asArray().get(0).asObject().getInt("revision", -1));
-        Path root = Path.of("").toAbsolutePath();
-        if (!Files.exists(root.resolve("browser-client"))) root = root.getParent();
-        var input = scratch.resolve("compact.json");
-        Files.writeString(input, journeys.toString());
-        var log = scratch.resolve("parity.log");
-        var verifier = new ProcessBuilder(System.getenv().getOrDefault("FFB_COMPUTER_POLICY_NODE", "node"),
-            root.resolve("tools/validation/coach-changes-parity.mjs").toString(), input.toString())
-            .redirectErrorStream(true).redirectOutput(log.toFile()).start();
-        try {
-            assertTrue(verifier.waitFor(30, TimeUnit.SECONDS));
-            assertEquals(0, verifier.exitValue(), Files.readString(log));
-        } finally { verifier.destroyForcibly(); }
+        var result = cold.compactResult("home", id);
+        var history = result.get("history");
+        int total = result.get("result").asObject().getInt("eventCount", -1);
+        var records = new JsonArray();
+        for (int from = 0; from < total;) {
+            var page = cold.matchRecordPage(id, from, 8);
+            assertEquals(total, page.getInt("total", -1));
+            for (var record : page.get("records").asArray()) records.add(record);
+            int next = page.getInt("next", -1);
+            assertTrue(next > from);
+            from = next;
+        }
+        var keyframes = new JsonArray();
+        for (int revision = 0; revision < records.size(); revision += Format4Json.KEYFRAME_INTERVAL)
+            keyframes.add(cold.seekMatchRecords(id, revision, 1).get("keyframe"));
+        var replay = new JsonObject().add("label", "Recorded two-coach match")
+            .add("history", history).add("records", records).add("keyframes", keyframes);
+        new CoachChangesParityFixture().verify(new JsonObject().add("journeys", journeys).add("replay", replay), scratch);
     }
 
     private BrowserV2Adapter coachAdapter(Clock clock, SetupApplication app, AtomicReference<String> awayGrant) throws Exception {

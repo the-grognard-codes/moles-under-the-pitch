@@ -69,7 +69,7 @@ class ActiveMatchPublisherTest {
 			}
 		}
 		Path input = scratch.resolve("coach-moves.json"), log = scratch.resolve("verification.log");
-		Files.writeString(input, journeys.toString());
+		Files.writeString(input, new JsonObject().add("journeys", journeys).toString());
 		Process verifier = new ProcessBuilder(System.getenv().getOrDefault("FFB_COMPUTER_POLICY_NODE", "node"),
 			root.resolve("tools/validation/coach-changes-parity.mjs").toString(), input.toString())
 			.redirectErrorStream(true).redirectOutput(log.toFile()).start();
