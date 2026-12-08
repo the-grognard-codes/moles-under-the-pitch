@@ -1027,7 +1027,43 @@ test('rapid coach records, overlapping history and stage-free public baselines c
   client.disconnect();
 });
 
-test('failed baseline read retries a terminal repair past the legacy revision limit', async () => {
+test('a corrupt coach baseline stops automatic repair and makes the view unavailable', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { client, connect, events } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
+  const socket = await connect(true, account, true);
+  const load = socket.sent.find(request => request.operation === 'load');
+  const initial = { ...state, callerRole: 'home' };
+  socket.reply({ type: 'setupState', requestId: load.requestId, code: 'ACCEPTED', duplicate: false, coachChanges: true, state: initial });
+  const baseline = socket.sent.at(-1);
+  assert.equal(baseline.type, 'matchTranscript');
+  const log = client.request('matchTranscript', { matchId: match, from: initial.revision, limit: 8 });
+  socket.reply({ type: 'error', requestId: log, code: 'RECOVERY_CORRUPT' });
+  assert.equal(events.at(-1).code, 'RECOVERY_CORRUPT');
+  assert.equal(client.state?.revision, initial.revision);
+
+  const queuedLoad = client.request('setup', { matchId: match, operation: 'load' });
+  socket.reply({ type: 'error', requestId: baseline.requestId, code: 'RECOVERY_CORRUPT' });
+  assert.equal(events.at(-1).code, 'VIEW_UNAVAILABLE');
+  assert.equal(client.state, null);
+  assert.equal(client.playbackBaseline, null);
+  const sent = socket.sent.length;
+  socket.reply({ type: 'setupState', requestId: queuedLoad, code: 'ACCEPTED', duplicate: false, coachChanges: true, state: initial });
+  assert.equal(client.state, null);
+  socket.reply({ type: 'coachOffer', requestId: null, code: 'ACCEPTED', duplicate: false, role: 'home', matchId: match,
+    revision: initial.revision + 1, patch: null });
+  t.mock.timers.tick(30_000);
+  assert.equal(socket.sent.length, sent);
+  assert.equal(socket.closed, false);
+
+  const reopen = client.open(match, false);
+  socket.reply({ type: 'setupState', requestId: reopen, code: 'ACCEPTED', duplicate: false, coachChanges: true, state: initial });
+  assert.equal(client.state?.revision, initial.revision);
+  assert.equal(socket.sent.at(-1).type, 'matchTranscript');
+  client.disconnect();
+});
+
+test('a transient baseline failure retries a terminal repair past the legacy revision limit', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { client, connect } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
   const socket = await connect(true, account, true);
   const revision = 16384;
@@ -1036,8 +1072,11 @@ test('failed baseline read retries a terminal repair past the legacy revision li
     code: 'ACCEPTED', duplicate: false, coachChanges: true, state: terminal });
   loaded();
   assert.equal(socket.sent.at(-1).type, 'matchTranscript');
+  const sent = socket.sent.length;
   socket.reply({ type: 'error', requestId: socket.sent.at(-1).requestId, code: 'PERSISTENCE_FAILED' });
-  await new Promise(done => setTimeout(done, 350));
+  t.mock.timers.tick(249);
+  assert.equal(socket.sent.length, sent);
+  t.mock.timers.tick(1);
   assert.equal(socket.sent.at(-1).operation, 'load');
   loaded();
   const record = { revision, index: revision, state: terminal, actor: 'home', at: 1, decision: { operation: 'concede' },
