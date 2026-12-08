@@ -824,15 +824,15 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
         await page.goto(`http://127.0.0.1:${server.address().port}/play/result?matchId=${matchId}`);
         await page.getByLabel('Final score').waitFor();
         const turnsSelect = page.locator('.replay-seek select').first();
-        await turnsSelect.getByRole('option', { name: 'Half 1 · Away Eleven turn 2' }).waitFor({ state: 'attached' });
         const turnOptions = await turnsSelect.locator('option').allTextContents();
-        assert.deepEqual(turnOptions, ['Match start', 'Half 1 · Home Eleven turn 1', 'Half 1 · Away Eleven turn 1', 'Half 1 · Away Eleven turn 2']);
-        if (indexed) assert.equal(historyRequests().length, 0, 'opening shows every turn without reading records');
-        else assert.equal(historyRequests()[0].from, 0, 'old server supplies the transcript for the full turn list');
+        assert.deepEqual(turnOptions, indexed
+          ? ['Match start', 'Half 1 · Home Eleven turn 1', 'Half 1 · Away Eleven turn 1', 'Half 1 · Away Eleven turn 2']
+          : ['Match start']);
+        assert.equal(historyRequests().length, 0, 'opening a result does not scan its transcript');
         await page.getByLabel('Event', { exact: true }).fill('40');
         await page.getByRole('button', { name: 'Seek', exact: true }).click();
         await page.getByRole('heading', { name: 'Event 40 of 96: ACTION' }).waitFor();
-        if (indexed) assert.ok(historyRequests().every(request => (request.from ?? request.target) >= 32));
+        assert.ok(historyRequests().every(request => (request.from ?? request.target) >= 32));
         const log = page.getByRole('log', { name: 'Authoritative match events' });
         await log.getByText(/Ada dodges/).first().waitFor();
         await log.getByText(/Bert: Throw Ada into an open square/).waitFor();
@@ -850,7 +850,8 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
         await page.getByRole('button', { name: 'Next', exact: true }).click();
         await page.getByRole('heading', { name: 'Event 41 of 96: ACTION' }).waitFor();
         if (!indexed) {
-          assert.deepEqual(await turnsSelect.locator('option').allTextContents(), turnOptions);
+          assert.equal(historyRequests().length, readCount);
+          assert.ok((await turnsSelect.locator('option').count()) > 1, 'older servers offer the turns in the loaded window');
           assert.deepEqual(errors, []);
           return;
         }
@@ -876,5 +877,174 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
       } finally { await context.close(); }
     });
     assert.deepEqual(parity[0], parity[1]);
+  } finally { await browser.close(); await new Promise(done => server.close(done)); }
+});
+
+test('late live history fetches bounded pages on join, reload, and another device', async () => {
+  const server = createServer(async (request, response) => {
+    const path = new URL(request.url, 'http://local').pathname;
+    if (path === '/firebase-web-config.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(configurationScript(resolveEnvironment(['--environment', 'local-dev']))); return; }
+    const file = resolve(root, `.${path === '/play/match' ? '/play/index.html' : path}`);
+    if (!file.startsWith(root.endsWith(sep) ? root : root + sep)) { response.writeHead(404).end(); return; }
+    try { response.setHeader('Content-Type', ({ '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' })[extname(file)] ?? 'application/octet-stream'); response.end(await readFile(file)); }
+    catch { response.writeHead(404).end(); }
+  });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+    || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined) });
+  try {
+    for (const [width, height, watch] of [[1440, 1080, false], [390, 844, false], [390, 844, true]]) {
+      const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
+      try {
+        const logReads = [], chatReads = [], errors = [];
+        const state = revision => ({ ...base, callerRole: watch ? 'spectator' : 'home', revision });
+        const record = revision => ({ index: revision, revision, kind: 'ACTION', actor: 'home', at: 1000 + revision,
+          decision: { operation: 'action', actionId: 'next' },
+          native: [{ commandNr: revision, reportList: { reports: [{ reportId: 'goForItRoll', roll: 3, minimumRoll: 2, successful: true }] } }],
+          state: { ...state(revision), callerRole: 'home', actions: [], prompt: null } });
+        const chat = index => ({ index, at: 1000 + index, revision: index, authorId: accounts[0], role: 'home', text: `Message ${index}` });
+        let send;
+        let deferChat = true;
+        let failChat = false;
+        let chatTotal = 193;
+        let revision = 500;
+        const heldChat = Promise.withResolvers();
+        await context.route('https://fonts.googleapis.com/**', route => route.abort());
+        await context.route('**/assets/auth-client.js', route => route.fulfill({ contentType: 'text/javascript', body: 'export const authentication=()=>({auth:{},config:window.MOLES_FIREBASE_CONFIG});' }));
+        await context.route('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js', route => route.fulfill({ contentType: 'text/javascript', body: 'export function onAuthStateChanged(auth,callback){queueMicrotask(()=>callback({getIdToken:async()=>"synthetic-history-cache"}));return()=>{};}' }));
+        await context.routeWebSocket('**/browser/v2', socket => {
+          send = message => socket.send(JSON.stringify({ version: 2, code: 'ACCEPTED', ...message }));
+          socket.onMessage(raw => {
+            const { type, requestId, from, limit } = JSON.parse(raw);
+            if (type === 'authenticate') send({ type: 'authentication', requestId, accountId: accounts[watch ? 2 : 0], liveTranscript: true });
+            if (type === 'setup' || type === 'watch') send({ type: 'setupState', requestId, duplicate: false, state: state(revision),
+              ...(!watch && { chatTotal: 193 }) });
+            if (type === 'matchTranscript') {
+              logReads.push([from, limit]);
+              const next = Math.min(revision + 1, from + limit);
+              send({ type, requestId, matchId, page: { formatVersion: 2, from, next, total: revision + 1,
+                records: Array.from({ length: next - from }, (_, offset) => record(from + offset)) } });
+            }
+            if (type === 'matchChat') {
+              chatReads.push([from, limit]);
+              if (failChat) {
+                send({ type: 'error', requestId, code: 'PERSISTENCE_FAILED' });
+                return;
+              }
+              const next = Math.min(chatTotal, from + limit);
+              const reply = () => send({ type, requestId, matchId, duplicate: false, page: { formatVersion: 1, from, next, total: chatTotal,
+                messages: Array.from({ length: next - from }, (_, offset) => chat(from + offset)) } });
+              if (deferChat) {
+                deferChat = false;
+                heldChat.resolve(reply);
+              } else reply();
+            }
+          });
+        });
+        const page = await context.newPage();
+        page.on('pageerror', error => errors.push(error.message));
+        const url = `http://127.0.0.1:${server.address().port}/play/match?matchId=${matchId}${watch ? '&watch=1' : ''}`;
+        const log = page.getByRole('log', { name: 'Authoritative match events' });
+        const conversation = page.getByRole('log', { name: 'Match chat messages' });
+        const recent = async () => {
+          await log.locator('[data-revision="500"]').waitFor();
+          await conversation.getByText('Message 192', { exact: true }).waitFor();
+          assert.deepEqual(logReads, [[493, 8]]);
+          assert.deepEqual(chatReads, watch ? [[0, 1], [161, 32]] : [[161, 32]]);
+          assert.equal(await conversation.getByText('Message 1', { exact: true }).count(), 0);
+        };
+        await page.goto(url);
+        await conversation.getByText('Loading conversation…').waitFor({ timeout: 5000 });
+        (await heldChat.promise)();
+        await recent();
+        for (let pass = 0; pass < 3; pass++) {
+          await page.getByRole('button', { name: 'Earlier log events' }).click();
+          await log.locator(`[data-revision="${492 - pass * 8}"]`).waitFor();
+          const checkRetry = width === 1440 && pass === 0;
+          failChat = checkRetry;
+          await page.getByRole('button', { name: 'Earlier chat messages' }).click();
+          if (checkRetry) {
+            const retry = page.getByRole('button', { name: 'Retry chat history' });
+            await retry.waitFor({ timeout: 6000 });
+            assert.equal(chatReads.filter(([from]) => from === 129).length, 4);
+            assert.equal(await conversation.getByText('Message 192', { exact: true }).count(), 1);
+            failChat = false;
+            await retry.click();
+          }
+          await conversation.getByText(`Message ${160 - pass * 32}`, { exact: true }).waitFor();
+        }
+        send({ type: 'matchChat', requestId: null, matchId, duplicate: false, page: {
+          formatVersion: 1, from: 193, next: 194, total: 194, messages: [chat(193)],
+        } });
+        await page.getByText('66 to 97 of 194').waitFor();
+        assert.equal(await conversation.getByText('Message 193', { exact: true }).count(), 0);
+        assert.deepEqual(logReads, [[493, 8], [485, 8], [477, 8], [469, 8]]);
+        await page.getByRole('button', { name: 'Later log events' }).click();
+        await log.locator('[data-revision="484"]').waitFor();
+        assert.equal(logReads.length, 4, 'returning to an overlapping range uses retained records');
+        const layout = await page.locator('.match-history [aria-label$="history"]').evaluateAll(elements => elements.map(element => {
+          const rect = element.getBoundingClientRect();
+          return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && getComputedStyle(element).color !== 'rgba(0, 0, 0, 0)';
+        }));
+        assert.deepEqual(layout, [true, true]);
+        if (!watch) {
+          await page.getByRole('button', { name: 'Latest chat messages' }).click();
+          await conversation.getByText('Message 193', { exact: true }).waitFor();
+          await conversation.evaluate(pane => {
+            pane.scrollTop = 20;
+            pane.dispatchEvent(new Event('scroll'));
+          });
+          const position = () => conversation.evaluate(pane => ({ offset: pane.scrollTop, first: pane.querySelector('p span')?.textContent }));
+          const before = await position();
+          send({ type: 'matchChat', requestId: null, matchId, duplicate: false, page: {
+            formatVersion: 1, from: 194, next: 195, total: 195, messages: [chat(194)],
+          } });
+          await page.getByText('163 to 194 of 195').waitFor();
+          assert.deepEqual(await position(), before, 'incoming chat keeps the active reader at the same message and offset');
+          await page.getByRole('button', { name: 'Latest chat messages' }).click();
+          await conversation.getByText('Message 194', { exact: true }).waitFor();
+          await page.getByRole('button', { name: 'Minimize chat', exact: true }).click();
+          send({ type: 'matchChat', requestId: null, matchId, duplicate: false, page: {
+            formatVersion: 1, from: 195, next: 196, total: 196, messages: [chat(195)],
+          } });
+          const unread = page.getByRole('status', { name: 'Unread chat messages' });
+          await unread.waitFor();
+          await page.getByRole('button', { name: 'Restore chat', exact: true }).click();
+          await conversation.getByText('Message 195', { exact: true }).waitFor({ timeout: 5000 });
+          assert.ok(await conversation.evaluate(pane => pane.clientHeight > 0), 'The restored chat has a visible scroll area');
+          await unread.waitFor({ state: 'detached', timeout: 5000 });
+        }
+        if (width === 1440) {
+          const scroll = (pane, top) => pane.evaluate((element, top) => {
+            element.scrollTop = top === 'bottom' ? element.scrollHeight : top;
+            element.dispatchEvent(new Event('scroll'));
+          }, top);
+          await page.getByRole('button', { name: 'Latest log events' }).click();
+          await log.locator('[data-revision="500"]').waitFor();
+          await scroll(log, 0);
+          await scroll(conversation, 0);
+          revision = 520;
+          chatTotal = 236;
+          send({ type: 'setupState', requestId: null, duplicate: false, state: state(revision), chatTotal });
+          const laterLog = page.getByRole('button', { name: 'Later log events' });
+          const laterChat = page.getByRole('button', { name: 'Later chat messages' });
+          await page.getByText('494 to 501 of 521').waitFor();
+          await page.getByText('165 to 196 of 236').waitFor();
+          await scroll(log, 'bottom');
+          await scroll(conversation, 'bottom');
+          await laterLog.click();
+          await log.locator('[data-revision="501"]').waitFor();
+          await laterChat.click();
+          await conversation.getByText('Message 196', { exact: true }).waitFor();
+          revision = 500;
+          chatTotal = 193;
+        }
+        logReads.length = 0;
+        chatReads.length = 0;
+        await page.reload();
+        await recent();
+        assert.deepEqual(errors, []);
+      } finally { await context.close(); }
+    }
   } finally { await browser.close(); await new Promise(done => server.close(done)); }
 });

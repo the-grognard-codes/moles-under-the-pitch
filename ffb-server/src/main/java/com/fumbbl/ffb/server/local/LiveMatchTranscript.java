@@ -17,8 +17,8 @@ final class LiveMatchTranscript {
 	private final int revision;
 	private boolean loaded;
 	private String frame;
-	private boolean coachLoaded;
-	private String coachRecord;
+	private boolean publicRecordLoaded;
+	private String publicRecord;
 	private JsonObject recordedState;
 
 	LiveMatchTranscript(SetupApplication setup, String matchId, JsonObject state) {
@@ -28,30 +28,31 @@ final class LiveMatchTranscript {
 	}
 
 	int retainedCharacters() {
-		return (frame == null ? 0 : frame.length()) + (coachRecord == null ? 0 : coachRecord.length())
+		return (frame == null ? 0 : frame.length()) + (publicRecord == null ? 0 : publicRecord.length())
 			+ (recordedState == null ? 0 : recordedState.toString().length());
 	}
 
-	String coachRecord() {
-		if (coachLoaded || revision < 1) return coachRecord;
-		coachLoaded = true;
+	// Both delivery paths use the same public record. The coach frame keeps its existing wire type.
+	String publicRecord() {
+		if (publicRecordLoaded || revision < 1) return publicRecord;
+		publicRecordLoaded = true;
 		try {
 			var change = setup.coachChange(matchId, revision);
-			if (change == null) return coachRecord;
+			if (change == null) return publicRecord;
 			String encoded = new JsonObject().add("version", 2).add("type", "coachRecord")
 				.add("matchId", matchId).add("requestId", JsonValue.NULL).add("code", "ACCEPTED").add("record", change.record()).toString();
 			if (encoded.getBytes(StandardCharsets.UTF_8).length <= BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES) {
-				coachRecord = encoded;
+				publicRecord = encoded;
 				recordedState = change.state();
 			}
 		} catch (SQLException | RuntimeException unavailable) {
 			// The mandatory envelope will request snapshot repair.
 		}
-		return coachRecord;
+		return publicRecord;
 	}
 
 	String spectatorChange(JsonObject publicView) {
-		String record = coachRecord();
+		String record = publicRecord();
 		if (record == null) return null;
 		String encoded = JsonObject.readFrom(record).set("type", "spectatorChange")
 			.add("status", new MatchViewPatch().between(recordedState, publicView)).toString();

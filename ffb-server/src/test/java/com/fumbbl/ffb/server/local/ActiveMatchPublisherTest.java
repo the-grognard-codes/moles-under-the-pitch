@@ -1,9 +1,11 @@
 package com.fumbbl.ffb.server.local;
 
+import com.fumbbl.ffb.server.CoachParityVerifier;
 import com.fumbbl.ffb.server.match.ApplicationScope;
-import com.fumbbl.ffb.server.match.CoachChange;
 import com.fumbbl.ffb.server.match.AuthenticatedPrincipal;
+import com.fumbbl.ffb.server.match.CoachChange;
 import com.fumbbl.ffb.server.match.MatchMembershipRepository;
+import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.PublicMatchView;
 import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
@@ -26,14 +28,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.clearInvocations;
@@ -72,22 +74,12 @@ class ActiveMatchPublisherTest {
 				LiveMatchTranscript delivery = new LiveMatchTranscript(setup, match, view);
 				JsonObject publicView = new PublicMatchView().live(view, "spectator");
 				moves.add(new JsonObject().add("spectator", JsonObject.readFrom(delivery.spectatorChange(publicView))).add("publicView", publicView)
-					.add("record", JsonObject.readFrom(delivery.coachRecord()))
+					.add("record", JsonObject.readFrom(delivery.publicRecord()))
 					.add("offer", delivery.offer(new JsonObject().add("requestId", "move"), view))
 					.add("expected", view).add("recorded", history.get(revision)));
 			}
 		}
-		Path input = scratch.resolve("coach-moves.json"), log = scratch.resolve("verification.log");
-		Files.writeString(input, journeys.toString());
-		Process verifier = new ProcessBuilder(System.getenv().getOrDefault("FFB_COMPUTER_POLICY_NODE", "node"),
-			root.resolve("tools/validation/coach-changes-parity.mjs").toString(), input.toString())
-			.redirectErrorStream(true).redirectOutput(log.toFile()).start();
-		try {
-			assertTrue(verifier.waitFor(30, TimeUnit.SECONDS), "Coach parity verification timed out");
-			assertEquals(0, verifier.exitValue(), Files.readString(log));
-		} finally {
-			if (verifier.isAlive()) verifier.destroyForcibly();
-		}
+		new CoachParityVerifier().verify(new JsonObject().add("journeys", journeys), scratch);
 	}
 
 	@Test void coachesShareOneCommittedRecordButEachReceivesTheirOwnOfferAndCorrelation() throws Exception {
@@ -173,6 +165,49 @@ class ActiveMatchPublisherTest {
 		assertEquals("spectatorChange", JsonObject.readFrom(frame.getValue()).getString("type", ""));
 	}
 
+	@Test void missingChangeRequestsOneRepairPerCapableSpectator() throws Exception {
+		assertSpectatorRepair(false);
+	}
+
+	@Test void oversizedChangeRequestsOneRepairPerCapableSpectator() throws Exception {
+		assertSpectatorRepair(true);
+	}
+
+	private void assertSpectatorRepair(boolean oversized) throws Exception {
+		V2MatchAccess access = mock(V2MatchAccess.class);
+		new PublicationTestGrants().allow(access, target -> "spectator");
+		SetupApplication setup = mock(SetupApplication.class);
+		when(setup.supportsSpectatorChanges("match")).thenReturn(true);
+		JsonObject view = new JsonObject().add("matchId", "match").add("revision", 1);
+		if (oversized) {
+			when(setup.coachChange("match", 1)).thenReturn(new CoachChange(new JsonObject(), new JsonObject(view)));
+			view.add("homeTeamName", "x".repeat(BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES));
+		}
+		when(setup.spectatorView("match")).thenReturn(view);
+		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
+		BrowserConnection first = mock(BrowserConnection.class), second = mock(BrowserConnection.class), legacy = mock(BrowserConnection.class);
+		AuthenticatedPrincipal principal = mock(AuthenticatedPrincipal.class);
+		for (BrowserConnection socket : List.of(first, second)) {
+			publisher.liveTranscript(socket, true);
+			assertTrue(publisher.watch(socket, principal, "match", "watch", true).getBoolean("spectatorChanges", false));
+		}
+		publisher.watch(legacy, principal, "match", "watch");
+		publisher.publish("match", null, view);
+		for (BrowserConnection socket : List.of(first, second)) {
+			ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
+			verify(socket).send(frame.capture());
+			JsonObject message = JsonObject.readFrom(frame.getValue());
+			assertEquals("publicationDelayed", message.getString("type", ""));
+			assertEquals("STATE", message.getString("family", ""));
+			verifyNoMoreInteractions(socket);
+		}
+		ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
+		verify(legacy).send(frame.capture());
+		assertEquals("setupState", JsonObject.readFrom(frame.getValue()).getString("type", ""));
+		verifyNoMoreInteractions(legacy);
+		verify(setup).coachChange("match", 1);
+	}
+
 	@Test void deferredTerminalRepairUsesOneAuthorizedPublicRecordAfterLiveWatchingEnds() throws Exception {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		SetupApplication setup = mock(SetupApplication.class);
@@ -200,6 +235,33 @@ class ActiveMatchPublisherTest {
 		publisher.retryPublications();
 		assertFalse(publisher.hasPending());
 		assertEquals(0, publisher.spectatorCount("match"));
+	}
+
+	@Test void deferredTerminalRepairRejectsInvalidRecordsAndReleasesTheViewer() throws Exception {
+		JsonObject wrongMatch = new JsonObject().add("matchId", "other").add("revision", 42).add("phase", "FULL_TIME");
+		List<JsonArray> invalidRecords = List.of(new JsonArray(), new JsonArray().add(new JsonObject()),
+			new JsonArray().add(new JsonObject().add("state", "invalid")), new JsonArray().add(new JsonObject().add("state", wrongMatch)));
+		for (JsonArray records : invalidRecords) {
+			V2MatchAccess access = mock(V2MatchAccess.class);
+			SetupApplication setup = mock(SetupApplication.class);
+			when(setup.supportsSpectatorChanges("match")).thenReturn(true);
+			when(setup.spectatorView("match")).thenReturn(new JsonObject());
+			when(setup.transcriptPage("match", 42, 1)).thenReturn(new JsonObject().add("records", records));
+			AuthenticatedPrincipal principal = mock(AuthenticatedPrincipal.class);
+			BrowserConnection socket = mock(BrowserConnection.class);
+			ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
+			publisher.liveTranscript(socket, true);
+			publisher.watch(socket, principal, "match", "watch", true);
+			doThrow(new SQLException("unavailable")).when(access).publication(any(), any(), any());
+			publisher.publish("match", null, new JsonObject().add("matchId", "match").add("revision", 42).add("phase", "FULL_TIME"));
+
+			MatchService.Failure failure = assertThrows(MatchService.Failure.class,
+				() -> publisher.watch(socket, principal, "match", "repair", true));
+			assertEquals("VIEW_UNAVAILABLE", failure.code);
+			assertEquals(0, publisher.spectatorCount("match"));
+			verify(access).spectatorTranscript(principal, "match");
+			verifyNoInteractions(socket);
+		}
 	}
 
 	@Test void measuresPublicationToTwoCoachesAndThreeSpectators() throws Exception {

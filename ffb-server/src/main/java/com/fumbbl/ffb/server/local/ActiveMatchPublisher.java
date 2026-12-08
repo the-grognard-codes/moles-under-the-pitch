@@ -7,6 +7,7 @@ import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2PublicationAuthorization;
 
+import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
@@ -26,7 +27,7 @@ final class ActiveMatchPublisher {
 	private final SetupApplication setup;
 	private final PublicationDelivery delivery;
 	private final Map<BrowserConnection, Viewer> viewers = new LinkedHashMap<>();
-	private final CoachRepairNotices repairs;
+	private final MatchRepairNotices repairs;
 	private final Set<BrowserConnection> coachChanges = new HashSet<>();
 	private final Set<BrowserConnection> liveTranscriptConnections = new HashSet<>();
 
@@ -38,7 +39,7 @@ final class ActiveMatchPublisher {
 		this.access = access;
 		this.setup = setup;
 		this.delivery = delivery;
-		this.repairs = new CoachRepairNotices(access);
+		this.repairs = new MatchRepairNotices(access);
 	}
 
 	JsonObject watch(BrowserConnection connection, AuthenticatedPrincipal principal,
@@ -57,11 +58,22 @@ final class ActiveMatchPublisher {
 				remove(connection);
 				throw denied;
 			}
-			JsonObject page = setup.transcriptPage(matchId, previous.terminalRevision, 1);
-			JsonObject record = page.get("records").asArray().get(0).asObject().get("state").asObject();
-			if (!matchId.equals(record.getString("matchId", "")) || record.getInt("revision", -1) != previous.terminalRevision
-				|| !"FULL_TIME".equals(record.getString("phase", ""))) throw new MatchService.Failure("VIEW_UNAVAILABLE");
-			return spectatorSnapshot(requestId, new PublicMatchView().live(record, "spectator"), previous);
+			try {
+				JsonObject page = setup.transcriptPage(matchId, previous.terminalRevision, 1);
+				if (page != null && page.get("records") instanceof JsonArray records && records.size() == 1
+					&& records.get(0) instanceof JsonObject record && record.get("state") instanceof JsonObject state
+					&& matchId.equals(state.getString("matchId", "")) && state.getInt("revision", -1) == previous.terminalRevision
+					&& "FULL_TIME".equals(state.getString("phase", ""))) {
+					return spectatorSnapshot(requestId, new PublicMatchView().live(state, "spectator"), previous);
+				}
+			} catch (MatchService.Failure denied) {
+				remove(connection);
+				throw denied;
+			} catch (RuntimeException unavailable) {
+				// An unreadable terminal record leaves no public snapshot.
+			}
+			remove(connection);
+			throw new MatchService.Failure("VIEW_UNAVAILABLE");
 		}
 		try { access.spectatorSnapshot(principal, matchId); }
 		catch (MatchService.Failure denied) {
@@ -178,6 +190,8 @@ final class ActiveMatchPublisher {
 
 	void enableCoachChanges(BrowserConnection connection) { coachChanges.add(connection); }
 
+	boolean usesLiveTranscript(BrowserConnection connection) { return liveTranscriptConnections.contains(connection); }
+
 	boolean usesCoachChanges(BrowserConnection connection) { return coachChanges.contains(connection); }
 
 	boolean enrollCoachChanges(BrowserConnection connection, String matchId) {
@@ -225,7 +239,7 @@ final class ActiveMatchPublisher {
 
 	void sendCoachChange(BrowserConnection connection, JsonObject response, LiveMatchTranscript transcript, Runnable admission) {
 		JsonObject state = response.get("state").asObject();
-		String record = transcript.coachRecord();
+		String record = transcript.publicRecord();
 		JsonObject offer = transcript.offer(response, state);
 		String encoded = offer.toString();
 		if (encoded.getBytes(StandardCharsets.UTF_8).length > BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES) {
@@ -463,7 +477,7 @@ final class ActiveMatchPublisher {
 	}
 
 	private void scheduleRepair(Recipient recipient) {
-		repairs.schedule(new CoachRepairNotices.Notice(recipient.viewer.matchId, recipient.connection, recipient.target, () -> {
+		repairs.schedule(new MatchRepairNotices.Notice(recipient.viewer.matchId, recipient.connection, recipient.target, () -> {
 			Viewer current = viewers.get(recipient.connection);
 			return current != null && current.enrollment == recipient.viewer.enrollment;
 		}, (grant, slot) -> sendDelayed(recipient, grant, slot, V2PublicationAuthorization.Family.STATE),

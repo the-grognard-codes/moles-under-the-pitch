@@ -262,7 +262,7 @@ public final class SetupApplication {
 	}
 
 	private final CompactMatchStore compactStore;
-	private boolean usesCompactStorage(String id) throws SQLException {
+	public boolean usesCompactStorage(String id) throws SQLException {
 		if (compactStore == null) return false;
 		var resident = sessions.get(id);
 		return recovery == null || (resident == null ? compactStore.contains(id) : resident.usesCompactStorage());
@@ -1760,12 +1760,12 @@ public final class SetupApplication {
 	}
 
 	@FunctionalInterface
-	public interface CoachReadAccess {
+	public interface HistoryReadAccess {
 		void check() throws SQLException;
 	}
 
-	/** The adapter has authorized this coach. Renew the grant at every bounded history read. */
-	public JsonObject coachTranscriptPage(String matchId, int from, int limit, CoachReadAccess access) throws SQLException {
+	/** Renew the viewer's grant at every bounded history read. */
+	public JsonObject authorizedTranscriptPage(String matchId, int from, int limit, HistoryReadAccess access) throws SQLException {
 		if (!usesCompactStorage(matchId)) return transcriptPage(matchId, from, limit);
 		access.check();
 		var history = openRecordHistory(matchId);

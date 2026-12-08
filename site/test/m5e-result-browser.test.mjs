@@ -371,6 +371,8 @@ test('completed replay keeps the selected event, native dice, log and chat toget
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   let browser;
+  const heldChat = Promise.withResolvers();
+  let deferChat = true;
   try {
     browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined) });
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 660 } })).newPage();
@@ -398,8 +400,14 @@ test('completed replay keeps the selected event, native dice, log and chat toget
           event: request.operation === 'replay' ? { revision: request.index, kind: records[request.index].kind, state: snapshots[request.index] } : null });
         if (request.type === 'matchTranscript') send({ type: 'matchTranscript', requestId: request.requestId, code: 'ACCEPTED', matchId,
           page: { formatVersion: 2, from: request.from, next: records.length, total: records.length, records: records.slice(request.from) } });
-        if (request.type === 'matchChat') send({ type: 'matchChat', requestId: request.requestId, code: 'ACCEPTED', matchId, duplicate: false,
-          page: { formatVersion: 1, from: request.from, next: messages.length, total: messages.length, messages: messages.slice(request.from) } });
+        if (request.type === 'matchChat') {
+          const reply = () => send({ type: 'matchChat', requestId: request.requestId, code: 'ACCEPTED', matchId, duplicate: false,
+            page: { formatVersion: 1, from: request.from, next: Math.min(request.from + request.limit, messages.length), total: messages.length, messages: messages.slice(request.from, request.from + request.limit) } });
+          if (deferChat) {
+            deferChat = false;
+            heldChat.resolve(reply);
+          } else reply();
+        }
       });
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/play/result?matchId=${matchId}`);
@@ -412,10 +420,15 @@ test('completed replay keeps the selected event, native dice, log and chat toget
     assert.deepEqual(await numericDice.locator('.numeric-die').evaluateAll(dice => dice.map(die => [die.dataset.dieKind, die.dataset.face])), [['d16', '3'], ['d6', '2']]);
     assert.equal(await numericDice.getByRole('button').count(), 0, 'Numeric replay results remain read-only');
     await page.getByRole('tab', { name: 'Chat' }).click();
+    await page.getByText('Loading conversation…').waitFor({ timeout: 5000 });
+    (await heldChat.promise)();
     await page.getByText('First turn').waitFor();
     assert.equal(await page.getByText('Final play').count(), 0);
-    await page.getByRole('button', { name: 'Last', exact: true }).click();
-    await page.getByText('Final play').waitFor();
+    await page.getByRole('tab', { name: 'Log' }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await page.getByRole('heading', { name: /Event 3 of 3/ }).waitFor();
+    await page.getByRole('tab', { name: 'Chat' }).click();
+    await page.getByText('Final play').waitFor({ timeout: 5000 });
     // Dice are screen-positioned in a portal rather than inside the pitch.
     const replayDice = page.getByRole('status', { name: 'Block die selected: SKULL, POW', exact: true });
     await replayDice.waitFor();

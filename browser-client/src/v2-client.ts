@@ -8,7 +8,7 @@ import { decodeMatchResult } from './result-protocol.ts';
 import { applyMatchRecordPage } from './match-record-reducer.ts';
 import type { ReducedMatch } from './match-record-reducer.ts';
 import { decodeMatchRecordPage } from './match-record-protocol.ts';
-import { CoachChanges } from './coach-changes.ts';
+import { RecordedChanges } from './recorded-changes.ts';
 import { decodeTranscript } from './transcript-protocol.ts';
 import { decodeRoutePreview } from './route-protocol.ts';
 import { decodeMovementRange, decodeMovementPreview } from './movement-protocol.ts';
@@ -72,7 +72,7 @@ export class V2Client {
   coachChanges = false;
   spectatorChanges = false;
   private offerSpectatorChanges = true;
-  private changes = new CoachChanges();
+  private changes = new RecordedChanges();
   private repairRequest: string | null = null;
   private repairTimer: ReturnType<typeof setTimeout> | null = null;
   private repairBackoff = new ReadBackoff();
@@ -319,7 +319,7 @@ export class V2Client {
     this.baselineUnavailable = false;
     this.coachChanges = false;
     this.spectatorChanges = false;
-    this.changes = new CoachChanges();
+    this.changes = new RecordedChanges();
     this.playbackBaseline = null;
   }
 
@@ -425,11 +425,15 @@ export class V2Client {
     return [...this.requests.values()].some(request => request.type === 'matchRecordPage');
   }
 
+  private get expectsExpandedTranscript() {
+    return this.coachChanges || this.liveTranscript && this.state?.chatWatermark !== undefined;
+  }
+
   private receive(raw: string) {
     const diagnostics = this.options.diagnostics;
     const at = diagnostics?.detailsEnabled ? diagnostics.now() : undefined;
     const message = parseV2Response(raw, diagnostics?.enabled ? bytes => diagnostics.payload('in', bytes) : undefined,
-      () => this.expectsRecordPage(), id => this.coachChanges && (id === undefined
+      () => this.expectsRecordPage(), id => this.expectsExpandedTranscript && (id === undefined
         ? [...this.requests.values()].some(r => r.type === 'matchTranscript')
         : typeof id === 'string' && this.requests.get(id)?.type === 'matchTranscript')) as V2Message;
     const previous = this.processingId, optional = this.processingOptional; this.processingId = message.requestId;
@@ -650,6 +654,10 @@ export class V2Client {
         return;
       } else if (!isPermanentReadFailure(message.code))
         this.retryMatchRepair(request.matchId);
+    } else if (message.type === 'error' && request?.type === 'watch' && request.spectatorChanges
+      && this.selection?.watch && request.matchId === this.selection.matchId
+      && !isPermanentReadFailure(message.code)) {
+      this.retryMatchRepair(request.matchId);
     }
     const baselineRead = this.baselineRequests.delete(message.requestId);
     if ((this.coachChanges || this.spectatorChanges) && request?.type === 'matchTranscript' && this.selection?.matchId === request.matchId
@@ -720,7 +728,7 @@ export class V2Client {
       if (base) message.history = applyMatchRecordPage(base, message.page);
     }
     if (message.type === 'matchTranscript') {
-      const decoded = this.observe('validate', () => decodeTranscript(raw, this.liveTranscript, this.coachChanges && request?.type === 'matchTranscript'));
+      const decoded = this.observe('validate', () => decodeTranscript(raw, this.liveTranscript, this.expectsExpandedTranscript && request?.type === 'matchTranscript'));
       const live = decoded.requestId === null;
       if (live ? !this.liveTranscript || !this.selection || this.selection.matchId !== decoded.matchId
         : !request || request.type !== 'matchTranscript' || decoded.matchId !== request.matchId
@@ -783,7 +791,7 @@ export class V2Client {
       if (this.selection && decoded.matchId !== this.selection.matchId
         || !this.selection && !request
         || request && (request.type !== 'matchChat' || decoded.matchId !== request.matchId
-          || request.operation === 'load' && decoded.page.from !== request.from
+          || request.operation === 'load' && (decoded.page.from !== request.from || decoded.page.messages.length > request.limit)
           || request.operation === 'send' && (decoded.page.messages.length !== 1
             || decoded.page.messages[0].authorId !== this.accountId || decoded.page.messages[0].text !== request.text))
         || !request && decoded.requestId !== null) throw Error('Foreign chat response');

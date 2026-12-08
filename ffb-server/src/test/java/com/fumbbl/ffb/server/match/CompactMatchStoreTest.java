@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.FactoryType;
+import com.fumbbl.ffb.server.CoachParityVerifier;
 import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted;
 import com.fumbbl.ffb.server.db.JdbcRequestConnections;
@@ -26,7 +27,6 @@ import org.junit.jupiter.api.io.TempDir;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.sql.Connection;
@@ -801,13 +801,13 @@ class CompactMatchStoreTest {
         execute("UPDATE compact_state SET snapshot='unreadable'");
         var cold = worker();
         var checks = new AtomicLong();
-        assertThrows(SQLException.class, () -> cold.coachTranscriptPage(id, 51, 1, () -> {
+        assertThrows(SQLException.class, () -> cold.authorizedTranscriptPage(id, 51, 1, () -> {
             if (checks.incrementAndGet() == 5) throw new SQLException("Grant unavailable");
         }));
-        assertEquals(51, cold.coachTranscriptPage(id, 51, 1, () -> {}).get("records").asArray().get(0).asObject().getInt("revision", -1));
+        assertEquals(51, cold.authorizedTranscriptPage(id, 51, 1, () -> {}).get("records").asArray().get(0).asObject().getInt("revision", -1));
         var canonical = new CanonicalJson();
         for (int from : new int[]{28, 32}) {
-            var page = cold.coachTranscriptPage(id, from, 8, () -> {});
+            var page = cold.authorizedTranscriptPage(id, from, 8, () -> {});
             var records = page.get("records").asArray();
             assertEquals(from, page.getInt("from", -1));
             assertEquals(from + 8, page.getInt("next", -1));
@@ -815,24 +815,31 @@ class CompactMatchStoreTest {
             assertEquals(8, records.size());
             for (int index = 0; index < records.size(); index++) {
                 int revision = from + index;
-                var single = cold.coachTranscriptPage(id, revision, 1, () -> {}).get("records").asArray().get(0);
+                var single = cold.authorizedTranscriptPage(id, revision, 1, () -> {}).get("records").asArray().get(0);
                 // A keyframe and a patched view can have different JSON object field order.
                 assertEquals(canonical.encode(single, 512 * 1024), canonical.encode(records.get(index), 512 * 1024),
                     "Coach transcript revision " + revision);
             }
         }
-        Path root = Path.of("").toAbsolutePath();
-        if (!Files.exists(root.resolve("browser-client"))) root = root.getParent();
-        var input = scratch.resolve("compact.json");
-        Files.writeString(input, journeys.toString());
-        var log = scratch.resolve("parity.log");
-        var verifier = new ProcessBuilder(System.getenv().getOrDefault("FFB_COMPUTER_POLICY_NODE", "node"),
-            root.resolve("tools/validation/coach-changes-parity.mjs").toString(), input.toString())
-            .redirectErrorStream(true).redirectOutput(log.toFile()).start();
-        try {
-            assertTrue(verifier.waitFor(30, TimeUnit.SECONDS));
-            assertEquals(0, verifier.exitValue(), Files.readString(log));
-        } finally { verifier.destroyForcibly(); }
+
+        var result = cold.compactResult("home", id);
+        var history = result.get("history");
+        int total = result.get("result").asObject().getInt("eventCount", -1);
+        var records = new JsonArray();
+        for (int from = 0; from < total;) {
+            var page = cold.matchRecordPage(id, from, 8);
+            assertEquals(total, page.getInt("total", -1));
+            for (var record : page.get("records").asArray()) records.add(record);
+            int next = page.getInt("next", -1);
+            assertTrue(next > from);
+            from = next;
+        }
+        var keyframes = new JsonArray();
+        for (int revision = 0; revision < records.size(); revision += Format4Json.KEYFRAME_INTERVAL)
+            keyframes.add(cold.seekMatchRecords(id, revision, 1).get("keyframe"));
+        var replay = new JsonObject().add("label", "Recorded two-coach match")
+            .add("history", history).add("records", records).add("keyframes", keyframes);
+        new CoachParityVerifier().verify(new JsonObject().add("journeys", journeys).add("replay", replay), scratch);
     }
 
     private BrowserV2Adapter coachAdapter(Clock clock, SetupApplication app, AtomicReference<String> awayGrant) throws Exception {
@@ -926,13 +933,20 @@ class CompactMatchStoreTest {
         assertEquals("CHAT_RATE_LIMIT", spectator.send("later", "Another message").getString("code", null));
         assertThrows(IllegalArgumentException.class, () -> app.sendChat(id, SPECTATOR, "spectator", "long", "x".repeat(301)));
         now.incrementAndGet();
-        var reconnected = new ChatSocket(adapter, SPECTATOR);
+        var reconnected = new ChatSocket(adapter, SPECTATOR, true);
         assertEquals(1, chatMessage(reconnected.send("later", "Another message")).getInt("spectatorNumber", -1));
         var joined = coach.exchange(request("join", "load"));
         assertEquals("ACCEPTED", joined.getString("code", null), joined::toString);
         assertEquals(4, joined.get("state").asObject().getInt("chatWatermark", -1));
         var watched = reconnected.exchange(new JsonObject().add("type", "watch").add("requestId", "join").add("matchId", id));
         assertEquals(4, watched.get("state").asObject().getInt("chatWatermark", -1));
+        var transcript = reconnected.exchange(transcriptRequest(0));
+        assertEquals("ACCEPTED", transcript.getString("code", null), transcript::toString);
+        var recorded = transcript.get("page").asObject().get("records").asArray().get(0).asObject();
+        assertEquals(0, recorded.getInt("revision", -1));
+        assertTrue(recorded.get("state").asObject().get("actions").asArray().isEmpty());
+        when(memberships.hasMatch(id)).thenReturn(false);
+        assertEquals("NOT_FOUND", reconnected.exchange(transcriptRequest(0)).getString("code", null));
         var page = coach.exchange(chatRequest("load", "page").add("from", 2).add("limit", 2)).get("page").asObject();
         assertEquals(4, page.getInt("total", -1));
         assertEquals(2, page.get("messages").asArray().get(0).asObject().getInt("spectatorNumber", -1));
@@ -1430,15 +1444,15 @@ class CompactMatchStoreTest {
         }
         assertEquals(2, app.matchRecordPage(id, 0, 8).getInt("next", -1), "Both stored records fit in one page");
 
-        var first = app.coachTranscriptPage(id, 0, 1, () -> {}).get("records").asArray();
-        var last = app.coachTranscriptPage(id, 1, 1, () -> {}).get("records").asArray();
+        var first = app.authorizedTranscriptPage(id, 0, 1, () -> {}).get("records").asArray();
+        var last = app.authorizedTranscriptPage(id, 1, 1, () -> {}).get("records").asArray();
         assertTrue(size.bytes(first.get(0).toString()) + size.bytes(last.get(0).toString()) > limit,
             "The reconstructed coach records exceed the page cap together");
-        var page = app.coachTranscriptPage(id, 0, 8, () -> {});
+        var page = app.authorizedTranscriptPage(id, 0, 8, () -> {});
         assertEquals(first, page.get("records"));
         assertEquals(2, page.getInt("total", -1));
         assertEquals(1, page.getInt("next", -1));
-        var continuation = app.coachTranscriptPage(id, page.getInt("next", -1), 8, () -> {});
+        var continuation = app.authorizedTranscriptPage(id, page.getInt("next", -1), 8, () -> {});
         assertEquals(last, continuation.get("records"));
         assertEquals(2, continuation.getInt("next", -1));
     }

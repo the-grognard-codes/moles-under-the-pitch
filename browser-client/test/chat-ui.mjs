@@ -91,14 +91,13 @@ try {
   assert.ok(Math.abs(await position() - before) <= 1, 'Restoring chat preserves the position above new messages');
   assert.equal(await notifier.isVisible(), true, 'Opening alone does not mark new messages read');
   await bottom(); await notifier.waitFor({ state: 'detached' });
-  const previousBottom = await position();
   await page.getByRole('button', { name: 'Minimize chat', exact: true }).click();
   for (let index = 81; index < 91; index++) messages.push({ ...messages[0], index, text: `Hidden arrival ${index}` });
   await publish(messages); await notifier.waitFor();
   await page.getByRole('button', { name: 'Restore chat', exact: true }).click();
-  assert.ok(Math.abs(await position() - previousBottom) <= 1, 'Minimizing at bottom also freezes the old position');
-  assert.equal(await notifier.isVisible(), true);
-  await bottom(); await notifier.waitFor({ state: 'detached' });
+  await notifier.waitFor({ state: 'detached' });
+  assert.ok(await pane.evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight <= 1),
+    'Restoring at the live edge shows messages received while minimized');
   messages.push({ ...messages[0], index: 91, text: 'Visible arrival at bottom' });
   await publish(messages);
   assert.ok(await pane.evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight <= 1));

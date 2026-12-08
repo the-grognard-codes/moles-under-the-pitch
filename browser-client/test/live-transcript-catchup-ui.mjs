@@ -81,13 +81,13 @@ try {
     await page.evaluate(liveFrame => window.flushCoalesced({ liveFrame }), liveFrame);
     await page.waitForFunction(() => document.querySelector('[role="log"] [data-revision="5"]'));
     const reads = await page.evaluate(() => window.testTransport.reads);
-    const expectedReads = [{from:0,next:3},{from:3,next:6}];
+    const expectedReads = [{from:0,next:3},{from:3,next:liveFrame ? 5 : 6}];
     if (needsRepair) expectedReads.splice(1, 0, {from:2,next:3});
     if (needsRepair) expectedReads.push({from:5,next:6});
     assert.deepEqual(reads.toSorted((left, right) => left.from - right.from), expectedReads,
-      'The gap triggers one paged recovery, with snapshot baselines starting at their own revisions');
+      'Recovery fills the missing range, reuses the pushed tail, and reads snapshot baselines at their revisions');
     assert.equal(await page.evaluate(() => window.testTransport.loads), needsRepair ? 2 : 1,
-      'An offer whose record was dropped requests an authorized snapshot');
+      'A missing change base requests an authorized snapshot');
     assert.deepEqual(await page.evaluate(() => window.testTransport.deliveredStates), [5], 'Intermediate states were not pushed');
     for (const revision of [3,4,5]) assert.ok(await log.locator(`[data-revision="${revision}"]`).count(), `Recovered revision ${revision}`);
     const before = await log.locator('p').count();

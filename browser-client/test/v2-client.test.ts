@@ -1203,6 +1203,27 @@ test('an older server can decline spectator changes and still serve a snapshot',
   client.disconnect();
 });
 
+test('a rate-limited initial spectator watch retries with the capability and opens the board', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { client, connect } = fixture(new Map(), { matchId: match, watch: true }, false, 'play');
+  t.after(() => client.disconnect());
+  const socket = await connect(true);
+  const watches = () => socket.sent.filter(request => request.type === 'watch');
+  const initial = watches()[0];
+  assert.equal(initial.spectatorChanges, true);
+  socket.reply({ type: 'error', requestId: initial.requestId, code: 'RATE_LIMITED' });
+  assert.equal(watches().length, 1);
+  t.mock.timers.tick(250);
+  assert.equal(watches().length, 2);
+  const retry = watches()[1];
+  assert.notEqual(retry.requestId, initial.requestId);
+  assert.equal(retry.matchId, match);
+  assert.equal(retry.spectatorChanges, true);
+  socket.reply({ type: 'setupState', requestId: retry.requestId, code: 'ACCEPTED', duplicate: false, state, spectatorChanges: true });
+  assert.equal(client.state?.callerRole, 'spectator');
+  assert.equal(client.spectatorChanges, true);
+});
+
 test('a deferred spectator retries a failed repair and keeps full time if it arrives during the read', async () => {
   const { client, connect } = fixture(new Map(), { matchId: match, watch: true }, false, 'play');
   const socket = await connect(true);
