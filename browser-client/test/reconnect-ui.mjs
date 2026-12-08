@@ -91,10 +91,15 @@ try {
     await page.close();
   }
   console.log('PASS size-limited and quarantined matches show a definitive coach-facing notice');
-  for (const scenario of ['no-retained-request', 'mid-match-retry', 'full-time-retry']) {
-    const retained = scenario !== 'no-retained-request';
+  for (const [scenario, viewport, colorScheme] of [
+    ['no-retained-request'], ['mid-match-retry'], ['full-time-retry'],
+    ['corrupt-baseline', { width: 1440, height: 1080 }, 'dark'],
+    ['corrupt-baseline', { width: 360, height: 800 }, 'light'],
+  ]) {
+    const corruptBaseline = scenario === 'corrupt-baseline';
+    const retained = scenario === 'mid-match-retry' || scenario === 'full-time-retry';
     const finishOnRetry = scenario === 'full-time-retry';
-    const page = await browser.newPage();
+    const page = await browser.newPage({ viewport, colorScheme });
     const pageErrors = [];
     page.on('pageerror', error => pageErrors.push(error.message));
     const matchId = '12345678-1234-1234-1234-123456789abc';
@@ -112,12 +117,15 @@ try {
       socket.onMessage(raw => {
         const request = JSON.parse(raw);
         requests.push({ connection: connections, request });
-        if (request.type === 'authenticate') send({ type: 'authentication', requestId: request.requestId, code: 'ACCEPTED', accountId });
+        const coachChanges = corruptBaseline && connections === 1;
+        if (request.type === 'authenticate') send({ type: 'authentication', requestId: request.requestId, code: 'ACCEPTED', accountId,
+          ...(coachChanges ? { liveTranscript: true, coachChanges: true } : {}) });
         else if (request.type === 'setup') {
           const isAction = request.operation === 'action';
           if (isAction) revision++;
           const fullTime = finishOnRetry && isAction;
           send({ type: 'setupState', requestId: request.requestId, code: 'ACCEPTED', duplicate: false,
+            ...(coachChanges ? { coachChanges: true } : {}),
             state: { matchId, revision, callerRole: 'home', actor: 'home', phase: fullTime ? 'FULL_TIME' : 'PLAY', prompt: null,
               players: [], actions: [], weather: 'NICE', homeRerolls: 0, awayRerolls: 0, turn: 1,
               turnMode: fullTime ? 'END_GAME' : 'REGULAR', ball: null, activePlayerId: null, half: 2, drive: 2,
@@ -130,9 +138,18 @@ try {
     if (retained) await page.addInitScript(pending => sessionStorage.setItem('ffb.intent.v2', JSON.stringify(pending)), pending);
     await page.goto(`http://127.0.0.1:${address.port}/play/match?matchId=${matchId}`);
     await page.getByLabel('Live match pitch').waitFor();
-    publish({ type: 'error', requestId: null, code: 'VIEW_UNAVAILABLE' });
+    if (corruptBaseline) {
+      const baseline = requests.find(({ request }) => request.type === 'matchTranscript' && request.limit === 1);
+      assert.ok(baseline);
+      publish({ type: 'error', requestId: baseline.request.requestId, code: 'RECOVERY_CORRUPT' });
+    } else publish({ type: 'error', requestId: null, code: 'VIEW_UNAVAILABLE' });
     const panel = page.getByRole('region', { name: 'Match connection', exact: true });
     await panel.getByRole('alert').filter({ hasText: 'VIEW UNAVAILABLE' }).waitFor();
+    if (corruptBaseline) {
+      const { x, y, width, height } = await panel.boundingBox();
+      assert.ok(x >= 0 && y >= 0 && x + width <= viewport.width && y + height <= viewport.height);
+      assert.equal(await panel.evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(16, 28, 43)');
+    }
     assert.equal(await panel.getByRole('status').textContent(), 'Connected');
     const reconnect = panel.getByRole('button', { name: 'Reconnect', exact: true });
     assert.equal(await reconnect.isEnabled(), true, 'A connected socket with a missing match view permits explicit reconnect');
@@ -159,6 +176,7 @@ try {
     await page.close();
   }
   console.log('PASS unavailable connected match views reconnect, authenticate and reload without replaying retained gameplay');
+  console.log('PASS corrupt coach baselines show the existing unavailable panel on desktop and mobile');
   console.log('PASS the accepted final action receipt shows full time and clears the retained request');
 } finally {
   await browser.close();

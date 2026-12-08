@@ -804,6 +804,22 @@ class CompactMatchStoreTest {
             if (checks.incrementAndGet() == 5) throw new SQLException("Grant unavailable");
         }));
         assertEquals(51, cold.coachTranscriptPage(id, 51, 1, () -> {}).get("records").asArray().get(0).asObject().getInt("revision", -1));
+        var canonical = new CanonicalJson();
+        for (int from : new int[]{28, 32}) {
+            var page = cold.coachTranscriptPage(id, from, 8, () -> {});
+            var records = page.get("records").asArray();
+            assertEquals(from, page.getInt("from", -1));
+            assertEquals(from + 8, page.getInt("next", -1));
+            assertEquals(52, page.getInt("total", -1));
+            assertEquals(8, records.size());
+            for (int index = 0; index < records.size(); index++) {
+                int revision = from + index;
+                var single = cold.coachTranscriptPage(id, revision, 1, () -> {}).get("records").asArray().get(0);
+                // A keyframe and a patched view can have different JSON object field order.
+                assertEquals(canonical.encode(single, 512 * 1024), canonical.encode(records.get(index), 512 * 1024),
+                    "Coach transcript revision " + revision);
+            }
+        }
         Path root = Path.of("").toAbsolutePath();
         if (!Files.exists(root.resolve("browser-client"))) root = root.getParent();
         var input = scratch.resolve("compact.json");
@@ -1388,6 +1404,42 @@ class CompactMatchStoreTest {
         execute("DELETE FROM compact_record WHERE revision=2");
         assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
             () -> app.matchRecordPage(id, 0, 8)).code);
+    }
+
+    @Test void reconstructedCoachPageStopsAtTheByteLimitAndResumesAtTheOmittedRecord() throws Exception {
+        worker().handle("home", request("finish", "concede"));
+        var app = worker();
+        var raw = app.matchRecordPage(id, 0, 8).get("records").asArray();
+        var second = raw.get(1).asObject();
+        var changes = new JsonArray();
+        second.get("outcomes").asArray().get(0).asObject()
+            .set("modelChangeList", new JsonObject().add("modelChangeArray", changes));
+        var codec = new Format4Json();
+        var size = new Utf8Size();
+        int limit = 512 * 1024;
+        // Fill the stored page just below its cap so reconstructing the full boards pushes it over.
+        var change = new JsonObject().add("modelChangeId", "fieldModelSetPlayerState")
+            .add("modelChangeKey", "é".repeat(100)).add("modelChangeValue", 0);
+        long room = limit - size.bytes(codec.encode(raw.get(0).asObject())) - size.bytes(codec.encode(second));
+        long changeBytes = size.bytes(codec.encode(change)) + 1;
+        for (int index = 0; index < room / changeBytes; index++) changes.add(change);
+        try (var db = direct(); var update = db.prepareStatement("UPDATE compact_record SET record_json=? WHERE revision=1")) {
+            update.setBytes(1, codec.encode(second).getBytes(StandardCharsets.UTF_8));
+            assertEquals(1, update.executeUpdate());
+        }
+        assertEquals(2, app.matchRecordPage(id, 0, 8).getInt("next", -1), "Both stored records fit in one page");
+
+        var first = app.coachTranscriptPage(id, 0, 1, () -> {}).get("records").asArray();
+        var last = app.coachTranscriptPage(id, 1, 1, () -> {}).get("records").asArray();
+        assertTrue(size.bytes(first.get(0).toString()) + size.bytes(last.get(0).toString()) > limit,
+            "The reconstructed coach records exceed the page cap together");
+        var page = app.coachTranscriptPage(id, 0, 8, () -> {});
+        assertEquals(first, page.get("records"));
+        assertEquals(2, page.getInt("total", -1));
+        assertEquals(1, page.getInt("next", -1));
+        var continuation = app.coachTranscriptPage(id, page.getInt("next", -1), 8, () -> {});
+        assertEquals(last, continuation.get("records"));
+        assertEquals(2, continuation.getInt("next", -1));
     }
 
     private long handlerReads(JdbcRequestConnections pool) throws SQLException {
