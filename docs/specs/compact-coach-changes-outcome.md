@@ -2,7 +2,7 @@
 
 A coach who negotiates changes can play a test-only compact match through the same load, record, offer and transcript messages as a legacy match. The server publishes the compact record after its snapshot transaction reports a durable commit. It builds the public frame once and derives each offer from the settled board and the recipient’s authorized role view. Staged placements use their existing sequence within a revision. [Issue #709](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/709) · [Live delivery and repair](../adr/0014-match-state-records-and-live-sync.md#live-delivery-gaps-and-repair)
 
-An authorized transcript request opens the published compact history, seeks the nearest keyframe and applies contiguous pages to reconstruct the requested window. Membership is checked again at each read and before returning the page. The reader can repair a completed match with an unreadable private engine snapshot. A failed baseline read retries with capped backoff even after the last move. The browser retains its own presentation cursor while the applied board recovers. [Compact range reader](match-record-range-outcome.md) · [Coach negotiation and cursors](coach-match-changes-outcome.md)
+An authorized transcript request opens the published compact history, seeks the nearest keyframe and applies contiguous pages to reconstruct the requested window. Membership is checked again at each read and before returning the page. The reader can repair a completed match with an unreadable private engine snapshot. A transient baseline failure retries with capped backoff even after the last move. The browser retains its own presentation cursor while the applied board recovers. [Compact range reader](match-record-range-outcome.md) · [Coach negotiation and cursors](coach-match-changes-outcome.md)
 
 ## Acceptance evidence
 
@@ -19,3 +19,9 @@ At revision 50 the compact fixture sent 33,168 application JSON bytes across bot
 The two-coach test timed dispatch from the actor’s command through admission of both serialized replies. With the production JDBC pool on loopback MariaDB, p99 was 79.8 ms and 94.9 ms in two runs of 41 moves after ten warm-ups. A fresh JDBC connection per operation measured 124.2 ms. The fixture uses a local authorization double and in-memory sockets.
 
 The three-seed format-4 parity run matched 3,152 revisions, 8,799 native outcomes and 100 keyframes. The soak observer independently checked the public state from both recorded coach journeys through full time and detected an injected mismatch. Running the overnight soak against DEV requires a signed-in test profile.
+
+## Corrupt coach baseline follow-up
+
+A `RECOVERY_CORRUPT` response to the current coach baseline stops automatic repair and opens the existing unavailable match panel. The coach can explicitly reconnect to open a fresh match view. [Issue #745](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/745)
+
+The browser unit tests passed for corrupt and transient responses and late repair replies. Headless Chromium verified the unavailable panel at 1440×1080 and 360×800. The Persistence contracts job passed, including all 53 compact-store tests against MariaDB. The new cases compare eight-record pages starting at revisions 28 and 32 with independent single-record reads, then use a separate fixture to show that the reconstructed coach records exceed 512 KiB together and that the next cursor resumes at the omitted record.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show the unavailable match view when a coach reconnects to a corrupt record range.
+
 - Keep match expiry time from moving backward when the server clock is corrected.
 
 - Coaches in test-only compact matches now receive per-move changes and can recover missed moves from stored keyframes.
