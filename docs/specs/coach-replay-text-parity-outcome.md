@@ -1,0 +1,19 @@
+# Format-4 coach and replay Game Log parity
+
+The two-coach integration test captures the raw records, stored keyframes, and replay name catalogue through the completed match's read paths. The test feeds that history to the browser's replay range reader and compares each complete presented record against each coach's Java transcript, decoding both board states with the browser's state decoder before comparing. The fixture covers 52 records, including the start, the revision-32 keyframe, and the terminal record. Its live-delivery assertions also cover a dropped update repaired from history and a cold terminal read with an unreadable private snapshot. [Issue #746](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/746) · [Ticket 13b](compact-coach-changes-outcome.md)
+
+A focused format-4 fixture exercises chained raised-player suffixes, a Riotous Rookie, a shared-name turnover cause, the default turnover reason, action and reroll labels, a touchdown scorer, half-time and full-time text, and paired kickoff and weather text. Both fixtures use the production presenters. The change affects test coverage only.
+
+Separate replay-only changes to the reroll label and Riotous Rookie name each failed the comparison at the affected revision. The complete-record check also failed when replay alone changed the actor at revision 2 or cleared native reports at revision 0. The earlier comparison passed with both mutations. The unchanged presenters passed against the same fixtures.
+
+The focused Maven run passed the two-coach MariaDB journey, the wording fixture, and the existing publisher tests. A separate Maven run passed all 52 compact-store tests against MariaDB. The Java install build, MariaDB persistence contracts, browser unit tests, hosted browser journeys, Static delivery, and the standalone browser tests for the Game Log, live transcript catch-up, and retry after an uncertain outcome passed.
+
+The full Maven run and Java CI shard 1 exited 137 in `RoutePlannerTest` on the fix and the base. Both full Maven runs also reported that the browser bootstrap test schema was nonempty after the first validation attempt populated it. Java CI shards 2 through 4 passed independently, including a retry of shard 4. The aggregate Java command reached its time limit after shard 1 failed on the fix. On the base, the final gate reported that shard failure.
+
+The standalone site browser command reproduced a Chromium renderer crash on the base. All four browser interaction shards failed on both checkouts with Chromium crashes or Playwright errors. The aggregate browser command reached its time limit on the fix.
+
+The merge with main at `911078246` keeps the parity comparison and the coach transcript paging checks from PR #749. The recorded journey still compares both coaches' complete records with replay, and it also checks that pages starting at revisions 28 and 32 match individual reads across the keyframe. The separate test still verifies that a reconstructed page stops at the byte cap and resumes at the omitted record.
+
+After the merge, all 69 focused Java tests and all 76 fresh-schema MariaDB persistence contracts passed. Both runs included all 53 compact-store tests. The Java install build and Static delivery passed. All 44 hosted browser tests and the standalone Game Log, live catch-up, recovery and reconnect checks passed on retry. Full Maven exited 137 in `RoutePlannerTest` on the merge and on main. The site browser command and all four browser interaction shards reproduced Chromium or Playwright failures on main.
+
+Java Baseline, Java shards 2 through 4, Local review tools, and Game session passed. Shard 3 passed on retry after removing a heap override that interfered with the memory-isolation test on both checkouts. The Java 21 target gate failed on both checkouts. Shard 1 hit a heap limit in `RoutePlannerTest` on the merged run and exited 137 on main.
