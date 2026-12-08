@@ -1,8 +1,9 @@
 package com.fumbbl.ffb.server.local;
 
+import com.fumbbl.ffb.server.CoachParityVerifier;
 import com.fumbbl.ffb.server.match.ApplicationScope;
-import com.fumbbl.ffb.server.match.CoachChange;
 import com.fumbbl.ffb.server.match.AuthenticatedPrincipal;
+import com.fumbbl.ffb.server.match.CoachChange;
 import com.fumbbl.ffb.server.match.MatchMembershipRepository;
 import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
@@ -22,7 +23,6 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -68,17 +68,7 @@ class ActiveMatchPublisherTest {
 					.add("expected", view).add("recorded", history.get(revision)));
 			}
 		}
-		Path input = scratch.resolve("coach-moves.json"), log = scratch.resolve("verification.log");
-		Files.writeString(input, new JsonObject().add("journeys", journeys).toString());
-		Process verifier = new ProcessBuilder(System.getenv().getOrDefault("FFB_COMPUTER_POLICY_NODE", "node"),
-			root.resolve("tools/validation/coach-changes-parity.mjs").toString(), input.toString())
-			.redirectErrorStream(true).redirectOutput(log.toFile()).start();
-		try {
-			assertTrue(verifier.waitFor(30, TimeUnit.SECONDS), "Coach parity verification timed out");
-			assertEquals(0, verifier.exitValue(), Files.readString(log));
-		} finally {
-			if (verifier.isAlive()) verifier.destroyForcibly();
-		}
+		new CoachParityVerifier().verify(new JsonObject().add("journeys", journeys), scratch);
 	}
 
 	@Test void coachesShareOneCommittedRecordButEachReceivesTheirOwnOfferAndCorrelation() throws Exception {

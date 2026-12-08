@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server;
 
 import com.eclipsesource.json.JsonObject;
 
@@ -9,8 +9,8 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-final class CoachChangesParityFixture {
-    void verify(JsonObject fixture, Path scratch) throws Exception {
+public final class CoachParityVerifier {
+    public void verify(JsonObject fixture, Path scratch) throws Exception {
         Path root = Path.of("").toAbsolutePath();
         if (!Files.isDirectory(root.resolve("browser-client"))) root = root.getParent();
         Path input = scratch.resolve("coach-changes.json");

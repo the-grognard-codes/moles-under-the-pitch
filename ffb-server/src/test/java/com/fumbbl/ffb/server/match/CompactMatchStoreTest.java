@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.FactoryType;
+import com.fumbbl.ffb.server.CoachParityVerifier;
 import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted;
 import com.fumbbl.ffb.server.db.JdbcRequestConnections;
@@ -820,7 +821,7 @@ class CompactMatchStoreTest {
             keyframes.add(cold.seekMatchRecords(id, revision, 1).get("keyframe"));
         var replay = new JsonObject().add("label", "Recorded two-coach match")
             .add("history", history).add("records", records).add("keyframes", keyframes);
-        new CoachChangesParityFixture().verify(new JsonObject().add("journeys", journeys).add("replay", replay), scratch);
+        new CoachParityVerifier().verify(new JsonObject().add("journeys", journeys).add("replay", replay), scratch);
     }
 
     private BrowserV2Adapter coachAdapter(Clock clock, SetupApplication app, AtomicReference<String> awayGrant) throws Exception {

@@ -76,17 +76,12 @@ async function assertReplayText({ label, records, keyframes, history }, coachJou
   for (const coachRecords of coachJourneys) {
     assert.equal(coachRecords.length, total, label);
     for (const [index, record] of presented.entries()) {
-      assert.deepEqual(gameLogText(record), gameLogText(coachRecords[index]), `${label}, revision ${record.revision}`);
+      const coach = coachRecords[index];
+      assert.deepEqual(
+        { ...record, state: decodeSetupStateValue(record.state, true) },
+        { ...coach, state: decodeSetupStateValue(coach.state, true) },
+        `${label}, revision ${record.revision}`,
+      );
     }
   }
-}
-
-function gameLogText({ revision, decision, native, state }) {
-  return {
-    revision,
-    label: decision?.logPresentation?.action?.label,
-    announcements: native.flatMap(outcome => outcome.matchAnnouncements?.events ?? []),
-    teams: [state.homeTeamName, state.awayTeamName],
-    players: state.players.map(({ id, name }) => ({ id, name })),
-  };
 }

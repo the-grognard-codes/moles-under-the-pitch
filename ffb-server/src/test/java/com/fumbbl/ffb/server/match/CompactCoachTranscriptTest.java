@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.ReRollSources;
+import com.fumbbl.ffb.server.CoachParityVerifier;
 import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
 
 import com.eclipsesource.json.JsonArray;
@@ -71,7 +72,7 @@ class CompactCoachTranscriptTest {
                 .add("announcements", new MatchSplashRules().replayCatalogue()).add("turns", new JsonArray());
             var replay = new JsonObject().add("label", "Format-4 wording cases").add("history", replayNames)
                 .add("records", records).add("keyframes", new JsonArray().add(keyframe)).add("coachRecords", coach.get("records"));
-            new CoachChangesParityFixture().verify(new JsonObject().add("replay", replay), scratch);
+            new CoachParityVerifier().verify(new JsonObject().add("replay", replay), scratch);
         }
     }
 
