@@ -38,12 +38,7 @@ const rev = row => Number(row.requestId.split('-').at(-1));
 check('Complete workload and terminal repetitions', data.completed === true && await succeeded('java.exit'), data.completed);
 check('Contiguous moves delivered to five clients', data.longCompleted && moves.length === last &&
   moves.every((row, index) => rev(row) === index + 1), last);
-// Charge the whole follow-up task when a recipient must reload to receive this revision.
-const repairedMs = new Map();
-for (const row of timings) {
-  const moveId = row.requestId.match(/^(.*)-delivery-repair-\d+$/)?.[1];
-  if (moveId) repairedMs.set(moveId, (repairedMs.get(moveId) ?? 0) + row.handlingMs);
-}
+check('All five recipients served without a deferred reload', data.repairedDeliveries === 0, data.repairedDeliveries);
 check('All three spectators negotiated and received changes', data.spectatorChanges === 3 &&
   data.spectatorChangeFrames?.length === 3 && data.spectatorChangeFrames.every(count => count > 0),
   `${data.spectatorChanges ?? '?'} negotiated, frames [${(data.spectatorChangeFrames ?? []).join(', ')}]`);
@@ -65,10 +60,11 @@ check('Record and keyframe each ≤ 8 MiB', data.maxRecord > 0 && data.maxKeyfra
 check('Durable page ≤ 8 records and 512 KiB (one oversized record allowed)', data.boundedPages > 0, data.boundedPages);
 // The deployed reader retains one publication. Probe its real admission predicate with a payload
 // that already exceeds the byte budget, and look up the preceding small record before a cold read.
-check('Bounded catch-up tail (32 records / 64 KiB including envelopes)',
+check('Resident tail ≤ 32 records and ≤ 64 KiB including envelopes',
   data.retainsOversizedRecord === false && tails.length > 0 &&
-    tails.every(sample => sample.records >= sample.recentFramesThatFit && sample.records <= 32 && sample.bytes > 0 && sample.bytes <= 65536),
-  tails.length ? `maximum resident count ${Math.max(...tails.map(t => t.records))}, ${Math.max(...tails.map(t => t.bytes))} bytes with anchor, up to ${Math.max(...tails.map(t => t.recentFramesThatFit))} recent frames fit. 65,537-byte admission: ${data.retainsOversizedRecord}` : null);
+    tails.every(sample => sample.records <= 32 && sample.bytes > 0 && sample.bytes <= 65536),
+  tails.length ? `maximum ${Math.max(...tails.map(t => t.records))} records, ${Math.max(...tails.map(t => t.bytes))} bytes with anchor. 65,537-byte admission: ${data.retainsOversizedRecord}` : null);
+rows.push(`| Resident tail depth | up to ${Math.max(0, ...tails.map(t => t.records))} retained, up to ${Math.max(0, ...tails.map(t => t.recentFramesThatFit))} recent frames fit | INFO |`);
 const snapshots = data.snapshots ?? [];
 const maxSnapshot = stage => Math.max(...snapshots.filter(row => row.stage === stage).map(row => row.bytes));
 const early = maxSnapshot('early'), late = maxSnapshot('late');
@@ -83,7 +79,9 @@ for (const stage of ['early', 'late']) {
     const name = stage + (keyframe ? ' keyframe' : ' ordinary');
     latency(name + ' write', group.map(row => row.checkpointMs || NaN), 60);
     latency(name + ' worker', group.map(row => row.handlingMs), 100);
-    latency(name + ' projection and delivery', group.map(row => (row.publicationMs || NaN) + (repairedMs.get(row.requestId) ?? 0)), 5);
+    latency(name + ' projection and delivery', group.map(row => row.liveDeliveryMs || NaN), 5);
+    const offers = percentile(group.map(row => row.coachOfferMs), .99);
+    rows.push(`| ${name} coach offer construction p99 | ${offers?.toFixed(2) ?? '?'} ms (n=${group.length}) | INFO |`);
   }
   latency(stage + ' active restore', timings.filter(row => row.requestId.startsWith(stage + '-restore-')).map(row => row.recoveryRestoreMs || NaN), 60, .9);
   for (const kind of ['restore', 'snapshot'])

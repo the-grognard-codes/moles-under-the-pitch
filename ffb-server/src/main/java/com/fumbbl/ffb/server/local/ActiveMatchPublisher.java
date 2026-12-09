@@ -246,19 +246,21 @@ final class ActiveMatchPublisher {
 	}
 
 	void sendCoachChange(BrowserConnection connection, JsonObject response, LiveMatchTranscript transcript, Runnable admission) {
-		JsonObject state = response.get("state").asObject();
-		var record = transcript.publicRecord(drift.enabled(connection));
-		JsonObject offer = transcript.offer(response, state);
-		String encoded = offer.toString();
-		if (encoded.getBytes(StandardCharsets.UTF_8).length > BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES) {
-			encoded = offer.set("patch", JsonValue.NULL).toString();
+		try (var ignored = timing.span(BrowserRequestTiming.Phase.LIVE_DELIVERY)) {
+			JsonObject state = response.get("state").asObject();
+			var record = transcript.publicRecord(drift.enabled(connection));
+			JsonObject offer = transcript.offer(response, state);
+			String encoded = offer.toString();
+			if (encoded.getBytes(StandardCharsets.UTF_8).length > BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES) {
+				encoded = offer.set("patch", JsonValue.NULL).toString();
+			}
+			String mandatory = encoded;
+			timing.reply(connection, response, () -> {
+				admission.run();
+				connection.sendWithOptionalPredecessor(record == null ? null : record.text(), mandatory);
+				noteKeyframe(connection, state.getString("matchId", ""), transcript, record);
+			});
 		}
-		String mandatory = encoded;
-		timing.reply(connection, response, () -> {
-			admission.run();
-			connection.sendWithOptionalPredecessor(record == null ? null : record.text(), mandatory);
-			noteKeyframe(connection, state.getString("matchId", ""), transcript, record);
-		});
 	}
 
 	private void noteKeyframe(BrowserConnection connection, String matchId, LiveMatchTranscript transcript,
@@ -372,10 +374,16 @@ final class ActiveMatchPublisher {
 		boolean spectatorChanges = !terminal && recipients.stream().anyMatch(r -> r.viewer.spectatorDelivery);
 		boolean keyframes = transcript.keyframeRevision() && recipients.stream()
 			.anyMatch(r -> (r.viewer.coachDelivery || r.viewer.spectatorDelivery) && drift.enabled(r.connection));
-		SpectatorFrames spectator = spectators ? new SpectatorFrames(projection.live(publicState, "spectator")) : null;
-		String terminalHomeState = terminal ? projection.live(publicState, "home").toString() : "";
-		String terminalAwayState = terminal ? projection.live(publicState, "away").toString() : "";
-		String retainedAbandonedHomeState = retainedAbandonedAwayState == null ? "" : publicState.toString();
+		SpectatorFrames spectator;
+		String terminalHomeState;
+		String terminalAwayState;
+		String retainedAbandonedHomeState;
+		try (var ignored = timing.span(BrowserRequestTiming.Phase.LIVE_DELIVERY)) {
+			spectator = spectators ? new SpectatorFrames(projection.live(publicState, "spectator")) : null;
+			terminalHomeState = terminal ? projection.live(publicState, "home").toString() : "";
+			terminalAwayState = terminal ? projection.live(publicState, "away").toString() : "";
+			retainedAbandonedHomeState = retainedAbandonedAwayState == null ? "" : publicState.toString();
+		}
 		boolean liveTranscript = recipients.stream()
 			.anyMatch(recipient -> liveTranscriptConnections.contains(recipient.connection));
 		List<PublicationDelivery.Recipient> targets = new ArrayList<>();
@@ -394,25 +402,27 @@ final class ActiveMatchPublisher {
 				@Override public void send(V2PublicationAuthorization.Snapshot authorization, int slot) throws SQLException {
 					String role = access.publicationRole(authorization, target(), slot);
 					if (recipient.viewer.spectator) {
-						boolean viewerKeyframes = keyframes && drift.enabled(recipient.connection);
-						if (recipient.viewer.spectatorDelivery && !terminal) {
-							var change = spectator.change(transcript, viewerKeyframes);
-							if (change == null) delayed(authorization, slot, V2PublicationAuthorization.Family.STATE);
-							else {
+						try (var ignored = timing.span(BrowserRequestTiming.Phase.LIVE_DELIVERY)) {
+							boolean viewerKeyframes = keyframes && drift.enabled(recipient.connection);
+							if (recipient.viewer.spectatorDelivery && !terminal) {
+								var change = spectator.change(transcript, viewerKeyframes);
+								if (change == null) delayed(authorization, slot, V2PublicationAuthorization.Family.STATE);
+								else {
+									access.publicationRole(authorization, target(), slot);
+									recipient.connection.send(change.text());
+									noteKeyframe(recipient.connection, matchId, transcript, change);
+								}
+							} else {
+								var change = recipient.viewer.spectatorDelivery && viewerKeyframes ? spectator.change(transcript, true) : null;
+								boolean framed = change != null && change.keyframe();
+								String history = framed ? change.text() : transcriptReserved && liveTranscriptConnections.contains(recipient.connection)
+									? transcript.frame(spectator.view) : null;
+								String snapshot = spectator.snapshot();
 								access.publicationRole(authorization, target(), slot);
-								recipient.connection.send(change.text());
-								noteKeyframe(recipient.connection, matchId, transcript, change);
+								if (history != null) recipient.connection.sendWithOptionalPredecessor(history, snapshot);
+								else recipient.connection.send(snapshot);
+								if (framed) noteKeyframe(recipient.connection, matchId, transcript, change);
 							}
-						} else {
-							var change = recipient.viewer.spectatorDelivery && viewerKeyframes ? spectator.change(transcript, true) : null;
-							boolean framed = change != null && change.keyframe();
-							String history = framed ? change.text() : transcriptReserved && liveTranscriptConnections.contains(recipient.connection)
-								? transcript.frame(spectator.view) : null;
-							String snapshot = spectator.snapshot();
-							access.publicationRole(authorization, target(), slot);
-							if (history != null) recipient.connection.sendWithOptionalPredecessor(history, snapshot);
-							else recipient.connection.send(snapshot);
-							if (framed) noteKeyframe(recipient.connection, matchId, transcript, change);
 						}
 						if (terminal) remove(recipient.connection);
 					} else if (recipient.viewer.coachDelivery) {
@@ -451,14 +461,18 @@ final class ActiveMatchPublisher {
 				}
 			});
 		}
-		int retainedCharacters = (spectator == null ? 0 : spectator.reservation(spectatorChanges, keyframes))
-			+ terminalHomeState.length() + terminalAwayState.length() + retainedAbandonedHomeState.length()
-			+ (retainedAbandonedAwayState == null ? 0 : retainedAbandonedAwayState.length());
-		delivery.publish(matchId, V2PublicationAuthorization.Family.STATE, targets, retainedCharacters + Math.max(transcript.retainedCharacters(),
-			(liveTranscript ? BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)
-			+ (spectatorChanges || keyframes || recipients.stream().anyMatch(r -> r.viewer.coachDelivery)
-				? 2 * BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)
-			+ (keyframes ? BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)));
+		int reservation;
+		try (var ignored = timing.span(BrowserRequestTiming.Phase.LIVE_DELIVERY)) {
+			int retainedCharacters = (spectator == null ? 0 : spectator.reservation(spectatorChanges, keyframes))
+				+ terminalHomeState.length() + terminalAwayState.length() + retainedAbandonedHomeState.length()
+				+ (retainedAbandonedAwayState == null ? 0 : retainedAbandonedAwayState.length());
+			reservation = retainedCharacters + Math.max(transcript.retainedCharacters(),
+				(liveTranscript ? BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)
+				+ (spectatorChanges || keyframes || recipients.stream().anyMatch(r -> r.viewer.coachDelivery)
+					? 2 * BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)
+				+ (keyframes ? BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0));
+		}
+		delivery.publish(matchId, V2PublicationAuthorization.Family.STATE, targets, reservation);
 	}
 
 	/** Shared immutable public input; history reads and encoding wait for the first authorized recipient. */

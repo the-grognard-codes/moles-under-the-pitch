@@ -28,7 +28,7 @@ public final class BrowserRequestTiming {
 	/** Null outside a worker task. Nested helpers share the identical absolute budget. */
 	public Budget budget() { Request current = CURRENT.get(); return current == null ? null : current.budget; }
 	public enum Phase { SESSION_APPLY, CHECKPOINT, AUTHORIZATION, FIREBASE_LOOKUP, RECOVERY_SERIALIZE, CHECKPOINT_STORE, STORAGE_ENCODE, CHECKPOINT_SQL, PUBLICATION, RECOVERY_RESTORE, LOCAL_AUTHORIZATION, FIREBASE_REUSE, RECOVERY_CURSOR, RECOVERY_FINGERPRINT,
-		DB_CONNECT, DB_READ, DB_WRITE, DB_COMMIT, DB_ROLLBACK, STORAGE_DECODE, STORAGE_COMPRESSION, STORAGE_DECOMPRESSION, RESPONSE_SERIALIZE }
+		DB_CONNECT, DB_READ, DB_WRITE, DB_COMMIT, DB_ROLLBACK, STORAGE_DECODE, STORAGE_COMPRESSION, STORAGE_DECOMPRESSION, RESPONSE_SERIALIZE, LIVE_DELIVERY, COACH_OFFER }
 	public enum Value {
 		REVISION("revision"), HALF("half"), TURN("turn"), HISTORY_REQUESTS("historyRequests"), EVENTS("events"), NATIVE_COMMANDS("nativeCommands"), TRANSCRIPT_RECORDS("transcriptRecords"), JOURNAL_ENTRIES("journalEntries"), JOURNAL_BYTES("journalBytes"), CHECKPOINT_PATH("checkpointPath"), STORAGE_INPUT_BYTES("storageInputBytes"), STORAGE_OUTPUT_BYTES("storageOutputBytes"), STORAGE_READ_BYTES("storageReadBytes"), STORAGE_DECODED_BYTES("storageDecodedBytes"), RESPONSE_BYTES("responseBytes"),
 		PREDECESSOR_BYTES("predecessorBytes"), PREDECESSOR_DROPPED("predecessorDropped"), ACTION_KIND("actionKind"), RESPONSE_ACCEPTED("responseAccepted"), DUPLICATE("duplicate");
@@ -95,6 +95,8 @@ public final class BrowserRequestTiming {
 					.add("checkpointStoreMs", millis(request.elapsed[Phase.CHECKPOINT_STORE.ordinal()]))
 					.add("storageEncodeMs", millis(request.elapsed[Phase.STORAGE_ENCODE.ordinal()]))
 					.add("checkpointSqlMs", millis(request.elapsed[Phase.CHECKPOINT_SQL.ordinal()]))
+					.add("liveDeliveryMs", millis(request.elapsed[Phase.LIVE_DELIVERY.ordinal()]))
+					.add("coachOfferMs", millis(request.elapsed[Phase.COACH_OFFER.ordinal()]))
 					.add("publicationMs", millis(request.elapsed[Phase.PUBLICATION.ordinal()]))
 					.add("authorizationChecks", request.entries[Phase.AUTHORIZATION.ordinal()])
 					.add("firebaseLookups", request.entries[Phase.FIREBASE_LOOKUP.ordinal()])

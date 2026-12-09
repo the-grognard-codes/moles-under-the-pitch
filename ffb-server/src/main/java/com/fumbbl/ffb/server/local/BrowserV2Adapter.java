@@ -117,6 +117,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		if (retired.contains(connection)) return;
 		String requestId = null;
 		String setupMatchId = null;
+		String historyMatchId = null;
 		boolean lobbyRead = false;
 		try {
 			catalog.checkEnvelope(text);
@@ -368,6 +369,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				fields(request, "version", "type", "requestId", "matchId", seek ? "target" : "from", "limit");
 				String id = request.get("matchId").asString();
 				if (!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) throw new IllegalArgumentException();
+				historyMatchId = id;
 				int revision = request.get(seek ? "target" : "from").asInt(), limit = request.get("limit").asInt();
 				boolean player = true;
 				if (revision < 0 || limit < 1 || limit > 8) throw new IllegalArgumentException();
@@ -569,6 +571,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		catch (MatchService.Failure rejected) { fail(connection, requestId, rejected.code); }
 		catch (SQLException unavailable) {
 			if (setupMatchId != null) new MatchPersistenceLog().rejected("setup-access", setupMatchId, requestId, unavailable);
+			if (historyMatchId != null) new MatchPersistenceLog().rejected("history-read", historyMatchId, requestId, unavailable);
 			fail(connection, requestId, lobbyRead && unavailable instanceof JdbcConnections.NotStarted ? "RATE_LIMITED" : "PERSISTENCE_FAILED");
 		}
 		catch (RuntimeException malformed) { fail(connection, requestId, "MALFORMED_MESSAGE"); }

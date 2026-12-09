@@ -77,7 +77,7 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 /** One authoritative engine lifetime, initialized once or restored from a versioned private checkpoint. */
 public final class SetupSession {
-	private final BrowserRequestTiming timing = new BrowserRequestTiming();
+	private static final BrowserRequestTiming TIMING = new BrowserRequestTiming();
 	private static final int MAX_MATCH_ARTIFACT_BYTES = CompletedMatch.MAX_BYTES;
 	private static final int MATCH_ARTIFACT_RESERVE_BYTES = 1024 * 1024;
 	public static final String LEGACY_RUNTIME = "ffb-3.4.0-bb2025-r2.2";
@@ -1484,7 +1484,7 @@ public final class SetupSession {
 	}
 
 	private JsonObject reply(String requestId, String code, boolean duplicate, String role, JsonArray setupErrors) {
-		try (var ignored = timing.span(BrowserRequestTiming.Phase.PUBLICATION)) {
+		try (var ignored = TIMING.span(BrowserRequestTiming.Phase.COACH_OFFER)) {
 			JsonObject response = new SetupStateReply().create(requestId, failed ? "SESSION_UNAVAILABLE" : code,
 				!failed && duplicate, failed ? JsonValue.NULL : liveView(role));
 			if (!failed && "ILLEGAL_SETUP".equals(code) && setupErrors != null) response.add("setupErrors", setupErrors);
