@@ -20,16 +20,18 @@ for (const journey of journeys) {
     assertV2Projection(offer);
     if (record) {
       assertV2Projection(record);
-      const page = changes.record(record.matchId, record.record);
-      assert.deepEqual(page.page.records[0], recorded);
+      const { history, driftPaths } = changes.record(record.matchId, record.record, record.keyframe);
+      assert.deepEqual(driftPaths, []);
+      assert.deepEqual(history.page.records[0], recorded);
     } else {
       assert.equal(changes.offer(offer.matchId, offer.revision, offer.patch), null);
       changes.acceptPage([recorded]);
     }
     if (spectator || publicView) {
       assertV2Projection(spectator);
-      const publicHistory = watcher.record(spectator.matchId, spectator.record);
-      assert.deepEqual(publicHistory.page.records[0], recorded);
+      const { history, driftPaths } = watcher.record(spectator.matchId, spectator.record, spectator.keyframe);
+      assert.deepEqual(driftPaths, []);
+      assert.deepEqual(history.page.records[0], recorded);
       const publicState = watcher.offer(spectator.matchId, recorded.revision, spectator.status);
       assert.deepEqual(decodeSetupStateValue(publicState, true), decodeSetupStateValue(publicView, true));
     }

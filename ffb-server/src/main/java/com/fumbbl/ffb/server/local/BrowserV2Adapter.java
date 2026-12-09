@@ -53,6 +53,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 	private final BrowserSavedTeamJson teams;
 	private final ComputerOpponentService computers;
 	private final Clock clock;
+	private final MatchDriftReports drift = new MatchDriftReports(System::nanoTime);
 	private SkillUsePreferenceService skillUsePreferences;
 	private final DispatcherSubscription dispatcher = new DispatcherSubscription(this::send);
 	private final Set<BrowserConnection> computerConnections = new HashSet<>();
@@ -86,7 +87,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		this.computers = computers;
 		this.clock = clock;
 		this.delivery = new PublicationDelivery(access);
-		this.publisher = new ActiveMatchPublisher(access, setup, delivery);
+		this.publisher = new ActiveMatchPublisher(access, setup, delivery, drift);
 		authenticator.observeProviderRejection(this::providerRejected);
 	}
 
@@ -146,6 +147,11 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				List<String> authenticationFields = new ArrayList<>(Arrays.asList("version", "type", "requestId", "bearer"));
 				if (request.get("purpose") != null) authenticationFields.add("purpose");
 				JsonValue requestedTranscript = request.get("liveTranscript");
+				JsonValue keyframes = request.get("liveKeyframes");
+				if (keyframes != null) {
+					if (!keyframes.isBoolean()) throw new IllegalArgumentException();
+					authenticationFields.add("liveKeyframes");
+				}
 				JsonValue changes = request.get("coachChanges");
 				if (changes != null) {
 					if (!changes.isBoolean()) throw new IllegalArgumentException();
@@ -179,6 +185,10 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					authentication.add("coachChanges", true);
 				}
 				if (liveTranscript) authentication.add("liveTranscript", true);
+				if (liveTranscript && "play".equals(purpose) && JsonValue.TRUE.equals(keyframes)) {
+					drift.enable(connection);
+					authentication.add("liveKeyframes", true);
+				}
 				send(connection, authentication);
 				return;
 			}
@@ -187,6 +197,13 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				return;
 			}
 			AuthenticatedPrincipal principal = principals.get(connection);
+			if (type == BrowserV2RequestType.MATCH_DRIFT) {
+				fields(request, "version", "type", "requestId", "matchId", "revision", "clientBuild", "paths");
+				if (principal == null) throw new MatchService.Failure("AUTHENTICATION_REQUIRED");
+				drift.receive(connection, principal, access, request);
+				send(connection, new JsonObject().add("type", "matchDrift").add("requestId", requestId).add("code", "ACCEPTED"));
+				return;
+			}
 			if (type == BrowserV2RequestType.DIAGNOSTICS) {
 				String operation = request.getString("operation", "");
 				if ("configure".equals(operation)) {

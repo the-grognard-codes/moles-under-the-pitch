@@ -34,6 +34,13 @@ final class Format4Json {
     Set<String> teamFields() { return TEAM_FIELDS; }
     Set<String> teamListFields() { return TEAM_LIST_FIELDS; }
 
+    static Set<String> viewFields() {
+        JsonObject view = SCHEMAS.get("view").asObject();
+        Set<String> names = new HashSet<>(view.get("required").asObject().names());
+        names.addAll(view.get("optional").asObject().names());
+        return names;
+    }
+
     /** @throws IllegalArgumentException if the record JSON is malformed, unsupported or invalid */
     JsonObject readRecord(String json) { return validateRecord(parse(json)); }
 

@@ -774,7 +774,12 @@ class CompactMatchStoreTest {
                 assertEquals("coachOffer", offer.getString("type", null), offer::toString);
                 assertEquals(actor == socket ? JsonValue.valueOf(key) : JsonValue.NULL, offer.get("requestId"));
                 if (socket.dropRecord) assertNull(record);
-                else assertEquals(revision, record.get("record").asObject().getInt("revision", -1));
+                else {
+                    assertEquals(revision, record.get("record").asObject().getInt("revision", -1));
+                    if (CoachChange.keyframeRevision(revision)) {
+                        assertEquals(revision, record.get("keyframe").asObject().getInt("revision", -1));
+                    } else assertNull(record.get("keyframe"));
+                }
                 var expected = app.handle(seat.getKey(), request("inspect", "load")).get("state").asObject();
                 var recorded = socket.exchange(transcriptRequest(revision)).get("page").asObject().get("records").asArray().get(0);
                 moves.get(seat.getKey()).add(new JsonObject().add("record", record == null ? JsonValue.NULL : record).add("offer", offer)
@@ -976,7 +981,7 @@ class CompactMatchStoreTest {
         ChatSocket(BrowserV2Adapter adapter, String account, boolean changes) {
             this.adapter = adapter;
             var authenticate = new JsonObject().add("type", "authenticate").add("requestId", "auth").add("bearer", account);
-            if (changes) authenticate.add("liveTranscript", true).add("coachChanges", true);
+            if (changes) authenticate.add("liveTranscript", true).add("coachChanges", true).add("liveKeyframes", true);
             var authentication = exchange(authenticate);
             assertEquals("ACCEPTED", authentication.getString("code", null), authentication::toString);
         }

@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server.local;
 
+import com.fumbbl.ffb.server.match.CoachChange;
 import com.fumbbl.ffb.server.match.MatchViewPatch;
 import com.fumbbl.ffb.server.match.SetupApplication;
 
@@ -12,6 +13,8 @@ import java.sql.SQLException;
 
 /** One best-effort public frame, shared only within a durable state's delivery on the protocol worker. */
 final class LiveMatchTranscript {
+	record ChangeFrame(String text, boolean keyframe) { }
+
 	private final SetupApplication setup;
 	private final String matchId;
 	private final int revision;
@@ -19,6 +22,7 @@ final class LiveMatchTranscript {
 	private String frame;
 	private boolean publicRecordLoaded;
 	private String publicRecord;
+	private ChangeFrame keyframedRecord;
 	private JsonObject recordedState;
 
 	LiveMatchTranscript(SetupApplication setup, String matchId, JsonObject state) {
@@ -29,7 +33,22 @@ final class LiveMatchTranscript {
 
 	int retainedCharacters() {
 		return (frame == null ? 0 : frame.length()) + (publicRecord == null ? 0 : publicRecord.length())
+			+ (keyframedRecord == null || !keyframedRecord.keyframe() ? 0 : keyframedRecord.text().length())
 			+ (recordedState == null ? 0 : recordedState.toString().length());
+	}
+
+	boolean keyframeRevision() { return CoachChange.keyframeRevision(revision); }
+	int revision() { return revision; }
+
+	ChangeFrame publicRecord(boolean keyframes) {
+		String record = publicRecord();
+		if (record == null) return null;
+		if (!keyframes || !keyframeRevision()) return new ChangeFrame(record, false);
+		if (keyframedRecord == null) {
+			String candidate = JsonObject.readFrom(record).add("keyframe", recordedState).toString();
+			keyframedRecord = fits(candidate) ? new ChangeFrame(candidate, true) : new ChangeFrame(record, false);
+		}
+		return keyframedRecord;
 	}
 
 	// Both delivery paths use the same public record. The coach frame keeps its existing wire type.
@@ -41,7 +60,7 @@ final class LiveMatchTranscript {
 			if (change == null) return publicRecord;
 			String encoded = new JsonObject().add("version", 2).add("type", "coachRecord")
 				.add("matchId", matchId).add("requestId", JsonValue.NULL).add("code", "ACCEPTED").add("record", change.record()).toString();
-			if (encoded.getBytes(StandardCharsets.UTF_8).length <= BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES) {
+			if (fits(encoded)) {
 				publicRecord = encoded;
 				recordedState = change.state();
 			}
@@ -52,11 +71,24 @@ final class LiveMatchTranscript {
 	}
 
 	String spectatorChange(JsonObject publicView) {
-		String record = publicRecord();
+		ChangeFrame change = spectatorChange(publicView, false);
+		return change == null ? null : change.text();
+	}
+
+	ChangeFrame spectatorChange(JsonObject publicView, boolean keyframes) {
+		ChangeFrame record = publicRecord(keyframes);
 		if (record == null) return null;
-		String encoded = JsonObject.readFrom(record).set("type", "spectatorChange")
-			.add("status", new MatchViewPatch().between(recordedState, publicView)).toString();
-		return encoded.getBytes(StandardCharsets.UTF_8).length <= BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES ? encoded : null;
+		JsonObject change = JsonObject.readFrom(record.text()).set("type", "spectatorChange")
+			.add("status", new MatchViewPatch().between(recordedState, publicView));
+		String encoded = change.toString();
+		if (fits(encoded)) return new ChangeFrame(encoded, record.keyframe());
+		if (!record.keyframe()) return null;
+		encoded = change.remove("keyframe").toString();
+		return fits(encoded) ? new ChangeFrame(encoded, false) : null;
+	}
+
+	private boolean fits(String encoded) {
+		return encoded.getBytes(StandardCharsets.UTF_8).length <= BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES;
 	}
 
 	JsonObject offer(JsonObject response, JsonObject state) {

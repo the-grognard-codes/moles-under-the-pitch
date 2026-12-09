@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Correct live boards when a periodic match keyframe detects drift, and leave a bounded local diagnostic for the mismatch.
+
 - Spectators can follow each move from public changes, including decisions and splash cues. Missed changes reload the spectator view.
 
 - Load recent Game Log events and chat when joining a match, and fetch earlier pages as you browse. Replay seeks load the history near the selected event. For older servers without a turn index, the replay turn menu fills in as you browse.

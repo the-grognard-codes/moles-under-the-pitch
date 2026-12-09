@@ -21,6 +21,7 @@ const fields: Record<string, string[]> = {
   preparationChanged: ['code', 'matchId'], setupState: ['code', 'duplicate', 'state'],
   matchResult: ['code', 'result', 'event'],
   matchRecordPage: ['code', 'matchId', 'page'],
+  matchDrift: ['code'],
   spectatorChange: ['code', 'matchId', 'record', 'status'],
   coachReceipt: ['code'],
   coachRecord: ['code', 'matchId', 'record'],
@@ -49,6 +50,12 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
     if (message.coachChanges !== true || message.liveTranscript !== true) throw Error('Invalid coach change negotiation');
     allowed.push('coachChanges');
   }
+  if (message.type === 'authentication' && Object.hasOwn(message, 'liveKeyframes')) {
+    if (message.liveKeyframes !== true || message.liveTranscript !== true) throw Error('Invalid live keyframe negotiation');
+    allowed.push('liveKeyframes');
+  }
+  if ((message.type === 'coachRecord' || message.type === 'spectatorChange') && Object.hasOwn(message, 'keyframe'))
+    allowed.push('keyframe');
   if (message.type === 'computer' && Object.hasOwn(message, 'inventoryPending')) {
     if (message.code !== 'READY' || message.inventoryPending !== true) throw Error('Invalid computer inventory continuation');
     allowed.push('inventoryPending');
@@ -128,6 +135,8 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
   if (message.type === 'acknowledgeExpired' && (message.requestId === null || message.code !== 'ACCEPTED' || typeof message.matchId !== 'string'
     || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(message.matchId)))
     throw Error('Invalid expired match acknowledgement');
+  if (message.type === 'matchDrift' && (message.requestId === null || message.code !== 'ACCEPTED'))
+    throw Error('Invalid drift acknowledgement');
   if (message.type === 'computerJobs' && (!Array.isArray(message.matches) || message.matches.length > 1024
     || message.matches.some(id => typeof id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))))
     throw Error('Invalid computer jobs');
