@@ -736,6 +736,7 @@ class CompactMatchStoreTest {
             var start = seat.getValue().exchange(transcriptRequest(0)).get("page").asObject().get("records").asArray().get(0);
             journeys.add(new JsonObject().add("baseline", start).add("sampledLater", true).add("moves", moves.get(seat.getKey())));
         }
+        assertFalse(app.supportsSpectatorChanges(id), "Compact spectators still need a watch snapshot");
         boolean staged = false;
         long[] warmedMoves = new long[41];
         for (int revision = 1; revision <= 51; revision++) {

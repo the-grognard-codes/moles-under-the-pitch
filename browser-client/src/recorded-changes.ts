@@ -16,20 +16,20 @@ function patch(value: unknown, baseRevision: number) {
     !['sections', 'removeSections', 'players', 'removePlayers', 'playerOrder', 'baseRevision'].includes(key))
     || value.baseRevision !== baseRevision || !object(value.sections) || !ids(value.removeSections)
     || !ids(value.removePlayers) || !Array.isArray(value.players)
-    || value.playerOrder !== undefined && !ids(value.playerOrder)) throw Error('Invalid coach patch');
+    || value.playerOrder !== undefined && !ids(value.playerOrder)) throw Error('Invalid match patch');
   const sections = value.sections;
   if (Object.keys(sections).some(key => identity.has(key))
-    || value.removeSections.some(key => identity.has(key) || Object.hasOwn(sections, key))) throw Error('Invalid coach section');
+    || value.removeSections.some(key => identity.has(key) || Object.hasOwn(sections, key))) throw Error('Invalid match section');
   const players = value.players;
   const putIds = players.map(player => player?.id);
-  if (!ids(putIds) || value.removePlayers.some(id => putIds.includes(id))) throw Error('Invalid coach roster');
+  if (!ids(putIds) || value.removePlayers.some(id => putIds.includes(id))) throw Error('Invalid match roster');
   // The transcript / role decoders validate the complete player shape after reconstruction.
   return { sections, removeSections: value.removeSections, removePlayers: value.removePlayers,
     playerOrder: value.playerOrder, players: players as SetupPlayer[] };
 }
 
 /** A staged placement or private offer never changes the baseline for the next public record. */
-export class CoachChanges {
+export class RecordedChanges {
   recorded: SetupState | null = null;
 
   acceptPage(records: TranscriptRecord[]) {
@@ -38,11 +38,11 @@ export class CoachChanges {
   }
 
   record(matchId: string, value: unknown): TranscriptResponse | null {
-    if (!object(value)) throw Error('Invalid coach record');
+    if (!object(value)) throw Error('Invalid match record');
     const { patch: changes, ...record } = value;
     const revision = record.revision;
     if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 || revision > 2_147_483_646)
-      throw Error('Invalid coach revision');
+      throw Error('Invalid match revision');
     const update = patch(changes, revision - 1);
     const before = this.recorded;
     if (!before || before.matchId !== matchId || before.revision !== revision - 1) return null;

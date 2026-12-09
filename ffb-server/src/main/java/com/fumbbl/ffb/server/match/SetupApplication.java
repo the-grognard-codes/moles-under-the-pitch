@@ -1774,6 +1774,11 @@ public final class SetupApplication {
 		return new CompactCoachTranscript(document).page(history, from, limit, access);
 	}
 
+	public boolean supportsSpectatorChanges(String matchId) {
+		SetupSession session = sessions.get(matchId);
+		return session != null && session.supportsLegacyTranscript() && !session.isFailed();
+	}
+
 	/** Negotiation requires a resident session with readable committed history. */
 	public boolean supportsCoachChanges(String matchId) {
 		SetupSession session = sessions.get(matchId);

@@ -390,7 +390,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       if (records.length) setLogRecords(current => sameHistory(current, records) ? current : records);
     };
     const logReadFailed = (code: string) => {
-      if (connection.coachChanges && !watchRoute && !isPermanentReadFailure(code) && logBackoff.attempts < 3) {
+      if ((connection.coachChanges || connection.spectatorChanges) && !isPermanentReadFailure(code) && logBackoff.attempts < 3) {
         logRetryTimer = window.setTimeout(() => {
           logRetryTimer = undefined;
           requestLog();

@@ -11,8 +11,8 @@ import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 
-/** One pending snapshot notification per coach socket, authorized in match batches on the worker. */
-final class CoachRepairNotices {
+/** One pending snapshot notification per enrolled socket, authorized in match batches on the worker. */
+final class MatchRepairNotices {
 	record Notice(String matchId, BrowserConnection connection, V2PublicationAuthorization.Target target,
 		BooleanSupplier enrolled, BiConsumer<V2PublicationAuthorization.Snapshot, Integer> deliver, Runnable unavailable) { }
 
@@ -20,7 +20,7 @@ final class CoachRepairNotices {
 	private final Map<BrowserConnection, Notice> pending = new LinkedHashMap<>();
 	private volatile boolean hasPending;
 
-	CoachRepairNotices(V2MatchAccess access) { this.access = access; }
+	MatchRepairNotices(V2MatchAccess access) { this.access = access; }
 
 	boolean hasPending() { return hasPending; }
 

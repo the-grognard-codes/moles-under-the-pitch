@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import { assertV2Projection } from '../../browser-client/src/v2-projection.ts';
-import { CoachChanges } from '../../browser-client/src/coach-changes.ts';
+import { RecordedChanges } from '../../browser-client/src/recorded-changes.ts';
 import { decodeMatchKeyframe, decodeMatchRecord } from '../../browser-client/src/match-record-protocol.ts';
 import { readReplayRange } from '../../browser-client/src/replay-range.ts';
 import { decodeSetupStateValue } from '../../browser-client/src/setup-protocol.ts';
@@ -12,9 +12,11 @@ assert.ok(journeys.length || replay, 'Expected coach journeys or a format-4 repl
 
 // The Java test emits production wire frames alongside the fixture's independent role and transcript views.
 for (const journey of journeys) {
-  const changes = new CoachChanges();
+  const changes = new RecordedChanges();
   changes.acceptPage([journey.baseline]);
-  for (const { record, offer, expected, recorded } of journey.moves) {
+  const watcher = new RecordedChanges();
+  watcher.acceptPage([journey.baseline]);
+  for (const { record, offer, expected, recorded, spectator, publicView } of journey.moves) {
     assertV2Projection(offer);
     if (record) {
       assertV2Projection(record);
@@ -23,6 +25,13 @@ for (const journey of journeys) {
     } else {
       assert.equal(changes.offer(offer.matchId, offer.revision, offer.patch), null);
       changes.acceptPage([recorded]);
+    }
+    if (spectator || publicView) {
+      assertV2Projection(spectator);
+      const publicHistory = watcher.record(spectator.matchId, spectator.record);
+      assert.deepEqual(publicHistory.page.records[0], recorded);
+      const publicState = watcher.offer(spectator.matchId, recorded.revision, spectator.status);
+      assert.deepEqual(decodeSetupStateValue(publicState, true), decodeSetupStateValue(publicView, true));
     }
     const applied = changes.offer(offer.matchId, offer.revision, offer.patch);
     const actual = decodeSetupStateValue(applied, true);

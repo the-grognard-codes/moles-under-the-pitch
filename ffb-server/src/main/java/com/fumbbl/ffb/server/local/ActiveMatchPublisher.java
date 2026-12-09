@@ -7,6 +7,7 @@ import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2PublicationAuthorization;
 
+import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
@@ -26,7 +27,7 @@ final class ActiveMatchPublisher {
 	private final SetupApplication setup;
 	private final PublicationDelivery delivery;
 	private final Map<BrowserConnection, Viewer> viewers = new LinkedHashMap<>();
-	private final CoachRepairNotices repairs;
+	private final MatchRepairNotices repairs;
 	private final Set<BrowserConnection> coachChanges = new HashSet<>();
 	private final Set<BrowserConnection> liveTranscriptConnections = new HashSet<>();
 
@@ -38,11 +39,42 @@ final class ActiveMatchPublisher {
 		this.access = access;
 		this.setup = setup;
 		this.delivery = delivery;
-		this.repairs = new CoachRepairNotices(access);
+		this.repairs = new MatchRepairNotices(access);
 	}
 
 	JsonObject watch(BrowserConnection connection, AuthenticatedPrincipal principal,
 		String matchId, String requestId) throws SQLException {
+		return watch(connection, principal, matchId, requestId, false);
+	}
+
+	JsonObject watch(BrowserConnection connection, AuthenticatedPrincipal principal,
+		String matchId, String requestId, boolean changes) throws SQLException {
+		Viewer previous = viewers.get(connection);
+		if (changes && previous != null && previous.spectatorDelivery && previous.matchId.equals(matchId)
+			&& previous.principal == principal && previous.terminalRevision >= 0) {
+			// Live watch ends at full time. A deferred viewer may still read the public terminal record.
+			try { access.spectatorTranscript(principal, matchId); }
+			catch (MatchService.Failure denied) {
+				remove(connection);
+				throw denied;
+			}
+			try {
+				JsonObject page = setup.transcriptPage(matchId, previous.terminalRevision, 1);
+				if (page != null && page.get("records") instanceof JsonArray records && records.size() == 1
+					&& records.get(0) instanceof JsonObject record && record.get("state") instanceof JsonObject state
+					&& matchId.equals(state.getString("matchId", "")) && state.getInt("revision", -1) == previous.terminalRevision
+					&& "FULL_TIME".equals(state.getString("phase", ""))) {
+					return spectatorSnapshot(requestId, new PublicMatchView().live(state, "spectator"), previous);
+				}
+			} catch (MatchService.Failure denied) {
+				remove(connection);
+				throw denied;
+			} catch (RuntimeException unavailable) {
+				// An unreadable terminal record leaves no public snapshot.
+			}
+			remove(connection);
+			throw new MatchService.Failure("VIEW_UNAVAILABLE");
+		}
 		try { access.spectatorSnapshot(principal, matchId); }
 		catch (MatchService.Failure denied) {
 			authorizationDenied(connection, matchId, V2PublicationAuthorization.Audience.SPECTATOR, denied.code);
@@ -50,7 +82,47 @@ final class ActiveMatchPublisher {
 		}
 		JsonObject view = setup.spectatorView(matchId);
 		enroll(connection, new Viewer(principal, matchId, true));
-		return state(requestId, view);
+		Viewer viewer = viewers.get(connection);
+		viewer.spectatorDelivery = changes && liveTranscriptConnections.contains(connection) && setup.supportsSpectatorChanges(matchId);
+		return spectatorSnapshot(requestId, view, viewer);
+	}
+
+	private JsonObject spectatorSnapshot(String requestId, JsonObject view, Viewer viewer) {
+		JsonObject response = state(requestId, view);
+		if (viewer.spectatorDelivery) {
+			response.add("spectatorChanges", true);
+			try {
+				response.add("chatTotal", setup.chatWatermark(viewer.matchId));
+			} catch (SQLException | RuntimeException unavailable) {
+				// A repair without a watermark prompts a bounded chat read.
+			}
+		}
+		return response;
+	}
+
+	void sendWatchSnapshot(BrowserConnection connection, String matchId, JsonObject response) throws SQLException {
+		LiveMatchTranscript transcript = transcript(matchId, response.get("state").asObject());
+		Viewer viewer = viewers.get(connection);
+		if (!viewer.spectatorDelivery) {
+			sendState(connection, response, transcript);
+			return;
+		}
+		var target = new V2PublicationAuthorization.Target(viewer.principal, viewer.audience());
+		try {
+			var grant = access.publication(matchId, V2PublicationAuthorization.Family.STATE, List.of(target));
+			sendState(connection, response, transcript, () -> access.publicationRole(grant, target, 0), true);
+			repairs.remove(connection);
+			if (viewer.terminalRevision >= 0) remove(connection);
+		} catch (MatchService.Failure denied) {
+			remove(connection);
+			throw denied;
+		} catch (V2MatchAccess.PublicationDeferred deferred) {
+			if (viewer.terminalRevision < 0) remove(connection);
+			throw new MatchService.Failure("RATE_LIMITED");
+		} catch (SQLException unavailable) {
+			if (viewer.terminalRevision < 0) remove(connection);
+			throw unavailable;
+		}
 	}
 
 	void enrollPlayer(BrowserConnection connection, AuthenticatedPrincipal principal, String matchId) {
@@ -94,7 +166,10 @@ final class ActiveMatchPublisher {
 	void liveTranscript(BrowserConnection connection, boolean enabled) {
 		coachChanges.remove(connection);
 		Viewer viewer = viewers.get(connection);
-		if (viewer != null) viewer.coachDelivery = false;
+		if (viewer != null) {
+			viewer.coachDelivery = false;
+			viewer.spectatorDelivery = false;
+		}
 		if (enabled) liveTranscriptConnections.add(connection);
 		else liveTranscriptConnections.remove(connection);
 	}
@@ -164,7 +239,7 @@ final class ActiveMatchPublisher {
 
 	void sendCoachChange(BrowserConnection connection, JsonObject response, LiveMatchTranscript transcript, Runnable admission) {
 		JsonObject state = response.get("state").asObject();
-		String record = transcript.coachRecord();
+		String record = transcript.publicRecord();
 		JsonObject offer = transcript.offer(response, state);
 		String encoded = offer.toString();
 		if (encoded.getBytes(StandardCharsets.UTF_8).length > BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES) {
@@ -279,8 +354,9 @@ final class ActiveMatchPublisher {
 		List<Recipient> recipients = recipients(matchId, source, false);
 		boolean terminal = "FULL_TIME".equals(publicState.getString("phase", ""));
 		PublicMatchView projection = new PublicMatchView();
-		String retainedState = recipients.stream().anyMatch(recipient -> recipient.viewer.spectator)
-			? projection.live(publicState, "spectator").toString() : "";
+		boolean spectators = recipients.stream().anyMatch(r -> r.viewer.spectator);
+		boolean spectatorChanges = !terminal && recipients.stream().anyMatch(r -> r.viewer.spectatorDelivery);
+		SpectatorFrames spectator = spectators ? new SpectatorFrames(projection.live(publicState, "spectator")) : null;
 		String terminalHomeState = terminal ? projection.live(publicState, "home").toString() : "";
 		String terminalAwayState = terminal ? projection.live(publicState, "away").toString() : "";
 		String retainedAbandonedHomeState = retainedAbandonedAwayState == null ? "" : publicState.toString();
@@ -288,11 +364,12 @@ final class ActiveMatchPublisher {
 			.anyMatch(recipient -> liveTranscriptConnections.contains(recipient.connection));
 		List<PublicationDelivery.Recipient> targets = new ArrayList<>();
 		for (Recipient recipient : recipients) {
+			if (terminal && recipient.viewer.spectatorDelivery) recipient.viewer.terminalRevision = publicState.getInt("revision", -1);
 			boolean transcriptReserved = liveTranscriptConnections.contains(recipient.connection);
 			targets.add(new DeliveryRecipient(recipient) {
-				@Override public boolean repairOnReadFailure() { return recipient.viewer.coachDelivery; }
+				@Override public boolean repairOnReadFailure() { return recipient.viewer.coachDelivery || recipient.viewer.spectatorDelivery; }
 				@Override public void discarded(boolean replaced) {
-					if (!recipient.viewer.coachDelivery) {
+					if (!repairOnReadFailure()) {
 						if (!replaced) unavailable();
 						return;
 					}
@@ -300,7 +377,24 @@ final class ActiveMatchPublisher {
 				}
 				@Override public void send(V2PublicationAuthorization.Snapshot authorization, int slot) throws SQLException {
 					String role = access.publicationRole(authorization, target(), slot);
-					if (recipient.viewer.coachDelivery) {
+					if (recipient.viewer.spectator) {
+						if (recipient.viewer.spectatorDelivery && !terminal) {
+							String change = spectator.change(transcript);
+							if (change == null) delayed(authorization, slot, V2PublicationAuthorization.Family.STATE);
+							else {
+								access.publicationRole(authorization, target(), slot);
+								recipient.connection.send(change);
+							}
+						} else {
+							String history = transcriptReserved && liveTranscriptConnections.contains(recipient.connection)
+								? transcript.frame(spectator.view) : null;
+							String snapshot = spectator.snapshot();
+							access.publicationRole(authorization, target(), slot);
+							if (history != null) recipient.connection.sendWithOptionalPredecessor(history, snapshot);
+							else recipient.connection.send(snapshot);
+						}
+						if (terminal) remove(recipient.connection);
+					} else if (recipient.viewer.coachDelivery) {
 						JsonObject response;
 						if (terminal) response = state(null, JsonObject.readFrom("home".equals(role) ? terminalHomeState : terminalAwayState));
 						else if (retainedAbandonedAwayState != null) response = state(null,
@@ -313,11 +407,11 @@ final class ActiveMatchPublisher {
 						response.set("requestId", JsonValue.NULL);
 						sendCoachChange(recipient.connection, response, transcript, () -> access.publicationRole(authorization, target(), slot));
 						if (terminal) remove(recipient.connection);
-					} else if (recipient.viewer.spectator || terminal) {
-						String snapshot = recipient.viewer.spectator ? retainedState : "home".equals(role) ? terminalHomeState : terminalAwayState;
+					} else if (terminal) {
+						String snapshot = "home".equals(role) ? terminalHomeState : terminalAwayState;
 						JsonObject state = JsonObject.readFrom(snapshot);
 						sendState(recipient.connection, state(null, state), transcript, () -> access.publicationRole(authorization, target(), slot), transcriptReserved);
-						if (terminal) remove(recipient.connection);
+						remove(recipient.connection);
 					} else if (retainedAbandonedAwayState != null) {
 						JsonObject state = JsonObject.readFrom("away".equals(role) ? retainedAbandonedAwayState : retainedAbandonedHomeState);
 						sendState(recipient.connection, state(null, state), transcript,
@@ -336,11 +430,39 @@ final class ActiveMatchPublisher {
 				}
 			});
 		}
-		int retainedCharacters = retainedState.length() + terminalHomeState.length() + terminalAwayState.length() + retainedAbandonedHomeState.length()
+		int retainedCharacters = (spectator == null ? 0 : spectator.reservation(spectatorChanges)) + terminalHomeState.length() + terminalAwayState.length() + retainedAbandonedHomeState.length()
 			+ (retainedAbandonedAwayState == null ? 0 : retainedAbandonedAwayState.length());
 		delivery.publish(matchId, V2PublicationAuthorization.Family.STATE, targets, retainedCharacters + Math.max(transcript.retainedCharacters(),
 			(liveTranscript ? BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)
-			+ (recipients.stream().anyMatch(r -> r.viewer.coachDelivery) ? 2 * BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)));
+			+ (spectatorChanges || recipients.stream().anyMatch(r -> r.viewer.coachDelivery) ? 2 * BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)));
+	}
+
+	/** Shared immutable public input; history reads and encoding wait for the first authorized recipient. */
+	private final class SpectatorFrames {
+		private final JsonObject view;
+		private String snapshot;
+		private String change;
+		private boolean loaded;
+
+		SpectatorFrames(JsonObject view) { this.view = view; }
+
+		String change(LiveMatchTranscript transcript) {
+			if (!loaded) {
+				change = transcript.spectatorChange(view);
+				loaded = true;
+			}
+			return change;
+		}
+
+		String snapshot() {
+			if (snapshot == null) snapshot = state(null, view).add("version", 2).toString();
+			return snapshot;
+		}
+
+		int reservation(boolean changes) {
+			int length = view.toString().length();
+			return 2 * length + 128 + (changes ? BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0);
+		}
 	}
 
 	private abstract class DeliveryRecipient implements PublicationDelivery.Recipient {
@@ -355,7 +477,7 @@ final class ActiveMatchPublisher {
 	}
 
 	private void scheduleRepair(Recipient recipient) {
-		repairs.schedule(new CoachRepairNotices.Notice(recipient.viewer.matchId, recipient.connection, recipient.target, () -> {
+		repairs.schedule(new MatchRepairNotices.Notice(recipient.viewer.matchId, recipient.connection, recipient.target, () -> {
 			Viewer current = viewers.get(recipient.connection);
 			return current != null && current.enrollment == recipient.viewer.enrollment;
 		}, (grant, slot) -> sendDelayed(recipient, grant, slot, V2PublicationAuthorization.Family.STATE),
@@ -407,6 +529,8 @@ final class ActiveMatchPublisher {
 		final Object enrollment;
 		final boolean supportsProbes;
 		boolean coachDelivery;
+		boolean spectatorDelivery;
+		int terminalRevision = -1;
 		Viewer(AuthenticatedPrincipal principal, String matchId, boolean spectator) {
 			this(principal, matchId, spectator, false, new Object());
 		}
