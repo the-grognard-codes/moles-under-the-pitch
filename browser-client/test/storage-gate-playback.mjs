@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from './browser-test-server.mjs';
-import { chromiumLaunchOptions } from './chromium-launch-options.mjs';
 
 const directory = process.argv[2];
 const capture = await readFile(join(directory, 'playback.json'), 'utf8');
@@ -15,7 +14,7 @@ const server = await createServer({ root: fileURLToPath(new URL('../', import.me
   server: { host: '127.0.0.1', port: 0 } });
 await server.listen();
 try {
-  const browser = await chromium.launch(chromiumLaunchOptions());
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
   try {
     for (const viewport of [{ width: 1280, height: 660 }, { width: 390, height: 844 }]) {
       const page = await browser.newPage({ viewport });
@@ -68,15 +67,16 @@ try {
         const history = new TranscriptHistory(start.from);
         history.accept(start);
         changes.acceptPage(start.records);
-        if (offer.revision - start.from <= 32 || changes.record(offer.matchId, live.record) !== null)
+        if (offer.revision - start.from <= 32 || changes.record(offer.matchId, live.record, live.keyframe) !== null)
           throw Error('Expected a gap beyond the tail');
         for (const rawPage of pages) {
           const page = decode(rawPage);
           if (!history.accept(page)) throw Error('Missing interval');
           changes.acceptPage(page.records);
         }
-        const next = changes.record(offer.matchId, live.record);
-        if (!next || !history.accept(next.page)) throw Error('Live playback did not resume');
+        const next = changes.record(offer.matchId, live.record, live.keyframe);
+        if (!next?.history || !history.accept(next.history.page)) throw Error('Live playback did not resume');
+        if (next.driftPaths.length) throw Error(`Live playback drifted at ${next.driftPaths.join(', ')}`);
         const state = decodeSetupStateValue(changes.offer(offer.matchId, offer.revision, offer.patch), true);
         const reference = decodeSetupStateValue(expected, true);
         // The independent load samples the running clock later.

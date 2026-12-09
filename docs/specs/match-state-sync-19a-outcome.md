@@ -93,3 +93,9 @@ Retained heap after GC 51627416 bytes. Residents after completion 32, completed 
 - All 635 browser unit tests, static delivery (including Hosting artifacts), hosted browser journeys and the replay harness type check passed. The separate site browser command timed out in reroll choices on both the candidate and its base. The aggregate interaction shards also encountered Chromium renderer crashes on both.
 - Unsharded Maven test and clean install runs lost Surefire forks with exit 137 on both checkouts. The fresh-fork build also encountered the Firebase transport deadline failure reproduced on the base. The legacy operating-envelope capture rejected its archived seed with `RECOVERY_UNSUPPORTED` on both.
 - Docker Compose was not run because the worker lacks Docker. The gate ran with a private native MariaDB 11.8.9 instance, the same database version pinned in Compose.
+
+### Playback verification after #676
+
+A fresh native MariaDB run on `1738fdc94` with the updated playback harness reached full time at revision 834. Playwright's bundled Chromium repaired the gap from revision 27 to 100, matched the independent coach load, and rendered the final Game Log at 1280 × 660 and 390 × 844. The Java workload and both browser checks passed.
+
+The cutover remains on hold. All three spectators received snapshots, the resident tail retained one of four frames that fit, and the admission check accepted a 65,537-byte record. During this run, which overlapped other validation jobs, ordinary five-recipient delivery took 90.94 ms p99 early and 95.30 ms late against the 5 ms budget. Whole-worker p99 also exceeded 100 ms for ordinary and keyframe moves in both halves and for late restore loads.
