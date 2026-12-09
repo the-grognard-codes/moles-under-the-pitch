@@ -219,7 +219,7 @@ class BrowserV2LiveTranscriptTest {
 			assertStateOnly(source, "move"); assertStateOnly(peer, null);
 			verify(fixture.setup).liveTranscriptPage(MATCH, 10);
 			// Existing paged reads are still the recovery path after a missing live delivery.
-			when(fixture.setup.transcriptPage(MATCH, 0, 1)).thenReturn(page(0));
+			when(fixture.setup.authorizedTranscriptPage(eq(MATCH), eq(0), eq(1), any())).thenReturn(page(0));
 			fixture.adapter.receive(source, request("matchTranscript", "catch-up").add("matchId", MATCH)
 				.add("from", 0).add("limit", 1).toString());
 			assertEquals(page(0), source.messages.get(1).get("page"));
@@ -278,7 +278,7 @@ class BrowserV2LiveTranscriptTest {
 		reconnect.messages.clear();
 		fixture.load(reconnect);
 		assertHistoryBeforeState(reconnect, 10);
-		when(fixture.setup.transcriptPage(MATCH, 0, 1)).thenReturn(page(0));
+		when(fixture.setup.authorizedTranscriptPage(eq(MATCH), eq(0), eq(1), any())).thenReturn(page(0));
 		fixture.adapter.receive(reconnect, request("matchTranscript", "gap").add("matchId", MATCH)
 			.add("from", 0).add("limit", 1).toString());
 		assertEquals("gap", reconnect.messages.get(2).getString("requestId", ""));

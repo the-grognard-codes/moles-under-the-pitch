@@ -1359,3 +1359,53 @@ test('a deferred spectator retries a failed repair and keeps full time if it arr
   assert.equal(client.state?.revision, 3);
   client.disconnect();
 });
+
+test('repair pages overlap live records without moving playback past a move and finish with the current offer', async () => {
+  const { client, connect, events } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
+  const socket = await connect(true, account, true);
+  const initial = { ...state, revision: 0, prompt: null, callerRole: 'home' };
+  const entry = { index: 0, revision: 0, kind: 'START', at: 1, native: [], decision: null, actor: 'system', state: initial };
+  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId: match,
+    page: { formatVersion: 2, from: 0, next: 1, total: 1, records: [entry] } });
+  socket.reply({ type: 'setupState', code: 'ACCEPTED', duplicate: false, coachChanges: true, state: initial,
+    requestId: socket.sent.find(r => r.operation === 'load').requestId });
+  socket.reply({ type: 'publicationDelayed', code: 'PUBLICATION_DELAYED', requestId: null, matchId: match, family: 'STATE' });
+  assert.equal(socket.sent.at(-1).repairBase, 0);
+  const patch = (baseRevision: number, sections = {}) => ({ baseRevision, sections, removeSections: [], players: [], removePlayers: [] });
+  const records = Array.from({ length: 9 }, (_, i) => ({ revision: i + 1, index: i + 1, kind: 'ACTION', actor: 'home',
+    at: i + 2, decision: { operation: 'action' }, native: [], patch: patch(i) }));
+  socket.reply({ type: 'coachRecord', code: 'ACCEPTED', requestId: null, matchId: match, record: records[0] });
+  const response = { type: 'matchRepair', code: 'ACCEPTED', duplicate: false, coachChanges: true, chatTotal: 3 };
+  socket.reply({ ...response, requestId: socket.sent.at(-1).requestId,
+    page: { base: 0, matchId: match, revision: 9, records: records.slice(0, 8), offer: null } });
+  assert.equal(socket.sent.at(-1).repairBase, 8);
+  const actions = [{ id: 'coin', label: 'Choose', actor: 'home', kind: 'choice' }];
+  socket.reply({ ...response, requestId: socket.sent.at(-1).requestId,
+    page: { base: 8, matchId: match, revision: 9, records: records.slice(8), offer: patch(9, { actions }) } });
+  assert.equal(client.state?.revision, 9);
+  assert.deepEqual(client.state?.actions, actions);
+  assert.equal(client.playbackBaseline?.revision, 0);
+  assert.equal(events.at(-1).chatTotal, 3);
+  assert.deepEqual(events.filter(event => event.type === 'matchTranscript').map(event => event.page.from),
+    Array.from({ length: 10 }, (_, i) => i));
+  client.disconnect();
+});
+
+test('a spectator catches up through a missed move and adopts the keyframe received across the gap', async () => {
+  const revision = contract.keyframeInterval;
+  const { client, socket, events, keyframe, change, patch, status } = await liveKeyframeMatch(true, revision - 1);
+  const frame = { ...keyframe, revision, homeScore: 2 };
+  const finalRecord = { ...change.record, index: revision, revision, patch: { ...patch, baseRevision: revision - 1 } };
+  const offer = { ...status, baseRevision: revision };
+  socket.reply({ ...change, keyframe: frame, record: finalRecord, status: offer });
+  const repair = socket.sent.at(-1);
+  assert.equal(repair.repairBase, revision - 2);
+  socket.reply({ type: 'matchRepair', code: 'ACCEPTED', duplicate: false, requestId: repair.requestId,
+    spectatorChanges: true, page: { base: repair.repairBase, matchId: match, revision,
+      records: [change.record, finalRecord], offer } });
+  assert.equal(client.state?.homeScore, 2);
+  assert.deepEqual(socket.sent.find(request => request.type === 'matchDrift')?.paths, ['homeScore']);
+  assert.deepEqual(events.filter(event => event.type === 'matchTranscript').map(event => event.page.from),
+    [revision - 2, revision - 1, revision]);
+  client.disconnect();
+});

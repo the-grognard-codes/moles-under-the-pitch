@@ -32,10 +32,14 @@ function patch(value: unknown, baseRevision: number) {
 /** A staged placement or private offer never changes the baseline for the next public record. */
 export class RecordedChanges {
   recorded: SetupState | null = null;
+  private pendingKeyframe: SetupState | null = null;
 
   acceptPage(records: TranscriptRecord[]) {
     const latest = records.at(-1)?.state;
-    if (latest && (!this.recorded || latest.revision >= this.recorded.revision)) this.recorded = latest;
+    if (latest && (!this.recorded || latest.revision >= this.recorded.revision)) {
+      this.recorded = latest;
+      if (this.pendingKeyframe && latest.revision >= this.pendingKeyframe.revision) this.pendingKeyframe = null;
+    }
   }
 
   record(matchId: string, value: unknown, rawKeyframe?: unknown): { history: TranscriptResponse | null; driftPaths: string[] } | null {
@@ -45,14 +49,19 @@ export class RecordedChanges {
     if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 || revision > 2_147_483_646)
       throw Error('Invalid match revision');
     const update = patch(changes, revision - 1);
-    const keyframe = rawKeyframe === undefined ? null : decodeLiveKeyframe(rawKeyframe, matchId, revision);
+    const pending = this.pendingKeyframe;
+    const keyframe = rawKeyframe !== undefined ? decodeLiveKeyframe(rawKeyframe, matchId, revision)
+      : pending?.matchId === matchId && pending.revision === revision ? pending : null;
     const before = this.recorded;
     if (!before || before.matchId !== matchId) return null;
     if (keyframe && before.revision === revision) {
       this.recorded = keyframe;
       return { history: null, driftPaths: liveDriftPaths(before, keyframe) };
     }
-    if (before.revision !== revision - 1) return null;
+    if (before.revision !== revision - 1) {
+      if (keyframe && before.revision < revision && (!pending || pending.revision <= revision)) this.pendingKeyframe = keyframe;
+      return null;
+    }
     let state;
     let driftPaths: string[] = [];
     try {
@@ -67,6 +76,24 @@ export class RecordedChanges {
     const history = decodeTranscript(JSON.stringify({ version: 2, type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId, page }), true, true);
     this.acceptPage(history.page.records);
     return { history, driftPaths };
+  }
+
+  repairPage(matchId: string, base: number, page: unknown) {
+    if (!object(page) || Object.keys(page).length !== 5 || page.matchId !== matchId || page.base !== base
+      || typeof page.revision !== 'number' || !Number.isSafeInteger(page.revision)
+      || page.revision < base || page.revision > 2_147_483_646 || !Array.isArray(page.records)
+      || page.records.length !== Math.min(8, page.revision - base)
+      || (base + page.records.length < page.revision ? page.offer !== null : !object(page.offer)))
+      throw Error('Invalid match repair page');
+    const history: TranscriptResponse[] = [];
+    const drift: { revision: number; paths: string[] }[] = [];
+    for (const [index, record] of page.records.entries()) {
+      if (record?.revision !== base + index + 1) throw Error('Repair page has a gap');
+      const change = this.record(matchId, record);
+      if (change?.driftPaths.length) drift.push({ revision: record.revision, paths: change.driftPaths });
+      if (change?.history) history.push(change.history);
+    }
+    return { history, drift, revision: page.revision, state: this.offer(matchId, page.revision, page.offer) };
   }
 
   offer(matchId: string, revision: number, changes: unknown) {
