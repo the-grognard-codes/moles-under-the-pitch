@@ -28,6 +28,7 @@ final class ActiveMatchPublisher {
 	private final PublicationDelivery delivery;
 	private final Map<BrowserConnection, Viewer> viewers = new LinkedHashMap<>();
 	private final MatchRepairNotices repairs;
+	private final MatchDriftReports drift;
 	private final Set<BrowserConnection> coachChanges = new HashSet<>();
 	private final Set<BrowserConnection> liveTranscriptConnections = new HashSet<>();
 
@@ -36,10 +37,15 @@ final class ActiveMatchPublisher {
 	}
 
 	ActiveMatchPublisher(V2MatchAccess access, SetupApplication setup, PublicationDelivery delivery) {
+		this(access, setup, delivery, new MatchDriftReports(System::nanoTime));
+	}
+
+	ActiveMatchPublisher(V2MatchAccess access, SetupApplication setup, PublicationDelivery delivery, MatchDriftReports drift) {
 		this.access = access;
 		this.setup = setup;
 		this.delivery = delivery;
 		this.repairs = new MatchRepairNotices(access);
+		this.drift = drift;
 	}
 
 	JsonObject watch(BrowserConnection connection, AuthenticatedPrincipal principal,
@@ -146,6 +152,7 @@ final class ActiveMatchPublisher {
 			viewer.coachDelivery = previous.coachDelivery;
 		}
 		viewers.put(connection, viewer);
+		drift.select(connection, viewer.matchId, viewer.spectator);
 	}
 
 	void remove(BrowserConnection connection) {
@@ -205,6 +212,7 @@ final class ActiveMatchPublisher {
 	void disconnect(BrowserConnection connection) {
 		remove(connection);
 		liveTranscript(connection, false);
+		drift.disconnect(connection);
 	}
 
 	LiveMatchTranscript transcript(String matchId, JsonObject state) {
@@ -239,7 +247,7 @@ final class ActiveMatchPublisher {
 
 	void sendCoachChange(BrowserConnection connection, JsonObject response, LiveMatchTranscript transcript, Runnable admission) {
 		JsonObject state = response.get("state").asObject();
-		String record = transcript.publicRecord();
+		var record = transcript.publicRecord(drift.enabled(connection));
 		JsonObject offer = transcript.offer(response, state);
 		String encoded = offer.toString();
 		if (encoded.getBytes(StandardCharsets.UTF_8).length > BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES) {
@@ -248,8 +256,14 @@ final class ActiveMatchPublisher {
 		String mandatory = encoded;
 		timing.reply(connection, response, () -> {
 			admission.run();
-			connection.sendWithOptionalPredecessor(record, mandatory);
+			connection.sendWithOptionalPredecessor(record == null ? null : record.text(), mandatory);
+			noteKeyframe(connection, state.getString("matchId", ""), transcript, record);
 		});
+	}
+
+	private void noteKeyframe(BrowserConnection connection, String matchId, LiveMatchTranscript transcript,
+		LiveMatchTranscript.ChangeFrame frame) {
+		if (frame != null && frame.keyframe()) drift.published(connection, matchId, transcript.revision());
 	}
 	private void sendState(BrowserConnection connection, JsonObject response, LiveMatchTranscript transcript, Runnable admission, boolean transcriptReserved) {
 		if (transcriptReserved && liveTranscriptConnections.contains(connection) && "ACCEPTED".equals(response.getString("code", ""))
@@ -356,6 +370,8 @@ final class ActiveMatchPublisher {
 		PublicMatchView projection = new PublicMatchView();
 		boolean spectators = recipients.stream().anyMatch(r -> r.viewer.spectator);
 		boolean spectatorChanges = !terminal && recipients.stream().anyMatch(r -> r.viewer.spectatorDelivery);
+		boolean keyframes = transcript.keyframeRevision() && recipients.stream()
+			.anyMatch(r -> (r.viewer.coachDelivery || r.viewer.spectatorDelivery) && drift.enabled(r.connection));
 		SpectatorFrames spectator = spectators ? new SpectatorFrames(projection.live(publicState, "spectator")) : null;
 		String terminalHomeState = terminal ? projection.live(publicState, "home").toString() : "";
 		String terminalAwayState = terminal ? projection.live(publicState, "away").toString() : "";
@@ -378,20 +394,25 @@ final class ActiveMatchPublisher {
 				@Override public void send(V2PublicationAuthorization.Snapshot authorization, int slot) throws SQLException {
 					String role = access.publicationRole(authorization, target(), slot);
 					if (recipient.viewer.spectator) {
+						boolean viewerKeyframes = keyframes && drift.enabled(recipient.connection);
 						if (recipient.viewer.spectatorDelivery && !terminal) {
-							String change = spectator.change(transcript);
+							var change = spectator.change(transcript, viewerKeyframes);
 							if (change == null) delayed(authorization, slot, V2PublicationAuthorization.Family.STATE);
 							else {
 								access.publicationRole(authorization, target(), slot);
-								recipient.connection.send(change);
+								recipient.connection.send(change.text());
+								noteKeyframe(recipient.connection, matchId, transcript, change);
 							}
 						} else {
-							String history = transcriptReserved && liveTranscriptConnections.contains(recipient.connection)
+							var change = recipient.viewer.spectatorDelivery && viewerKeyframes ? spectator.change(transcript, true) : null;
+							boolean framed = change != null && change.keyframe();
+							String history = framed ? change.text() : transcriptReserved && liveTranscriptConnections.contains(recipient.connection)
 								? transcript.frame(spectator.view) : null;
 							String snapshot = spectator.snapshot();
 							access.publicationRole(authorization, target(), slot);
 							if (history != null) recipient.connection.sendWithOptionalPredecessor(history, snapshot);
 							else recipient.connection.send(snapshot);
+							if (framed) noteKeyframe(recipient.connection, matchId, transcript, change);
 						}
 						if (terminal) remove(recipient.connection);
 					} else if (recipient.viewer.coachDelivery) {
@@ -430,25 +451,37 @@ final class ActiveMatchPublisher {
 				}
 			});
 		}
-		int retainedCharacters = (spectator == null ? 0 : spectator.reservation(spectatorChanges)) + terminalHomeState.length() + terminalAwayState.length() + retainedAbandonedHomeState.length()
+		int retainedCharacters = (spectator == null ? 0 : spectator.reservation(spectatorChanges, keyframes))
+			+ terminalHomeState.length() + terminalAwayState.length() + retainedAbandonedHomeState.length()
 			+ (retainedAbandonedAwayState == null ? 0 : retainedAbandonedAwayState.length());
 		delivery.publish(matchId, V2PublicationAuthorization.Family.STATE, targets, retainedCharacters + Math.max(transcript.retainedCharacters(),
 			(liveTranscript ? BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)
-			+ (spectatorChanges || recipients.stream().anyMatch(r -> r.viewer.coachDelivery) ? 2 * BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)));
+			+ (spectatorChanges || keyframes || recipients.stream().anyMatch(r -> r.viewer.coachDelivery)
+				? 2 * BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)
+			+ (keyframes ? BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)));
 	}
 
 	/** Shared immutable public input; history reads and encoding wait for the first authorized recipient. */
 	private final class SpectatorFrames {
 		private final JsonObject view;
 		private String snapshot;
-		private String change;
+		private LiveMatchTranscript.ChangeFrame change;
+		private LiveMatchTranscript.ChangeFrame keyframedChange;
 		private boolean loaded;
+		private boolean loadedKeyframe;
 
 		SpectatorFrames(JsonObject view) { this.view = view; }
 
-		String change(LiveMatchTranscript transcript) {
+		LiveMatchTranscript.ChangeFrame change(LiveMatchTranscript transcript, boolean keyframe) {
+			if (keyframe) {
+				if (!loadedKeyframe) {
+					keyframedChange = transcript.spectatorChange(view, true);
+					loadedKeyframe = true;
+				}
+				return keyframedChange;
+			}
 			if (!loaded) {
-				change = transcript.spectatorChange(view);
+				change = transcript.spectatorChange(view, false);
 				loaded = true;
 			}
 			return change;
@@ -459,9 +492,9 @@ final class ActiveMatchPublisher {
 			return snapshot;
 		}
 
-		int reservation(boolean changes) {
+		int reservation(boolean changes, boolean keyframes) {
 			int length = view.toString().length();
-			return 2 * length + 128 + (changes ? BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0);
+			return 2 * length + 128 + ((changes ? 1 : 0) + (keyframes ? 1 : 0)) * BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES;
 		}
 	}
 

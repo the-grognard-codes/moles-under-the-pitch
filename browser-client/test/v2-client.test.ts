@@ -5,6 +5,7 @@ import { V2Client, v2PendingKey } from '../src/v2-client.ts';
 import { applyStagedPlacement, canPlaceReserve, decodeSetupStateValue } from '../src/setup-protocol.ts';
 import { skillUseCases } from '../src/skill-use-preferences.ts';
 import { solidDefenceState } from './fixtures/solid-defence-state.ts';
+import contract from '../../ffb-server/src/main/resources/match/format-4.json' with { type: 'json' };
 
 for (const negotiated of [false, true]) test(`large Solid Defence decisions retain an unresolved move across reconnect (coachChanges=${negotiated})`, async () => {
   const { client, connect } = fixture(new Map(), undefined, false, 'play');
@@ -466,10 +467,11 @@ function fixture(storageData = new Map<string, string>(), initialMatch?: { match
   const storage = { getItem: (key: string) => storageData.get(key) ?? null, setItem: (key: string, value: string) => { storageData.set(key, value); }, removeItem: (key: string) => storageData.delete(key) } as Storage;
   const client = new V2Client({ url: 'ws://127.0.0.1/browser/v2', getToken: async () => 'secret-bearer',
     makeSocket: () => { const socket = new Socket(); sockets.push(socket); return socket as unknown as WebSocket; }, onChange: message => events.push(message), storage, initialMatch, browseOnly, purpose });
-  async function connect(liveTranscript = false, accountId = account, coachChanges = false) {
+  async function connect(liveTranscript = false, accountId = account, coachChanges = false, liveKeyframes = false) {
     client.connect(); const socket = sockets.at(-1)!; await socket.onopen!();
     socket.reply({ type: 'authentication', code: 'ACCEPTED', requestId: socket.sent[0].requestId, accountId,
-      ...(liveTranscript ? { liveTranscript: true } : {}), ...(coachChanges ? { coachChanges: true } : {}) }); return socket;
+      ...(liveTranscript ? { liveTranscript: true } : {}), ...(coachChanges ? { coachChanges: true } : {}),
+      ...(liveKeyframes ? { liveKeyframes: true } : {}) }); return socket;
   }
   return { client, connect, sockets, events, storageData };
 }
@@ -504,7 +506,13 @@ test('a legacy server can decline live history without an authentication loop or
   const { client, sockets, events } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
   client.connect(); const socket = sockets.at(-1)!; await socket.onopen!();
   const firstAuth = socket.sent[0]; assert.equal(firstAuth.liveTranscript, true);
+  assert.equal(firstAuth.liveKeyframes, true);
   socket.reply({ type: 'error', requestId: firstAuth.requestId, code: 'MALFORMED_MESSAGE' });
+  await new Promise(done => setImmediate(done));
+  const withoutKeyframes = socket.sent.at(-1);
+  assert.equal(withoutKeyframes.liveKeyframes, undefined);
+  assert.equal(withoutKeyframes.coachChanges, true);
+  socket.reply({ type: 'error', requestId: withoutKeyframes.requestId, code: 'MALFORMED_MESSAGE' });
   await new Promise(done => setImmediate(done));
   const transcriptOnly = socket.sent.at(-1);
   assert.equal(transcriptOnly.liveTranscript, true); assert.equal(transcriptOnly.coachChanges, undefined);
@@ -995,6 +1003,117 @@ test('negotiating coach changes keeps full-state behavior until a match enables 
   assert.equal(client.state?.revision, 3);
   assert.equal(socket.sent.filter(request => request.operation === 'load').length, 1);
   assert.equal(socket.sent.some(request => request.type === 'matchTranscript'), false);
+  client.disconnect();
+});
+
+async function liveKeyframeMatch(watch: boolean, revision: number) {
+  const { client, connect, events } = fixture(new Map(), { matchId: match, watch }, false, 'play');
+  const socket = await connect(true, account, !watch, true);
+  const base = { ...state, revision: revision - 1, prompt: null, callerRole: 'home' };
+  const record = { revision: base.revision, index: base.revision, actor: 'home', at: 1,
+    decision: { operation: 'action' }, kind: 'ACTION', native: [] };
+  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId: match,
+    page: { formatVersion: 2, from: base.revision, next: revision, total: revision, records: [{ ...record, state: base }] } });
+  const load = socket.sent.find(request => request.type === 'watch' || request.operation === 'load');
+  const role = watch ? 'spectator' : 'home';
+  socket.reply({ type: 'setupState', code: 'ACCEPTED', duplicate: false, requestId: load.requestId, chatTotal: 0,
+    ...(watch ? { spectatorChanges: true } : { coachChanges: true }), state: { ...base, callerRole: role } });
+  const patch = { baseRevision: base.revision, sections: {}, players: [], removeSections: [], removePlayers: [] };
+  const status = { ...patch, baseRevision: revision, sections: { callerRole: role } };
+  const keyframe = { ...base, revision };
+  return { client, socket, events, keyframe, patch, status,
+    change: { type: watch ? 'spectatorChange' : 'coachRecord', code: 'ACCEPTED', requestId: null, matchId: match, keyframe,
+      record: { ...record, revision, index: revision, at: 2, patch }, ...(watch ? { status } : {}) } };
+}
+
+test('live spectator keyframes report each recorded section and correct playback and the following patch', async () => {
+  const revision = contract.keyframeInterval;
+  const view = contract.schemas.view;
+  const paths = [...Object.keys(view.required), ...Object.keys(view.optional)].filter(path => !['matchId', 'revision'].includes(path));
+  for (const path of paths) {
+    const { client, socket, events, keyframe, change, patch, status } = await liveKeyframeMatch(true, revision);
+    const divergent = path === 'players'
+      ? { ...patch, players: [{ ...keyframe.players[0], state: 'unexpected' }] }
+      : { ...patch, sections: { [path]: 'private-test-value' } };
+    socket.reply({ ...change, record: { ...change.record, patch: divergent } });
+    const report = socket.sent.find(request => request.type === 'matchDrift');
+    assert.deepEqual(report, { version: 2, type: 'matchDrift', requestId: report?.requestId,
+      matchId: match, revision, clientBuild: 'development', paths: [path] });
+    socket.reply({ type: 'matchDrift', requestId: report.requestId, code: 'ACCEPTED' });
+    assert.equal(events.at(-1).type, 'setupState');
+    assert.deepEqual(client.appliedRecord, decodeSetupStateValue(keyframe));
+    assert.deepEqual(client.state, decodeSetupStateValue({ ...keyframe, callerRole: 'spectator' }, true));
+    assert.deepEqual(events.findLast(event => event.type === 'matchTranscript').page.records[0].state, client.appliedRecord);
+    const { keyframe: unused, ...next } = change;
+    socket.reply({ ...next, record: { ...next.record, index: revision + 1, revision: revision + 1,
+      patch: { ...patch, baseRevision: revision, sections: { homeScore: 1 } } },
+      status: { ...status, baseRevision: revision + 1 } });
+    assert.equal(client.state?.revision, revision + 1);
+    assert.equal(client.state?.homeScore, 1);
+    assert.equal(socket.sent.filter(request => request.type === 'matchDrift').length, 1);
+    assert.equal(socket.closed, false);
+    client.disconnect();
+  }
+});
+
+test('coach keyframe comparison leaves staged and provisional positions out and preserves the private offer', async () => {
+  const revision = contract.keyframeInterval;
+  const { client, socket, keyframe, change, status } = await liveKeyframeMatch(false, revision);
+  // Presentation may be ahead of the settled baseline while the same revision is on screen.
+  client.state = { ...client.state!, stageSeq: 1, players: [{ ...client.state!.players[0], x: 12, y: 3 }] };
+  socket.reply(change);
+  socket.reply(change);
+  const privateActions = [{ id: 'secret-action', label: 'Choose', actor: 'home', kind: 'choice' }];
+  socket.reply({ type: 'coachOffer', requestId: null, code: 'ACCEPTED', duplicate: false, matchId: match, revision,
+    role: 'home', patch: { ...status, sections: { actions: privateActions } } });
+  assert.deepEqual(client.appliedRecord, decodeSetupStateValue(keyframe));
+  assert.deepEqual(client.state?.actions, privateActions);
+  assert.equal(client.state?.players[0].x, null);
+  assert.equal(socket.sent.some(request => request.type === 'matchDrift'), false);
+  client.disconnect();
+});
+
+test('a keyframe repairs a committed roster mismatch that prevents applying its patch', async () => {
+  const revision = contract.keyframeInterval;
+  const { client, socket, keyframe, patch, change } = await liveKeyframeMatch(true, revision);
+  socket.reply({ ...change, record: { ...change.record, patch: { ...patch, removePlayers: ['missing-player'] } } });
+  assert.deepEqual(client.appliedRecord, decodeSetupStateValue(keyframe));
+  assert.deepEqual(socket.sent.find(request => request.type === 'matchDrift')?.paths, ['players']);
+  assert.equal(socket.closed, false);
+  client.disconnect();
+});
+
+test('a keyframe can correct an already applied revision without presenting it twice', async () => {
+  const revision = contract.keyframeInterval;
+  const { client, socket, events, keyframe, patch, change } = await liveKeyframeMatch(true, revision);
+  const { keyframe: unused, ...unframed } = change;
+  socket.reply({ ...unframed, record: { ...change.record, patch: { ...patch, sections: { homeScore: 1 } } } });
+  assert.equal(client.state?.homeScore, 1);
+  socket.reply(change);
+  assert.deepEqual(client.appliedRecord, decodeSetupStateValue(keyframe));
+  assert.equal(client.state?.homeScore, 0);
+  assert.deepEqual(socket.sent.find(request => request.type === 'matchDrift')?.paths, ['homeScore']);
+  assert.equal(events.filter(event => event.type === 'matchTranscript' && event.page.from === revision).length, 1);
+  client.disconnect();
+});
+
+test('one client report is bounded across rapid keyframes and correction continues when reporting is limited', async () => {
+  const revision = contract.keyframeInterval;
+  const { client, socket, keyframe, patch, change, status } = await liveKeyframeMatch(true, revision);
+  const many = Object.keys(contract.schemas.view.required).filter(path => !['matchId', 'revision', 'players'].includes(path));
+  for (let next = revision; next <= 2 * revision; next++) {
+    const framed = next % revision === 0;
+    const { keyframe: unused, ...message } = change;
+    socket.reply({ ...message, ...(framed ? { keyframe: { ...keyframe, revision: next } } : {}),
+      record: { ...change.record, revision: next, index: next, patch: { ...patch, baseRevision: next - 1,
+        sections: framed ? Object.fromEntries(many.map(path => [path, 'drift'])) : {} } },
+      status: { ...status, baseRevision: next } });
+  }
+  const reports = socket.sent.filter(request => request.type === 'matchDrift');
+  assert.equal(reports.length, 1);
+  assert.deepEqual(reports[0].paths, many.slice(0, 16));
+  assert.equal(client.state?.revision, 2 * revision);
+  assert.deepEqual(client.appliedRecord, decodeSetupStateValue({ ...keyframe, revision: 2 * revision }));
   client.disconnect();
 });
 
