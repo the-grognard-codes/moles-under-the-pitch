@@ -2,8 +2,10 @@ package com.fumbbl.ffb.server.local;
 
 import com.fumbbl.ffb.server.match.ApplicationScope;
 import com.fumbbl.ffb.server.match.AuthenticatedPrincipal;
+import com.fumbbl.ffb.server.match.CoachChange;
 import com.fumbbl.ffb.server.match.ComputerOpponentService;
 import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.server.match.MatchViewPatch;
 import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2PreparationService;
@@ -13,6 +15,9 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -100,6 +105,75 @@ class BrowserV2LiveTranscriptTest {
 		assertEquals("rejoin", joined.getString("requestId", ""));
 		assertTrue(joined.getBoolean("spectatorChanges", false));
 		assertNull(joined.get("coachChanges"));
+	}
+
+	@Test void liveKeyframesShareTheSettledViewAndReportOnlyOnceWithAllowlistedPaths() throws Exception {
+		Fixture fixture = new Fixture();
+		when(fixture.setup.supportsCoachChanges(MATCH)).thenReturn(true);
+		when(fixture.setup.supportsSpectatorChanges(MATCH)).thenReturn(true);
+		Connection coach = new Connection(), spectator = new Connection(), compatible = new Connection();
+		fixture.adapter.receive(coach, request("authenticate", "coach").add("bearer", "home")
+			.add("liveTranscript", true).add("coachChanges", true).add("liveKeyframes", true).toString());
+		fixture.adapter.receive(spectator, request("authenticate", "spectator").add("bearer", "spectator")
+			.add("liveTranscript", true).add("liveKeyframes", true).toString());
+		fixture.adapter.receive(compatible, request("authenticate", "compatible").add("bearer", "away")
+			.add("liveTranscript", true).add("coachChanges", true).toString());
+		assertEquals(JsonValue.TRUE, coach.messages.getFirst().get("liveKeyframes"));
+		assertNull(compatible.messages.getFirst().get("liveKeyframes"));
+		fixture.load(coach);
+		fixture.load(compatible);
+		fixture.adapter.receive(spectator, request("watch", "watch").add("matchId", MATCH).add("spectatorChanges", true).toString());
+		coach.messages.clear(); spectator.messages.clear(); compatible.messages.clear();
+
+		ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
+		PrintStream previousError = System.err;
+		try (PrintStream capture = new PrintStream(diagnostics, true, StandardCharsets.UTF_8)) {
+			System.setErr(capture);
+			JsonObject report = request("matchDrift", "drift").add("matchId", MATCH).add("revision", 32)
+				.add("clientBuild", "0".repeat(40)).add("paths", new JsonArray().add("players").add("homeScore"));
+			fixture.adapter.receive(coach, report.toString());
+			assertEquals(0, diagnostics.size());
+			for (int revision : new int[] { 32, 64 }) {
+				boolean terminal = revision == 64;
+				String phase = terminal ? "FULL_TIME" : "PLAY";
+				JsonObject recorded = state(revision).set("phase", phase).add("callerRole", "home").add("players", new JsonArray())
+					.add("actions", new JsonArray()).add("prompt", JsonValue.NULL);
+				JsonObject patch = new MatchViewPatch().between(new JsonObject(recorded).set("revision", revision - 1), recorded);
+				when(fixture.setup.coachChange(MATCH, revision)).thenReturn(new CoachChange(
+					new JsonObject().add("revision", revision).add("patch", patch), recorded));
+				SetupApplication.HandleOutcome move = outcome("move", revision, true);
+				move.response().get("state").asObject().set("phase", phase).set("callerRole", "home").set("clock", new JsonObject())
+					.set("actions", new JsonArray().add("private-offer"));
+				when(fixture.setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class))).thenReturn(move);
+				JsonObject peer = outcome("away", revision, false).response();
+				when(fixture.setup.residentPublication(MATCH, "away", false)).thenReturn(peer);
+				coach.messages.clear(); spectator.messages.clear(); compatible.messages.clear();
+				fixture.mutate(coach);
+
+				assertEquals(recorded, coach.messages.getFirst().get("keyframe"));
+				assertEquals("coachOffer", coach.messages.getLast().getString("type", ""));
+				assertTrue(coach.messages.getLast().toString().contains("private-offer"));
+				assertEquals(recorded, spectator.messages.getFirst().get("keyframe"));
+				assertEquals("spectatorChange", spectator.messages.getFirst().getString("type", ""));
+				if (terminal) assertEquals("setupState", spectator.messages.getLast().getString("type", ""));
+				assertNull(compatible.messages.getFirst().get("keyframe"));
+				verify(fixture.setup).coachChange(MATCH, revision);
+
+				report.set("revision", revision);
+				fixture.adapter.receive(coach, new JsonObject(report).set("paths", new JsonArray().add("players.secret\n")).toString());
+				assertEquals("MALFORMED_MESSAGE", coach.messages.getLast().getString("code", ""));
+				fixture.adapter.receive(coach, report.toString());
+				fixture.adapter.receive(coach, report.set("requestId", "again").toString());
+				assertEquals("ACCEPTED", coach.messages.getLast().getString("code", ""));
+				if (terminal) fixture.adapter.receive(spectator, new JsonObject(report).set("paths", new JsonArray().add("phase")).toString());
+			}
+			assertEquals(List.of("MATCH_DRIFT matchId=" + MATCH + " revision=32 clientBuild=" + "0".repeat(40)
+				+ " paths=players,homeScore", "MATCH_DRIFT matchId=" + MATCH + " revision=64 clientBuild=" + "0".repeat(40)
+				+ " paths=phase"), diagnostics.toString(StandardCharsets.UTF_8).lines().toList());
+			verify(fixture.access).spectatorTranscript(fixture.spectator, MATCH);
+		} finally {
+			System.setErr(previousError);
+		}
 	}
 
 	@Test void capabilityIsStrictlyBooleanAndEchoedOnlyWhenEnabled() throws Exception {

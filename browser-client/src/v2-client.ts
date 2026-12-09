@@ -9,6 +9,7 @@ import { applyMatchRecordPage } from './match-record-reducer.ts';
 import type { ReducedMatch } from './match-record-reducer.ts';
 import { decodeMatchRecordPage } from './match-record-protocol.ts';
 import { RecordedChanges } from './recorded-changes.ts';
+import { clientBuild } from './live-keyframe.ts';
 import { decodeTranscript } from './transcript-protocol.ts';
 import { decodeRoutePreview } from './route-protocol.ts';
 import { decodeMovementRange, decodeMovementPreview } from './movement-protocol.ts';
@@ -50,6 +51,9 @@ export class V2Client {
   private authenticationId = '';
   private offerLiveTranscript = true;
   private offerCoachChanges = true;
+  private offerLiveKeyframes = true;
+  private liveKeyframes = false;
+  private lastDriftReportAt = -Infinity;
   private offeredCoachChanges = false;
   private coachChangesNegotiated = false;
   private authenticationOfferedLiveTranscript = false;
@@ -161,6 +165,7 @@ export class V2Client {
       this.sendMessage(socket, { version: 2, type: 'authenticate', requestId: this.authenticationId, bearer,
         ...(this.options.purpose === 'preparation' ? { purpose: 'preparation' } : {}),
         ...(this.authenticationOfferedLiveTranscript ? { liveTranscript: true } : {}),
+        ...(this.authenticationOfferedLiveTranscript && this.offerLiveKeyframes ? { liveKeyframes: true } : {}),
         ...(this.offeredCoachChanges ? { coachChanges: true } : {}) });
     } catch {
       if (this.socket === socket) {
@@ -186,6 +191,7 @@ export class V2Client {
     this.resetMatchRepair();
     this.coachChangesNegotiated = false;
     this.liveTranscript = false;
+    this.liveKeyframes = false;
     socket?.close(); this.options.onChange({ type: 'status', code: 'DISCONNECTED' });
   }
 
@@ -425,6 +431,18 @@ export class V2Client {
     return [...this.requests.values()].some(request => request.type === 'matchRecordPage');
   }
 
+  private reportDrift(matchId: string, revision: number, paths: string[]) {
+    if (!paths.length || this.socket?.readyState !== 1) return;
+    const now = performance.now();
+    if (now - this.lastDriftReportAt < 60_000) return;
+    this.lastDriftReportAt = now;
+    // This optional read-only report never occupies a gameplay request slot.
+    try {
+      this.socket.send(JSON.stringify({ version: 2, type: 'matchDrift', requestId: crypto.randomUUID(),
+        matchId, revision, clientBuild, paths }));
+    } catch { /* A report cannot prevent adoption. */ }
+  }
+
   private get expectsExpandedTranscript() {
     return this.coachChanges || this.liveTranscript && this.state?.chatWatermark !== undefined;
   }
@@ -486,6 +504,9 @@ export class V2Client {
       this.liveTranscript = message.liveTranscript === true;
       if (message.coachChanges && !this.offeredCoachChanges) throw Error('Unrequested coach changes');
       this.coachChangesNegotiated = message.coachChanges === true;
+      if (message.liveKeyframes && (!this.authenticationOfferedLiveTranscript || !this.offerLiveKeyframes))
+        throw Error('Unrequested live keyframes');
+      this.liveKeyframes = message.liveKeyframes === true;
       if (this.acknowledgementAccountId !== message.accountId) {
         this.acknowledgementAccountId = message.accountId;
         this.expiryAcknowledgements.clear();
@@ -500,7 +521,8 @@ export class V2Client {
     }
     if (message.type === 'error' && message.requestId === this.authenticationId) {
       if (this.authenticationOfferedLiveTranscript && ['MALFORMED_MESSAGE', 'UNSUPPORTED_MESSAGE'].includes(message.code)) {
-        if (this.offeredCoachChanges) this.offerCoachChanges = false;
+        if (this.offerLiveKeyframes) this.offerLiveKeyframes = false;
+        else if (this.offeredCoachChanges) this.offerCoachChanges = false;
         else this.offerLiveTranscript = false;
         if (this.socket) void this.authenticate(this.socket);
         return;
@@ -590,7 +612,8 @@ export class V2Client {
       const revision = message.record?.revision;
       if (!Number.isSafeInteger(revision) || revision < 1 || revision > 8192) throw Error('Invalid spectator revision');
       if (this.state && revision < this.state.revision) return;
-      const history = this.changes.record(message.matchId, message.record);
+      if (Object.hasOwn(message, 'keyframe') && !this.liveKeyframes) throw Error('Unrequested live keyframe');
+      const applied = this.changes.record(message.matchId, message.record, message.keyframe);
       if (this.changes.recorded?.revision !== revision || !this.state || this.state.revision < revision - 1) {
         this.repairMatch(message.matchId, revision);
         return;
@@ -598,10 +621,14 @@ export class V2Client {
       message.state = this.changes.offer(message.matchId, revision, message.status);
       delete message.status;
       delete message.record;
+      delete message.keyframe;
       message.duplicate = false;
       message.type = 'setupState';
       diagnostics?.transcript(revision);
-      if (history) this.options.onChange(history);
+      if (applied) {
+        this.reportDrift(message.matchId, revision, applied.driftPaths);
+        if (applied.history) this.options.onChange(applied.history);
+      }
     }
     if (message.type === 'coachReceipt') {
       if (!this.coachChanges || !request || request.type !== 'setup' || request.operation === 'load' || message.code !== 'ACCEPTED'
@@ -616,10 +643,15 @@ export class V2Client {
         || message.code !== 'ACCEPTED') throw Error('Foreign coach update');
       if (message.type === 'coachRecord') {
         if (message.requestId !== null) throw Error('Correlated public record');
-        const history = this.observe('validate', () => this.changes.record(message.matchId, message.record));
-        if (!history) return; // A missing base is repaired when the mandatory offer arrives.
-        diagnostics?.transcript(history.page.from);
-        this.options.onChange(history);
+        if (Object.hasOwn(message, 'keyframe') && !this.liveKeyframes) throw Error('Unrequested live keyframe');
+        const applied = this.observe('validate', () => this.changes.record(message.matchId, message.record, message.keyframe));
+        if (!applied) return; // A missing base is repaired when the mandatory offer arrives.
+        const { history, driftPaths } = applied;
+        this.reportDrift(message.matchId, message.record.revision, driftPaths);
+        if (history) {
+          diagnostics?.transcript(history.page.from);
+          this.options.onChange(history);
+        }
         return;
       }
       if (!Number.isSafeInteger(message.revision) || message.revision < 0 || message.revision > 2_147_483_646 || typeof message.duplicate !== 'boolean'

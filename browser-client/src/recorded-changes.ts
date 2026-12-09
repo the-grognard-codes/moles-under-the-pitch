@@ -1,4 +1,5 @@
-import { applyViewPatch } from './match-view-patch.ts';
+import { applyViewPatch, MatchViewPatchMismatch } from './match-view-patch.ts';
+import { decodeLiveKeyframe, isRecordedDriftPath, liveDriftPaths } from './live-keyframe.ts';
 import type { SetupPlayer, SetupState } from './setup-protocol.ts';
 import { decodeTranscript } from './transcript-protocol.ts';
 import type { TranscriptRecord, TranscriptResponse } from './transcript-protocol.ts';
@@ -37,20 +38,35 @@ export class RecordedChanges {
     if (latest && (!this.recorded || latest.revision >= this.recorded.revision)) this.recorded = latest;
   }
 
-  record(matchId: string, value: unknown): TranscriptResponse | null {
+  record(matchId: string, value: unknown, rawKeyframe?: unknown): { history: TranscriptResponse | null; driftPaths: string[] } | null {
     if (!object(value)) throw Error('Invalid match record');
     const { patch: changes, ...record } = value;
     const revision = record.revision;
     if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 || revision > 2_147_483_646)
       throw Error('Invalid match revision');
     const update = patch(changes, revision - 1);
+    const keyframe = rawKeyframe === undefined ? null : decodeLiveKeyframe(rawKeyframe, matchId, revision);
     const before = this.recorded;
-    if (!before || before.matchId !== matchId || before.revision !== revision - 1) return null;
-    const state = applyViewPatch(before, update, matchId, revision);
-    const page = { formatVersion: 2, from: revision, next: revision + 1, total: revision + 1, records: [{ ...record, state }] };
+    if (!before || before.matchId !== matchId) return null;
+    if (keyframe && before.revision === revision) {
+      this.recorded = keyframe;
+      return { history: null, driftPaths: liveDriftPaths(before, keyframe) };
+    }
+    if (before.revision !== revision - 1) return null;
+    let state;
+    let driftPaths: string[] = [];
+    try {
+      state = applyViewPatch(before, update, matchId, revision);
+      if (keyframe) driftPaths = liveDriftPaths(state, keyframe);
+    } catch (error) {
+      if (!keyframe || !(error instanceof MatchViewPatchMismatch) || !isRecordedDriftPath(error.path)) throw error;
+      // A divergent roster or a missing section can prevent reduction at the correct base revision.
+      driftPaths = [error.path];
+    }
+    const page = { formatVersion: 2, from: revision, next: revision + 1, total: revision + 1, records: [{ ...record, state: keyframe ?? state }] };
     const history = decodeTranscript(JSON.stringify({ version: 2, type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId, page }), true, true);
     this.acceptPage(history.page.records);
-    return history;
+    return { history, driftPaths };
   }
 
   offer(matchId: string, revision: number, changes: unknown) {
