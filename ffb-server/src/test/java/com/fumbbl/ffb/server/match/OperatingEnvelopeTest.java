@@ -65,22 +65,33 @@ class OperatingEnvelopeTest {
 	private static final String HOME = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", AWAY = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 	private final JsonArray requests = new JsonArray(), resources = new JsonArray(), boundaries = new JsonArray();
 	private int sequence;
+	private boolean storageGate;
 	private String phase = "warmup";
 	private final List<Client> clients = new ArrayList<>();
 	private URI endpoint;
 	private final HttpClient http = HttpClient.newHttpClient();
 
-	@Test void captureIntegratedEnvelope() throws Exception {
+	@Test void captureIntegratedEnvelope() throws Exception { capture(false); }
+
+	@Test void storageAcceptance() throws Exception {
+		Assumptions.assumeTrue(System.getenv("STORAGE_GATE_OUTPUT") != null);
+		assertEquals(768L * 1024 * 1024, Runtime.getRuntime().maxMemory());
+		capture(true);
+	}
+
+	private void capture(boolean compact) throws Exception {
+		storageGate = compact;
 		String base = System.getenv("ENVELOPE_TEST_URL"), password = System.getenv("ENVELOPE_TEST_PASSWORD");
 		Assumptions.assumeTrue(base != null && password != null, "Explicit isolated envelope schema required");
 		if (!base.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_envelope_test")) throw new IllegalArgumentException("Synthetic loopback schema only");
-		Path output = Path.of(System.getenv("ENVELOPE_TEST_OUTPUT"));
+		Path output = Path.of(System.getenv(compact ? "STORAGE_GATE_OUTPUT" : "ENVELOPE_TEST_OUTPUT"));
 		Files.writeString(output.resolveSibling("java-pid.txt"), Long.toString(ProcessHandle.current().pid()));
 		JsonObject report = new JsonObject().add("requests", requests).add("resources", resources)
 			.add("provider", "production Firebase verification/cache/breaker with bounded SDK double; no external Firebase latency")
 			.add("socketMix", "2 authenticated coaches, 1 authenticated spectator, 13 idle real TCP sockets; one active match at a time, 32 resident")
 			.add("loggingLevel", 1).add("actionSchedule", "1 workload warmup and 3 measured repetitions, 8 durable endTurn actions each; 2000ms minimum interval plus completion time; admitted lobby pair each iteration")
 			.add("workloadWarmupRepetitions", 1).add("measuredRepetitions", 3).add("healthyReadIntervalMillis", 2000).add("controlTimingAvailable", true).add("phaseBoundaries", boundaries);
+		if (compact) report = new JsonObject().add("resources", resources);
 		int databasePort = Integer.parseInt(base.split(":")[3].split("/")[0]);
 		Properties properties = new Properties();
 		FantasyFootballServer nativeServer = new FantasyFootballServer(ServerMode.STANDALONE, properties);
@@ -90,23 +101,29 @@ class OperatingEnvelopeTest {
 		Server jetty = new Server();
 		EnvelopeTransportProbe[] observation = new EnvelopeTransportProbe[1];
 		var sampler = Executors.newSingleThreadScheduledExecutor();
-		try (EnvelopeDatabaseProxy proxy = new EnvelopeDatabaseProxy(databasePort);
-			JdbcRequestConnections connections = new JdbcRequestConnections("jdbc:mariadb://127.0.0.1:" + proxy.port()
-				+ "/ffb_envelope_test?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1", "root", password, false)) {
-			initialize(base, password);
+		try (EnvelopeDatabaseProxy proxy = compact ? null : new EnvelopeDatabaseProxy(databasePort);
+			JdbcRequestConnections connections = new JdbcRequestConnections("jdbc:mariadb://127.0.0.1:" + (compact ? databasePort : proxy.port())
+				+ "/ffb_envelope_test?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1", "root", password, compact)) {
+			initialize(base, password, compact);
+			var store = new CompactMatchStore(connections::open, () -> CompactMatchStore.RESERVATION_BYTES);
 			JdbcMatchRepository documents = new JdbcMatchRepository(connections::open);
 			JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(connections::open, true);
 			JdbcMatchMembershipRepository membership = new JdbcMatchMembershipRepository(connections);
 			SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
-			fixture.advanceToTurn(); fixture.session.startSaveResumeRetention(System.currentTimeMillis());
-			Path seed = Path.of(System.getenv("ENVELOPE_SEED_FILE"));
-			if (!Files.exists(seed)) Files.writeString(seed, fixture.session.recoveryArtifact());
-			String initial = Files.readString(seed);
-			JsonObject payload = JsonObject.readFrom(initial).get("payload").asObject();
-			String seedId = payload.getString("matchId", fixture.document.matchId);
-			report.add("seedSha256", java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(initial.getBytes(StandardCharsets.UTF_8))));
+			String payloadText = null, seedId = null;
+			if (!compact) {
+				fixture.advanceToTurn(); fixture.session.startSaveResumeRetention(System.currentTimeMillis());
+				Path seed = Path.of(System.getenv("ENVELOPE_SEED_FILE"));
+				if (!Files.exists(seed)) Files.writeString(seed, fixture.session.recoveryArtifact());
+				String initial = Files.readString(seed);
+				JsonObject payload = JsonObject.readFrom(initial).get("payload").asObject();
+				payloadText = payload.toString();
+				seedId = payload.getString("matchId", fixture.document.matchId);
+				report.add("seedSha256", java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(initial.getBytes(StandardCharsets.UTF_8))));
+			}
 			List<String> ids = new ArrayList<>();
-			for (int index = 0; index < 32; index++) {
+			int preparedCount = compact ? 33 : 32;
+			for (int index = 0; index < preparedCount; index++) {
 				String id = "00000000-0000-0000-0000-%012d".formatted(index + 100); ids.add(id);
 				Map<String, MatchDocument.Request> history = new LinkedHashMap<>();
 				history.put("home\ncreate", new MatchDocument.Request("create|00000000-0000-0000-0000-000000000011|1|away"));
@@ -114,13 +131,20 @@ class OperatingEnvelopeTest {
 				history.put("home\nactivate", new MatchDocument.Request("activate|" + id + "|2"));
 				MatchDocument document = new MatchDocument(id, 3, "away", MatchDocument.Lifecycle.ACTIVATED, fixture.document.home, fixture.document.away, history);
 				documents.insert(new MatchRepository.Record(id, 3, new MatchJson().storageText(document)));
-				String artifact = new RecoveryArtifactJson().encode(JsonObject.readFrom(payload.toString().replace(seedId, id)), 128 * 1024 * 1024);
-				assertTrue(recovery.save(new RecoveryRepository.Record(id, 1, artifact), 0));
+				if (compact) {
+					var session = SetupSession.startCompact(nativeServer, document, -1000 - index, true, true);
+					session.startSaveResumeRetention(System.currentTimeMillis());
+					assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 0, session, null, () -> {}));
+				} else {
+					String artifact = new RecoveryArtifactJson().encode(JsonObject.readFrom(payloadText.replace(seedId, id)), 128 * 1024 * 1024);
+					assertTrue(recovery.save(new RecoveryRepository.Record(id, 1, artifact), 0));
+				}
 				membership.insert(new MatchMembership(id, HOME, "home")); membership.insert(new MatchMembership(id, AWAY, "away"));
 			}
 			MatchService matches = new MatchService(documents, null, new RosterCatalog());
-			SetupApplication application = new SetupApplication(nativeServer, matches, recovery, true, true);
+			SetupApplication application = compact ? SetupApplication.compactForTests(nativeServer, matches, Clock.systemUTC(), store, recovery) : new SetupApplication(nativeServer, matches, recovery, true, true);
 			application.configureStorageAdmission(connections::requireAvailable);
+			AtomicInteger spectatorProviderReads = new AtomicInteger();
 			AtomicBoolean providerOutage = new AtomicBoolean(); AtomicInteger providerCalls = new AtomicInteger();
 			FirebaseAuth auth = mock(FirebaseAuth.class);
 			when(auth.verifyIdToken(anyString(), anyBoolean())).thenAnswer(call -> {
@@ -130,6 +154,8 @@ class OperatingEnvelopeTest {
 			});
 			when(auth.getUser(anyString())).thenAnswer(call -> {
 				providerCalls.incrementAndGet();
+				String uid = call.getArgument(0);
+				if (List.of("spectator", "viewer2", "viewer3").contains(uid)) spectatorProviderReads.incrementAndGet();
 				if (providerOutage.get()) { Thread.sleep(250); throw new FirebaseProviderFailure(FirebaseProviderFailure.Kind.AVAILABILITY); }
 				UserRecord user = mock(UserRecord.class); when(user.isDisabled()).thenReturn(false); when(user.getTokensValidAfterTimestamp()).thenReturn(0L); return user;
 			});
@@ -144,11 +170,19 @@ class OperatingEnvelopeTest {
 				endpoint = URI.create("ws://127.0.0.1:" + connector.getLocalPort() + "/browser/v2");
 				EnvelopeTransportProbe probe = new EnvelopeTransportProbe(servlet); observation[0] = probe;
 				sampler.scheduleAtFixedRate(() -> {
-					probe.collect(); var os = (com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
+					if (!compact) probe.collect();
+					var os = (com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
 					synchronized (resources) { resources.add(new JsonObject().add("atMillis", System.currentTimeMillis())
 						.add("heapBytes", ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed())
 						.add("processCpuNanos", os.getProcessCpuTime()).add("processCpuLoad", os.getProcessCpuLoad())); }
 				}, 0, 100, TimeUnit.MILLISECONDS);
+				if (compact) {
+					try (var db = DriverManager.getConnection(base, "root", password)) {
+						new StorageAcceptanceWorkload(this, probe)
+							.run(application, ids, report, db, output, spectatorProviderReads);
+					}
+					return;
+				}
 				Client home = connect("home", true), away = connect("away");
 				for (String id : ids) accepted(home, setup(id, "load"));
 				report.add("residentAfterLoad", probe.control(application::lifecycleMetrics));
@@ -262,7 +296,7 @@ class OperatingEnvelopeTest {
 			}
 		} finally {
 			for (Client client : clients) client.close(); sampler.shutdownNow(); sampler.awaitTermination(5, TimeUnit.SECONDS);
-			if (observation[0] != null) report.set("finalTransport", observation[0].evidence());
+			if (!compact && observation[0] != null) report.set("finalTransport", observation[0].evidence());
 			Files.writeString(output, report.toString());
 			jetty.stop(); worker.shutdown(); engine.join(25000); nativeServer.shutdownResources();
 		}
@@ -273,7 +307,7 @@ class OperatingEnvelopeTest {
         phase = next; boundaries.add(new JsonObject().add("phase", next).add("sequence", count).add("atMillis", System.currentTimeMillis()));
         System.out.println("ENVELOPE_PHASE " + next);
     }
-    private void initialize(String url, String password) throws Exception {
+    private void initialize(String url, String password, boolean compact) throws Exception {
 		try (Connection connection = DriverManager.getConnection(url, "root", password); Statement sql = connection.createStatement()) {
 			try (var rows = sql.executeQuery("SHOW TABLES")) { assertFalse(rows.next(), "Schema must be newly owned and empty"); }
 			sql.execute("CREATE TABLE ffb_local_schema(version INT PRIMARY KEY)"); sql.execute("INSERT INTO ffb_local_schema VALUES (8)");
@@ -281,51 +315,74 @@ class OperatingEnvelopeTest {
 				try (var input = getClass().getResourceAsStream("/local-schema/" + name + ".sql")) {
 					for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)--[^\\r\\n]*", "").split(";")) if (!statement.isBlank()) sql.execute(statement);
 				}
-			String spectator = "cccccccc-cccc-cccc-cccc-cccccccccccc";
-			for (String role : new String[] {"home", "away", "spectator"}) {
-				String account = "home".equals(role) ? HOME : "away".equals(role) ? AWAY : spectator;
+			if (compact) {
+				try (var input = getClass().getResourceAsStream("/local-schema/012-compact-match.sql")) {
+					for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).split(";"))
+						if (!statement.isBlank()) sql.execute(statement);
+				}
+				sql.execute("ALTER TABLE compact_state ADD COLUMN playable_until BIGINT NOT NULL, ADD INDEX (playable_until)");
+			}
+			var roles = compact ? List.of("home", "away", "spectator", "viewer2", "viewer3", "viewer4")
+				: List.of("home", "away", "spectator");
+			for (String role : roles) {
+				String account = switch (role) {
+					case "home" -> HOME;
+					case "away" -> AWAY;
+					case "spectator" -> "cccccccc-cccc-cccc-cccc-cccccccccccc";
+					case "viewer2" -> "dddddddd-dddd-dddd-dddd-dddddddddddd";
+					case "viewer3" -> "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
+					case "viewer4" -> "ffffffff-ffff-ffff-ffff-ffffffffffff";
+					default -> throw new IllegalArgumentException(role);
+				};
 				sql.executeUpdate("INSERT INTO ffb_v2_account VALUES ('" + account + "','ACTIVE')");
 				sql.executeUpdate("INSERT INTO ffb_v2_identity VALUES ('" + ISSUER + "','" + role + "','" + account + "','ACTIVE')");
 				sql.executeUpdate("INSERT INTO ffb_v2_account_scope VALUES ('" + account + "','SPECTATOR')");
-				if (!"spectator".equals(role)) sql.executeUpdate("INSERT INTO ffb_v2_account_scope VALUES ('" + account + "','PLAYER')");
+				if ("home".equals(role) || "away".equals(role)) sql.executeUpdate("INSERT INTO ffb_v2_account_scope VALUES ('" + account + "','PLAYER')");
 			}
 		}
 	}
-	private JsonObject request(String type) { return new JsonObject().add("version", 2).add("type", type).add("requestId", "envelope-" + ++sequence); }
-	private JsonObject setup(String id, String operation) { return request("setup").add("matchId", id).add("operation", operation); }
+	JsonObject request(String type) { return new JsonObject().add("version", 2).add("type", type).add("requestId", "envelope-" + ++sequence); }
+	JsonObject setup(String id, String operation) { return request("setup").add("matchId", id).add("operation", operation); }
 	private JsonObject action(String id, JsonObject state) {
 		for (JsonValue value : state.get("actions").asArray()) if ("endTurn".equals(value.asObject().getString("kind", "")))
 			return setup(id, "action").add("expectedRevision", state.getInt("revision", -1)).add("actionId", value.asObject().get("id"));
 		throw new AssertionError("Expected a regular turn for declared workload");
 	}
-	private Client connect(String role) throws Exception { return connect(role, false); }
-	private Client connect(String role, boolean coachChanges) throws Exception {
+	Client connect(String role) throws Exception { return connect(role, false); }
+	Client connect(String role, boolean coachChanges) throws Exception {
 		Client client = new Client();
 		clients.add(client);
 		if (role != null) {
 			JsonObject auth = request("authenticate").add("bearer", role);
+			if (storageGate && !coachChanges && !"home".equals(role)) auth.add("liveTranscript", true);
 			if (coachChanges) auth.add("liveTranscript", true).add("coachChanges", true);
-			assertEquals(coachChanges, accepted(client, auth).getBoolean("coachChanges", false));
+			client.authentication = accepted(client, auth);
+			assertEquals(coachChanges, client.authentication.getBoolean("coachChanges", false));
 		}
 		return client;
 	}
-	private JsonObject accepted(Client client, JsonObject request) throws Exception { JsonObject response = call(client, request); assertEquals("ACCEPTED", response.getString("code", "missing"), response.toString()); return response; }
+	JsonObject accepted(Client client, JsonObject request) throws Exception { JsonObject response = call(client, request); assertEquals("ACCEPTED", response.getString("code", "missing"), response.toString()); return response; }
 	private JsonObject call(Client client, JsonObject request) throws Exception {
 		long start = System.nanoTime(); String code = "TIMEOUT_OR_CLOSED";
 		try { JsonObject response = client.send(request).get(10, TimeUnit.SECONDS); code = response.getString("code", "missing"); return response; }
-		finally { requests.add(new JsonObject().add("phase", phase).add("type", request.getString("type", ""))
+		finally { if (!storageGate) requests.add(new JsonObject().add("phase", phase).add("type", request.getString("type", ""))
 			.add("operation", request.getString("operation", "")).add("code", code).add("endToEndMs", (System.nanoTime() - start) / 1e6)); }
 	}
-	private final class Client implements WebSocket.Listener, AutoCloseable {
+	final class Client implements WebSocket.Listener, AutoCloseable {
 		private final Map<String, CompletableFuture<JsonObject>> pending = new ConcurrentHashMap<>();
+		JsonObject authentication;
+		volatile JsonObject lastCoachRecord;
+		volatile JsonObject lastCoachOffer;
+		volatile int spectatorChangeFrames;
+		private volatile String lastFrame;
 		private final StringBuilder text = new StringBuilder();
 		private final ArrayBlockingQueue<JsonObject> states = new ArrayBlockingQueue<>(64);
 		JsonObject publication(String matchId, int revision) throws InterruptedException {
 			long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
 			while (true) {
 				JsonObject next = states.poll(until - System.nanoTime(), TimeUnit.NANOSECONDS);
-				if (next == null) throw new AssertionError("Acting coach did not receive revision " + revision);
-				if (matchId.equals(next.getString("matchId", "")) && next.getInt("revision", -1) == revision) return next;
+				if (next == null) throw new AssertionError("Missing publication at revision " + revision + ", last frame " + lastFrame);
+				if (matchId.equals(next.getString("matchId", "")) && (next.getBoolean("repairRequired", false) || next.getInt("revision", -1) == revision)) return next;
 			}
 		}
 		private final CompletableFuture<Integer> closed = new CompletableFuture<>();
@@ -335,12 +392,22 @@ class OperatingEnvelopeTest {
 		@Override public void onOpen(WebSocket opened) { opened.request(1); }
 		@Override public CompletionStage<?> onText(WebSocket opened, CharSequence part, boolean last) {
 			text.append(part); if (last) { JsonObject response = JsonObject.readFrom(text.toString()); text.setLength(0);
+				lastFrame = response.getString("type", "") + "/" + response.getString("code", "");
+				if ("coachRecord".equals(response.getString("type", ""))) lastCoachRecord = response;
 				JsonValue key = response.get("requestId");
 				if (JsonValue.NULL.equals(key) && "setupState".equals(response.getString("type", "")) && response.get("state") instanceof JsonObject view)
 					states.offer(view);
+				if (storageGate && "publicationDelayed".equals(response.getString("type", "")))
+					states.offer(new JsonObject().add("matchId", response.get("matchId")).add("repairRequired", true));
+				if ("spectatorChange".equals(response.getString("type", ""))) {
+					spectatorChangeFrames++;
+					var record = response.get("record").asObject();
+					states.offer(new JsonObject().add("matchId", response.get("matchId")).add("revision", record.get("revision"))
+						.add("phase", record.getString("kind", "")));
+				}
 				if (JsonValue.NULL.equals(key) && "coachOffer".equals(response.getString("type", ""))) {
-					// The workload only needs the acting role's offered actions and their revision.
-					JsonObject sections = response.get("patch").asObject().get("sections").asObject();
+					lastCoachOffer = response;
+					JsonObject sections = response.get("patch") instanceof JsonObject patch ? patch.get("sections").asObject() : new JsonObject();
 					states.offer(new JsonObject(sections).set("matchId", response.get("matchId")).set("revision", response.get("revision")));
 				}
 				if (key != null && key.isString()) { var future = pending.remove(key.asString()); if (future != null) future.complete(response); } }

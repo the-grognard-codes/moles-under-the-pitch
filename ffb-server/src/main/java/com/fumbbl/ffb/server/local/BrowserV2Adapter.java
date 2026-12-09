@@ -492,16 +492,18 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					return;
 				}
 				JsonValue state = response.get("state");
-				LiveMatchTranscript transcript = publisher.transcript(id,
-					state != null && state.isObject() ? state.asObject() : new JsonObject());
-				if (outcome.publish() && "ACCEPTED".equals(response.getString("code", ""))
-					&& !"load".equals(request.getString("operation", "")) && !"concessionStatus".equals(request.getString("operation", ""))) publisher.acknowledgeCommit(connection, response, transcript);
-				else if ("load".equals(request.getString("operation", ""))) publisher.sendCoachSnapshot(connection, id, response, transcript);
-				else publisher.sendState(connection, response, transcript);
-				publisher.publishStopped(id, connection, response.getString("code", ""));
-				notifyComputerOfSetupOutcome(id, request, outcome, false);
-				if (outcome.publish()) {
-					publisher.publish(id, connection, state.asObject(), transcript);
+				try (var ignored = timing.span(BrowserRequestTiming.Phase.PUBLICATION)) {
+					LiveMatchTranscript transcript = publisher.transcript(id,
+						state != null && state.isObject() ? state.asObject() : new JsonObject());
+					if (outcome.publish() && "ACCEPTED".equals(response.getString("code", ""))
+						&& !"load".equals(request.getString("operation", "")) && !"concessionStatus".equals(request.getString("operation", ""))) publisher.acknowledgeCommit(connection, response, transcript);
+					else if ("load".equals(request.getString("operation", ""))) publisher.sendCoachSnapshot(connection, id, response, transcript);
+					else publisher.sendState(connection, response, transcript);
+					publisher.publishStopped(id, connection, response.getString("code", ""));
+					notifyComputerOfSetupOutcome(id, request, outcome, false);
+					if (outcome.publish()) {
+						publisher.publish(id, connection, state.asObject(), transcript);
+					}
 				}
 				return;
 			} else if (type == BrowserV2RequestType.MATCH_RESULT) {

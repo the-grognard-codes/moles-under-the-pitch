@@ -42,6 +42,7 @@ import com.fumbbl.ffb.option.GameOptionString;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.factory.SequenceGeneratorFactory;
+import com.fumbbl.ffb.server.local.BrowserRequestTiming;
 import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
 import com.fumbbl.ffb.server.match.bb2025.DecisionPeriodEnd;
 import com.fumbbl.ffb.server.match.bb2025.SkillMarkerProjection;
@@ -76,6 +77,7 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 /** One authoritative engine lifetime, initialized once or restored from a versioned private checkpoint. */
 public final class SetupSession {
+	private final BrowserRequestTiming timing = new BrowserRequestTiming();
 	private static final int MAX_MATCH_ARTIFACT_BYTES = CompletedMatch.MAX_BYTES;
 	private static final int MATCH_ARTIFACT_RESERVE_BYTES = 1024 * 1024;
 	public static final String LEGACY_RUNTIME = "ffb-3.4.0-bb2025-r2.2";
@@ -607,7 +609,7 @@ public final class SetupSession {
 				if (pendingFormat4 != null) {
 					// Larger records can only travel through an authorized history read.
 					String record = compactCapture.record();
-					committedCoachRecord = record.length() <= 256 * 1024 ? record : null;
+					committedCoachRecord = retainForCoachDelivery(record) ? record : null;
 					committedFormat4 = pendingFormat4;
 					pendingFormat4 = null;
 				}
@@ -1482,10 +1484,12 @@ public final class SetupSession {
 	}
 
 	private JsonObject reply(String requestId, String code, boolean duplicate, String role, JsonArray setupErrors) {
-		JsonObject response = new SetupStateReply().create(requestId, failed ? "SESSION_UNAVAILABLE" : code,
-			!failed && duplicate, failed ? JsonValue.NULL : liveView(role));
-		if (!failed && "ILLEGAL_SETUP".equals(code) && setupErrors != null) response.add("setupErrors", setupErrors);
-		return response;
+		try (var ignored = timing.span(BrowserRequestTiming.Phase.PUBLICATION)) {
+			JsonObject response = new SetupStateReply().create(requestId, failed ? "SESSION_UNAVAILABLE" : code,
+				!failed && duplicate, failed ? JsonValue.NULL : liveView(role));
+			if (!failed && "ILLEGAL_SETUP".equals(code) && setupErrors != null) response.add("setupErrors", setupErrors);
+			return response;
+		}
 	}
 
 	private JsonArray setupErrors(IDialogParameter dialog) {
@@ -1513,6 +1517,10 @@ public final class SetupSession {
 	}
 
 	boolean usesCompactStorage() { return compact; }
+	static boolean retainForCoachDelivery(String record) {
+		return record.length() <= 256 * 1024;
+	}
+
 	CoachChange compactCoachChange(int revision) {
 		if (failed || committedCoachRecord == null || revision != this.revision) return null;
 		var transcript = new CompactCoachTranscript(document);

@@ -385,6 +385,8 @@ The internal account ID belongs in the private receipt. See the [implementation 
 - With the resident cache full, a large match finishes, both coaches read it, and another match is served meanwhile. The evidence reports rows and bytes, worker p99, queue wait, peak and retained heap at 768 MiB, and releases. This carries #593's queue stall, #594's full cache and #596's long human match.
 - It runs on the production path, not a prototype, including delivery to both coaches and three spectators. It proves a repair outside the tail on the new storage. Limits for one record, page, tail and resident cache are verified. Ticket 7a defines the durable ones.
 
+See the [19a cutover decision and reproduction instructions](match-state-sync-19a-outcome.md).
+
 ### 19b. Proof after the rollout
 
 **What it delivers:** A sustained soak on the final code, compared with #650's baseline.
