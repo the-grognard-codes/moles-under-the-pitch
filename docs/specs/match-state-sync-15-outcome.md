@@ -6,6 +6,8 @@ Each resident match can retain 32 public record envelopes and their starting key
 
 When the requested base has left the tail, the authorized snapshot updates the live board. Forward playback keeps its cursor and requests the intervening records. The public range reader serves resident records, compact rows, completed artifacts or the transcript in a validated legacy checkpoint. A history read can run on a cold worker without installing an engine session.
 
+Spectators on the test-only compact store can negotiate public changes so they can use the same catch-up path as legacy spectators. This combines the spectator delivery protocol from ticket 14 with the compact public projection introduced for coaches in ticket 13b. [Spectator delivery (#673)](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/673) Â· [Compact coach delivery (#709)](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/709)
+
 ## Regression coverage
 
 - The tail tests exercise 33 records, exactly 65,536 bytes and one extra byte. They check the next page and the final role-specific offer.
@@ -13,14 +15,16 @@ When the requested base has left the tail, the authorized snapshot updates the l
 - The compact-store integration exercises a two-coach repair, compares resident records with stored pages, and reads finished history on a cold worker after the native snapshot has been made unreadable. The legacy cold-read test withdraws access before delivery and checks that the resident session count stays zero.
 - The production Chromium journey exercises a spectator tail hit and snapshot fallback, including the order of recovered Game Log entries.
 
-The MariaDB-backed two-coach journey measured 92.61 ms at p99 in the persistence CI job and 62.43 ms in a focused run. Each measured 41 moves after ten warm-ups, including delivery through the live adapter. The ADR 0006 budget is 100 ms.
+The MariaDB-backed compact two-coach journey measured 92.61 ms at p99 in the persistence CI job and 62.43 ms in a focused run. Each measured 41 moves after ten warm-ups, including delivery through the live adapter. The ADR 0006 budget is 100 ms.
+
+On legacy storage, the MariaDB healthy-worker benchmark measured 89.52 ms action p99 across 200 actions and 43.68 ms load p99 across 800 loads. Two coach accounts took actions with one snapshot subscriber and a synthetic identity provider (`JdbcHealthyWorkerMariaDbTest`, `JDBC_BOUNDS_PUBLICATION_PEERS=1`). This exercises checkpoint upkeep when no viewer requests changes. Each of the 20 measured matches ran for ten actions after restore, so the result does not measure eviction at the 32-record limit or two change-capable coaches on legacy storage.
 
 ## Worker validation
 
-The Maven test suite, clean install, four Java shards, native coverage gate and fresh-database persistence contracts passed. Static delivery passed all 636 browser unit tests and verified the development and production Hosting artifacts.
+The implementation passed the Maven test suite, clean install, four Java shards, native coverage gate and fresh-database persistence contracts. For the outcome report correction on PR head `9a496a9`, static delivery passed all 642 browser unit tests and verified both development and production Hosting artifacts. The focused Chromium catch-up journey and local review tools also passed.
 
 ## Integration with live keyframes
 
 If a live keyframe arrives across a gap, the browser keeps the latest such frame. When catch-up reaches its revision, playback receives the corrected public state and the browser reports any drift. If a keyframe instead corrects an already presented revision, the live baseline and subsequent moves use the correction. The Game Log and playback page already delivered for that revision keep their original state until reloaded. This avoids presenting the move twice.
 
-An admitted drift report uses the adapter’s usual player or spectator access check. A denial updates the connection’s publication authorization through the same path as a denied match read.
+An admitted drift report uses the adapterâ€™s usual player or spectator access check. A denial updates the connectionâ€™s publication authorization through the same path as a denied match read.
