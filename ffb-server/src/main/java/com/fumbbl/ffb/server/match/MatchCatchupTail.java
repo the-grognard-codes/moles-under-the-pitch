@@ -5,6 +5,7 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
 import java.util.ArrayDeque;
+import java.util.function.BiPredicate;
 
 /** Worker-local public records and the settled public keyframe for the first retained record. */
 final class MatchCatchupTail {
@@ -84,17 +85,10 @@ final class MatchCatchupTail {
         int first = latest - entries.size() + 1;
         if (keyframe == null || currentRevision != latest || from < first || from > latest) return null;
         var page = new PublicTranscriptPage(from, latest + 1, limit);
-        var view = frameView();
-        int revision = first;
-        for (var entry : entries) {
-            var envelope = JsonObject.readFrom(entry.json());
-            if (revision > first) view = apply(view, envelope);
-            if (revision >= from) {
-                var record = new JsonObject(envelope.get("record").asObject()).remove("patch").add("state", view);
-                if (!page.add(record, new Utf8Size().bytes(record.toString())) || revision - from + 1 == limit) break;
-            }
-            revision++;
-        }
+        walk(from, limit, (record, view) -> {
+            var expanded = new JsonObject(record).remove("patch").add("state", view);
+            return page.add(expanded, new Utf8Size().bytes(expanded.toString()));
+        });
         return page.json();
     }
 
@@ -102,17 +96,31 @@ final class MatchCatchupTail {
         if (keyframe == null || state.getInt("revision", -1) != latest || base > latest
             || base < latest - entries.size()) return null;
         var records = new JsonArray();
-        var view = frameView();
-        int revision = latest - entries.size();
-        for (var entry : entries) {
-            var envelope = JsonObject.readFrom(entry.json());
-            if (++revision > latest - entries.size() + 1) view = apply(view, envelope);
-            if (revision > base) records.add(envelope.get("record"));
-            if (records.size() == PublicTranscriptPage.MAX_RECORDS) break;
-        }
+        var view = walk(base + 1, PublicTranscriptPage.MAX_RECORDS, (record, settled) -> {
+            records.add(record);
+            return true;
+        });
         var patch = base + records.size() == latest
             ? new MatchViewPatch().between(view, state) : JsonValue.NULL;
         return new JsonObject().add("matchId", state.get("matchId")).add("base", base)
             .add("revision", latest).add("records", records).add("offer", patch);
+    }
+
+    /** Visit a bounded range and return the settled view reached, including for an empty final repair page. */
+    private JsonObject walk(int from, int limit, BiPredicate<JsonObject, JsonObject> visitor) {
+        int first = latest - entries.size() + 1;
+        int revision = first;
+        int visited = 0;
+        var view = frameView();
+        for (var entry : entries) {
+            var envelope = JsonObject.readFrom(entry.json());
+            if (revision > first) view = apply(view, envelope);
+            if (revision >= from) {
+                boolean accepted = visitor.test(envelope.get("record").asObject(), view);
+                if (!accepted || revision - from + 1 == limit) break;
+            }
+            revision++;
+        }
+        return view;
     }
 }

@@ -376,7 +376,7 @@ class ActiveMatchPublisherTest {
 			publisher.enrollPlayer(coach, mock(AuthenticatedPrincipal.class), "match");
 			publisher.enableCoachChanges(coach);
 			publisher.sendCoachSnapshot(coach, "match", new JsonObject(reply).add("requestId", "load"),
-				publisher.transcript("match", state));
+				publisher.transcript("match", state), -1);
 		}
 		when(setup.publishedState("match", "away", false)).thenReturn(new JsonObject(reply));
 		var transcript = publisher.transcript("match", state);

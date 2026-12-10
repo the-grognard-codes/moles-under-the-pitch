@@ -14,10 +14,6 @@ public record CoachChange(String publicFrame, JsonObject state) {
             .add("requestId", JsonValue.NULL).add("code", "ACCEPTED").add("record", record).toString(), state);
     }
 
-    public JsonObject record() {
-        return JsonObject.readFrom(publicFrame).get("record").asObject();
-    }
-
     /** The compact committed projection and its legacy transcript equivalent share a cadence. */
     public static boolean keyframeRevision(int revision) {
         return revision > 0 && revision % Format4Json.KEYFRAME_INTERVAL == 0;

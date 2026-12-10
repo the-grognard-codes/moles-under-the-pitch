@@ -107,6 +107,35 @@ class BrowserV2LiveTranscriptTest {
 		assertNull(joined.get("coachChanges"));
 	}
 
+	@Test void deniedSpectatorDriftReportStopsSubsequentPublications() throws Exception {
+		Fixture fixture = new Fixture();
+		when(fixture.setup.supportsSpectatorChanges(MATCH)).thenReturn(true);
+		Connection coach = fixture.connect("home", false);
+		Connection viewer = new Connection();
+		fixture.adapter.receive(viewer, request("authenticate", "viewer").add("bearer", "spectator")
+			.add("liveTranscript", true).add("liveKeyframes", true).toString());
+		fixture.adapter.receive(viewer, request("watch", "watch").add("matchId", MATCH).add("spectatorChanges", true).toString());
+		JsonObject recorded = state(32).add("callerRole", "home");
+		when(fixture.setup.coachChange(MATCH, 32)).thenReturn(new CoachChange(new JsonObject().add("revision", 32), recorded));
+		var first = outcome("move", 32, true);
+		var next = outcome("next", 33, true);
+		when(fixture.setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class)))
+			.thenReturn(first, next);
+		fixture.mutate(coach);
+		assertEquals(recorded, viewer.messages.getLast().get("keyframe"));
+
+		doThrow(new MatchService.Failure("AUTHORIZATION")).when(fixture.access).spectatorTranscript(fixture.spectator, MATCH);
+		fixture.adapter.receive(viewer, request("matchDrift", "report").add("matchId", MATCH).add("revision", 32)
+			.add("clientBuild", "development").add("paths", new JsonArray().add("homeScore")).toString());
+		JsonObject denial = viewer.messages.getLast();
+		assertEquals("report", denial.getString("requestId", ""));
+		assertEquals("AUTHORIZATION", denial.getString("code", ""));
+		viewer.messages.clear();
+		fixture.mutate(coach);
+		assertEquals(33, coach.messages.getLast().get("state").asObject().getInt("revision", -1));
+		assertTrue(viewer.messages.isEmpty());
+	}
+
 	@Test void liveKeyframesShareTheSettledViewAndReportOnlyOnceWithAllowlistedPaths() throws Exception {
 		Fixture fixture = new Fixture();
 		when(fixture.setup.supportsCoachChanges(MATCH)).thenReturn(true);

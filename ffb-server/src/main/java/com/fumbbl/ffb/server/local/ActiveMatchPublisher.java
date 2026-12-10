@@ -184,10 +184,6 @@ final class ActiveMatchPublisher {
 		else liveTranscriptConnections.remove(connection);
 	}
 
-	void sendCoachSnapshot(BrowserConnection connection, String matchId, JsonObject response, LiveMatchTranscript transcript) {
-		sendCoachSnapshot(connection, matchId, response, transcript, -1);
-	}
-
 	void sendCoachSnapshot(BrowserConnection connection, String matchId, JsonObject response, LiveMatchTranscript transcript, int repairBase) {
 		if ("ACCEPTED".equals(response.getString("code", "")) && enrollCoachChanges(connection, matchId)) {
 			response.add("coachChanges", true);
