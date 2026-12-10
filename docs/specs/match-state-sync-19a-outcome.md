@@ -1,6 +1,6 @@
 # Format-4 storage cutover decision (#678)
 
-**Hold #680 pending diagnosis of the revision-132 coach Game Log failure.** The isolated run on PR head `f1df1aac` passed every measured ADR 0014 decision 29 budget and the ADR 0006 whole-worker limit. Both coaches and all three spectators received live changes. The earlier spectator and tail-cap failures tracked by #754 and #755 cleared on this head. Docker Compose validation on the maintainer’s host is outstanding.
+**Proceed with #680 once the storage gate passes under Docker Compose on the maintainer’s host.** The isolated run on PR head `f1df1aac` passed every measured ADR 0014 decision 29 budget and the ADR 0006 whole-worker limit. Both coaches and all three spectators received live changes. The merge from main at `f1df1aac` brought in #753, which fixed spectator delivery (#754) and the resident tail cap (#755). The maintainer accepted the risk of the earlier revision-132 Game Log failure.
 
 ## Reproduce the gate
 
@@ -27,9 +27,9 @@ The gate records the checkout revision and flags working tree changes. Maven and
 
 No other validation jobs ran during the capture. The 32 resident slots were occupied, the long match reached revision 884, and both coaches read the result. Chromium repaired the 73-revision gap and rendered the final Game Log at 1280 × 660 and 390 × 844.
 
-The earlier spectator failure came from `SetupApplication.supportsSpectatorChanges` requiring the legacy transcript. This head delegates to `supportsCoachChanges`, which accepts compact storage (#754). The tail now charges the encoded public record and anchor against 64 KiB and rejects the oversized probe (#755). Decision 29 permits a one-record or empty tail. `MatchCatchupTailTest` also checks eviction on the 33rd record and the exact 64 KiB boundary, including the page available after eviction.
+The earlier spectator failure came from `SetupApplication.supportsSpectatorChanges` requiring the legacy transcript. PR #753 made it delegate to `supportsCoachChanges`, which accepts compact storage. The same PR made the tail count the encoded public record and anchor toward the 64 KiB cap. Both fixes reached this branch through the merge from main at `f1df1aac`. All three spectators received changes and the tail rejected the oversized probe, providing end-to-end evidence for closing #754 and #755 as completed by #753. Decision 29 permits a one-record or empty tail. `MatchCatchupTailTest` also checks eviction on the 33rd record and the exact 64 KiB boundary, including the page available after eviction.
 
-The revision-132 Game Log read previously returned `PERSISTENCE_FAILED`. That checkout omitted history reads from persistence exception logging, and the original raw log is unavailable here. On this head the away coach requested records 124–131 across the revision-128 keyframe. The gate checked all eight revisions and continued. The log contains no `phase=history-read` failure. The original exception, SQL state and resource limit remain unknown. Keep this read failure open for diagnosis before cutover. A recurrence now logs the request ID, exception class, SQL state and driver error code through `MatchPersistenceLog`.
+The revision-132 Game Log read previously returned `PERSISTENCE_FAILED`. That checkout omitted history reads from persistence exception logging, and the original raw log is unavailable here. On this head the away coach requested records 124–131 across the revision-128 keyframe. The gate checked all eight revisions and continued. The log contains no `phase=history-read` failure. The original exception, SQL state and resource limit remain unknown. The maintainer accepted this risk for #680. If the failure recurs, the `history-read` entry from `MatchPersistenceLog` will record the request ID, exception class, SQL state and driver error code for diagnosis.
 
 The earlier whole-worker run on `1738fdc94` exceeded 100 ms for ordinary and keyframe moves in both halves and for late restore loads. The isolated measurements below meet that limit. Host sensitivity remains a reason to check the maintainer’s Compose run.
 
@@ -102,7 +102,7 @@ Retained heap after GC 51546536 bytes. Residents after completion 32, completed 
 
 ## Verification with the additional instrumentation
 
-A second isolated capture on `f1df1aac` with the working tree changes in this PR fix passed all measured checks. It ran 892 revisions, including terminal playback on desktop and mobile. The revision-132 Game Log read took 14.69 ms on the worker (13.11 ms in the clean-head run). Neither log contains a history-read exception.
+The second isolated capture used `f1df1aac` plus a `COMPUTER_NOTIFICATION` timing span and a resident-tail sample just before each engine release. The updated `run.sh` recorded the checkout revision and working tree status and streamed Maven output to stdout and the run log through `tee`. This capture passed all measured checks over 892 revisions, including terminal playback on desktop and mobile. The revision-132 Game Log read took 14.69 ms on the worker (13.11 ms in the clean-head run). Neither log contains a history-read exception.
 
 | Move group | Samples | Five-recipient delivery p99 | Coach offer construction p99 | Computer-coach notification p99 | Whole worker p99 |
 | --- | ---: | ---: | ---: | ---: | ---: |
