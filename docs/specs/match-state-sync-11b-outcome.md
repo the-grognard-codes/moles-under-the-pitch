@@ -78,3 +78,19 @@ connected and with an account lacking PROCESS. After disconnecting that
 session, the authorized rehearsal account cleared the game tables. The ordered
 retained-table dumps matched, and the paired rollback restored the original
 build and data.
+
+### Verification after #761 and #758
+
+On both the merged candidate (`32f59b67f`) and its main parent
+(`3ae56decc`), the first repeated full-time sample returned
+`VIEW_UNAVAILABLE`. The fixture had rewound the database while the
+spectators could still request the terminal record for repair. Each
+spectator now reads and verifies that terminal snapshot before the rewind.
+
+The corrected local MariaDB gate delivered 893 contiguous revisions to both
+coaches and all three spectators with zero deferred reloads. Both halves
+completed 100 full-time samples each. Ordinary worker p99 was 43.60 ms in
+the first half and 32.32 ms in the second, within the 100 ms budget.
+Chromium verified gap repair and full-time playback at both desktop and
+mobile sizes. The shared-stack decision still requires the maintainer-host
+Compose gate.
