@@ -254,7 +254,8 @@ class BrowserPreparedMatchAdapterTest {
             adapter.receive(ac, choice.toString());
             assertTrue(JsonObject.readFrom(away.get(1)).getBoolean("duplicate", false));
             assertEquals(1, home.size());
-            assertEquals("FULL_TIME", JsonObject.readFrom(home.get(0)).get("state").asObject().getString("phase", null));
+            assertEquals("coachOffer", last(home).getString("type", null));
+            assertEquals(1, last(home).getInt("revision", -1));
             adapter.receive(ac, choice.toString());
             assertEquals(1, home.size()); assertEquals(1, writes[0]);
             assertEquals(before, engine.toJsonValue().toString());
@@ -319,7 +320,7 @@ class BrowserPreparedMatchAdapterTest {
         adapter.receive(slow, choice.toString());
         assertTrue(!open[0]);
         assertEquals(publications + 1, home.size());
-        assertEquals(1, last(home).get("state").asObject().getInt("revision", -1));
+        assertEquals(1, last(home).getInt("revision", -1));
         String acceptedState = engine.toJsonValue().toString();
         adapter.disconnect(slow);
         away.clear(); authenticate(adapter, ac, "away"); adapter.receive(ac, load.toString());
@@ -363,7 +364,7 @@ class BrowserPreparedMatchAdapterTest {
 
     private void authenticate(BrowserV2Adapter adapter, BrowserConnection connection, String bearer) {
         adapter.receive(connection, new JsonObject().add("version", 2).add("type", "authenticate")
-            .add("requestId", "auth").add("bearer", bearer).toString());
+            .add("requestId", "auth").add("liveTranscript", true).add("coachChanges", true).add("bearer", bearer).toString());
     }
     private Object field(Object target, String name) throws Exception {
         Field field = target.getClass().getDeclaredField(name); field.setAccessible(true); return field.get(target);

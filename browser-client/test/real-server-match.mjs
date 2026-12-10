@@ -62,15 +62,16 @@ async function observe(context, role) {
     const Native = window.WebSocket;
     window.__acceptance = { socket: null, incoming: [], outgoing: [] };
     (window.matchStateObserver ??= new EventTarget()).addEventListener('applied', ({ detail }) => {
-      if (window.__acceptance.lastWireType === 'coachRecord' || window.__acceptance.lastWireType === 'coachOffer')
-        window.__acceptance.incoming.push(detail.message);
+      if (detail.message.type === 'setupState' || detail.message.type === 'stagedPlacement')
+        window.__acceptance.incoming.push({ ...detail.message, type: 'setupState', state: detail.state });
+      else if (detail.message.requestId === null) window.__acceptance.incoming.push(detail.message);
     });
     window.WebSocket = class extends Native {
       constructor(...args) {
         super(...args); window.__acceptance.socket = this;
         this.addEventListener('message', event => {
           const message = JSON.parse(event.data);
-          window.__acceptance.lastWireType = message.type;
+          if (message.type === 'setupState' && message.code === 'ACCEPTED' && message.state) return;
           if (message.type !== 'error' || !/AUTHENTICATION/.test(message.code)) window.__acceptance.incoming.push(message);
         });
       }
@@ -497,10 +498,10 @@ try {
   }
   if (!completedContinuation || !computer) await pages[1].goto(`${origin}/play/match?matchId=${matchId}${computer ? '&watch=1' : ''}`);
   if (completedContinuation) {
-    // Existing spectators received the terminal snapshot in the original run.
+    // Existing spectators received the terminal change in the original run.
     // A fresh spectator connection has public history, but no live-watch grant.
     for (const spectator of pages.slice(computer ? 1 : 2)) {
-      assert.equal((await wire(spectator, { type: 'watch', matchId })).code, 'NOT_FOUND');
+      assert.equal((await wire(spectator, { type: 'watch', spectatorChanges: true, matchId })).code, 'NOT_FOUND');
       assert.equal((await wire(spectator, { type: 'matchTranscript', matchId, from: 0, limit: 1 })).code, 'ACCEPTED');
       await spectator.close();
     }

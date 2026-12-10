@@ -44,13 +44,18 @@ try {
       requests.set(requestId, pending); socket.send(JSON.stringify({ version: 2, requestId, ...fields }));
     });
     const accepted = result => { if (result.reply.code !== 'ACCEPTED') throw Error(`NATIVE_${result.reply.code}`); return result; };
+    const load = async () => accepted(await send({ type: 'setup', operation: 'load', matchId }, false)).reply.state;
+    async function saveStatus(reply) {
+      const status = reply.patch?.sections.saveResume;
+      return status ? { revision: reply.revision, saveResume: status } : await load();
+    }
     let state, proposal;
     const samples = [];
     const record = (scenario, result) => samples.push({ scenario, requestId: result.reply.requestId, code: result.reply.code, rttMs: result.rtt, timing: result.timing });
     try {
-      accepted(await send({ type: 'authenticate', bearer: await client.auth.currentUser.getIdToken() }, false));
+      accepted(await send({ type: 'authenticate', liveTranscript: true, coachChanges: true, bearer: await client.auth.currentUser.getIdToken() }, false));
       accepted(await send({ type: 'diagnostics', operation: 'configure', enabled: true }, false));
-      state = accepted(await send({ type: 'setup', operation: 'load', matchId })).reply.state;
+      state = await load();
       if ((!checkpointPairs && state.phase !== 'PLAY') || state.saveResume?.status !== 'ACTIVE') throw Error('RETAINED_MATCH_NOT_ACTIVE_PLAY');
       const player = state.players.find(player => player.role === state.callerRole && player.x !== null);
       if (!checkpointPairs && !player) throw Error('RETAINED_PLAYER_UNAVAILABLE');
@@ -58,9 +63,9 @@ try {
         const advisory = () => send({ type: 'movementRange', matchId, expectedRevision: state.revision, playerId: player.id });
         if (!checkpointPairs) record(`warm-advisory-${repeat}`, accepted(await advisory()));
         const request = accepted(await send({ type: 'setup', operation: 'saveRequest', matchId, expectedRevision: state.revision }));
-        state = request.reply.state; proposal = state.saveResume.proposalId; record(`warm-mutation-${repeat}`, request);
+        state = await saveStatus(request.reply); proposal = state.saveResume.proposalId; record(`warm-mutation-${repeat}`, request);
         const canceled = accepted(await send({ type: 'setup', operation: 'saveCancel', matchId, expectedRevision: state.revision, proposalId: proposal }));
-        state = canceled.reply.state; proposal = null; record(`warm-cancel-${repeat}`, canceled);
+        state = await saveStatus(canceled.reply); proposal = null; record(`warm-cancel-${repeat}`, canceled);
         if (!checkpointPairs) {
           await new Promise(resolve => setTimeout(resolve, 5100));
           record(`expired-advisory-${repeat}`, accepted(await advisory()));

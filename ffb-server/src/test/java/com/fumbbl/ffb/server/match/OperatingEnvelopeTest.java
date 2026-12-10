@@ -199,18 +199,31 @@ class OperatingEnvelopeTest {
 					JsonObject state = homeSnapshot.get("state").asObject();
 					JsonObject awayState = accepted(away, setup(id, "load")).get("state").asObject();
 					if ("away".equals(state.getString("actor", ""))) state = awayState;
-					accepted(spectator, request("watch").add("matchId", id));
+					JsonObject recorded = recordedAt(home, id, state.getInt("revision", -1));
+					MatchViewPatch reducer = new MatchViewPatch();
+					accepted(spectator, request("watch").add("matchId", id).add("spectatorChanges", true));
 					for (int action = 0; action < 8; action++) {
 						Client actor = "home".equals(state.getString("actor", "")) ? home : away;
 						if (!state.get("actor").equals(state.get("callerRole")))
-							state = actor.publication(id, state.getInt("revision", -1));
+							state = accepted(actor, setup(id, "load")).get("state").asObject();
 						JsonObject command = action(id, state);
 						JsonObject reply = accepted(actor, command);
-						if (actor == home) {
-							assertEquals("coachOffer", reply.getString("type", ""));
-							assertTrue(reply.get("patch").isObject());
-							state = away.publication(id, reply.getInt("revision", -1));
-						} else state = reply.get("state").asObject();
+						assertEquals("coachOffer", reply.getString("type", ""));
+						Client peer = actor == home ? away : home;
+						int revision = reply.getInt("revision", -1);
+						var publication = peer.publication(id, revision);
+						var frame = peer.lastCoachRecord;
+						if (publication.getBoolean("repairRequired", false) || frame == null || !id.equals(frame.getString("matchId", ""))
+							|| frame.get("record").asObject().getInt("revision", -1) != revision) {
+							state = accepted(peer, setup(id, "load")).get("state").asObject();
+							recorded = recordedAt(peer, id, revision);
+						} else {
+							recorded = reducer.apply(recorded, new JsonObject(frame.get("record").asObject()).set("matchId", id));
+							boolean sameActor = recorded.get("actor").equals(reply.get("role"));
+							var offer = sameActor ? reply : peer.lastCoachOffer;
+							state = offer.get("patch") instanceof JsonObject ? reducer.apply(recorded, offer)
+								: accepted(sameActor ? actor : peer, setup(id, "load")).get("state").asObject();
+						}
 						accepted(home, request("currentMatches").add("after", JsonValue.NULL));
 						accepted(spectator, request("browse").add("includeDetails", true));
 						Thread.sleep(2000);
@@ -230,13 +243,13 @@ class OperatingEnvelopeTest {
 				JsonObject duplicate = accepted(homeActor ? home : away, durable);
 				report.add("reconnectEndToEndMs", (System.nanoTime() - reconnectStarted) / 1e6);
 				report.add("reconnectDuplicate", duplicate.getBoolean("duplicate", false)).add("reconnectRevisionUnchanged",
-					committed.get("state").asObject().getInt("revision", -1) == duplicate.get("state").asObject().getInt("revision", -2));
+					committed.getInt("revision", -1) == duplicate.getInt("revision", -2));
 				SetupApplication restored = new SetupApplication(nativeServer, matches, recovery, true, true);
 				JsonObject recovered = probe.control(() -> restored.handleWithOutcome("home", setup(id, "load").set("version", 1)).response());
 				report.add("durableRecoveryCode", recovered.getString("code", "missing")).add("durableRecoveryRevision",
 					recovered.get("state").asObject().getInt("revision", -1));
-				report.add("committedRevision", committed.get("state").asObject().getInt("revision", -2));
-                JsonObject restoredState = recovered.get("state").asObject(), committedState = committed.get("state").asObject();
+				report.add("committedRevision", committed.getInt("revision", -2));
+                JsonObject restoredState = recovered.get("state").asObject(), committedState = accepted(homeActor ? home : away, setup(id, "load")).get("state").asObject();
                 boolean sameState = true;
                 for (String field : List.of("revision", "phase", "actor", "players", "ball", "homeScore", "awayScore", "turnMode"))
                     sameState &= java.util.Objects.equals(committedState.get(field), restoredState.get(field));
@@ -342,19 +355,22 @@ class OperatingEnvelopeTest {
 	}
 	JsonObject request(String type) { return new JsonObject().add("version", 2).add("type", type).add("requestId", "envelope-" + ++sequence); }
 	JsonObject setup(String id, String operation) { return request("setup").add("matchId", id).add("operation", operation); }
+	private JsonObject recordedAt(Client coach, String id, int revision) throws Exception {
+		var page = accepted(coach, request("matchTranscript").add("matchId", id).add("from", revision).add("limit", 1));
+		return page.get("page").asObject().get("records").asArray().get(0).asObject().get("state").asObject();
+	}
 	private JsonObject action(String id, JsonObject state) {
 		for (JsonValue value : state.get("actions").asArray()) if ("endTurn".equals(value.asObject().getString("kind", "")))
 			return setup(id, "action").add("expectedRevision", state.getInt("revision", -1)).add("actionId", value.asObject().get("id"));
 		throw new AssertionError("Expected a regular turn for declared workload");
 	}
-	Client connect(String role) throws Exception { return connect(role, false); }
+	Client connect(String role) throws Exception { return connect(role, "home".equals(role) || "away".equals(role)); }
 	Client connect(String role, boolean coachChanges) throws Exception {
 		Client client = new Client();
 		clients.add(client);
 		if (role != null) {
-			JsonObject auth = request("authenticate").add("bearer", role);
-			if (storageGate && !coachChanges && !"home".equals(role)) auth.add("liveTranscript", true);
-			if (coachChanges) auth.add("liveTranscript", true).add("coachChanges", true);
+			JsonObject auth = request("authenticate").add("bearer", role).add("liveTranscript", true);
+			if (coachChanges) auth.add("coachChanges", true);
 			client.authentication = accepted(client, auth);
 			assertEquals(coachChanges, client.authentication.getBoolean("coachChanges", false));
 		}
@@ -394,9 +410,7 @@ class OperatingEnvelopeTest {
 				lastFrame = response.getString("type", "") + "/" + response.getString("code", "");
 				if ("coachRecord".equals(response.getString("type", ""))) lastCoachRecord = response;
 				JsonValue key = response.get("requestId");
-				if (JsonValue.NULL.equals(key) && "setupState".equals(response.getString("type", "")) && response.get("state") instanceof JsonObject view)
-					states.offer(view);
-				if (storageGate && "publicationDelayed".equals(response.getString("type", "")))
+				if ("publicationDelayed".equals(response.getString("type", "")))
 					states.offer(new JsonObject().add("matchId", response.get("matchId")).add("repairRequired", true));
 				if ("spectatorChange".equals(response.getString("type", ""))) {
 					spectatorChangeFrames++;

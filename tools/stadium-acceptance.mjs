@@ -23,7 +23,18 @@ for(const role of ['home','away','spectator']) {
 const server=await createServer({root:resolve('browser-client'),configFile:false,plugins:[{name:'native-stadium-host',configureServer(server){server.middlewares.use((req,res,next)=>{
   if(!/^\/(play|teambuilder)([/?]|$)/.test(req.url))return next();
   res.setHeader('Content-Type','text/html');
-  res.end('<style>html,body{margin:0;background:#101c2b;color:#edf5ff}body{font-family:Arial}#app{height:100vh}</style><div id="app"></div><script type="module">import {mountPlay,mountBuilder} from "/src/play-entry.tsx";const options={url:"ws://127.0.0.1:22235/browser/v2",getToken:async()=>window.testToken};(location.pathname==="/teambuilder"?mountBuilder:mountPlay)(document.getElementById("app"),options);</script>');
+  res.end(`<style>html,body{margin:0;background:#101c2b;color:#edf5ff}body{font-family:Arial}#app{height:100vh}</style>
+    <div id="app"></div><script type="module">
+      import { V2Client } from "/src/v2-client.ts";
+      import { mountPlay, mountBuilder } from "/src/play-entry.tsx";
+      const connect = V2Client.prototype.connect;
+      V2Client.prototype.connect = function(...args) {
+        window.stadiumClient = this;
+        return connect.apply(this, args);
+      };
+      const options = { url: "ws://127.0.0.1:22235/browser/v2", getToken: async () => window.testToken };
+      (location.pathname === "/teambuilder" ? mountBuilder : mountPlay)(document.getElementById("app"), options);
+    </script>`);
 });
 }}],server:{host:'127.0.0.1',port:5173,strictPort:true}});
 let browser;
@@ -44,13 +55,19 @@ async function assertVenue(page,host){
 
 let authoritative;
 const request=async(page,operation,fields={})=>{
- const state=authoritative??await latest(page);const input={version:2,type:'setup',operation,requestId:crypto.randomUUID(),matchId:state.matchId,expectedRevision:state.revision,...fields};
- return authoritative=await page.evaluate(input=>new Promise((resolve,reject)=>{const socket=window.nativeSocket;
- const timer=setTimeout(()=>reject(Error('Native request timeout')),10000);
- const handle=event=>{const item=JSON.parse(event.data);if(item.requestId!==input.requestId)return;socket.removeEventListener('message',handle);clearTimeout(timer);if(item.code!=='ACCEPTED')reject(Error('Native request rejected: '+item.code));else resolve(item.state);};
- socket.addEventListener('message',handle);socket.send(JSON.stringify(input));}),input);
+ const state=authoritative??await latest(page);
+ const requestId=await page.evaluate(input=>window.stadiumClient.request('setup',input,true),{
+   operation,matchId:state.matchId,expectedRevision:state.revision,...fields
+ });
+ await page.waitForFunction(({requestId,revision,stageSeq})=>{
+   const refusal=window.nativeIncoming.find(message=>message.requestId===requestId&&message.code!=='ACCEPTED');
+   if(refusal)throw Error('Native request rejected: '+refusal.code);
+   const view=window.stadiumClient.state;
+   return view&&(view.revision>revision||view.revision===revision&&(view.stageSeq??0)>stageSeq);
+ },{requestId,revision:state.revision,stageSeq:state.stageSeq??0});
+ return authoritative=await latest(page);
 };
-const latest=page=>page.evaluate(()=>window.nativeIncoming.filter(item=>item.type==='setupState'&&item.state).at(-1)?.state);
+const latest=page=>page.evaluate(()=>window.stadiumClient.state);
 try {
   await server.listen();
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ?? (process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined)});
@@ -101,7 +118,7 @@ try {
     for(let step=0;game.prompt&&step<6;step++){
       const actor=game.prompt.actor==='home'?actualHome:away;
       game=await request(actor,'choice',{promptId:game.prompt.id,optionId:game.prompt.kind==='coin'?'heads':'receive'});
-      await actualHome.waitForFunction(revision=>window.nativeIncoming.some(item=>item.state?.revision===revision),game.revision);
+      await actualHome.waitForFunction(revision=>window.stadiumClient.state?.revision===revision,game.revision);
     }
     for(let setup=0;game.phase==='SETUP'&&setup<2;setup++){
       const actor=game.actor==='home'?actualHome:away,role=game.actor;
@@ -110,7 +127,7 @@ try {
       const positions=[[12,6],[12,7],[12,8],[10,3],[10,5],[10,9],[10,11],[8,4],[8,6],[8,8],[8,10]];
       for(let i=0;i<11;i++)game=await request(actor,'place',{playerId:players[i].id,to:{x:role==='home'?positions[i][0]:25-positions[i][0],y:positions[i][1]}});
       game=await request(actor,'confirm');
-      await actualHome.waitForFunction(revision=>window.nativeIncoming.some(item=>item.state?.revision===revision),game.revision);
+      await actualHome.waitForFunction(revision=>window.stadiumClient.state?.revision===revision,game.revision);
     }
     assert.equal(game.phase,'READY_FOR_KICKOFF');
     await assertVenue(actualHome,homeRoster);
@@ -118,7 +135,7 @@ try {
     const motion=await observeStadiumMotion(actualHome);
     assert.equal((await latest(actualHome)).revision,revisionBefore,'ambient movement cannot advance native match state');
     motionObservations.push({host:homeRoster,nativeRevisionStable:true,...motion});
-    for(const page of rolePages)await page.waitForFunction(revision=>window.nativeIncoming.some(item=>item.state?.revision===revision),game.revision);
+    for(const page of rolePages)await page.waitForFunction(revision=>window.stadiumClient.state?.revision===revision,game.revision);
     for(const [index,page] of rolePages.entries()) {
       await page.getByLabel('Live match pitch').waitFor();
       const state=await latest(page);

@@ -36,6 +36,16 @@ test('confirmed concession reads native revision then submits exactly one retain
   assert.match(notices.at(-1).text, /Concession accepted/);
 });
 
+test('a correlated offer or receipt settles the concession while the match view needs repair', () => {
+  for (const type of ['coachOffer', 'coachReceipt']) {
+    const { flow, notices } = fixture();
+    flow.begin(matchId);
+    flow.receive(loaded());
+    assert.equal(flow.receive({ type, requestId: 'mutation', code: 'ACCEPTED' }), true);
+    assert.match(notices.at(-1).text, /Concession accepted/);
+  }
+});
+
 test('completed and unavailable reads never submit concession, and a disconnect cancels only the read', () => {
   for (const reply of [loaded('FULL_TIME'), { type: 'error', requestId: 'read', code: 'NOT_FOUND' },
     { type: 'setupState', requestId: 'read', code: 'SESSION_UNAVAILABLE', state: null },

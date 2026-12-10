@@ -466,7 +466,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       if (message.type === 'pending' && message.mutation && message.requestType === 'setup'
         && ['action', 'route', 'movement'].includes(message.operation)
         && !connection.liveTranscript && connection.state?.matchId === matchId) requestLog(true);
-      if (window.matchStateObserver && (message.type === 'setupState' && message.state || message.type === 'matchTranscript'))
+      if (window.matchStateObserver && (message.type === 'setupState' && message.state || message.type === 'matchTranscript' || message.type === 'stagedPlacement'))
         window.matchStateObserver.dispatchEvent(new CustomEvent('applied', {
           detail: { state: connection.state, recorded: connection.appliedRecord, message },
         }));
@@ -709,6 +709,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         && !(message.type === 'error' && message.code === 'REPLAY_UNSUPPORTED')
         && !['READY', 'INVITED', 'UNAVAILABLE', 'ILLEGAL_SETUP'].includes(message.code)) setError(message.code === 'NOT_FOUND' && matchRoute
           ? 'This match is unavailable for this account. Return to game setup and choose one of your current games.'
+          : message.code === 'RELOAD_REQUIRED' ? 'Reload this tab to use the current match client.'
           : message.code === 'MATCH_SIZE_LIMIT' ? 'The safe size limit has been reached for this match. Other matches remain available.'
           : message.code === 'MATCH_QUARANTINED' ? "This match is unavailable after a server memory failure. Reloads are paused for up to 30 minutes; an administrator can clear the pause. Other matches are available."
           : message.code.replaceAll('_', ' '));

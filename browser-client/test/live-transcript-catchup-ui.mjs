@@ -11,18 +11,18 @@ await server.listen();
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
   || (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : undefined) });
 try {
-  for (const delivery of ['latest page', 'full state only', 'coach offer without record', 'spectator change after a gap', 'spectator tail repair']) {
+  for (const delivery of ['reload desktop', 'reload mobile', 'coach offer without record', 'spectator change after a gap', 'spectator tail repair']) {
     const coachChanges = delivery === 'coach offer without record';
     const tailRepair = delivery === 'spectator tail repair';
     const spectator = tailRepair || delivery === 'spectator change after a gap';
     const needsRepair = coachChanges || spectator;
-    const liveFrame = delivery === 'latest page';
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const reload = delivery.startsWith('reload');
+    const page = await browser.newPage({ viewport: delivery === 'reload mobile' ? { width: 390, height: 844 } : { width: 1440, height: 900 }, colorScheme: delivery === 'reload mobile' ? 'dark' : 'light' });
     page.setDefaultTimeout(6000);
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.route('**/play/match?**', route => route.fulfill({ contentType: 'text/html', body:
       '<div id="app"></div><script type="module">import {mountPlay} from "/src/play-entry.tsx"; mountPlay(document.getElementById("app"), {environment:"dev",url:"ws://unused",getToken:async()=>"token"});</script>' }));
-    await page.addInitScript(({ journey, coachChanges, spectator, tailRepair }) => {
+    await page.addInitScript(({ journey, coachChanges, spectator, tailRepair, reload }) => {
       const transport = { frame: journey.frames[0], reads: [], deliveredStates: [], pending: null, loads: 0, holdLoad: false, releaseLoad: null, chat: [] };
       window.testTransport = transport;
       window.WebSocket = class {
@@ -42,6 +42,7 @@ try {
           });
           if (request.type === (spectator ? 'watch' : 'setup')) {
             transport.loads++;
+            if (reload) return queueMicrotask(() => reply({ type: 'error', code: 'RELOAD_REQUIRED' }));
             const loaded = () => {
               if (tailRepair && request.repairBase !== undefined) {
                 const all = transport.frame.records;
@@ -76,14 +77,11 @@ try {
         }
         close() { this.readyState = 3; this.onclose?.(); }
       };
-      window.flushCoalesced = ({ liveFrame, historyOnly = false }) => {
-        // Model the tested server boundary: revisions 3 and 4 are superseded by full state 5.
+      window.flushCoalesced = () => {
+        // Revisions 3 and 4 were missed while the tab was stalled.
         for (const frame of journey.frames.slice(1)) transport.pending = frame;
         transport.frame = transport.pending; transport.pending = null;
         const frame = transport.frame, revision = frame.state.revision;
-        if (liveFrame || historyOnly) window.testSocket.emit({version:2,type:'matchTranscript',requestId:null,code:'ACCEPTED',matchId:frame.state.matchId,
-          page:{formatVersion:2,from:revision,next:revision+1,total:revision+1,records:[frame.records.at(-1)]}});
-        if (historyOnly) return;
         transport.deliveredStates.push(revision);
         if (spectator) {
           const { state, ...record } = frame.records.at(-1);
@@ -92,16 +90,24 @@ try {
             status:{baseRevision:revision,sections:{callerRole:'spectator'},removeSections:[],players:[],removePlayers:[]}});
         } else if (coachChanges) window.testSocket.emit({version:2,type:'coachOffer',requestId:null,code:'ACCEPTED',duplicate:false,
           matchId:frame.state.matchId,revision,role:frame.state.callerRole,patch:null});
-        else window.testSocket.emit({version:2,type:'setupState',requestId:null,code:'ACCEPTED',duplicate:false,state:frame.state});
       };
-    }, { journey, coachChanges, spectator, tailRepair });
+    }, { journey, coachChanges, spectator, tailRepair, reload });
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/play/match?matchId=${journey.frames[0].state.matchId}${spectator ? '&watch=1' : ''}`);
+    if (reload) {
+      const prompt = page.getByText('Reload this tab to use the current match client.', { exact: true });
+      await prompt.waitFor();
+      const box = await prompt.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= page.viewportSize().width);
+      assert.equal(await page.evaluate(() => window.testTransport.loads), 1);
+      await page.close();
+      continue;
+    }
     const log = page.getByRole('log', { name: 'Authoritative match events' }); await log.waitFor();
     await page.waitForFunction(() => document.querySelector('[role="log"] [data-revision="2"]'));
-    await page.evaluate(liveFrame => window.flushCoalesced({ liveFrame }), liveFrame);
+    await page.evaluate(() => window.flushCoalesced());
     await page.waitForFunction(() => document.querySelector('[role="log"] [data-revision="5"]'));
     const reads = await page.evaluate(() => window.testTransport.reads);
-    const expectedReads = [{from:0,next:3},{from:3,next:liveFrame ? 5 : 6}];
+    const expectedReads = [{from:0,next:3},{from:3,next:6}];
     if (needsRepair) expectedReads.splice(1, 0, {from:2,next:3});
     if (tailRepair) expectedReads.pop();
     else if (needsRepair) expectedReads.push({from:5,next:6});
@@ -112,9 +118,8 @@ try {
     assert.deepEqual(await page.evaluate(() => window.testTransport.deliveredStates), [5], 'Intermediate states were not pushed');
     for (const revision of [3,4,5]) assert.ok(await log.locator(`[data-revision="${revision}"]`).count(), `Recovered revision ${revision}`);
     const before = await log.locator('p').count();
-    await page.evaluate(options => window.flushCoalesced(options), { liveFrame, historyOnly: needsRepair });
-    assert.equal(await log.locator('p').count(), before, 'Duplicate latest delivery does not duplicate history');
-    assert.deepEqual(await page.evaluate(() => window.testTransport.reads), reads, 'Complete history needs no duplicate read');
+    if (spectator) await page.evaluate(() => window.flushCoalesced());
+    assert.equal(await log.locator('p').count(), before, 'Duplicate delivery does not duplicate history');
     await page.evaluate(() => {
       window.testTransport.holdLoad = true;
       window.testSocket.emit({version:2,type:'publicationDelayed',requestId:null,code:'PUBLICATION_DELAYED',matchId:window.testTransport.frame.state.matchId,family:'STATE'});
@@ -131,5 +136,5 @@ try {
     await page.getByText('Recovered delayed chat', {exact:true}).waitFor();
     assert.deepEqual(errors, []); await page.close();
   }
-  console.log('PASS: full states, coach offers and spectator changes recover each missing transcript revision through the production browser page.');
+  console.log('PASS: stale tabs prompt for reload. Coach offers and spectator changes recover each missing transcript revision through the production browser page.');
 } finally { await browser.close(); await server.close(); }

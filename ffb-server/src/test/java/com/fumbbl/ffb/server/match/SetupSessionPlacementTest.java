@@ -39,13 +39,23 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 class SetupSessionPlacementTest {
+	@Test
+	void stagedPlacementRevisionLeavesRoomForTheHistoryCount() {
+		var message = new StagedPlacementMessage();
+		int lastRevision = Integer.MAX_VALUE - 1;
+		assertEquals(lastRevision, message.encode("match", lastRevision, 1, Map.of(), Set.of()).getInt("baseRevision", -1));
+		assertThrows(IllegalArgumentException.class, () -> message.encode("match", Integer.MAX_VALUE, 1, Map.of(), Set.of()));
+	}
+
 	@Test
 	void getTheRefBribesAppearForBothTeamsAndSurviveUseAndRecovery() throws Exception {
 		Fixture fixture = new Fixture();

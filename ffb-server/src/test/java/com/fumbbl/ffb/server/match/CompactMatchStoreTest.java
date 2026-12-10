@@ -649,7 +649,10 @@ class CompactMatchStoreTest {
         assertTrue(opponent.isEmpty());
         publish.accept(app.expireDecisions().get(id).state());
         assertEquals(1, opponent.size());
-        var repaired = JsonObject.readFrom(opponent.getFirst()).get("state").asObject();
+        var notice = JsonObject.readFrom(opponent.getFirst());
+        assertEquals("coachOffer", notice.getString("type", ""));
+        assertEquals(commit ? 1 : 0, notice.getInt("revision", -1));
+        var repaired = app.handle("away", request("repair", "load")).get("state").asObject();
         assertEquals(commit ? 1 : 0, repaired.getInt("revision", -1));
         assertEquals(1, repaired.getInt("chatWatermark", -1));
         assertEquals("away", repaired.getString("callerRole", null));
@@ -792,7 +795,7 @@ class CompactMatchStoreTest {
             var start = seat.getValue().exchange(transcriptRequest(0)).get("page").asObject().get("records").asArray().get(0);
             journeys.add(new JsonObject().add("baseline", start).add("sampledLater", true).add("moves", moves.get(seat.getKey())));
         }
-        assertTrue(app.supportsSpectatorChanges(id));
+
         boolean staged = false;
         long[] warmedMoves = new long[41];
         for (int revision = 1; revision <= 51; revision++) {
@@ -983,11 +986,12 @@ class CompactMatchStoreTest {
         when(memberships.isActive(id)).thenReturn(true);
         var directory = mock(V2PrincipalDirectory.class);
         when(directory.reauthorize(any())).thenAnswer(call -> call.getArgument(0));
+        when(directory.authorizePublication(any(), any(), any())).thenReturn(new V2PublicationAuthorization.Snapshot(Map.of(0, "spectator")));
         var access = new V2MatchAccess(memberships, directory, clock);
         var adapter = new BrowserV2Adapter(bearer -> new AuthenticatedPrincipal(bearer,
             Set.of(COACH.equals(bearer) ? ApplicationScope.PLAYER : ApplicationScope.SPECTATOR), Long.MAX_VALUE),
             access, app, matches, null, null);
-        var coach = new ChatSocket(adapter, COACH);
+        var coach = new ChatSocket(adapter, COACH, true);
         var spectator = new ChatSocket(adapter, SPECTATOR);
         var second = new ChatSocket(adapter, secondSpectator);
         var home = chatMessage(coach.send("shared", "Hello café 🦔"));
@@ -1010,7 +1014,7 @@ class CompactMatchStoreTest {
         var joined = coach.exchange(request("join", "load"));
         assertEquals("ACCEPTED", joined.getString("code", null), joined::toString);
         assertEquals(4, joined.get("state").asObject().getInt("chatWatermark", -1));
-        var watched = reconnected.exchange(new JsonObject().add("type", "watch").add("requestId", "join").add("matchId", id));
+        var watched = reconnected.exchange(new JsonObject().add("type", "watch").add("spectatorChanges", true).add("requestId", "join").add("matchId", id));
         assertEquals(4, watched.get("state").asObject().getInt("chatWatermark", -1));
         var transcript = reconnected.exchange(transcriptRequest(0));
         assertEquals("ACCEPTED", transcript.getString("code", null), transcript::toString);
@@ -1684,7 +1688,8 @@ class CompactMatchStoreTest {
                 var result = protocol.send(transport, role, message);
                 if (sample >= 0) times[sample] = System.nanoTime() - start;
                 assertEquals("ACCEPTED", result.getString("code", null), result::toString);
-                assertEquals("FULL_TIME", result.get("state").asObject().getString("phase", null));
+                assertEquals(revision + 1, result.getInt("revision", -1));
+                assertEquals("FULL_TIME", protocol.load(transport, role, "terminal").get("state").asObject().getString("phase", ""));
                 if (sample == 0) new CompactHistoryAudit().verify(db, id);
                 sql.executeUpdate("DELETE FROM compact_receipt");
                 sql.executeUpdate("DELETE FROM compact_record WHERE revision>" + revision);
