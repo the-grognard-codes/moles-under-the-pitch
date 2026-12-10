@@ -189,7 +189,8 @@ class JdbcPublicationMariaDbTest {
 		};
 		SetupApplication setup = mock(SetupApplication.class);
 		when(setup.spectatorView(MATCH)).thenReturn(socketState("spectator").get("state").asObject());
-		when(setup.publishedState(anyString(), anyString(), anyBoolean())).thenAnswer(call -> socketState(call.getArgument(1)));
+		when(setup.coachChange(MATCH, 1)).thenReturn(new CoachChange(new JsonObject().add("revision", 1), new JsonObject().add("matchId", MATCH).add("revision", 1)));
+		when(setup.residentPublication(anyString(), anyString(), anyBoolean())).thenAnswer(call -> socketState(call.getArgument(1)));
 		when(setup.handlePlayerWithOutcome(anyString(), any(JsonObject.class), anyString())).thenAnswer(call -> {
 			SetupApplication.HandleOutcome outcome = mock(SetupApplication.HandleOutcome.class);
 			when(outcome.response()).thenReturn(socketState(call.getArgument(0)).add("requestId", call.<JsonObject>getArgument(1).getString("requestId", null)));
@@ -215,21 +216,25 @@ class JdbcPublicationMariaDbTest {
 			for (int index = 0; index < 16; index++) {
 				SocketClient socket = new SocketClient(client, endpoint); sockets.add(socket);
 				int identity = index < 14 ? index : index - 14;
-				socket.send(new JsonObject().add("version", 2).add("type", "authenticate").add("requestId", "auth-" + index).add("bearer", Integer.toString(identity)).add("purpose", index >= 14 ? "preparation" : "play")); socket.read("authentication");
+				socket.send(new JsonObject().add("version", 2).add("type", "authenticate").add("requestId", "auth-" + index).add("bearer", Integer.toString(identity)).add("liveTranscript", true).add("coachChanges", index < 2).add("purpose", index >= 14 ? "preparation" : "play")); socket.read("authentication");
 				if (index < 2) { socket.send(socketRequest("setup", "load-" + index).add("operation", "load")); socket.read("setupState"); }
-				else if (index < 14) { socket.send(socketRequest("watch", "watch-" + index)); socket.read("setupState"); }
+				else if (index < 14) { socket.send(socketRequest("watch", "watch-" + index).add("spectatorChanges", true)); socket.read("setupState"); }
 				else { socket.send(socketRequest("preparedMatch", "prepare-" + index).add("operation", "create")); socket.read("preparedMatch"); }
 			}
 			sockets.get(14).read("preparationChanged");
 			assertEquals(16, servlet.getTransportMetrics().getLong("activeConnections", -1));
 			try (SocketClient excess = new SocketClient(client, endpoint)) { assertEquals(1013, excess.closed.get(5, TimeUnit.SECONDS)); }
 			queries.set(0); incomingChecks.set(0); long started = System.nanoTime();
-			sockets.getFirst().send(socketRequest("setup", "state-origin").add("operation", "confirm")); sockets.getFirst().read("setupState");
+			sockets.getFirst().send(socketRequest("setup", "state-origin").add("operation", "confirm")); sockets.getFirst().read("coachRecord"); sockets.getFirst().read("coachOffer");
 			for (int index = 1; index < 14; index++) {
-				JsonObject frame = sockets.get(index).read("setupState"); String role = frame.get("state").asObject().getString("callerRole", null);
-				assertEquals(index == 1 ? "away" : "spectator", role); assertNull(frame.get("state").asObject().get("savedFormations"));
+				if (index == 1) sockets.get(index).read("coachRecord");
+				JsonObject frame = sockets.get(index).read(index == 1 ? "coachOffer" : "spectatorChange");
+				JsonObject sections = frame.get(index == 1 ? "patch" : "status").asObject().get("sections").asObject();
+				assertEquals(index == 1 ? "away" : "spectator", sections.getString("callerRole", ""));
+				assertNull(sections.get("savedFormations"));
 			}
-			assertEquals(1, queries.get()); assertEquals(2, incomingChecks.get());
+			// The actor's correlated offer and the passive batch are separately authorized.
+			assertEquals(2, queries.get()); assertEquals(2, incomingChecks.get());
 			assertTrue(System.nanoTime() - started < 2_000_000_000L);
 			queries.set(0); incomingChecks.set(0);
 			sockets.getFirst().send(socketRequest("matchChat", "chat-origin").add("operation", "send").add("text", "synthetic publication")); sockets.getFirst().read("matchChat");
@@ -239,7 +244,7 @@ class JdbcPublicationMariaDbTest {
 			sockets.get(15).send(socketRequest("preparedMatch", "prep-origin").add("operation", "create")); sockets.get(15).read("preparedMatch"); sockets.get(14).read("preparationChanged");
 			assertEquals(1, queries.get()); assertEquals(1, incomingChecks.get());
 			assertTrue(servlet.getTransportMetrics().get("workerTasks").asArray().get(0).asObject().getLong("maxExecutionNanos", Long.MAX_VALUE) < 2_000_000_000L);
-			System.out.println("PUBLICATION_SOCKETS total=16 stateTargets=13 chatTargets=13 preparationTargets=1 authorizationQueries=1_per_nonempty_family providerFanoutCalls=0");
+			System.out.println("PUBLICATION_SOCKETS total=16 stateTargets=13 chatTargets=13 preparationTargets=1 stateAuthorizationQueries=2 chatAndPreparationQueries=1 providerFanoutCalls=0");
 		} finally {
 			for (SocketClient socket : sockets) socket.close();
 			long cleanupDeadline = System.nanoTime() + 5_000_000_000L;

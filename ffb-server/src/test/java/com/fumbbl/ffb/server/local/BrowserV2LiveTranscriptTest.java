@@ -40,59 +40,22 @@ class BrowserV2LiveTranscriptTest {
 
 	private static final String MATCH = "12345678-1234-1234-1234-123456789abc";
 
-	@Test void negotiatedMutationDeliversPublicHistoryBeforeSourcePeerAndSpectatorState() throws Exception {
-		V2MatchAccess access = mock(V2MatchAccess.class);
-		batchGrants(access);
-		SetupApplication setup = mock(SetupApplication.class);
-		AuthenticatedPrincipal home = principal("home", ApplicationScope.PLAYER);
-		AuthenticatedPrincipal away = principal("away", ApplicationScope.PLAYER);
-		AuthenticatedPrincipal spectator = principal("spectator", ApplicationScope.SPECTATOR);
-		AuthenticatedPrincipal legacy = principal("legacy", ApplicationScope.SPECTATOR);
-		when(access.require(any(AuthenticatedPrincipal.class), eq(ApplicationScope.PLAYER)))
-			.thenAnswer(call -> call.getArgument(0));
-		when(access.playerRole(home, MATCH)).thenReturn("home");
-		when(access.playerRole(away, MATCH)).thenReturn("away");
-		when(setup.spectatorView(MATCH)).thenReturn(state(9));
-		when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenAnswer(call -> {
-			JsonObject request = call.getArgument(1);
-			boolean mutation = !"load".equals(request.getString("operation", ""));
-			return outcome(request.getString("requestId", ""), mutation ? 10 : 9, mutation);
-		});
-		when(setup.handle(eq("away"), any(JsonObject.class))).thenAnswer(call -> outcome("broadcast", 10, false).response());
-		when(setup.liveTranscriptPage(MATCH, 9)).thenReturn(page(9));
-		when(setup.liveTranscriptPage(MATCH, 10)).thenReturn(page(10));
-		BrowserV2Adapter adapter = new BrowserV2Adapter(bearer -> "home".equals(bearer) ? home
-			: "away".equals(bearer) ? away : "legacy".equals(bearer) ? legacy : spectator,
-			access, setup, mock(MatchService.class), mock(V2PreparationService.class), mock(BrowserSavedTeamJson.class));
-		Connection source = new Connection(), peer = new Connection(), viewer = new Connection(), oldViewer = new Connection();
-		authenticate(adapter, source, "home", true);
-		authenticate(adapter, peer, "away", true);
-		authenticate(adapter, viewer, "spectator", true);
-		authenticate(adapter, oldViewer, "legacy", false);
-		adapter.receive(peer, request("setup", "load").add("operation", "load").add("matchId", MATCH).toString());
-		adapter.receive(viewer, request("watch", "watch").add("matchId", MATCH).toString());
-		adapter.receive(oldViewer, request("watch", "old-watch").add("matchId", MATCH).toString());
-		assertEquals(page(9), peer.messages.get(1).get("page"));
-		assertEquals("setupState", peer.messages.get(2).getString("type", ""));
-		assertEquals(page(9), viewer.messages.get(1).get("page"));
-		assertEquals("setupState", viewer.messages.get(2).getString("type", ""));
-		source.messages.clear(); peer.messages.clear(); viewer.messages.clear(); oldViewer.messages.clear();
-
-		adapter.receive(source, request("setup", "move").add("operation", "move").add("matchId", MATCH)
-			.add("expectedRevision", 9).toString());
-
-		assertHistoryBeforeState(source, 10);
-		assertHistoryBeforeState(peer, 10);
-		assertHistoryBeforeState(viewer, 10);
-		assertEquals(1, oldViewer.messages.size());
-		assertEquals("setupState", oldViewer.messages.get(0).getString("type", ""));
-		verify(setup).liveTranscriptPage(MATCH, 10);
+	@Test void staleClientsAreAskedToReloadBeforeReadingOrMutatingAMatch() throws Exception {
+		Fixture fixture = new Fixture();
+		Connection coach = fixture.connect("home", false);
+		Connection spectator = fixture.connect("spectator", true);
+		fixture.mutate(coach);
+		fixture.adapter.receive(spectator, request("watch", "old-watch").add("matchId", MATCH).toString());
+		assertEquals("RELOAD_REQUIRED", coach.messages.getLast().getString("code", ""));
+		assertEquals("move", coach.messages.getLast().getString("requestId", ""));
+		assertEquals("RELOAD_REQUIRED", spectator.messages.getLast().getString("code", ""));
+		verify(fixture.setup, never()).handlePlayerWithOutcome(any(), any(), any());
+		verify(fixture.setup, never()).spectatorView(MATCH);
 	}
 
-	@Test void watchSnapshotRechecksTheSpectatorGrantBeforeQueueingEitherFrame() throws Exception {
+	@Test void watchSnapshotRechecksTheSpectatorGrantBeforeQueueing() throws Exception {
 		Fixture fixture = new Fixture();
 		Connection viewer = fixture.connect("spectator", true);
-		when(fixture.setup.supportsSpectatorChanges(MATCH)).thenReturn(true);
 		new PublicationTestGrants().allow(fixture.access, target -> null);
 		JsonObject watch = request("watch", "watch").add("matchId", MATCH).add("spectatorChanges", true);
 		viewer.messages.clear();
@@ -109,8 +72,7 @@ class BrowserV2LiveTranscriptTest {
 
 	@Test void deniedSpectatorDriftReportStopsSubsequentPublications() throws Exception {
 		Fixture fixture = new Fixture();
-		when(fixture.setup.supportsSpectatorChanges(MATCH)).thenReturn(true);
-		Connection coach = fixture.connect("home", false);
+		Connection coach = fixture.connect("home", true);
 		Connection viewer = new Connection();
 		fixture.adapter.receive(viewer, request("authenticate", "viewer").add("bearer", "spectator")
 			.add("liveTranscript", true).add("liveKeyframes", true).toString());
@@ -119,6 +81,7 @@ class BrowserV2LiveTranscriptTest {
 		when(fixture.setup.coachChange(MATCH, 32)).thenReturn(new CoachChange(new JsonObject().add("revision", 32), recorded));
 		var first = outcome("move", 32, true);
 		var next = outcome("next", 33, true);
+		next.response().get("state").asObject().set("callerRole", "home");
 		when(fixture.setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class)))
 			.thenReturn(first, next);
 		fixture.mutate(coach);
@@ -132,14 +95,12 @@ class BrowserV2LiveTranscriptTest {
 		assertEquals("AUTHORIZATION", denial.getString("code", ""));
 		viewer.messages.clear();
 		fixture.mutate(coach);
-		assertEquals(33, coach.messages.getLast().get("state").asObject().getInt("revision", -1));
+		assertEquals(33, coach.messages.getLast().getInt("revision", -1));
 		assertTrue(viewer.messages.isEmpty());
 	}
 
 	@Test void liveKeyframesShareTheSettledViewAndReportOnlyOnceWithAllowlistedPaths() throws Exception {
 		Fixture fixture = new Fixture();
-		when(fixture.setup.supportsCoachChanges(MATCH)).thenReturn(true);
-		when(fixture.setup.supportsSpectatorChanges(MATCH)).thenReturn(true);
 		Connection coach = new Connection(), spectator = new Connection(), compatible = new Connection();
 		fixture.adapter.receive(coach, request("authenticate", "coach").add("bearer", "home")
 			.add("liveTranscript", true).add("coachChanges", true).add("liveKeyframes", true).toString());
@@ -184,7 +145,7 @@ class BrowserV2LiveTranscriptTest {
 				assertTrue(coach.messages.getLast().toString().contains("private-offer"));
 				assertEquals(recorded, spectator.messages.getFirst().get("keyframe"));
 				assertEquals("spectatorChange", spectator.messages.getFirst().getString("type", ""));
-				if (terminal) assertEquals("setupState", spectator.messages.getLast().getString("type", ""));
+				assertEquals(1, spectator.messages.size());
 				assertNull(compatible.messages.getFirst().get("keyframe"));
 				verify(fixture.setup).coachChange(MATCH, revision);
 
@@ -225,34 +186,19 @@ class BrowserV2LiveTranscriptTest {
 		}
 	}
 
-	@Test void historyFailureOrInvalidBoundedPageCannotMaskDurableAcknowledgementOrPeerState() throws Exception {
-		for (int failure = 0; failure < 7; failure++) {
-			Fixture fixture = new Fixture();
-			Connection source = fixture.connect("home", true), peer = fixture.connect("away", true);
-			fixture.load(peer);
-			source.messages.clear(); peer.messages.clear();
-			if (failure == 0) when(fixture.setup.liveTranscriptPage(MATCH, 10)).thenThrow(new java.sql.SQLException("unavailable"));
-			if (failure == 1) when(fixture.setup.liveTranscriptPage(MATCH, 10)).thenThrow(new MatchService.Failure("REPLAY_UNSUPPORTED"));
-			if (failure == 2) when(fixture.setup.liveTranscriptPage(MATCH, 10)).thenReturn(page(9));
-			if (failure == 3) when(fixture.setup.liveTranscriptPage(MATCH, 10)).thenReturn(page(10).set("records", new JsonArray()));
-			if (failure == 4) when(fixture.setup.liveTranscriptPage(MATCH, 10)).thenReturn(page(10).set("total", 12));
-			if (failure == 5) when(fixture.setup.liveTranscriptPage(MATCH, 10)).thenReturn(new JsonObject());
-			if (failure == 6) {
-				JsonObject oversized = page(10);
-				oversized.get("records").asArray().get(0).asObject().add("padding", repeat('\u263a', 180000));
-				when(fixture.setup.liveTranscriptPage(MATCH, 10)).thenReturn(oversized);
-			}
-
-			fixture.mutate(source);
-
-			assertStateOnly(source, "move"); assertStateOnly(peer, null);
-			verify(fixture.setup).liveTranscriptPage(MATCH, 10);
-			// Existing paged reads are still the recovery path after a missing live delivery.
-			when(fixture.setup.authorizedTranscriptPage(eq(MATCH), eq(0), eq(1), any())).thenReturn(page(0));
-			fixture.adapter.receive(source, request("matchTranscript", "catch-up").add("matchId", MATCH)
-				.add("from", 0).add("limit", 1).toString());
-			assertEquals(page(0), source.messages.get(1).get("page"));
-		}
+	@Test void missingRecordLeavesCorrelatedOfferAndPagedRepair() throws Exception {
+		Fixture fixture = new Fixture();
+		Connection source = fixture.connect("home", true);
+		fixture.load(source);
+		assertEquals("setupState", source.messages.getLast().getString("type", ""));
+		source.messages.clear();
+		when(fixture.setup.coachChange(MATCH, 10)).thenThrow(new java.sql.SQLException("unavailable"));
+		fixture.mutate(source);
+		assertEquals(1, source.messages.size());
+		JsonObject offer = source.messages.getFirst();
+		assertEquals("coachOffer", offer.getString("type", ""));
+		assertEquals("move", offer.getString("requestId", ""));
+		assertTrue(offer.get("patch").isNull());
 	}
 
 	@Test void failedCheckpointHasNoHistoryOrPublication() throws Exception {
@@ -270,7 +216,6 @@ class BrowserV2LiveTranscriptTest {
 		assertEquals(1, source.messages.size());
 		assertEquals("PERSISTENCE_FAILED", source.messages.get(0).getString("code", ""));
 		assertTrue(peer.messages.isEmpty());
-		verify(fixture.setup, never()).liveTranscriptPage(MATCH, 10);
 	}
 
 	@Test void revokedRecipientsReceiveNeitherHistoryNorStateWhileAuthorizedSourceCompletes() throws Exception {
@@ -284,7 +229,7 @@ class BrowserV2LiveTranscriptTest {
 
 		fixture.mutate(source);
 
-		assertHistoryBeforeState(source, 10);
+		assertEquals("coachReceipt", source.messages.getLast().getString("type", ""));
 		for (Connection recipient : new Connection[] { peer, viewer }) {
 			assertEquals(1, recipient.messages.size());
 			assertEquals("VIEW_UNAVAILABLE", recipient.messages.get(0).getString("code", ""));
@@ -301,20 +246,20 @@ class BrowserV2LiveTranscriptTest {
 		when(fixture.setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class))).thenReturn(duplicate);
 		original.messages.clear();
 		fixture.load(original);
-		assertHistoryBeforeState(original, 10);
-		assertTrue(original.messages.get(1).getBoolean("duplicate", false));
+		assertStateOnly(original, "retry");
+		assertTrue(original.messages.getFirst().getBoolean("duplicate", false));
 		Connection reconnect = fixture.connect("home", true);
 		reconnect.messages.clear();
 		fixture.load(reconnect);
-		assertHistoryBeforeState(reconnect, 10);
+		assertStateOnly(reconnect, "retry");
 		when(fixture.setup.authorizedTranscriptPage(eq(MATCH), eq(0), eq(1), any())).thenReturn(page(0));
 		fixture.adapter.receive(reconnect, request("matchTranscript", "gap").add("matchId", MATCH)
 			.add("from", 0).add("limit", 1).toString());
-		assertEquals("gap", reconnect.messages.get(2).getString("requestId", ""));
-		assertEquals(page(0), reconnect.messages.get(2).get("page"));
+		assertEquals("gap", reconnect.messages.get(1).getString("requestId", ""));
+		assertEquals(page(0), reconnect.messages.get(1).get("page"));
 	}
 
-	@Test void failedReauthenticationAndDisconnectClearNegotiation() throws Exception {
+	@Test void rejectedReauthenticationPreservesNegotiationAndDisconnectClearsIt() throws Exception {
 		Fixture fixture = new Fixture();
 		Connection source = fixture.connect("home", true);
 		assertEquals(JsonValue.TRUE, source.messages.get(0).get("liveTranscript"));
@@ -329,11 +274,10 @@ class BrowserV2LiveTranscriptTest {
 		authenticate(fixture.adapter, source, "home", false);
 		source.messages.clear();
 		fixture.load(source);
-		assertStateOnly(source, "load");
-		verify(fixture.setup, never()).liveTranscriptPage(MATCH, 9);
+		assertEquals("RELOAD_REQUIRED", source.messages.getFirst().getString("code", ""));
 	}
 
-	@Test void timerPublishesHistoryBeforeHumanState() throws Exception {
+	@Test void timerPublishesOneChangePerViewer() throws Exception {
 		Fixture fixture = new Fixture();
 		Connection peer = fixture.connect("away", true), viewer = fixture.connect("spectator", true);
 		fixture.load(peer); fixture.watch(viewer);
@@ -343,11 +287,11 @@ class BrowserV2LiveTranscriptTest {
 
 		fixture.adapter.expireDecisions();
 
-		assertHistoryBeforeState(peer, 10); assertHistoryBeforeState(viewer, 10);
-		verify(fixture.setup).liveTranscriptPage(MATCH, 10);
+		assertEquals("coachOffer", peer.messages.getLast().getString("type", ""));
+		assertEquals("spectatorChange", viewer.messages.getLast().getString("type", ""));
 	}
 
-	@Test void finalSpectatorDeliveryIncludesHistoryAndThenRemovesSubscription() throws Exception {
+	@Test void terminalSpectatorChangeEndsTheLiveSubscription() throws Exception {
 		Fixture fixture = new Fixture();
 		Connection source = fixture.connect("home", true), viewer = fixture.connect("spectator", true);
 		fixture.watch(viewer);
@@ -358,13 +302,13 @@ class BrowserV2LiveTranscriptTest {
 
 		fixture.mutate(source);
 
-		assertHistoryBeforeState(viewer, 10);
-		assertEquals("FULL_TIME", viewer.messages.get(1).get("state").asObject().getString("phase", ""));
+		assertEquals("spectatorChange", viewer.messages.getLast().getString("type", ""));
+		assertEquals("FULL_TIME", viewer.messages.getFirst().get("status").asObject().get("sections").asObject().getString("phase", ""));
 		fixture.mutate(source);
-		assertEquals(2, viewer.messages.size());
+		assertEquals(1, viewer.messages.size());
 	}
 
-	@Test void computerMutationAcknowledgementIsUnchangedWhileNegotiatedHumanGetsHistory() throws Exception {
+	@Test void computerMutationKeepsItsSnapshotWhileTheSpectatorReceivesAChange() throws Exception {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		batchGrants(access);
 		SetupApplication setup = mock(SetupApplication.class);
@@ -372,8 +316,8 @@ class BrowserV2LiveTranscriptTest {
 		when(preparation.isComputerMatch(MATCH)).thenReturn(true);
 		when(preparation.computerMembershipRole(MATCH)).thenReturn("away");
 		when(setup.spectatorView(MATCH)).thenReturn(state(9));
-		when(setup.liveTranscriptPage(MATCH, 9)).thenReturn(page(9));
-		when(setup.liveTranscriptPage(MATCH, 10)).thenReturn(page(10));
+		when(setup.coachChange(MATCH, 10)).thenReturn(new CoachChange(new JsonObject().add("revision", 10), state(10)));
+
 		when(setup.handleComputerWithOutcome(eq("away"), any(JsonObject.class))).thenAnswer(call -> outcome("computer-move", 10, true));
 		BrowserV2Adapter adapter = new BrowserV2Adapter(bearer -> principal("viewer", ApplicationScope.SPECTATOR),
 			access, setup, mock(MatchService.class), preparation, mock(BrowserSavedTeamJson.class),
@@ -383,82 +327,13 @@ class BrowserV2LiveTranscriptTest {
 			.add("serviceToken", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").toString());
 		assertNull(computer.messages.get(0).get("liveTranscript"));
 		authenticate(adapter, viewer, "viewer", true);
-		adapter.receive(viewer, request("watch", "watch").add("matchId", MATCH).toString());
+		adapter.receive(viewer, request("watch", "watch").add("matchId", MATCH).add("spectatorChanges", true).toString());
 		computer.messages.clear(); viewer.messages.clear();
 
 		adapter.receive(computer, request("setup", "computer-move").add("matchId", MATCH).add("operation", "action").toString());
 
 		assertStateOnly(computer, "computer-move");
-		assertHistoryBeforeState(viewer, 10);
-	}
-
-	@Test void boundedUtf8HistoryRemainsASeparateFrameBeforeUnmodifiedStateAcknowledgement() throws Exception {
-		Fixture fixture = new Fixture();
-		Connection source = fixture.connect("home", true);
-		JsonObject bounded = page(10);
-		bounded.get("records").asArray().get(0).asObject().add("padding", repeat('\u263a', 80000));
-		when(fixture.setup.liveTranscriptPage(MATCH, 10)).thenReturn(bounded);
-		source.messages.clear();
-
-		fixture.mutate(source);
-
-		assertEquals(2, source.messages.size());
-		JsonObject history = source.messages.get(0);
-		assertEquals(bounded, history.get("page"));
-		assertTrue(history.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 768 * 1024);
-		assertEquals("move", source.messages.get(1).getString("requestId", ""));
-		assertEquals(state(10), source.messages.get(1).get("state"));
-	}
-
-	@Test void realDeliveryDropsLiveHistoryWhenItWouldPreventMandatoryStateAcknowledgement() throws Exception {
-		for (int scenario = 0; scenario < 4; scenario++) {
-			Fixture fixture = new Fixture();
-			QueueConnection connection = new QueueConnection();
-			authenticate(fixture.adapter, connection, "home", true);
-			connection.sink.drain(); connection.sink.messages.clear();
-			int historyBytes = scenario == 0 ? 240 * 1024 : scenario == 1 ? 300 * 1024 : 60 * 1024;
-			JsonObject history = page(10);
-			history.get("records").asArray().get(0).asObject().add("padding", repeat('h', historyBytes));
-			when(fixture.setup.liveTranscriptPage(MATCH, 10)).thenReturn(history);
-			SetupApplication.HandleOutcome mutation = outcome("move", 10, true);
-			int stateBytes = scenario == 0 ? BrowserMatchTransport.MAX_OUTBOUND_BYTES - 200 * 1024 : 30 * 1024;
-			mutation.response().get("state").asObject().add("padding", repeat('s', stateBytes));
-			when(fixture.setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class))).thenReturn(mutation);
-			if (scenario == 2) connection.send(repeat('q', BrowserMatchTransport.MAX_OUTBOUND_BYTES - 56 * 1024));
-			if (scenario == 3) for (int index = 0; index < 63; index++) connection.send("queued");
-
-			fixture.adapter.receive(connection, request("setup", "move").add("operation", "move").add("matchId", MATCH)
-				.add("expectedRevision", 9).toString());
-			connection.sink.drain();
-
-			assertEquals(0, connection.sink.closeCode, "Optional history must never cause a disconnect: scenario " + scenario);
-			JsonObject acknowledgement = JsonObject.readFrom(connection.sink.messages.get(connection.sink.messages.size() - 1));
-			assertEquals("setupState", acknowledgement.getString("type", ""));
-			assertEquals("move", acknowledgement.getString("requestId", ""));
-			assertEquals("ACCEPTED", acknowledgement.getString("code", ""));
-			assertEquals(scenario == 2 ? 2 : scenario == 3 ? 64 : 1, connection.sink.messages.size());
-			assertEquals(0, connection.metrics.toJson().getLong("deliveryQueueBytes", -1));
-			assertEquals(0, connection.metrics.toJson().getLong("outboundOverload", -1));
-		}
-	}
-
-	@Test void connectionWithoutAtomicOptionalDeliveryPreservesTheMandatoryState() throws Exception {
-		Fixture fixture = new Fixture();
-		List<JsonObject> messages = new ArrayList<>();
-		BrowserConnection connection = message -> messages.add(JsonObject.readFrom(message));
-		authenticate(fixture.adapter, connection, "home", true);
-		messages.clear();
-		fixture.adapter.receive(connection, request("setup", "move").add("operation", "move").add("matchId", MATCH)
-			.add("expectedRevision", 9).toString());
-		assertEquals(1, messages.size());
-		assertEquals("setupState", messages.get(0).getString("type", ""));
-		assertEquals("move", messages.get(0).getString("requestId", ""));
-	}
-
-	private static String repeat(char value, int count) {
-		char[] characters = new char[count];
-		java.util.Arrays.fill(characters, value);
-		return new String(characters);
+		assertEquals("spectatorChange", viewer.messages.getLast().getString("type", ""));
 	}
 
 	private static void assertStateOnly(Connection connection, String requestId) {
@@ -467,17 +342,6 @@ class BrowserV2LiveTranscriptTest {
 		assertEquals("setupState", response.getString("type", ""));
 		assertEquals("ACCEPTED", response.getString("code", ""));
 		assertEquals(requestId == null ? JsonValue.NULL : JsonValue.valueOf(requestId), response.get("requestId"));
-	}
-
-	private static void assertHistoryBeforeState(Connection connection, int revision) {
-		assertEquals(2, connection.messages.size(), "Expected durable public history followed by state");
-		JsonObject history = connection.messages.get(0);
-		assertEquals("matchTranscript", history.getString("type", ""));
-		assertTrue(history.get("requestId").isNull());
-		assertEquals(MATCH, history.getString("matchId", ""));
-		assertEquals(page(revision), history.get("page"));
-		assertEquals("setupState", connection.messages.get(1).getString("type", ""));
-		assertEquals(revision, connection.messages.get(1).get("state").asObject().getInt("revision", -1));
 	}
 
 	private static JsonObject page(int revision) {
@@ -510,7 +374,7 @@ class BrowserV2LiveTranscriptTest {
 
 	private static void authenticate(BrowserV2Adapter adapter, BrowserConnection connection, String bearer, boolean live) {
 		JsonObject request = request("authenticate", "auth").add("bearer", bearer);
-		if (live) request.add("liveTranscript", true);
+		if (live) request.add("liveTranscript", true).add("coachChanges", true);
 		adapter.receive(connection, request.toString());
 	}
 
@@ -521,30 +385,7 @@ class BrowserV2LiveTranscriptTest {
 	private static final class Connection implements BrowserConnection {
 		final List<JsonObject> messages = new ArrayList<>();
 		@Override public void send(String message) { messages.add(JsonObject.readFrom(message)); }
-		@Override public void sendWithOptionalPredecessor(String optional, String mandatory) { send(optional); send(mandatory); }
-	}
-
-	private static final class QueueConnection implements BrowserConnection {
-		final DelayedSink sink = new DelayedSink();
-		final BrowserMatchTransportMetrics metrics = new BrowserMatchTransportMetrics();
-		final BrowserMatchDelivery delivery = new BrowserMatchDelivery(sink, metrics,
-			BrowserMatchTransport.MAX_OUTBOUND_MESSAGES, BrowserMatchTransport.MAX_OUTBOUND_BYTES);
-		@Override public void send(String message) { delivery.send(message); }
-		@Override public void sendWithOptionalPredecessor(String optional, String mandatory) {
-			delivery.sendWithOptionalPredecessor(optional, mandatory);
-		}
-	}
-
-	private static final class DelayedSink implements BrowserMatchDelivery.Sink {
-		final List<String> messages = new ArrayList<>();
-		final java.util.Deque<BrowserMatchDelivery.Completion> completions = new java.util.ArrayDeque<>();
-		int closeCode;
-		@Override public boolean isOpen() { return closeCode == 0; }
-		@Override public void close(int statusCode, String reason) { closeCode = statusCode; }
-		@Override public void send(String message, BrowserMatchDelivery.Completion completion) {
-			messages.add(message); completions.addLast(completion);
-		}
-		void drain() { while (!completions.isEmpty()) completions.removeFirst().succeeded(); }
+		@Override public void sendWithOptionalPredecessor(String optional, String mandatory) { if (optional != null) send(optional); send(mandatory); }
 	}
 
 	private static final class Fixture {
@@ -563,12 +404,14 @@ class BrowserV2LiveTranscriptTest {
 			when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenAnswer(call -> {
 				JsonObject request = call.getArgument(1);
 				boolean mutation = !"load".equals(request.getString("operation", ""));
-				return outcome(request.getString("requestId", ""), mutation ? 10 : 9, mutation);
+				var result = outcome(request.getString("requestId", ""), mutation ? 10 : 9, mutation);
+				result.response().get("state").asObject().set("callerRole", (String) call.getArgument(0));
+				return result;
 			});
-			when(setup.handle(eq("away"), any(JsonObject.class))).thenAnswer(call -> outcome("broadcast", 10, false).response());
+			when(setup.residentPublication(MATCH, "away", false)).thenReturn(new JsonObject().add("state", state(10).add("callerRole", "away")));
 			when(setup.spectatorView(MATCH)).thenReturn(state(9));
-			when(setup.liveTranscriptPage(MATCH, 9)).thenReturn(page(9));
-			when(setup.liveTranscriptPage(MATCH, 10)).thenReturn(page(10));
+			when(setup.coachChange(MATCH, 10)).thenReturn(new CoachChange(new JsonObject().add("revision", 10), state(10)));
+
 			adapter = new BrowserV2Adapter(bearer -> "home".equals(bearer) ? home : "away".equals(bearer) ? away : spectator,
 				access, setup, mock(MatchService.class), mock(V2PreparationService.class), mock(BrowserSavedTeamJson.class));
 		}
@@ -582,7 +425,7 @@ class BrowserV2LiveTranscriptTest {
 			adapter.receive(connection, request("setup", "load").add("operation", "load").add("matchId", MATCH).toString());
 		}
 		void watch(Connection connection) {
-			adapter.receive(connection, request("watch", "watch").add("matchId", MATCH).toString());
+			adapter.receive(connection, request("watch", "watch").add("matchId", MATCH).add("spectatorChanges", true).toString());
 		}
 		void mutate(Connection connection) {
 			adapter.receive(connection, request("setup", "move").add("operation", "move").add("matchId", MATCH)

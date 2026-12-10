@@ -398,7 +398,7 @@ function decodePlayerSkillMarkers(value: unknown): void {
 
 /** Live positions and selections stay outside the playback queue. */
 export function applyStagedPlacement(state: SetupState, value: Record<string, unknown>): SetupState {
-    integer(value.baseRevision);
+    integer(value.baseRevision, 2_147_483_646);
     integer(value.stageSeq, 100);
     const selected = value.selectedPlayerIds;
     if (value.stageSeq === 0 || !Array.isArray(value.players) || value.players.length > 32

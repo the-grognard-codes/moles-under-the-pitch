@@ -107,7 +107,7 @@ final class StorageAcceptanceWorkload {
 				CompletableFuture<JsonObject> parallel = null;
 				var action = actor.send(decision);
 				if (revision % 16 == 0 || view.getInt("awayTurn", 0) >= 8 || view.getInt("homeTurn", 0) >= 8)
-					parallel = other.send(wire.request("watch").set("requestId", "other-" + (revision + 1)).add("matchId", ids.getFirst()));
+					parallel = other.send(wire.request("watch").add("spectatorChanges", true).set("requestId", "other-" + (revision + 1)).add("matchId", ids.getFirst()));
 				var reply = action.get(10, TimeUnit.SECONDS);
 				assertEquals("ACCEPTED", reply.getString("code", ""), reply::toString);
 				if (parallel != null) assertEquals("ACCEPTED", parallel.get(10, TimeUnit.SECONDS).getString("code", ""));
@@ -234,7 +234,7 @@ final class StorageAcceptanceWorkload {
 				wire.accepted(spectator, wire.request("watch").add("matchId", id).add("spectatorChanges", true));
 			String key = stage + "-terminal-" + sample;
 			var pending = actor.send(new JsonObject(decision).set("requestId", key));
-			var concurrent = other.send(wire.request("watch").set("requestId", "other-" + stage + "-terminal-" + sample).add("matchId", otherId));
+			var concurrent = other.send(wire.request("watch").add("spectatorChanges", true).set("requestId", "other-" + stage + "-terminal-" + sample).add("matchId", otherId));
 			var reply = pending.get(10, TimeUnit.SECONDS);
 			assertEquals("ACCEPTED", reply.getString("code", ""), reply::toString);
 			assertEquals(prior + 1, reply.getInt("revision", -1), reply::toString);

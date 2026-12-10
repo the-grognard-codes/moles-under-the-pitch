@@ -189,10 +189,13 @@ test('preparation selection reloads on reconnect but is removed when opening ano
   assert.equal(reconnected.sent.length, count);
 });
 
-test('restoring setup after a lobby concession keeps notifications and reconnect on that setup', async () => {
-  const { client, connect } = fixture(); const socket = await connect();
+for (const type of ['coachOffer', 'coachReceipt']) test(`a restored lobby concession settles from a duplicate ${type}`, async () => {
+  const { client, connect } = fixture(new Map(), undefined, false, 'preparation'); const socket = await connect(true, account, true);
   socket.reply({ ...prepared, requestId: client.request('preparedMatch', { operation: 'load', matchId: match }) });
-  client.open(account, false);
+  const status = client.open(account, false, true);
+  socket.reply({ type: 'setupState', requestId: status, code: 'ACCEPTED', coachChanges: true,
+    duplicate: false, state: { ...state, matchId: account, callerRole: 'home' } });
+  assert.equal(socket.sent.some(r => r.type === 'matchTranscript'), false);
   const pending = client.request('setup', { operation: 'concede', matchId: account, expectedRevision: 1 }, true);
   const restore = client.restorePreparation(match);
   socket.reply({ ...prepared, requestId: restore });
@@ -200,11 +203,39 @@ test('restoring setup after a lobby concession keeps notifications and reconnect
   assert.equal(socket.sent.at(-1).matchId, match);
   assert.equal(socket.sent.at(-1).type, 'preparedMatch');
   assert.equal(client.pending?.request.requestId, pending);
-  const latest = await connect();
+  const latest = await connect(true, account, true);
   assert.equal(latest.sent.at(-1).matchId, match);
   assert.equal(latest.sent.at(-1).type, 'preparedMatch');
   client.retry();
   assert.equal(latest.sent.at(-1).requestId, pending);
+  const count = latest.sent.length;
+  if (type === 'coachOffer') {
+    latest.reply({ type: 'coachRecord', code: 'ACCEPTED', requestId: null, matchId: account,
+      record: { index: 2, revision: 2, actor: 'home', kind: 'FULL_TIME', at: 1, decision: { operation: 'concede' }, native: [] } });
+    latest.reply({ type, requestId: pending, code: 'ACCEPTED', duplicate: true, role: 'home', matchId: account, revision: 2, patch: null });
+  } else latest.reply({ type, requestId: pending, code: 'ACCEPTED' });
+  assert.equal(latest.closed, false);
+  assert.equal(client.pending, null);
+  assert.equal(latest.sent.length, count, 'The lobby needs no match repair after acceptance');
+});
+
+test('a play retry after a failed reconnect load settles and a superseded repair reply is ignored', async () => {
+  const { client, connect } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
+  await connect(true, account, true);
+  const pending = client.request('setup', { operation: 'concede', matchId: match, expectedRevision: 2 }, true);
+  const socket = await connect(true, account, true);
+  socket.reply({ type: 'error', requestId: socket.sent.at(-1).requestId, code: 'PERSISTENCE_FAILED' });
+  client.retry();
+  socket.reply({ type: 'coachOffer', code: 'ACCEPTED', duplicate: true, role: 'home', matchId: match,
+    revision: 3, patch: null, requestId: pending });
+  assert.equal(client.pending, null);
+  const repair = socket.sent.at(-1);
+  assert.equal(repair.operation, 'load');
+  client.restorePreparation(account);
+  socket.reply({ type: 'setupState', requestId: repair.requestId, code: 'ACCEPTED', duplicate: false,
+    coachChanges: true, state: { ...state, revision: 3, callerRole: 'home' } });
+  assert.equal(socket.closed, false);
+  assert.equal(client.state, null);
 });
 
 test('a superseded preparation read cannot clear the match selected for concession', async () => {
@@ -476,7 +507,7 @@ function fixture(storageData = new Map<string, string>(), initialMatch?: { match
   return { client, connect, sockets, events, storageData };
 }
 
-test('negotiated live history precedes the state without acknowledging a pending action', async () => {
+test('legacy server live history precedes the state without acknowledging a pending action', async () => {
   const { client, connect, events } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
   const socket = await connect(true);
   assert.equal(socket.closed, false, 'The negotiated live-delivery channel stays connected');
@@ -953,6 +984,10 @@ test('staged selection ignores local stage mismatches and rejects malformed fram
   const home = base.players.find(player => player.role === 'home')!.id;
   const away = base.players.find(player => player.role === 'away')!.id;
   assert.equal(applyStagedPlacement(base, { ...stage, selectedPlayerIds: [away] }), base);
+  const finalRevision = 2_147_483_646;
+  const placement = { ...stage, baseRevision: finalRevision, selectedPlayerIds: [home] };
+  assert.equal(applyStagedPlacement({ ...base, revision: finalRevision }, placement).stageSeq, 1);
+  assert.throws(() => applyStagedPlacement(base, { ...placement, baseRevision: finalRevision + 1 }));
   const second = { ...base.players.find(player => player.id === home)!, id: 'second-home-player' };
   const team = { ...base, players: [...base.players, second] };
   assert.equal(applyStagedPlacement(team, { ...stage, selectedPlayerIds: [home, second.id] }), team);
@@ -1012,12 +1047,12 @@ async function liveKeyframeMatch(watch: boolean, revision: number) {
   const base = { ...state, revision: revision - 1, prompt: null, callerRole: 'home' };
   const record = { revision: base.revision, index: base.revision, actor: 'home', at: 1,
     decision: { operation: 'action' }, kind: 'ACTION', native: [] };
-  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId: match,
-    page: { formatVersion: 2, from: base.revision, next: revision, total: revision, records: [{ ...record, state: base }] } });
   const load = socket.sent.find(request => request.type === 'watch' || request.operation === 'load');
   const role = watch ? 'spectator' : 'home';
   socket.reply({ type: 'setupState', code: 'ACCEPTED', duplicate: false, requestId: load.requestId, chatTotal: 0,
     ...(watch ? { spectatorChanges: true } : { coachChanges: true }), state: { ...base, callerRole: role } });
+  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: socket.sent.findLast(request => request.type === 'matchTranscript').requestId, matchId: match,
+    page: { formatVersion: 2, from: base.revision, next: revision, total: revision, records: [{ ...record, state: base }] } });
   const patch = { baseRevision: base.revision, sections: {}, players: [], removeSections: [], removePlayers: [] };
   const status = { ...patch, baseRevision: revision, sections: { callerRole: role } };
   const keyframe = { ...base, revision };
@@ -1122,10 +1157,10 @@ test('rapid coach records, overlapping history and stage-free public baselines c
   const socket = await connect(true, account, true);
   const initial = { ...state, revision: 0, prompt: null, callerRole: 'home' };
   const entry = { index: 0, revision: 0, kind: 'START', at: 1, native: [], decision: null, actor: 'system', state: initial };
-  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId: match,
-    page: { formatVersion: 2, from: 0, next: 1, total: 1, records: [entry] } });
   socket.reply({ type: 'setupState', code: 'ACCEPTED', duplicate: false, coachChanges: true, state: initial,
     requestId: socket.sent.find(r => r.operation === 'load').requestId });
+  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: socket.sent.findLast(request => request.type === 'matchTranscript').requestId, matchId: match,
+    page: { formatVersion: 2, from: 0, next: 1, total: 1, records: [entry] } });
   const move = client.request('setup', { operation: 'action', matchId: match, expectedRevision: 0, actionId: 'move' }, true);
   for (const revision of [1, 2]) {
     const actor = revision === 1 ? 'away' : 'home';
@@ -1282,11 +1317,11 @@ test('watch changes advance public playback once and repair a missed base throug
   assert.equal(watches()[0].spectatorChanges, true);
   const initial = { ...state, revision: 0, prompt: null, callerRole: 'home' };
   const entry = { index: 0, revision: 0, kind: 'START', at: 1, native: [], decision: null, actor: 'system', state: initial };
-  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId: match,
-    page: { formatVersion: 2, from: 0, next: 1, total: 1, records: [entry] } });
   const snapshot = { type: 'setupState', code: 'ACCEPTED', duplicate: false, spectatorChanges: true,
     state: { ...initial, callerRole: 'spectator' } };
   socket.reply({ ...snapshot, requestId: watches()[0].requestId });
+  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: socket.sent.findLast(request => request.type === 'matchTranscript').requestId, matchId: match,
+    page: { formatVersion: 2, from: 0, next: 1, total: 1, records: [entry] } });
   const change = (revision: number) => ({
     type: 'spectatorChange', code: 'ACCEPTED', requestId: null, matchId: match,
     record: { revision, index: revision, actor: 'home', at: 2, decision: { operation: 'action' }, kind: 'ACTION', native: [],
@@ -1365,10 +1400,10 @@ test('repair pages overlap live records without moving playback past a move and 
   const socket = await connect(true, account, true);
   const initial = { ...state, revision: 0, prompt: null, callerRole: 'home' };
   const entry = { index: 0, revision: 0, kind: 'START', at: 1, native: [], decision: null, actor: 'system', state: initial };
-  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: null, matchId: match,
-    page: { formatVersion: 2, from: 0, next: 1, total: 1, records: [entry] } });
   socket.reply({ type: 'setupState', code: 'ACCEPTED', duplicate: false, coachChanges: true, state: initial,
     requestId: socket.sent.find(r => r.operation === 'load').requestId });
+  socket.reply({ type: 'matchTranscript', code: 'ACCEPTED', requestId: socket.sent.findLast(request => request.type === 'matchTranscript').requestId, matchId: match,
+    page: { formatVersion: 2, from: 0, next: 1, total: 1, records: [entry] } });
   socket.reply({ type: 'publicationDelayed', code: 'PUBLICATION_DELAYED', requestId: null, matchId: match, family: 'STATE' });
   assert.equal(socket.sent.at(-1).repairBase, 0);
   const patch = (baseRevision: number, sections = {}) => ({ baseRevision, sections, removeSections: [], players: [], removePlayers: [] });

@@ -45,7 +45,9 @@ export class LobbyConcession {
       this.restorePreparation();
       return false;
     }
-    if (!this.intent || message.requestId !== this.intent.requestId || !['setupState', 'error'].includes(message.type)) return false;
+    if (!this.intent || message.requestId !== this.intent.requestId) return false;
+    const receipt = this.intent.stage === 'submit' && (message.type === 'coachReceipt' || message.type === 'coachOffer');
+    if (!receipt && message.type !== 'setupState' && message.type !== 'error') return false;
     if (message.code !== 'ACCEPTED') {
       const uncertain = this.transport.pending?.request.requestId === this.intent.requestId;
       if (!uncertain) this.intent = null;
@@ -70,7 +72,7 @@ export class LobbyConcession {
       return false;
     }
     this.intent = null;
-    this.show(false, message.state.phase === 'FULL_TIME' ? 'Concession accepted. The match has ended.'
+    this.show(false, message.type !== 'setupState' || message.state.phase === 'FULL_TIME' ? 'Concession accepted. The match has ended.'
       : 'The match did not confirm a completed concession. Refresh to check its state.');
     this.restorePreparation();
     return true;

@@ -45,7 +45,7 @@ class BrowserV2ProjectionTest {
 		new V2MatchAccess(memberships, directory, Clock.systemUTC()), setup, mock(MatchService.class), preparation, teams);
 
 	@Test void authenticationAndBrowseExposeOnlyTheirDocumentedFields() throws Exception {
-		authenticate(); keys(peer.last, "version", "type", "requestId", "code", "accountId");
+		authenticate(); keys(peer.last, "version", "type", "requestId", "code", "accountId", "liveTranscript", "coachChanges");
 		assertEquals(ACCOUNT, peer.last.getString("accountId", null));
 		when(memberships.activeMatches()).thenReturn(Arrays.asList(MATCH));
 		send(request("browse")); keys(peer.last, "version", "type", "requestId", "code", "matches");
@@ -84,8 +84,9 @@ class BrowserV2ProjectionTest {
 	@Test void spectatorWithBothDefaultScopesCannotReadPreparationOrExecuteOrRetryPlayerOperations() throws Exception {
 		authenticate(); when(memberships.isActive(MATCH)).thenReturn(true);
 		when(setup.spectatorView(MATCH)).thenReturn(new JsonObject().add("matchId", MATCH).add("callerRole", "spectator"));
-		send(request("watch").add("matchId", MATCH));
-		keys(peer.last, "version", "type", "requestId", "code", "duplicate", "state");
+		when(directory.authorizePublication(any(), any(), any())).thenReturn(new com.fumbbl.ffb.server.match.V2PublicationAuthorization.Snapshot(java.util.Map.of(0, "spectator")));
+		send(request("watch").add("matchId", MATCH).add("spectatorChanges", true));
+		keys(peer.last, "version", "type", "requestId", "code", "duplicate", "state", "spectatorChanges", "chatTotal");
 		assertEquals("spectator", peer.last.get("state").asObject().getString("callerRole", null));
 		for (String operation : Arrays.asList("load", "choice", "place", "confirm", "action")) {
 			JsonObject intent = request("setup").add("operation", operation).add("matchId", MATCH);
@@ -101,7 +102,7 @@ class BrowserV2ProjectionTest {
 		authenticate(); when(directory.reauthorize(principal)).thenThrow(new V2PrincipalAuthenticator.Rejected());
 		for (String family : Arrays.asList("browse", "watch", "catalog", "validateTeam", "savedTeam", "preparedMatch", "setup")) {
 			JsonObject request = request(family);
-			if ("watch".equals(family)) request.add("matchId", MATCH);
+			if ("watch".equals(family)) request.add("matchId", MATCH).add("spectatorChanges", true);
 			send(request); denial("AUTHENTICATION_REQUIRED");
 		}
 		verifyNoInteractions(memberships, setup, teams, preparation);
@@ -121,7 +122,7 @@ class BrowserV2ProjectionTest {
 
 	private void authenticate() throws Exception {
 		when(directory.reauthorize(principal)).thenReturn(principal);
-		send(request("authenticate").add("bearer", "synthetic-only"));
+		send(request("authenticate").add("bearer", "synthetic-only").add("liveTranscript", true).add("coachChanges", true));
 	}
 	private JsonObject request(String type) { return new JsonObject().add("version", 2).add("type", type).add("requestId", "contract"); }
 	private void send(JsonObject request) { adapter.receive(peer, request.toString()); }

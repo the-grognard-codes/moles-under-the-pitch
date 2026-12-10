@@ -199,16 +199,17 @@ class BrowserV2AdapterTest {
 			ApplicationScope.PLAYER), access, setup);
 		Connection original = new Connection(), fresh = new Connection(), outsider = new Connection();
 		adapter.receive(original, authenticate("original-auth", "same-account")
-			.add("liveTranscript", negotiated).add("coachChanges", negotiated).toString());
+			.set("liveTranscript", negotiated).set("coachChanges", negotiated).toString());
 		assertEquals(negotiated, JsonObject.readFrom(original.messages.getFirst()).getBoolean("coachChanges", false));
 		adapter.receive(original, setup("original-load").toString());
 		adapter.receive(fresh, authenticate("fresh-auth", "same-account")
-			.add("liveTranscript", negotiated).add("coachChanges", negotiated).toString());
+			.set("liveTranscript", negotiated).set("coachChanges", negotiated).toString());
 		assertEquals(negotiated, JsonObject.readFrom(fresh.messages.getFirst()).getBoolean("coachChanges", false));
 		adapter.receive(fresh, setup("fresh-load").toString());
 		assertEquals("CONNECTION_REPLACED", code(original, 2));
 		assertEquals(1008, original.closeStatusCode);
-		assertEquals(42, JsonObject.readFrom(fresh.messages.get(1)).get("state").asObject().getInt("revision", -1));
+		if (negotiated) assertEquals(42, JsonObject.readFrom(fresh.messages.get(1)).get("state").asObject().getInt("revision", -1));
+		else assertEquals("RELOAD_REQUIRED", code(fresh, 1));
 		assertEquals(JsonObject.readFrom(original.messages.get(1)).get("state"),
 			JsonObject.readFrom(fresh.messages.get(1)).get("state"));
 		adapter.receive(original, setup("queued-old-action").set("operation", "concede").add("expectedRevision", 42).toString());
@@ -217,7 +218,7 @@ class BrowserV2AdapterTest {
 		adapter.receive(fresh, setup("unknown-load").set("matchId", SECOND).toString());
 		assertEquals("NOT_FOUND", code(outsider, 1));
 		assertEquals("NOT_FOUND", code(fresh, 2));
-		verify(setup, times(2)).handlePlayerWithOutcome(eq("home"), any(JsonObject.class), eq(FIRST));
+		verify(setup, times(negotiated ? 2 : 0)).handlePlayerWithOutcome(eq("home"), any(JsonObject.class), eq(FIRST));
 		verify(setup, never()).handlePlayerWithOutcome(eq(FIRST), any(JsonObject.class), any(String.class));
 		verify(setup, never()).handlePlayerWithOutcome(eq("away"), any(JsonObject.class), any(String.class));
 	}
@@ -403,7 +404,7 @@ class BrowserV2AdapterTest {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		when(access.playerRole(spectator, MATCH)).thenThrow(new MatchService.Failure("AUTHORIZATION"));
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.transcriptPage(MATCH, 0, 4)).thenReturn(new JsonObject().add("formatVersion", 2)
+		when(setup.authorizedTranscriptPage(eq(MATCH), eq(0), eq(4), any())).thenReturn(new JsonObject().add("formatVersion", 2)
 			.add("from", 0).add("next", 0).add("total", 0).add("records", new com.eclipsesource.json.JsonArray()));
 		BrowserV2Adapter adapter = adapter(bearer -> spectator, access, setup);
 		Connection connection = new Connection();
@@ -413,11 +414,11 @@ class BrowserV2AdapterTest {
 		assertEquals("ACCEPTED", page.getString("code", null));
 		assertEquals(2, page.get("page").asObject().getInt("formatVersion", -1));
 		verify(access).spectatorTranscript(spectator, MATCH);
-		verify(setup).transcriptPage(MATCH, 0, 4);
+		verify(setup).authorizedTranscriptPage(eq(MATCH), eq(0), eq(4), any());
 		doThrow(new MatchService.Failure("NOT_FOUND")).when(access).spectatorTranscript(spectator, MATCH);
 		adapter.receive(connection, request("matchTranscript", "denied").add("matchId", MATCH).add("from", 0).add("limit", 4).toString());
 		assertEquals("NOT_FOUND", code(connection, 2));
-		verify(setup, times(1)).transcriptPage(MATCH, 0, 4);
+		verify(setup, times(1)).authorizedTranscriptPage(eq(MATCH), eq(0), eq(4), any());
 	}
 
 	@Test void participantSeeksBeyondTheLegacyCursorLimit() throws Exception {
@@ -447,11 +448,12 @@ class BrowserV2AdapterTest {
 		when(memberships.hasMatch(MATCH)).thenReturn(true);
 		var setup = mock(SetupApplication.class);
 		when(setup.spectatorView(MATCH)).thenReturn(new JsonObject().add("revision", 0));
+		when(directory.authorizePublication(eq(MATCH), any(), any())).thenReturn(new com.fumbbl.ffb.server.match.V2PublicationAuthorization.Snapshot(Map.of(0, "spectator")));
 		var access = new V2MatchAccess(memberships, directory, Clock.systemUTC());
 		var adapter = adapter(bearer -> viewer, access, setup);
 		var connection = new Connection();
 		adapter.receive(connection, authenticate("auth", "viewer").toString());
-		adapter.receive(connection, request("watch", "watch").add("matchId", MATCH).toString());
+		adapter.receive(connection, request("watch", "watch").add("spectatorChanges", true).add("matchId", MATCH).toString());
 		assertEquals("ACCEPTED", code(connection, 1));
 		when(memberships.isActive(MATCH)).thenReturn(false);
 		var page = new JsonObject().add("formatVersion", 4).add("total", 2).add("next", 2)
@@ -744,7 +746,7 @@ class BrowserV2AdapterTest {
 		BrowserV2Adapter adapter = adapter(bearer -> principal(FIRST, ApplicationScope.SPECTATOR), access, setup);
 
 		adapter.receive(connection, request("browse", "browse").toString());
-		adapter.receive(connection, request("watch", "watch").add("matchId", MATCH).toString());
+		adapter.receive(connection, request("watch", "watch").add("spectatorChanges", true).add("matchId", MATCH).toString());
 
 		assertEquals("AUTHENTICATION_REQUIRED", code(connection, 0));
 		assertEquals("AUTHENTICATION_REQUIRED", code(connection, 1));
@@ -802,7 +804,7 @@ class BrowserV2AdapterTest {
 		BrowserV2Adapter adapter = adapter(bearer -> "watcher".equals(bearer) ? watcherPrincipal : spectator, access, setup);
 		Connection watcher = new Connection(), browser = new Connection();
 		adapter.receive(watcher, authenticate("watcher-auth", "watcher").toString());
-		adapter.receive(watcher, request("watch", "watch").add("matchId", MATCH).toString());
+		adapter.receive(watcher, request("watch", "watch").add("spectatorChanges", true).add("matchId", MATCH).toString());
 		adapter.receive(browser, authenticate("browse-auth", "viewer").toString());
 		adapter.receive(browser, request("browse", "browse").add("includeDetails", true).toString());
 		JsonObject entry = JsonObject.readFrom(browser.messages.get(1)).get("matches").asArray().get(0).asObject();
@@ -1027,7 +1029,7 @@ class BrowserV2AdapterTest {
 		Connection player = new Connection(), older = new Connection(), newer = new Connection();
 		adapter.receive(player, authenticate("a", "actor").toString());
 		adapter.receive(older, authenticate("old", "viewer").toString());
-		adapter.receive(older, request("watch", "watch").add("matchId", MATCH).toString());
+		adapter.receive(older, request("watch", "watch").add("spectatorChanges", true).add("matchId", MATCH).toString());
 		adapter.receive(newer, authenticate("new", "viewer").toString());
 		assertEquals("CONNECTION_REPLACED", code(older, 2));
 		adapter.receive(player, setup("change").set("operation", "saveRequest").toString());
@@ -1088,7 +1090,7 @@ class BrowserV2AdapterTest {
 		adapter.receive(second, setup("subscribe").toString());
 		adapter.receive(first, setup("reconcile").toString());
 		assertEquals(3, second.messages.size());
-		assertEquals("FULL_TIME", JsonObject.readFrom(second.messages.get(2)).get("state").asObject().getString("phase", null));
+		assertEquals("coachOffer", JsonObject.readFrom(second.messages.get(2)).getString("type", null));
 		adapter.receive(first, setup("again").toString());
 		assertEquals(3, second.messages.size());
 		verify(access, times(1)).playerRole(away, MATCH);
@@ -1143,6 +1145,7 @@ class BrowserV2AdapterTest {
 	}
 
 	private SetupApplication.HandleOutcome outcome(JsonObject response, boolean publish) {
+		if (response.get("requestId") == null) response.add("requestId", "test");
 		SetupApplication.HandleOutcome outcome = mock(SetupApplication.HandleOutcome.class);
 		when(outcome.response()).thenReturn(response);
 		when(outcome.publish()).thenReturn(publish);
@@ -1158,20 +1161,21 @@ class BrowserV2AdapterTest {
 		when(access.require(eq(spectator), eq(ApplicationScope.SPECTATOR))).thenReturn(spectator);
 		when(access.playerRole(actor, MATCH)).thenReturn("home");
 		SetupApplication setup = mock(SetupApplication.class);
+		when(setup.coachChange(MATCH, 1)).thenReturn(new com.fumbbl.ffb.server.match.CoachChange(new JsonObject().add("revision", 1), new JsonObject().add("matchId", MATCH).add("revision", 1)));
 		when(setup.spectatorView(MATCH)).thenReturn(new JsonObject().add("matchId", MATCH).add("phase", "PLAY"));
 		when(setup.handlePlayerWithOutcome(any(String.class), any(JsonObject.class), any(String.class))).thenAnswer(call ->
 			outcome(new JsonObject().add("code", "ACCEPTED").add("duplicate", false)
-				.add("state", new JsonObject().add("matchId", MATCH).add("phase", "FULL_TIME").add("callerRole", "home")), true));
+				.add("state", new JsonObject().add("matchId", MATCH).add("phase", "FULL_TIME").add("revision", 1).add("callerRole", "home")), true));
 		BrowserV2Adapter adapter = adapter(bearer -> "actor".equals(bearer) ? actor : spectator, access, setup);
 		Connection player = new Connection(), viewer = new Connection();
 		adapter.receive(player, authenticate("actor-auth", "actor").toString());
 		adapter.receive(viewer, authenticate("viewer-auth", "viewer").toString());
-		adapter.receive(viewer, request("watch", "watch").add("matchId", MATCH).toString());
+		adapter.receive(viewer, request("watch", "watch").add("spectatorChanges", true).add("matchId", MATCH).toString());
 		adapter.receive(player, setup("finish").set("operation", "confirm").toString());
 
 		assertEquals(3, viewer.messages.size());
 		JsonObject finalFrame = JsonObject.readFrom(viewer.messages.get(2));
-		assertEquals("spectator", finalFrame.get("state").asObject().getString("callerRole", null));
+		assertEquals("spectator", finalFrame.get("status").asObject().get("sections").asObject().getString("callerRole", null));
 		assertTrue(finalFrame.get("requestId").isNull());
 		adapter.receive(player, setup("retry").set("operation", "confirm").toString());
 		assertEquals(3, viewer.messages.size());
@@ -1184,7 +1188,7 @@ class BrowserV2AdapterTest {
 		AuthenticatedPrincipal actor = principal(FIRST, ApplicationScope.PLAYER);
 		AuthenticatedPrincipal peer = principal(SECOND, ApplicationScope.PLAYER);
 		AuthenticatedPrincipal spectator = principal("cccccccc-cccc-cccc-cccc-cccccccccccc", ApplicationScope.SPECTATOR);
-		new PublicationTestGrants().allow(access, target -> target.principal() == spectator ? null : "away");
+		new PublicationTestGrants().allow(access, target -> target.principal() == spectator ? "spectator" : "away");
 		when(access.require(eq(actor), eq(ApplicationScope.PLAYER))).thenReturn(actor);
 		when(access.require(eq(peer), eq(ApplicationScope.PLAYER))).thenReturn(peer);
 		when(access.require(eq(spectator), eq(ApplicationScope.SPECTATOR))).thenThrow(new MatchService.Failure("AUTHORIZATION"));
@@ -1198,7 +1202,7 @@ class BrowserV2AdapterTest {
 				.add("state", new JsonObject().add("matchId", MATCH).add("phase", "PLAY")),
 				!"load".equals(request.getString("operation", "")));
 		});
-		when(setup.handle(any(String.class), any(JsonObject.class))).thenReturn(new JsonObject().add("code", "ACCEPTED")
+		when(setup.residentPublication(MATCH, "away", false)).thenReturn(new JsonObject().add("code", "ACCEPTED")
 			.add("state", new JsonObject().add("matchId", MATCH).add("phase", "PLAY")));
 		BrowserV2Adapter adapter = adapter(bearer -> "actor".equals(bearer) ? actor : "peer".equals(bearer) ? peer : spectator, access, setup);
 		Connection player = new Connection(), other = new Connection(), viewer = new Connection();
@@ -1206,7 +1210,8 @@ class BrowserV2AdapterTest {
 		adapter.receive(other, authenticate("b", "peer").toString());
 		adapter.receive(viewer, authenticate("c", "viewer").toString());
 		adapter.receive(other, setup("subscribe").toString());
-		adapter.receive(viewer, request("watch", "watch").add("matchId", MATCH).toString());
+		adapter.receive(viewer, request("watch", "watch").add("spectatorChanges", true).add("matchId", MATCH).toString());
+		new PublicationTestGrants().allow(access, target -> target.principal() == spectator ? null : "away");
 		adapter.receive(player, setup("change").set("operation", "saveRequest").toString());
 
 		assertEquals("VIEW_UNAVAILABLE", code(viewer, 2));
@@ -1225,6 +1230,7 @@ class BrowserV2AdapterTest {
 		when(memberships.isActive(MATCH)).thenReturn(true);
 		V2PrincipalDirectory directory = mock(V2PrincipalDirectory.class);
 		when(directory.reauthorize(any())).thenAnswer(call -> call.getArgument(0));
+		when(directory.authorizePublication(eq(MATCH), any(), any())).thenReturn(new com.fumbbl.ffb.server.match.V2PublicationAuthorization.Snapshot(Map.of(0, "spectator")));
 		V2MatchAccess access = new V2MatchAccess(memberships, directory, Clock.systemUTC());
 		SetupApplication setup = stagedSetup();
 		when(setup.spectatorView(MATCH)).thenReturn(new JsonObject().add("matchId", MATCH));
@@ -1232,7 +1238,7 @@ class BrowserV2AdapterTest {
 		Connection source = new Connection(), viewer = new Connection();
 		adapter.receive(source, authenticate("actor-auth", "actor").toString());
 		adapter.receive(viewer, authenticate("viewer-auth", "spectator").toString());
-		adapter.receive(viewer, request("watch", "subscribe").add("matchId", MATCH).toString());
+		adapter.receive(viewer, request("watch", "subscribe").add("spectatorChanges", true).add("matchId", MATCH).toString());
 		assertEquals("ACCEPTED", code(viewer, 1));
 
 		adapter.receive(viewer, setup("player-only").toString());
@@ -1241,7 +1247,7 @@ class BrowserV2AdapterTest {
 		assertEquals("stagedPlacement", JsonObject.readFrom(viewer.messages.get(3)).getString("type", null));
 
 		when(directory.reauthorize(spectator)).thenReturn(principal(SECOND, ApplicationScope.PLAYER));
-		adapter.receive(viewer, request("watch", "denied-watch").add("matchId", MATCH).toString());
+		adapter.receive(viewer, request("watch", "denied-watch").add("spectatorChanges", true).add("matchId", MATCH).toString());
 		assertEquals("AUTHORIZATION", code(viewer, 4));
 		sendPlacement(adapter, source, "placement-after-denial");
 		assertEquals(5, viewer.messages.size());
@@ -1491,7 +1497,7 @@ class BrowserV2AdapterTest {
 		return new AuthenticatedPrincipal(account, EnumSet.of(scope), Long.MAX_VALUE);
 	}
 
-	private JsonObject authenticate(String requestId, String bearer) { return request("authenticate", requestId).add("bearer", bearer); }
+	private JsonObject authenticate(String requestId, String bearer) { return request("authenticate", requestId).add("bearer", bearer).add("liveTranscript", true).add("coachChanges", true); }
 	private JsonObject setup(String requestId) { return request("setup", requestId).add("operation", "load").add("matchId", MATCH); }
 	private JsonObject request(String type, String requestId) { return new JsonObject().add("version", 2).add("type", type).add("requestId", requestId); }
 	private String code(Connection connection, int index) { return JsonObject.readFrom(connection.messages.get(index)).getString("code", null); }

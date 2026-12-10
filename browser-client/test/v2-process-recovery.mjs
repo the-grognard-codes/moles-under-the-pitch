@@ -140,7 +140,9 @@ export function v2ProcessRecovery({ pages, output, matchId, state, wire, origin,
     }
     const response = await wire(participants[last.index], last.request);
     assert.equal(response.code, 'ACCEPTED'); assert.equal(response.duplicate, true);
-    assert.deepEqual(recoveryComparable(response.state), recoveryComparable(views[last.index]));
+    assert.equal(response.type, 'coachOffer');
+    assert.equal(response.revision, views[last.index].revision);
+    assert.deepEqual(recoveryComparable(await state(participants[last.index])), recoveryComparable(views[last.index]));
     assert.equal(await fingerprint(), beforeStorage, 'Load and exact retry preserve checkpoint and journal bytes');
     results.push({ point, matchId: id(), revision: views[0].revision, phase: views[0].phase, exitCode: killed.State.ExitCode,
       image: after.Image, exactRetry: true, participantsRestored: 2, storageUnchanged: true,

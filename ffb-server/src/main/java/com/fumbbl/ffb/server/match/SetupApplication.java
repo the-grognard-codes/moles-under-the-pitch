@@ -1759,13 +1759,6 @@ public final class SetupApplication {
 		return history;
 	}
 
-	/** Best-effort history accompanying an authorized durable state; never restores or executes a native session. */
-	public JsonObject liveTranscriptPage(String matchId, int revision) throws SQLException {
-		SetupSession session = sessions.get(matchId);
-		if (session != null && session.usesCompactStorage()) return null;
-		return transcriptPage(matchId, revision, 1, false);
-	}
-
 	@FunctionalInterface
 	public interface HistoryReadAccess {
 		void check() throws SQLException;
@@ -1792,16 +1785,6 @@ public final class SetupApplication {
 		access.check();
 		var document = matches.load("home", matchId).document;
 		return new CompactCoachTranscript(document).page(history, from, limit, access);
-	}
-
-	public boolean supportsSpectatorChanges(String matchId) {
-		return supportsCoachChanges(matchId);
-	}
-
-	/** Negotiation requires a resident session with readable committed history. */
-	public boolean supportsCoachChanges(String matchId) {
-		SetupSession session = sessions.get(matchId);
-		return session != null && (session.usesCompactStorage() || session.supportsLegacyTranscript()) && !session.isFailed();
 	}
 
 	/** Read a bounded publication range once for all recipients, without restoring the engine. */

@@ -130,7 +130,6 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			timing.selectRequest(request);
 			enableDiagnosticsReplies(connection);
 			if (type == BrowserV2RequestType.AUTHENTICATE_COMPUTER) {
-				publisher.liveTranscript(connection, false);
 				fields(request, "version", "type", "requestId", "serviceToken");
 				if (principals.containsKey(connection) || computerConnections.contains(connection)) {
 					fail(connection, requestId, "IDENTITY_REBINDING_FORBIDDEN"); return;
@@ -144,7 +143,6 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				return;
 			}
 			if (type == BrowserV2RequestType.AUTHENTICATE) {
-				publisher.liveTranscript(connection, false);
 				List<String> authenticationFields = new ArrayList<>(Arrays.asList("version", "type", "requestId", "bearer"));
 				if (request.get("purpose") != null) authenticationFields.add("purpose");
 				JsonValue requestedTranscript = request.get("liveTranscript");
@@ -163,7 +161,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				if (requestedTranscript != null && !requestedTranscript.isBoolean()) throw new IllegalArgumentException();
 				boolean liveTranscript = requestedTranscript != null && requestedTranscript.asBoolean();
 				String purpose = request.getString("purpose", "play");
-				boolean coachChanges = changes != null && changes.asBoolean() && liveTranscript && "play".equals(purpose);
+				boolean coachChanges = changes != null && changes.asBoolean() && liveTranscript;
 				if (!"play".equals(purpose) && !"preparation".equals(purpose)) throw new IllegalArgumentException();
 				if (principals.containsKey(connection) || computerConnections.contains(connection)) {
 					fail(connection, requestId, "IDENTITY_REBINDING_FORBIDDEN"); return;
@@ -372,7 +370,9 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					if (!JsonValue.TRUE.equals(request.get("spectatorChanges"))) throw new IllegalArgumentException();
 				} else fields(request, "version", "type", "requestId", "matchId");
 				String id = request.get("matchId").asString();
-				JsonObject state = publisher.watch(connection, principal, id, requestId, changes);
+				if (principal == null) throw new MatchService.Failure("AUTHENTICATION_REQUIRED");
+				if (!changes || !publisher.usesLiveTranscript(connection)) throw new MatchService.Failure("RELOAD_REQUIRED");
+				JsonObject state = publisher.watch(connection, principal, id, requestId);
 				preparationSubscriptions.remove(connection);
 				publisher.sendWatchSnapshot(connection, id, state, repairBase); return;
 			}
@@ -511,6 +511,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			} else if (type == BrowserV2RequestType.SETUP) {
 				String id = request.get("matchId").asString();
 				String role = playerRole(connection, principal, id);
+				if (!publisher.usesCoachChanges(connection)) throw new MatchService.Failure("RELOAD_REQUIRED");
 				SetupApplication.HandleOutcome outcome = setup.handlePlayerWithOutcome(role, request, principal.accountId());
 				response = outcome.response();
 				if ("ACCEPTED".equals(response.getString("code", ""))) {
@@ -527,10 +528,14 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				try (var ignored = timing.span(BrowserRequestTiming.Phase.PUBLICATION)) {
 					LiveMatchTranscript transcript = publisher.transcript(id,
 						state != null && state.isObject() ? state.asObject() : new JsonObject());
-					if (outcome.publish() && "ACCEPTED".equals(response.getString("code", ""))
-						&& !"load".equals(request.getString("operation", "")) && !"concessionStatus".equals(request.getString("operation", ""))) publisher.acknowledgeCommit(connection, response, transcript);
-					else if ("load".equals(request.getString("operation", ""))) publisher.sendCoachSnapshot(connection, id, response, transcript, repairBase);
-					else publisher.sendState(connection, response, transcript);
+					String operation = request.getString("operation", "");
+					if ("load".equals(operation) || "concessionStatus".equals(operation)) {
+						publisher.sendCoachSnapshot(connection, id, response, repairBase);
+					} else if (state instanceof JsonObject && "ACCEPTED".equals(response.getString("code", ""))) {
+						publisher.acknowledgeCommit(connection, response, transcript);
+					} else {
+						send(connection, response);
+					}
 					publisher.publishStopped(id, connection, response.getString("code", ""));
 					notifyComputerOfSetupOutcome(id, request, outcome, false);
 					if (outcome.publish()) {
