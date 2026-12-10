@@ -20,9 +20,10 @@ test('provisioning deletes memberships together with their matches and requires 
     'ffb_match_recovery', 'ffb_v2_preparation_requests', 'ffb_v2_preparation_invites', 'ffb_prepared_matches',
     'ffb_local_schema', 'ffb_saved_teams', 'ffb_v2_account', 'ffb_v2_identity', 'ffb_v2_account_scope', 'ffb_v2_saved_teams',
   ].map(name => [name, 'InnoDB']);
-  inventory.push(['ffb_v2_match_members', 'InnoDB']);
+  inventory.push(['ffb_games_info', 'InnoDB'], ['ffb_v2_match_members', 'InnoDB']);
   const { selected, retained } = reviewMatchInventory('7', inventory, { provision: true });
   assert.ok(selected.includes('ffb_v2_match_members'));
+  assert.ok(selected.includes('ffb_games_info'));
   assert.ok(!retained.includes('ffb_v2_match_members'));
   assert.ok(reviewMatchInventory('7', inventory).retained.includes('ffb_v2_match_members'));
   inventory.at(-1)[1] = 'MyISAM';

@@ -157,10 +157,11 @@ public final class LocalAcceptanceBootstrap {
 		}
 		if (version == 12) {
 			requireInventory(manager, MARKER12_TABLES);
-			Set<String> games = new HashSet<>(Set.of("ffb_prepared_matches", "ffb_match_recovery",
-				"ffb_v2_preparation_invites", "ffb_v2_preparation_requests", "compact_state",
-				"ffb_games_info", "ffb_games_serialized"));
-			games.retainAll(tableNames(manager));
+			Set<String> games = tableNames(manager);
+			try (InputStream source = LocalAcceptanceBootstrap.class.getResourceAsStream("/local-schema/game-tables.txt")) {
+				if (source == null) throw new SQLException("Missing game table inventory");
+				games.retainAll(new String(source.readAllBytes(), StandardCharsets.UTF_8).lines().toList());
+			} catch (IOException failure) { throw new SQLException("Unable to read game table inventory", failure); }
 			requireNoRows(manager, games);
 			try (Connection connection = manager.openDbConnection(); Statement statement = connection.createStatement()) {
 				new Marker6Schema().verifyCompactTables(connection, false);

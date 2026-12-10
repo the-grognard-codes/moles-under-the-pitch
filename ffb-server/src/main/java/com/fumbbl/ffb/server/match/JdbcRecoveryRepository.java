@@ -2,7 +2,6 @@ package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted;
 import com.fumbbl.ffb.server.local.BrowserRequestTiming;
-import com.fumbbl.ffb.server.local.LocalSchema;
 
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
@@ -487,7 +486,7 @@ public final class JdbcRecoveryRepository implements RecoveryRepository {
 			BrowserRequestTiming.Scope read = timing.span(BrowserRequestTiming.Phase.DB_READ); ResultSet rows = lock.executeQuery()) {
 			if (!rows.next()) throw new SQLException("Recovery schema unavailable");
 			int version = rows.getInt(1);
-			if (version < 5 || version > LocalSchema.CURRENT_VERSION || journalEnabled && version < 9 || computerScheduling && version < 10)
+			if (version < 5 || version > 12 || journalEnabled && version < 9 || computerScheduling && version < 10)
 				throw new SQLException("Recovery schema unavailable");
 		}
 		try (PreparedStatement count = connection.prepareStatement(

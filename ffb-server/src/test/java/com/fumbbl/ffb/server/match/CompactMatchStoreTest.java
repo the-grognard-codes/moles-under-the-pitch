@@ -21,7 +21,9 @@ import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.reflect.InvocationTargetException;
@@ -119,16 +121,19 @@ class CompactMatchStoreTest {
         assertTrue(ContractDatabase.provisioned() || URL.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/(mutp_compact_match|ffb_compact_match_test)"));
     }
 
-    @BeforeEach void setup() throws Exception {
+    @BeforeEach void setup(TestInfo test) throws Exception {
         try (Connection db = direct(); var sql = db.createStatement(); var rows = sql.executeQuery("SHOW TABLES")) {
             assertFalse(rows.next(), "An empty dedicated compact-match schema is required");
         }
         schema = true;
         execute("CREATE TABLE ffb_local_schema (version INT PRIMARY KEY)");
         execute("INSERT INTO ffb_local_schema VALUES (11)");
-        for (String file : List.of("012-compact-match.sql", "013-compact-playable-until.sql")) try (var ddl = getClass().getResourceAsStream("/local-schema/" + file)) {
-            for (String statement : new String(ddl.readAllBytes(), StandardCharsets.UTF_8).split(";"))
-                if (!statement.isBlank()) execute(statement);
+        schemaResource("/local-schema/012-compact-match.sql");
+        if (test.getTags().contains("mixed-storage")) {
+            // Pre-cutover compact prototypes used the deadline index on a marker-12 fixture.
+            execute("ALTER TABLE compact_state ADD COLUMN playable_until BIGINT NOT NULL, ADD INDEX (playable_until)");
+        } else {
+            schemaResource("/local-schema/013-compact-playable-until.sql");
         }
         schemaResource("/local-schema/005-match-recovery.sql");
         initEngine();
@@ -202,6 +207,31 @@ class CompactMatchStoreTest {
         assertFalse(store.contains(legacy));
         execute("UPDATE compact_state SET storage_version=3");
         assertEquals("RECOVERY_UNSUPPORTED", app.handle("home", request("load", "load")).getString("code", null));
+    }
+
+    @Test void liveActivationRefusesAPublishedLegacyMatch() throws Exception {
+        String legacy = "10000000-0000-0000-0000-000000000024";
+        var base = fixture.document;
+        var published = new MatchDocument(legacy, 3, "away", MatchDocument.Lifecycle.ACTIVATED, base.home, base.away);
+        when(matches.load("home", legacy)).thenReturn(new MatchService.Result(published, false));
+        var app = liveWorker();
+        var activate = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
+            .add("requestId", "activate").add("matchId", legacy).add("expectedRevision", 2);
+        assertEquals("RECOVERY_UNSUPPORTED", app.activate("home", activate.toString()).getString("code", null));
+        assertFalse(store.contains(legacy));
+    }
+
+    @Test void liveActivationRefusesALegacySeedBeforePublishing() throws Exception {
+        String fresh = "10000000-0000-0000-0000-000000000023";
+        execute("INSERT INTO ffb_match_recovery VALUES ('" + fresh + "',1,'{}')");
+        var app = liveWorker();
+        var base = fixture.document;
+        var pending = new MatchDocument(fresh, 2, "away", MatchDocument.Lifecycle.AWAITING_SETUP, base.home, base.away);
+        when(matches.load("home", fresh)).thenReturn(new MatchService.Result(pending, false));
+        var activate = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
+            .add("requestId", "activate").add("matchId", fresh).add("expectedRevision", 2);
+        assertEquals("RECOVERY_UNSUPPORTED", app.activate("home", activate.toString()).getString("code", null));
+        assertFalse(store.contains(fresh));
     }
 
     @Test void activationStagesTheFormatAndSeedBeforePublishingThePreparedMatch() throws Exception {
@@ -409,6 +439,7 @@ class CompactMatchStoreTest {
         return new JdbcRecoveryRepository(this::connection, true, true);
     }
 
+    @Tag("mixed-storage")
     @Test void mixedWorkerKeepsChatInEachMatchStorage() throws Exception {
         var recovery = provisionLegacyRecovery();
         String oldId = "00000000-0000-0000-0000-000000000023";
@@ -430,6 +461,7 @@ class CompactMatchStoreTest {
         }
     }
 
+    @Tag("mixed-storage")
     @Test void mixedColdLobbyAndComputerProbesReadOnlyCommittedSummaries() throws Exception {
         var recovery = provisionLegacyRecovery();
         String oldId = "00000000-0000-0000-0000-000000000023";

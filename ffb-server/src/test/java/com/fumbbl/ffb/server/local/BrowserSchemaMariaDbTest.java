@@ -56,6 +56,20 @@ class BrowserSchemaMariaDbTest {
 			"ffb_v2_identity", "ffb_v2_account_scope", "ffb_v2_saved_teams", "ffb_v2_preparation_invites",
 			"ffb_v2_preparation_requests", "ffb_v2_skill_use_preferences"), actual);
 		try (Connection connection = manager.openDbConnection(); Statement sql = connection.createStatement()) {
+			sql.execute("ALTER TABLE compact_state DROP COLUMN playable_until");
+			sql.execute("UPDATE ffb_local_schema SET version=12");
+			sql.execute("CREATE TABLE ffb_games_info (id INT PRIMARY KEY)");
+			sql.execute("INSERT INTO ffb_games_info VALUES (1)");
+			connection.commit();
+			assertEquals("Acceptance table is not empty: ffb_games_info",
+				assertThrows(SQLException.class, () -> LocalAcceptanceBootstrap.bootstrap(manager)).getMessage());
+			try (ResultSet version = sql.executeQuery("SELECT version FROM ffb_local_schema")) {
+				assertTrue(version.next());
+				assertEquals(12, version.getInt(1));
+			}
+			sql.execute("DROP TABLE ffb_games_info");
+			LocalAcceptanceBootstrap.bootstrap(manager);
+
 			sql.execute("CREATE TABLE ffb_match_spectator_consent (legacy INT)");
 			try {
 				LocalAcceptanceBootstrap.bootstrap(manager);

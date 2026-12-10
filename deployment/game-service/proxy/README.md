@@ -1,7 +1,7 @@
 # DEV nginx-to-JVM handoff
 
-Current builds require separately provisioned schema marker 12 for durable recovery
-journaling, computer job availability, per-account expired-match acknowledgement and compact match storage. See [the explicit migration procedure](../../../docs/operations/recovery-journal-schema.md)
+Current builds require separately provisioned schema marker 13 for durable recovery
+journaling, computer job availability, per-account expired-match acknowledgement and format-4 match storage. The marker-12 copy must have empty game tables before migration 013. See [the explicit migration procedure](../../../docs/operations/recovery-journal-schema.md)
 before an authorized rollout. Server startup verifies the database without migrating it.
 
 **2026-09-21:** DEV backend installed: nginx on 443, native marker-6 Java on

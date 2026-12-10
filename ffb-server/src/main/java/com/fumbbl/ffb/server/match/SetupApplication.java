@@ -271,6 +271,12 @@ public final class SetupApplication {
 	}
 
 	private final CompactMatchStore compactStore;
+
+	/** Checks the resident session or its stored format.
+	 * @throws MatchService.Failure with RECOVERY_UNSUPPORTED for an unknown storage version.
+	 * In compact-only mode a missing row gives NOT_FOUND for an unpublished match
+	 * or RECOVERY_UNSUPPORTED for a published match.
+	 */
 	public boolean usesCompactStorage(String id) throws SQLException {
 		if (compactStore == null) return false;
 		var resident = sessions.get(id);
@@ -1718,7 +1724,10 @@ public final class SetupApplication {
 		return transcriptPage(matchId, from, limit, true);
 	}
 
-	/** Timestamp from the terminal record for an already authorized preparation liveness check. */
+	/** Timestamp from the terminal record for an already authorized preparation liveness check.
+	 * @throws MatchService.Failure with RECOVERY_UNSUPPORTED for an unknown storage version
+	 * or a missing compact row in compact-only mode
+	 */
 	public OptionalLong compactCompletedAt(MatchDocument document) throws SQLException {
 		if (compactStore == null) return OptionalLong.empty();
 		if (!compactStore.contains(document.matchId)) {
@@ -1759,8 +1768,9 @@ public final class SetupApplication {
 	}
 
 	/** Reads the keyframe at or before the target and the first page after that keyframe.
-	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, REPLAY_UNSUPPORTED when
-	 * compact history is unavailable, or RECOVERY_CORRUPT for missing or invalid stored history
+	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, RECOVERY_UNSUPPORTED for
+	 * an unknown storage version or missing compact history in compact-only mode,
+	 * REPLAY_UNSUPPORTED when legacy mode lacks compact history, or RECOVERY_CORRUPT for invalid records
 	 */
 	public JsonObject seekMatchRecords(String matchId, int target, int limit) throws SQLException {
 		MatchRecordHistory history = openRecordHistory(matchId);
@@ -1770,8 +1780,9 @@ public final class SetupApplication {
 	}
 
 	/** Reads the next page starting at the supplied revision.
-	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, REPLAY_UNSUPPORTED when
-	 * compact history is unavailable, or RECOVERY_CORRUPT for missing or invalid stored history
+	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, RECOVERY_UNSUPPORTED for
+	 * an unknown storage version or missing compact history in compact-only mode,
+	 * REPLAY_UNSUPPORTED when legacy mode lacks compact history, or RECOVERY_CORRUPT for invalid records
 	 */
 	public JsonObject matchRecordPage(String matchId, int from, int limit) throws SQLException {
 		return openRecordHistory(matchId).recordPage(from, limit);

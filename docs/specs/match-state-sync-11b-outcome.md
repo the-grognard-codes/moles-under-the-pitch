@@ -39,6 +39,13 @@ at 1280 × 660 and 390 × 844.
 | Ordinary projection and delivery p99 | 3.58 ms | 3.09 ms | 5 ms |
 | Full-time worker p99, 100 samples per half | 18.49 ms | 23.02 ms | 100 ms |
 
+In the #678 gate, first-half ordinary worker p99 was 57.50 ms and write p99
+was 9.13 ms. This run leaves 8.46 ms under the 100 ms worker budget.
+The format-4 runtime skips the legacy admission count when seeding a match.
+Both runs use the compact commit path for ordinary moves. The measurements
+cannot distinguish host load or database I/O variability from a change in that path. Before switching, verify that the maintainer-host
+Compose run also meets the first-half worker budget. [Earlier measurements](match-state-sync-19a-outcome.md)
+
 Peak heap was 174 MiB within 768 MiB. The largest retained tail was 65,353
 bytes with its anchor. All record, keyframe, page, admission and snapshot
 checks passed.
@@ -57,3 +64,17 @@ passed. The cutover rehearsal also rejected the interrupted marker-13 migration.
 Worker CI passed `baseline`, `local-review-tools`, `persistence-contracts` and
 `target-shards` 1, 2 and 4. Required GitHub CI covers the remaining Java shard,
 static delivery and browser workflows.
+
+### Review verification
+
+The revised MariaDB contract run passed 79 cases with zero skips. The three
+format-2 integration cases ran on marker 12. The marker-13 tests refused both
+a legacy seed and an already published legacy match at activation. The
+bootstrap refused a marker-12 copy containing native game metadata and
+advanced the marker after the game table was emptied.
+
+On a disposable restored copy, the clear refused to apply with another session
+connected and with an account lacking PROCESS. After disconnecting that
+session, the authorized rehearsal account cleared the game tables. The ordered
+retained-table dumps matched, and the paired rollback restored the original
+build and data.

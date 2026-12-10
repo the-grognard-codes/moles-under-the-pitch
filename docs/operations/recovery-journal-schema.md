@@ -60,7 +60,8 @@ downgrade the marker. Restoring a backup is a separate operator action.
 For isolated review/acceptance databases, the explicit `schema-bootstrap` service
 creates or upgrades verified supported targets. It preserves the existing guard
 against populated marker-5/6 migration. The one-time review provisioner accepts
-marker 7 through 12 sources and upgrades only its verified empty review destination.
+marker 7 through 13 sources. It clears game rows from the destination copy
+before upgrading it from marker 12 to 13.
 The ordinary server process never migrates a database. The local cleanup tool
 recognizes journal rows as game data and preserves account preferences; this
 feature does not authorize running cleanup against user games.
@@ -141,7 +142,7 @@ The scope follows the [reader and writer ownership list](https://github.com/the-
 | `tools/dev-local-clear-games.mjs` | Current. Dry run by default. Apply deletes child records before parent rows in one transaction on the isolated review database. Memberships and expiry acknowledgements, accounts, teams, preferences and historical settings survive. |
 | `tools/review-current-matches-index.mjs` | Current. Checks the visibility index at markers 11 through 13. |
 | `CompactMatchStore` and `CompactMatchChat` | The marker-13 runtime reads and writes the compact state, history, receipts and chat. |
-| `JdbcRecoveryRepository` and `JdbcSavedTeamRepository` | Current. The saved-team writer accepts marker 13. The marker-13 runtime uses the compact match writer. |
+| `JdbcRecoveryRepository` and `JdbcSavedTeamRepository` | Current. The saved-team writer accepts marker 13. Initial legacy checkpoints require marker 5 through 12. The marker-13 runtime uses the compact match writer. |
 | `tools/obsolete-saved-team-cleanup.mjs`, its cloud/host wrappers and `JdbcObsoleteSavedTeamStore` | Archived marker-7 cleanup. |
 | `tools/r5-backup.mjs`, `r5-backup-lib.mjs`, `r5-restore.mjs`, `r5-restore-lib.mjs`, `r5-parity.mjs` | Archived R5 contract, pinned to marker 6. |
 | `tools/m6-provision-copy.mjs`, `deployment/game-service/proxy/export-empty-marker6.mjs`, `provision-dev-database.py` | Archived marker-6 provisioning. |
@@ -215,22 +216,26 @@ mutp-ci persistence-contracts
    host, the candidate revision, the running revision and schema marker, and
    the maintainer’s explicit decision to switch and clear. The gate covers
    live delivery to both coaches and three spectators, replay, recovery,
-   latency and memory. [Candidate gate evidence](../specs/match-state-sync-11b-outcome.md)
+   latency and memory. The first-half ordinary worker p99 must be at most 100 ms. [Candidate gate evidence](../specs/match-state-sync-11b-outcome.md)
 2. Stop the service and all database writers. Keep the running distribution.
    Take a whole-database backup and restore it to a separate empty candidate
    database, as in the upgrade procedure above. Restore verifies parity.
    If the source was marker 11, apply migration 012 to the restored copy.
    Keep the source database and backup paired with their original build.
 3. With the candidate database at marker 12, review the exact game tables and
-   row counts. Use the candidate connection and database name in both commands.
+   row counts. Compare the reported hostname, port, data directory and database
+   with the restored target before applying. Use the same candidate connection
+   and database in both commands. The apply account needs the MariaDB PROCESS
+   privilege to see sessions owned by other accounts.
    Run the second command only on the maintainer’s word.
 
    ```sh
-   node tools/clear-matches-for-cutover.mjs candidate.cnf ffb_local
-   node tools/clear-matches-for-cutover.mjs candidate.cnf ffb_local --apply
+   node tools/clear-matches-for-cutover.mjs candidate.cnf ffb_candidate
+   node tools/clear-matches-for-cutover.mjs candidate.cnf ffb_candidate --apply
    ```
 
-   The clear checks for triggers and foreign keys from retained tables, deletes
+   The clear refuses to apply while another session has the candidate database selected.
+   Keep all writers stopped throughout verification. The clear checks for triggers and foreign keys from retained tables, deletes
    game rows in one transaction, checks every selected table is empty, and
    compares ordered dumps of every retained table. Record its digest.
    Memberships, including expiry acknowledgements, accounts, identities, scopes,
@@ -244,7 +249,7 @@ mutp-ci persistence-contracts
    Confirm that coach and spectator see the move and that replay can read it.
 
    ```sh
-   mariadb --defaults-file=candidate.cnf ffb_local < ffb-server/src/main/resources/local-schema/013-compact-playable-until.sql
+   mariadb --defaults-file=candidate.cnf ffb_candidate < ffb-server/src/main/resources/local-schema/013-compact-playable-until.sql
    ```
 
 5. To roll back, stop writers, retain the newer database, and restore the
