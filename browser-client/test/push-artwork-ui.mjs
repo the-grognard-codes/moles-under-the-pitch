@@ -77,6 +77,26 @@ try {
     await setCameraMode(page, 'perspective');
     if (await page.getByRole('button', { name: 'Close debug panel', exact: true }).count()) await page.getByRole('button', { name: 'Close debug panel', exact: true }).click();
     for (let index = 1; index < states.length; index++) {
+      const pushedPlayers = journey.frames[index].checkpoint === 'pushed'
+        ? states[index].players.filter(player => player.id === 'away:1' || journey.chain && player.id === 'away:2')
+        : [];
+      const pushArtwork = pushedPlayers.length ? await pitch.evaluateHandle((element, playerIds) => {
+        const attributeFilter = ['data-x', 'data-y', 'data-pose'];
+        const observations = playerIds.map(id => {
+          const marker = element.querySelector(`[data-player-id="${id}"]`);
+          const frames = [];
+          const observer = new MutationObserver(() => {
+            const { x, y, pose } = marker.dataset;
+            frames.push({ x, y, pose });
+          });
+          observer.observe(marker, { attributeFilter });
+          return { observer, frames };
+        });
+        return () => observations.map(({ observer, frames }) => {
+          observer.disconnect();
+          return frames;
+        });
+      }, pushedPlayers.map(player => player.id)) : null;
       if (role === 'home') {
         const action = states[index - 1].actions.find(action => action.kind === (journey.frames[index].checkpoint === 'resolved' ? 'followUp' : 'push'));
         const choice = page.getByRole('button', { name: action.kind === 'followUp' ? 'Yes' : action.label, exact: true });
@@ -89,6 +109,17 @@ try {
           requestId: null, code: 'ACCEPTED', duplicate: false, state }); }, states[index]);
       }
       await page.getByTestId('setup-status').filter({ hasText: `Revision ${states[index].revision} ` }).waitFor({ state: 'attached', timeout: 5000 });
+      if (pushArtwork) {
+        const observations = await pushArtwork.evaluate(stopObserving => stopObserving());
+        await pushArtwork.dispose();
+        for (const [playerIndex, { id, x, y }] of pushedPlayers.entries()) {
+          const postPush = observations[playerIndex].filter(frame => frame.x === String(x) && frame.y === String(y));
+          assert.ok(postPush.length > 0, `${role}: observed ${id} move to (${x}, ${y})`);
+          for (const { pose } of postPush) {
+            assert.equal(pose, end === 'home' ? 'back45' : 'front45', `${role}: ${id} has the pushed pose at (${x}, ${y})`);
+          }
+        }
+      }
       await checkArtwork(states[index], end);
     }
     if (role !== 'home') assert.deepEqual(await page.evaluate(() => window.testSocket.sent), []);
