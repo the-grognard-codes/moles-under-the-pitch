@@ -294,8 +294,11 @@ class MatchAnnouncementPresentationTest {
         starCreditsTheScorerAfterRestoredSendOff(false, true, ScoringTurn.OPPONENTS);
     }
 
-    @Test void ownTurnStarAdvancesOneDriveAfterRestoredSendOffAtHalftime() throws Exception {
+    @Test void ownTurnStarCreditsHomeAfterRestoredSendOffAtHalftime() throws Exception {
         starCreditsTheScorerAfterRestoredSendOff(true, true, ScoringTurn.OWN);
+    }
+
+    @Test void ownTurnStarCreditsAwayAfterRestoredSendOffAtHalftime() throws Exception {
         starCreditsTheScorerAfterRestoredSendOff(false, true, ScoringTurn.OWN);
     }
 
@@ -445,29 +448,35 @@ class MatchAnnouncementPresentationTest {
     @Test void secretWeaponChoicesFollowTheTouchdown() throws Exception {
         SetupSessionMovementTest.Fixture fixture = fixture();
         JsonObject ready = fixture.advanceToTurn();
-        JsonObject paused = openFirstSecretWeaponBribe(fixture, ready, TurnEnding.TOUCHDOWN, ScoringTurn.OWN);
+        JsonObject paused = openFirstSecretWeaponBribe(fixture, ready, TurnEnding.OWN_TURN_TOUCHDOWN);
         assertEquals(ready.getInt("drive", -1) + 1, paused.getInt("drive", -1));
     }
 
     @Test void secretWeaponChoicesFollowTheLastTurnTouchdown() throws Exception {
-        assertHalftimeAfterRestoringSecretWeaponChain(TurnEnding.TOUCHDOWN, Scorer.HOME, ScoringTurn.OWN);
-        assertHalftimeAfterRestoringSecretWeaponChain(TurnEnding.TOUCHDOWN, Scorer.HOME, ScoringTurn.OPPONENTS);
-        assertHalftimeAfterRestoringSecretWeaponChain(TurnEnding.TOUCHDOWN, Scorer.AWAY, ScoringTurn.OWN);
-        assertHalftimeAfterRestoringSecretWeaponChain(TurnEnding.TOUCHDOWN, Scorer.AWAY, ScoringTurn.OPPONENTS);
+        assertHalftimeAfterRestoringSecretWeaponChain(true, TurnEnding.OWN_TURN_TOUCHDOWN);
+        assertHalftimeAfterRestoringSecretWeaponChain(false, TurnEnding.OFF_TURN_TOUCHDOWN);
+        assertHalftimeAfterRestoringSecretWeaponChain(false, TurnEnding.OWN_TURN_TOUCHDOWN);
+        assertHalftimeAfterRestoringSecretWeaponChain(true, TurnEnding.OFF_TURN_TOUCHDOWN);
     }
 
     @Test void secretWeaponChoicesFollowTheLastTurnTurnover() throws Exception {
-        assertHalftimeAfterRestoringSecretWeaponChain(TurnEnding.TURNOVER, Scorer.HOME, ScoringTurn.OWN);
+        assertHalftimeAfterRestoringSecretWeaponChain(true, TurnEnding.TURNOVER);
     }
 
     @Test void voluntaryLastTurnWithSecretWeaponsAnnouncesOnlyHalftimeAfterCleanup() throws Exception {
-        assertHalftimeAfterRestoringSecretWeaponChain(TurnEnding.VOLUNTARY, Scorer.HOME, ScoringTurn.OWN);
+        assertHalftimeAfterRestoringSecretWeaponChain(true, TurnEnding.VOLUNTARY);
     }
 
-    private enum TurnEnding { TOUCHDOWN, TURNOVER, VOLUNTARY }
+    private enum TurnEnding {
+        OWN_TURN_TOUCHDOWN, OFF_TURN_TOUCHDOWN, TURNOVER, VOLUNTARY;
 
-    private JsonObject openFirstSecretWeaponBribe(SetupSessionMovementTest.Fixture fixture, JsonObject ready, TurnEnding ending,
-        ScoringTurn scoringTurn) throws Exception {
+        boolean isTouchdown() {
+            return this == OWN_TURN_TOUCHDOWN || this == OFF_TURN_TOUCHDOWN;
+        }
+    }
+
+    private JsonObject openFirstSecretWeaponBribe(SetupSessionMovementTest.Fixture fixture, JsonObject ready, TurnEnding ending)
+        throws Exception {
         GameState nativeState = state(fixture.session);
         Game game = nativeState.getGame();
         Team team = game.getActingTeam();
@@ -493,8 +502,8 @@ class MatchAnnouncementPresentationTest {
                 game.getFieldModel().setBallInPlay(false);
                 yield applyAction(fixture, ready, "end-drive", action(ready, "endTurn").getString("id", null));
             }
-            case TOUCHDOWN -> {
-                Team scoringTeam = scoringTurn == ScoringTurn.OWN ? team : game.getOtherTeam(team);
+            case OWN_TURN_TOUCHDOWN, OFF_TURN_TOUCHDOWN -> {
+                Team scoringTeam = ending == TurnEnding.OWN_TURN_TOUCHDOWN ? team : game.getOtherTeam(team);
                 prepareScorer(game, scoringTeam.getPlayers()[0]);
                 yield applyAction(fixture, ready, "end-drive", action(ready, "endTurn").getString("id", null));
             }
@@ -540,17 +549,16 @@ class MatchAnnouncementPresentationTest {
         return applyAction(fixture, reroll, "decline-pickup-reroll", actionWithSuffix(reroll, "none"));
     }
 
-    private void assertHalftimeAfterRestoringSecretWeaponChain(TurnEnding ending, Scorer scorer, ScoringTurn scoringTurn) throws Exception {
+    private void assertHalftimeAfterRestoringSecretWeaponChain(boolean homeActs, TurnEnding ending) throws Exception {
         SetupSessionMovementTest.Fixture fixture = fixture();
-        boolean scorerHome = scorer == Scorer.HOME;
-        boolean offTurn = scoringTurn == ScoringTurn.OPPONENTS;
-        JsonObject ready = advanceToFirstTurn(fixture, scorerHome != offTurn);
+        JsonObject ready = advanceToFirstTurn(fixture, homeActs);
         Game game = state(fixture.session).getGame();
-        game.getTurnDataHome().setTurnNr(scorerHome && offTurn ? 7 : 8);
-        game.getTurnDataAway().setTurnNr(!scorerHome && offTurn ? 7 : 8);
-        JsonObject current = openFirstSecretWeaponBribe(fixture, ready, ending, scoringTurn);
+        boolean offTurnTouchdown = ending == TurnEnding.OFF_TURN_TOUCHDOWN;
+        game.getTurnDataHome().setTurnNr(offTurnTouchdown && !homeActs ? 7 : 8);
+        game.getTurnDataAway().setTurnNr(offTurnTouchdown && homeActs ? 7 : 8);
+        JsonObject current = openFirstSecretWeaponBribe(fixture, ready, ending);
         int initialDrive = ready.getInt("drive", -1);
-        assertEquals(initialDrive + (ending == TurnEnding.TOUCHDOWN ? 1 : 0), current.getInt("drive", -1));
+        assertEquals(initialDrive + (ending.isTouchdown() ? 1 : 0), current.getInt("drive", -1));
         SetupSession resumed = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
         String role = current.getString("actor", null);
         JsonObject bribe = resumed.reply("load", "ACCEPTED", false, role).get("state").asObject();
