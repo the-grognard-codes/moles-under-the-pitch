@@ -4,6 +4,8 @@
 
 - Advance the drive counter only once when a halftime touchdown pauses for Secret Weapon send-offs.
 
+- Live matches send changes to coaches and spectators. Joining and repair can still load a snapshot. Older tabs prompt you to reload.
+
 - Update a pushed player's pose as soon as they reach their new square.
 
 - Correct live boards when a periodic match keyframe detects drift, and leave a bounded local diagnostic for the mismatch.

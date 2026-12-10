@@ -158,10 +158,10 @@ class StateSyncFullTimeTest {
 					JsonArray tasks = trace.snapshot();
 					if ("smoke".equals(mode)) verifySmoke(tasks, immediate, completion, load, defer);
 					boolean finalDecisionApplied = hasPhase(immediate, "SetupSession.apply")
-						&& "ACCEPTED".equals(completion.getString("code", null)) && "FULL_TIME".equals(statePhase(completion));
+						&& "ACCEPTED".equals(completion.getString("code", null)) && revision(completion) == revision(load) && "FULL_TIME".equals(statePhase(load));
 					return new JsonObject().add("deferInjected", defer).add("startingRevision", revision)
 						.add("completedRevision", revision(completion)).add("completionCode", completion.getString("code", null))
-						.add("completionPhase", statePhase(completion)).add("finalDecisionApplied", finalDecisionApplied)
+						.add("completionPhase", statePhase(load)).add("finalDecisionApplied", finalDecisionApplied)
 						.add("resultStored", documents.find(id).documentVersion == 4)
 						.add("coldLoadCode", coldCode).add("fixturePrimingCode", primerCode)
 						.add("coldLoadTask", coldTask == null ? JsonValue.NULL : coldTask)
@@ -176,7 +176,7 @@ class StateSyncFullTimeTest {
 
 	private void verifySmoke(JsonArray tasks, JsonObject immediate, JsonObject completion, JsonObject load, boolean defer) {
 		assertEquals("ACCEPTED", completion.getString("code", null));
-		assertEquals("FULL_TIME", statePhase(completion));
+		assertEquals(revision(load), revision(completion));
 		assertEquals("ACCEPTED", load.getString("code", null));
 		assertEquals("FULL_TIME", statePhase(load));
 		assertEquals("INGRESS", immediate.getString("kind", null));
@@ -188,7 +188,7 @@ class StateSyncFullTimeTest {
 		JsonObject stored = defer ? tasks.get(1).asObject() : immediate;
 		if (defer) assertEquals("CONTROL", stored.getString("kind", null));
 		for (String phase : List.of("JdbcRequestConnections.open", "JDBC.executeUpdate", "JDBC.commit",
-			"SetupApplication.releaseCompleted", "SetupApplication.liveTranscriptPage"))
+			"SetupApplication.releaseCompleted"))
 			assertTrue(hasPhase(stored, phase), phase);
 		assertTrue(tasks.values().stream().map(value -> value.asObject()).anyMatch(task ->
 			hasPhase(task, "SetupApplication.reconstruct") || hasPhase(task, "SetupApplication.retainedConcessionOutcome")));
@@ -201,7 +201,7 @@ class StateSyncFullTimeTest {
 	private JsonObject last(JsonArray tasks) { return tasks.get(tasks.size() - 1).asObject(); }
 
 	private int revision(JsonObject reply) {
-		return reply.get("state") instanceof JsonObject state ? state.getInt("revision", -1) : -1;
+		return reply.get("state") instanceof JsonObject state ? state.getInt("revision", -1) : reply.getInt("revision", -1);
 	}
 
 	private String statePhase(JsonObject reply) {
@@ -270,7 +270,7 @@ class StateSyncFullTimeTest {
 		void authenticate(StateSyncWorker worker) throws Exception {
 			for (String role : List.of("home", "away", "spectator")) {
 				JsonObject reply = send(worker, role, request("authenticate", "auth-" + role).add("bearer", role)
-					.add("liveTranscript", true));
+					.add("liveTranscript", true).add("coachChanges", !"spectator".equals(role)));
 				assertEquals("ACCEPTED", reply.getString("code", null));
 			}
 			JsonObject computer = send(worker, "computer", request("authenticateComputer", "auth-computer").add("serviceToken", serviceToken));
@@ -278,7 +278,7 @@ class StateSyncFullTimeTest {
 		}
 
 		void watch(StateSyncWorker worker) throws Exception {
-			send(worker, "spectator", request("watch", "watch").add("matchId", id));
+			send(worker, "spectator", request("watch", "watch").add("spectatorChanges", true).add("matchId", id));
 		}
 
 		private JsonObject drainPayloadBytes() {

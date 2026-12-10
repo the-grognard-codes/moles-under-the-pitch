@@ -56,7 +56,12 @@ test('current games page assembles owned pages, resumes setup, and links activat
         const send = message => socket.send(JSON.stringify({ version: 2, ...message }));
         socket.onMessage(raw => {
           const request = JSON.parse(raw); requests.push({ ...request, account });
-          if (request.type === 'authenticate') send({ type: 'authentication', requestId: request.requestId, code: 'ACCEPTED', accountId: accounts[account] });
+          if (request.type === 'authenticate') {
+            assert.equal(request.liveTranscript, true);
+            assert.equal(request.coachChanges, true);
+            send({ type: 'authentication', requestId: request.requestId, code: 'ACCEPTED', accountId: accounts[account],
+              liveTranscript: true, coachChanges: true });
+          }
           if (request.type === 'browse') send({ type: 'browse', requestId: request.requestId, code: 'ACCEPTED', matches: [] });
           if (request.type === 'savedTeam') send({ type: 'savedTeam', requestId: request.requestId, code: 'OK', teams: [], document: null, validation: null, versionStatus: null });
           if (request.type === 'computer') send({ type: 'computer', requestId: request.requestId, code: 'UNAVAILABLE' });
@@ -75,11 +80,14 @@ test('current games page assembles owned pages, resumes setup, and links activat
             document: { formatVersion: 1, matchId: request.matchId, documentVersion: 1,
               lifecycle: 'WAITING_FOR_OPPONENT', invitation: { intendedOpponent: 'away' }, home: member, away: null } });
           if (request.type === 'setup') {
-            if (request.operation === 'concessionStatus' || request.operation === 'load') send({ type: 'setupState', requestId: request.requestId, code: 'ACCEPTED', duplicate: false, state: matchState });
+            if (request.operation === 'concessionStatus' || request.operation === 'load') send({ type: 'setupState', requestId: request.requestId, code: 'ACCEPTED', duplicate: false, coachChanges: true, state: matchState });
             else if (request.operation === 'concede') {
               if (uncertainConcession) { uncertainConcession = false; send({ type: 'setupState', requestId: request.requestId, code: 'MATCH_OUTCOME_UNKNOWN', duplicate: false, state: null }); }
-              else { conceded = true; send({ type: 'setupState', requestId: request.requestId, code: 'ACCEPTED', duplicate: true,
-                state: { ...matchState, phase: 'FULL_TIME', revision: 42, awayScore: 1 } }); }
+              else {
+                conceded = true;
+                send({ type: 'coachOffer', requestId: request.requestId, code: 'ACCEPTED', duplicate: true,
+                  matchId: request.matchId, revision: 42, role: 'home', patch: null });
+              }
             }
           }
         });
@@ -197,6 +205,8 @@ test('current games page assembles owned pages, resumes setup, and links activat
         await page.getByRole('button', { name: 'Repeat retained request', exact: true }).click();
         await games.getByText('Concession accepted. The match has ended.').waitFor();
         await page.waitForFunction(() => document.querySelectorAll('section[aria-label="Your current games"] li').length === 3);
+        assert.equal(requests.some(request => request.type === 'matchTranscript'
+          || request.type === 'setup' && request.operation === 'load'), false);
         const attempts = requests.filter(request => request.operation === 'concede');
         assert.equal(attempts.length, 2); assert.equal(attempts[0].requestId, attempts[1].requestId);
         assert.equal(attempts[0].expectedRevision, 41); assert.equal(attempts[1].expectedRevision, 41);

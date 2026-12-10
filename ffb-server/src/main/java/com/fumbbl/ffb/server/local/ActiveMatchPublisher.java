@@ -50,13 +50,8 @@ final class ActiveMatchPublisher {
 
 	JsonObject watch(BrowserConnection connection, AuthenticatedPrincipal principal,
 		String matchId, String requestId) throws SQLException {
-		return watch(connection, principal, matchId, requestId, false);
-	}
-
-	JsonObject watch(BrowserConnection connection, AuthenticatedPrincipal principal,
-		String matchId, String requestId, boolean changes) throws SQLException {
 		Viewer previous = viewers.get(connection);
-		if (changes && previous != null && previous.spectatorDelivery && previous.matchId.equals(matchId)
+		if (previous != null && previous.spectator && previous.matchId.equals(matchId)
 			&& previous.principal == principal && previous.terminalRevision >= 0) {
 			// Live watch ends at full time. A deferred viewer may still read the public terminal record.
 			try { access.spectatorTranscript(principal, matchId); }
@@ -91,35 +86,27 @@ final class ActiveMatchPublisher {
 		JsonObject view = setup.spectatorView(matchId);
 		enroll(connection, new Viewer(principal, matchId, true));
 		Viewer viewer = viewers.get(connection);
-		viewer.spectatorDelivery = changes && liveTranscriptConnections.contains(connection) && setup.supportsSpectatorChanges(matchId);
 		return spectatorSnapshot(requestId, view, viewer);
 	}
 
 	private JsonObject spectatorSnapshot(String requestId, JsonObject view, Viewer viewer) {
 		JsonObject response = state(requestId, view);
-		if (viewer.spectatorDelivery) {
-			response.add("spectatorChanges", true);
-			try {
-				JsonValue watermark = view.get("chatWatermark");
-				response.add("chatTotal", watermark == null ? setup.chatWatermark(viewer.matchId) : watermark.asInt());
-			} catch (SQLException | RuntimeException unavailable) {
-				// A repair without a watermark prompts a bounded chat read.
-			}
+		response.add("spectatorChanges", true);
+		try {
+			JsonValue watermark = view.get("chatWatermark");
+			response.add("chatTotal", watermark == null ? setup.chatWatermark(viewer.matchId) : watermark.asInt());
+		} catch (SQLException | RuntimeException unavailable) {
+			// A repair without a watermark prompts a bounded chat read.
 		}
 		return response;
 	}
 
 	void sendWatchSnapshot(BrowserConnection connection, String matchId, JsonObject response, int repairBase) throws SQLException {
-		LiveMatchTranscript transcript = transcript(matchId, response.get("state").asObject());
 		Viewer viewer = viewers.get(connection);
-		if (!viewer.spectatorDelivery) {
-			sendState(connection, response, transcript);
-			return;
-		}
 		var target = new V2PublicationAuthorization.Target(viewer.principal, viewer.audience());
 		try {
 			var grant = access.publication(matchId, V2PublicationAuthorization.Family.STATE, List.of(target));
-			boolean current = sendRepairOrState(connection, repairBase, response, transcript, () -> access.publicationRole(grant, target, 0));
+			boolean current = sendRepairOrState(connection, repairBase, response, () -> access.publicationRole(grant, target, 0));
 			repairs.remove(connection);
 			if (current && viewer.terminalRevision >= 0) remove(connection);
 		} catch (MatchService.Failure denied) {
@@ -152,7 +139,6 @@ final class ActiveMatchPublisher {
 		Viewer previous = viewers.get(connection);
 		if (previous != null && previous.principal == viewer.principal && previous.spectator == viewer.spectator && previous.matchId.equals(viewer.matchId)) {
 			viewer = new Viewer(viewer.principal, viewer.matchId, viewer.spectator, viewer.supportsProbes, previous.enrollment);
-			viewer.coachDelivery = previous.coachDelivery;
 		}
 		viewers.put(connection, viewer);
 		drift.select(connection, viewer.matchId, viewer.spectator);
@@ -175,17 +161,12 @@ final class ActiveMatchPublisher {
 
 	void liveTranscript(BrowserConnection connection, boolean enabled) {
 		coachChanges.remove(connection);
-		Viewer viewer = viewers.get(connection);
-		if (viewer != null) {
-			viewer.coachDelivery = false;
-			viewer.spectatorDelivery = false;
-		}
 		if (enabled) liveTranscriptConnections.add(connection);
 		else liveTranscriptConnections.remove(connection);
 	}
 
-	void sendCoachSnapshot(BrowserConnection connection, String matchId, JsonObject response, LiveMatchTranscript transcript, int repairBase) {
-		if ("ACCEPTED".equals(response.getString("code", "")) && enrollCoachChanges(connection, matchId)) {
+	void sendCoachSnapshot(BrowserConnection connection, String matchId, JsonObject response, int repairBase) {
+		if ("ACCEPTED".equals(response.getString("code", ""))) {
 			response.add("coachChanges", true);
 			try {
 				JsonValue watermark = response.get("state").asObject().get("chatWatermark");
@@ -194,12 +175,12 @@ final class ActiveMatchPublisher {
 				// The client reads from its own chat cursor when the watermark is unavailable.
 			}
 		}
-		sendRepairOrState(connection, repairBase, response, transcript, () -> { });
+		sendRepairOrState(connection, repairBase, response, () -> { });
 		if ("ACCEPTED".equals(response.getString("code", ""))) repairs.remove(connection);
 	}
 
 	/** A partial repair keeps a terminal spectator enrolled until the current status is delivered. */
-	private boolean sendRepairOrState(BrowserConnection connection, int base, JsonObject response, LiveMatchTranscript transcript, Runnable admission) {
+	private boolean sendRepairOrState(BrowserConnection connection, int base, JsonObject response, Runnable admission) {
 		if (base >= 0 && (response.getBoolean("spectatorChanges", false) || response.getBoolean("coachChanges", false))) {
 			JsonObject page;
 			try { page = setup.repairPage(base, response.get("state").asObject()); }
@@ -212,7 +193,7 @@ final class ActiveMatchPublisher {
 				}
 			}
 		}
-		sendState(connection, response, transcript, admission, true);
+		send(connection, response, admission);
 		return true;
 	}
 
@@ -221,14 +202,6 @@ final class ActiveMatchPublisher {
 	boolean usesLiveTranscript(BrowserConnection connection) { return liveTranscriptConnections.contains(connection); }
 
 	boolean usesCoachChanges(BrowserConnection connection) { return coachChanges.contains(connection); }
-
-	boolean enrollCoachChanges(BrowserConnection connection, String matchId) {
-		Viewer viewer = viewers.get(connection);
-		if (!usesCoachChanges(connection) || viewer == null || viewer.audience() != V2PublicationAuthorization.Audience.PLAYER
-			|| !viewer.matchId.equals(matchId)) return false;
-		if (viewer.coachDelivery || setup.supportsCoachChanges(matchId)) viewer.coachDelivery = true;
-		return viewer.coachDelivery;
-	}
 
 	void disconnect(BrowserConnection connection) {
 		remove(connection);
@@ -240,21 +213,14 @@ final class ActiveMatchPublisher {
 		return new LiveMatchTranscript(setup, matchId, state);
 	}
 
-	void sendState(BrowserConnection connection, JsonObject response, LiveMatchTranscript transcript) {
-		sendState(connection, response, transcript, () -> { }, true);
-	}
 	void acknowledgeCommit(BrowserConnection connection, JsonObject response, LiveMatchTranscript transcript) {
 		Viewer viewer = viewers.get(connection);
-		if (viewer == null || !viewer.coachDelivery) {
-			sendState(connection, response, transcript);
-			return;
-		}
 		V2PublicationAuthorization.Target target = new V2PublicationAuthorization.Target(viewer.principal, viewer.audience());
 		try {
 			var grant = access.publication(viewer.matchId, V2PublicationAuthorization.Family.STATE, List.of(target));
 			Runnable admission = () -> {
 				String currentRole = access.publicationRole(grant, target, 0);
-				if (!currentRole.equals(response.get("state").asObject().getString("callerRole", "")))
+				if (!response.get("state").asObject().getString("callerRole", "").equals(currentRole))
 					throw new MatchService.Failure("VIEW_UNAVAILABLE");
 			};
 			admission.run();
@@ -288,24 +254,9 @@ final class ActiveMatchPublisher {
 		LiveMatchTranscript.ChangeFrame frame) {
 		if (frame != null && frame.keyframe()) drift.published(connection, matchId, transcript.revision());
 	}
-	private void sendState(BrowserConnection connection, JsonObject response, LiveMatchTranscript transcript, Runnable admission, boolean transcriptReserved) {
-		if (transcriptReserved && liveTranscriptConnections.contains(connection) && "ACCEPTED".equals(response.getString("code", ""))
-			&& response.get("state") != null && response.get("state").isObject()) {
-			String frame;
-			try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.RESPONSE_SERIALIZE)) { frame = transcript.frame(response.get("state").asObject()); }
-			if (frame != null) {
-				String mandatory;
-				try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.RESPONSE_SERIALIZE)) { mandatory = response.set("version", 2).toString(); }
-				timing.reply(connection, response, () -> { admission.run(); connection.sendWithOptionalPredecessor(frame, mandatory); });
-				return;
-			}
-		}
-		send(connection, response, admission);
-	}
-
 	int spectatorCount(String matchId) {
 		int count = 0;
-		for (Viewer viewer : viewers.values()) if (viewer.spectator && matchId.equals(viewer.matchId)) count++;
+		for (Viewer viewer : viewers.values()) if (viewer.spectator && !viewer.terminalDelivered && matchId.equals(viewer.matchId)) count++;
 		return count;
 	}
 
@@ -392,9 +343,8 @@ final class ActiveMatchPublisher {
 		boolean terminal = "FULL_TIME".equals(publicState.getString("phase", ""));
 		PublicMatchView projection = new PublicMatchView();
 		boolean spectators = recipients.stream().anyMatch(r -> r.viewer.spectator);
-		boolean spectatorChanges = !terminal && recipients.stream().anyMatch(r -> r.viewer.spectatorDelivery);
 		boolean keyframes = transcript.keyframeRevision() && recipients.stream()
-			.anyMatch(r -> (r.viewer.coachDelivery || r.viewer.spectatorDelivery) && drift.enabled(r.connection));
+			.anyMatch(r -> r.viewer.principal != null && drift.enabled(r.connection));
 		SpectatorFrames spectator;
 		String terminalHomeState;
 		String terminalAwayState;
@@ -405,14 +355,11 @@ final class ActiveMatchPublisher {
 			terminalAwayState = terminal ? projection.live(publicState, "away").toString() : "";
 			retainedAbandonedHomeState = retainedAbandonedAwayState == null ? "" : publicState.toString();
 		}
-		boolean liveTranscript = recipients.stream()
-			.anyMatch(recipient -> liveTranscriptConnections.contains(recipient.connection));
 		List<PublicationDelivery.Recipient> targets = new ArrayList<>();
 		for (Recipient recipient : recipients) {
-			if (terminal && recipient.viewer.spectatorDelivery) recipient.viewer.terminalRevision = publicState.getInt("revision", -1);
-			boolean transcriptReserved = liveTranscriptConnections.contains(recipient.connection);
+			if (terminal && recipient.viewer.spectator) recipient.viewer.terminalRevision = publicState.getInt("revision", -1);
 			targets.add(new DeliveryRecipient(recipient) {
-				@Override public boolean repairOnReadFailure() { return recipient.viewer.coachDelivery || recipient.viewer.spectatorDelivery; }
+				@Override public boolean repairOnReadFailure() { return recipient.viewer.principal != null; }
 				@Override public void discarded(boolean replaced) {
 					if (!repairOnReadFailure()) {
 						if (!replaced) unavailable();
@@ -425,28 +372,17 @@ final class ActiveMatchPublisher {
 					if (recipient.viewer.spectator) {
 						try (var ignored = timing.span(BrowserRequestTiming.Phase.LIVE_DELIVERY)) {
 							boolean viewerKeyframes = keyframes && drift.enabled(recipient.connection);
-							if (recipient.viewer.spectatorDelivery && !terminal) {
-								var change = spectator.change(transcript, viewerKeyframes);
-								if (change == null) delayed(authorization, slot, V2PublicationAuthorization.Family.STATE);
-								else {
-									access.publicationRole(authorization, target(), slot);
-									recipient.connection.send(change.text());
-									noteKeyframe(recipient.connection, matchId, transcript, change);
-								}
-							} else {
-								var change = recipient.viewer.spectatorDelivery && viewerKeyframes ? spectator.change(transcript, true) : null;
-								boolean framed = change != null && change.keyframe();
-								String history = framed ? change.text() : transcriptReserved && liveTranscriptConnections.contains(recipient.connection)
-									? transcript.frame(spectator.view) : null;
-								String snapshot = spectator.snapshot();
+							var change = spectator.change(transcript, viewerKeyframes);
+							if (change == null) delayed(authorization, slot, V2PublicationAuthorization.Family.STATE);
+							else {
 								access.publicationRole(authorization, target(), slot);
-								if (history != null) recipient.connection.sendWithOptionalPredecessor(history, snapshot);
-								else recipient.connection.send(snapshot);
-								if (framed) noteKeyframe(recipient.connection, matchId, transcript, change);
+								recipient.connection.send(change.text());
+								noteKeyframe(recipient.connection, matchId, transcript, change);
+								// A gap in the terminal change can still require an authorized watch repair.
+								recipient.viewer.terminalDelivered = terminal;
 							}
 						}
-						if (terminal) remove(recipient.connection);
-					} else if (recipient.viewer.coachDelivery) {
+					} else if (recipient.viewer.principal != null) {
 						JsonObject response;
 						if (terminal) response = state(null, JsonObject.readFrom("home".equals(role) ? terminalHomeState : terminalAwayState));
 						else if (retainedAbandonedAwayState != null) response = state(null,
@@ -462,34 +398,31 @@ final class ActiveMatchPublisher {
 					} else if (terminal) {
 						String snapshot = "home".equals(role) ? terminalHomeState : terminalAwayState;
 						JsonObject state = JsonObject.readFrom(snapshot);
-						sendState(recipient.connection, state(null, state), transcript, () -> access.publicationRole(authorization, target(), slot), transcriptReserved);
+						ActiveMatchPublisher.this.send(recipient.connection, state(null, state), () -> access.publicationRole(authorization, target(), slot));
 						remove(recipient.connection);
 					} else if (retainedAbandonedAwayState != null) {
 						JsonObject state = JsonObject.readFrom("away".equals(role) ? retainedAbandonedAwayState : retainedAbandonedHomeState);
-						sendState(recipient.connection, state(null, state), transcript,
-							() -> access.publicationRole(authorization, target(), slot), transcriptReserved);
+						ActiveMatchPublisher.this.send(recipient.connection, state(null, state), () -> access.publicationRole(authorization, target(), slot));
 					} else {
 						JsonObject load = new JsonObject().add("version", 1).add("type", "setup")
 							.add("operation", "load").add("requestId", "broadcast").add("matchId", matchId);
-						JsonObject response = setup.publishedState(matchId, role, recipient.viewer.principal == null);
-						if (response == null) response = recipient.viewer.principal == null
-							? setup.handleComputerWithOutcome(role, load).response() : setup.handle(role, load);
+						JsonObject response = setup.publishedState(matchId, role, true);
+						if (response == null) response = setup.handleComputerWithOutcome(role, load).response();
 						if (!recipient.viewer.supportsProbes) response.remove("storageGeneration");
 						if (response.get("state") instanceof JsonObject view) projection.carryChatWatermark(publicState, view);
 						response.set("requestId", JsonValue.NULL);
-						sendState(recipient.connection, response, transcript, () -> access.publicationRole(authorization, target(), slot), transcriptReserved);
+						ActiveMatchPublisher.this.send(recipient.connection, response, () -> access.publicationRole(authorization, target(), slot));
 					}
 				}
 			});
 		}
 		int reservation;
 		try (var ignored = timing.span(BrowserRequestTiming.Phase.LIVE_DELIVERY)) {
-			int retainedCharacters = (spectator == null ? 0 : spectator.reservation(spectatorChanges, keyframes))
+			int retainedCharacters = (spectator == null ? 0 : spectator.reservation(keyframes))
 				+ terminalHomeState.length() + terminalAwayState.length() + retainedAbandonedHomeState.length()
 				+ (retainedAbandonedAwayState == null ? 0 : retainedAbandonedAwayState.length());
 			reservation = retainedCharacters + Math.max(transcript.retainedCharacters(),
-				(liveTranscript ? BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)
-				+ (spectatorChanges || keyframes || recipients.stream().anyMatch(r -> r.viewer.coachDelivery)
+				(recipients.stream().anyMatch(r -> r.viewer.principal != null)
 					? 2 * BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0)
 				+ (keyframes ? BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES : 0));
 		}
@@ -499,7 +432,7 @@ final class ActiveMatchPublisher {
 	/** Shared immutable public input; history reads and encoding wait for the first authorized recipient. */
 	private final class SpectatorFrames {
 		private final JsonObject view;
-		private String snapshot;
+
 		private LiveMatchTranscript.ChangeFrame change;
 		private LiveMatchTranscript.ChangeFrame keyframedChange;
 		private boolean loaded;
@@ -522,14 +455,9 @@ final class ActiveMatchPublisher {
 			return change;
 		}
 
-		String snapshot() {
-			if (snapshot == null) snapshot = state(null, view).add("version", 2).toString();
-			return snapshot;
-		}
-
-		int reservation(boolean changes, boolean keyframes) {
+		int reservation(boolean keyframes) {
 			int length = view.toString().length();
-			return 2 * length + 128 + ((changes ? 1 : 0) + (keyframes ? 1 : 0)) * BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES;
+			return length + (keyframes ? 2 : 1) * BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES;
 		}
 	}
 
@@ -564,7 +492,7 @@ final class ActiveMatchPublisher {
 		List<Recipient> recipients = new ArrayList<>();
 		for (Map.Entry<BrowserConnection, Viewer> entry : viewers.entrySet()) {
 			Viewer viewer = entry.getValue();
-			if (entry.getKey() == source || !matchId.equals(viewer.matchId) || chat && viewer.principal == null) continue;
+			if (viewer.terminalDelivered || entry.getKey() == source || !matchId.equals(viewer.matchId) || chat && viewer.principal == null) continue;
 			recipients.add(new Recipient(entry.getKey(), viewer, new V2PublicationAuthorization.Target(viewer.principal, viewer.audience())));
 		}
 		return recipients;
@@ -596,9 +524,8 @@ final class ActiveMatchPublisher {
 		final boolean spectator;
 		final Object enrollment;
 		final boolean supportsProbes;
-		boolean coachDelivery;
-		boolean spectatorDelivery;
 		int terminalRevision = -1;
+		boolean terminalDelivered;
 		Viewer(AuthenticatedPrincipal principal, String matchId, boolean spectator) {
 			this(principal, matchId, spectator, false, new Object());
 		}

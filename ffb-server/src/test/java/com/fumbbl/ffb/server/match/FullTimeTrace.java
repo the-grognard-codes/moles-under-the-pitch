@@ -42,11 +42,11 @@ public final class FullTimeTrace implements AutoCloseable {
 	private FullTimeTrace() {
 		Map<String, ElementMatcher.Junction<MethodDescription>> phases = Map.ofEntries(
 			measure(LOCAL + "BrowserV2Adapter", "receive", "expireDecisions", "retryPublications"),
-			measure(LOCAL + "ActiveMatchPublisher", "sendState", "publish", "publishStopped"),
-			measure(LOCAL + "LiveMatchTranscript", "frame"),
+			measure(LOCAL + "ActiveMatchPublisher", "sendCoachChange", "publish", "publishStopped"),
+			measure(LOCAL + "LiveMatchTranscript", "publicRecord", "offer", "spectatorChange"),
 			measure(MATCH + "SetupApplication", "handleWithOutcome", "reconstruct", "findRecovery", "checkpoint",
 				"fullCheckpoint", "complete", "retryPendingCompletion", "releaseCompleted", "retainedConcessionOutcome",
-				"completedReplyWithOutcome", "liveTranscriptPage", "publishedState"),
+				"completedReplyWithOutcome", "coachChange", "publishedState"),
 			measure(MATCH + "SetupSession", "apply", "completedMatch", "recoveryEvents", "reply"),
 			measure(MATCH + "MatchTranscript", "json", "page"),
 			measure(MATCH + "MatchChat", "json"),

@@ -37,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.clearInvocations;
@@ -90,9 +91,7 @@ class ActiveMatchPublisherTest {
 		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
 		BrowserConnection actor = mock(BrowserConnection.class), waiting = mock(BrowserConnection.class);
 		publisher.enrollPlayer(waiting, mock(AuthenticatedPrincipal.class), "match");
-		when(setup.supportsCoachChanges("match")).thenReturn(true);
 		publisher.enableCoachChanges(waiting);
-		assertTrue(publisher.enrollCoachChanges(waiting, "match"));
 		JsonObject previous = new JsonObject().add("revision", 0).add("matchId", "match").add("players", new JsonArray());
 		JsonObject current = new JsonObject(previous).set("revision", 1);
 		when(setup.coachChange("match", 1)).thenReturn(CoachChange.fromTranscript("match", 1, new JsonObject().add("from", 0).add("next", 2).add("formatVersion", 2)
@@ -121,7 +120,6 @@ class ActiveMatchPublisherTest {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		new PublicationTestGrants().allow(access, target -> "spectator");
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.supportsSpectatorChanges("match")).thenReturn(true);
 		JsonObject previous = new JsonObject().add("matchId", "match").add("revision", 0);
 		JsonObject current = new JsonObject(previous).set("revision", 1).add("actor", "home").add("decisionKind", "setup");
 		JsonObject record = new JsonObject().add("state", current).add("native", new JsonArray().add("splash-cue"));
@@ -129,13 +127,12 @@ class ActiveMatchPublisherTest {
 			.add("records", new JsonArray().add(new JsonObject().add("state", previous)).add(record))));
 		when(setup.spectatorView("match")).thenReturn(previous);
 		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
-		BrowserConnection first = mock(BrowserConnection.class), second = mock(BrowserConnection.class), legacy = mock(BrowserConnection.class);
+		BrowserConnection first = mock(BrowserConnection.class), second = mock(BrowserConnection.class);
 		AuthenticatedPrincipal principal = mock(AuthenticatedPrincipal.class);
 		for (var socket : List.of(first, second)) {
 			publisher.liveTranscript(socket, true);
-			assertTrue(publisher.watch(socket, principal, "match", "watch", true).getBoolean("spectatorChanges", false));
+			assertTrue(publisher.watch(socket, principal, "match", "watch").getBoolean("spectatorChanges", false));
 		}
-		publisher.watch(legacy, principal, "match", "watch");
 		JsonObject coach = new JsonObject(current).add("savedFormations", new JsonArray().add("private-lineup"));
 		publisher.publish("match", null, coach);
 		ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
@@ -144,8 +141,6 @@ class ActiveMatchPublisherTest {
 		assertSame(frame.getAllValues().getFirst(), frame.getValue());
 		assertTrue(frame.getValue().contains("spectatorChange") && frame.getValue().contains("decisionKind") && frame.getValue().contains("splash-cue"));
 		assertFalse(frame.getValue().contains("private-lineup"));
-		verify(legacy).send(frame.capture());
-		assertEquals("setupState", JsonObject.readFrom(frame.getValue()).getString("type", ""));
 		verify(setup).coachChange("match", 1);
 		clearInvocations(first, second);
 		doThrow(new SQLException("temporarily unavailable")).when(access).publication(any(), any(), any());
@@ -160,7 +155,7 @@ class ActiveMatchPublisherTest {
 		assertEquals(0, publisher.spectatorCount("match"));
 		reset(access);
 		new PublicationTestGrants().allow(access, target -> "spectator");
-		publisher.watch(first, principal, "match", "rejoin", true);
+		publisher.watch(first, principal, "match", "rejoin");
 		publisher.publish("match", null, coach);
 		verify(first, times(2)).send(frame.capture());
 		assertEquals("spectatorChange", JsonObject.readFrom(frame.getValue()).getString("type", ""));
@@ -178,7 +173,6 @@ class ActiveMatchPublisherTest {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		new PublicationTestGrants().allow(access, target -> "spectator");
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.supportsSpectatorChanges("match")).thenReturn(true);
 		JsonObject view = new JsonObject().add("matchId", "match").add("revision", 1);
 		if (oversized) {
 			when(setup.coachChange("match", 1)).thenReturn(new CoachChange(new JsonObject(), new JsonObject(view)));
@@ -186,13 +180,12 @@ class ActiveMatchPublisherTest {
 		}
 		when(setup.spectatorView("match")).thenReturn(view);
 		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
-		BrowserConnection first = mock(BrowserConnection.class), second = mock(BrowserConnection.class), legacy = mock(BrowserConnection.class);
+		BrowserConnection first = mock(BrowserConnection.class), second = mock(BrowserConnection.class);
 		AuthenticatedPrincipal principal = mock(AuthenticatedPrincipal.class);
 		for (BrowserConnection socket : List.of(first, second)) {
 			publisher.liveTranscript(socket, true);
-			assertTrue(publisher.watch(socket, principal, "match", "watch", true).getBoolean("spectatorChanges", false));
+			assertTrue(publisher.watch(socket, principal, "match", "watch").getBoolean("spectatorChanges", false));
 		}
-		publisher.watch(legacy, principal, "match", "watch");
 		publisher.publish("match", null, view);
 		for (BrowserConnection socket : List.of(first, second)) {
 			ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
@@ -202,23 +195,18 @@ class ActiveMatchPublisherTest {
 			assertEquals("STATE", message.getString("family", ""));
 			verifyNoMoreInteractions(socket);
 		}
-		ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
-		verify(legacy).send(frame.capture());
-		assertEquals("setupState", JsonObject.readFrom(frame.getValue()).getString("type", ""));
-		verifyNoMoreInteractions(legacy);
 		verify(setup).coachChange("match", 1);
 	}
 
 	@Test void deferredTerminalRepairChecksAccessOnEachPageUntilTheFinalOffer() throws Exception {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.supportsSpectatorChanges("match")).thenReturn(true);
 		when(setup.spectatorView("match")).thenReturn(new JsonObject());
 		AuthenticatedPrincipal principal = mock(AuthenticatedPrincipal.class);
 		BrowserConnection socket = mock(BrowserConnection.class);
 		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
 		publisher.liveTranscript(socket, true);
-		publisher.watch(socket, principal, "match", "watch", true);
+		publisher.watch(socket, principal, "match", "watch");
 		JsonObject terminal = new JsonObject().add("matchId", "match").add("revision", 42).add("phase", "FULL_TIME");
 		doThrow(new SQLException("unavailable")).when(access).publication(any(), any(), any());
 		publisher.publish("match", null, terminal);
@@ -227,7 +215,7 @@ class ActiveMatchPublisherTest {
 		when(setup.transcriptPage("match", 42, 1)).thenReturn(page);
 		reset(access);
 		new PublicationTestGrants().allow(access, target -> "spectator");
-		JsonObject response = publisher.watch(socket, principal, "match", "repair", true);
+		JsonObject response = publisher.watch(socket, principal, "match", "repair");
 		verify(access).spectatorTranscript(principal, "match");
 		verify(access, never()).spectatorSnapshot(any(), any());
 		assertEquals("spectator", response.get("state").asObject().getString("callerRole", ""));
@@ -235,7 +223,7 @@ class ActiveMatchPublisherTest {
 		when(setup.repairPage(eq(33), any())).thenReturn(new JsonObject().add("offer", JsonValue.NULL));
 		publisher.sendWatchSnapshot(socket, "match", response, 33);
 		assertEquals(1, publisher.spectatorCount("match"));
-		var last = publisher.watch(socket, principal, "match", "last-page", true);
+		var last = publisher.watch(socket, principal, "match", "last-page");
 		verify(access, times(2)).spectatorTranscript(principal, "match");
 		when(setup.repairPage(eq(41), any())).thenReturn(new JsonObject().add("offer", new JsonObject()));
 		publisher.sendWatchSnapshot(socket, "match", last, 41);
@@ -251,19 +239,18 @@ class ActiveMatchPublisherTest {
 		for (JsonArray records : invalidRecords) {
 			V2MatchAccess access = mock(V2MatchAccess.class);
 			SetupApplication setup = mock(SetupApplication.class);
-			when(setup.supportsSpectatorChanges("match")).thenReturn(true);
 			when(setup.spectatorView("match")).thenReturn(new JsonObject());
 			when(setup.transcriptPage("match", 42, 1)).thenReturn(new JsonObject().add("records", records));
 			AuthenticatedPrincipal principal = mock(AuthenticatedPrincipal.class);
 			BrowserConnection socket = mock(BrowserConnection.class);
 			ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
 			publisher.liveTranscript(socket, true);
-			publisher.watch(socket, principal, "match", "watch", true);
+			publisher.watch(socket, principal, "match", "watch");
 			doThrow(new SQLException("unavailable")).when(access).publication(any(), any(), any());
 			publisher.publish("match", null, new JsonObject().add("matchId", "match").add("revision", 42).add("phase", "FULL_TIME"));
 
 			MatchService.Failure failure = assertThrows(MatchService.Failure.class,
-				() -> publisher.watch(socket, principal, "match", "repair", true));
+				() -> publisher.watch(socket, principal, "match", "repair"));
 			assertEquals("VIEW_UNAVAILABLE", failure.code);
 			assertEquals(0, publisher.spectatorCount("match"));
 			verify(access).spectatorTranscript(principal, "match");
@@ -283,8 +270,6 @@ class ActiveMatchPublisherTest {
 		SetupApplication setup = mock(SetupApplication.class);
 		when(setup.coachChange(match, revision)).thenReturn(CoachChange.fromTranscript(match, revision, page));
 		when(setup.spectatorView(match)).thenReturn(view);
-		when(setup.supportsCoachChanges(match)).thenReturn(true);
-		when(setup.supportsSpectatorChanges(match)).thenReturn(true);
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		AuthenticatedPrincipal home = mock(AuthenticatedPrincipal.class), away = mock(AuthenticatedPrincipal.class);
 		new PublicationTestGrants().allow(access, target -> target.principal() == home ? "home" : target.principal() == away ? "away" : "spectator");
@@ -297,13 +282,12 @@ class ActiveMatchPublisherTest {
 			sockets.add(socket);
 			publisher.enrollPlayer(socket, principal, match);
 			publisher.enableCoachChanges(socket);
-			assertTrue(publisher.enrollCoachChanges(socket, match));
 		}
 		for (int index = 0; index < 3; index++) {
 			MeasuredConnection socket = new MeasuredConnection();
 			sockets.add(socket);
 			publisher.liveTranscript(socket, true);
-			publisher.watch(socket, mock(AuthenticatedPrincipal.class), match, "watch", true);
+			publisher.watch(socket, mock(AuthenticatedPrincipal.class), match, "watch");
 		}
 		long[] elapsed = new long[200];
 		for (int sample = -100; sample < elapsed.length; sample++) {
@@ -349,9 +333,7 @@ class ActiveMatchPublisherTest {
 		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
 		BrowserConnection actor = mock(BrowserConnection.class);
 		publisher.enrollPlayer(actor, mock(AuthenticatedPrincipal.class), "match");
-		when(setup.supportsCoachChanges("match")).thenReturn(true);
 		publisher.enableCoachChanges(actor);
-		assertTrue(publisher.enrollCoachChanges(actor, "match"));
 		clearInvocations(setup);
 		JsonObject state = new JsonObject().add("matchId", "match").add("revision", 1).add("callerRole", "home");
 		publisher.acknowledgeCommit(actor, new JsonObject().add("state", state).add("requestId", "move"), publisher.transcript("match", state));
@@ -364,7 +346,7 @@ class ActiveMatchPublisherTest {
 		verifyNoInteractions(setup);
 	}
 
-	@Test void negotiatedCoachKeepsFullSnapshotsWhenTheMatchHasNoLegacyTranscript() throws Exception {
+	@Test void missingHistoryProducesASnapshotOnLoadAndRepairOffersOnPublication() throws Exception {
 		SetupApplication setup = mock(SetupApplication.class);
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		new PublicationTestGrants().allow(access, target -> "away");
@@ -376,23 +358,20 @@ class ActiveMatchPublisherTest {
 			publisher.enrollPlayer(coach, mock(AuthenticatedPrincipal.class), "match");
 			publisher.enableCoachChanges(coach);
 			publisher.sendCoachSnapshot(coach, "match", new JsonObject(reply).add("requestId", "load"),
-				publisher.transcript("match", state), -1);
+				-1);
 		}
-		when(setup.publishedState("match", "away", false)).thenReturn(new JsonObject(reply));
+		when(setup.residentPublication("match", "away", false)).thenReturn(new JsonObject(reply).set("state", new JsonObject(state).set("callerRole", "away")));
 		var transcript = publisher.transcript("match", state);
-		publisher.acknowledgeCommit(actor, new JsonObject(reply).add("requestId", "move"), transcript);
 		publisher.publish("match", actor, state, transcript);
-
 		for (BrowserConnection coach : List.of(actor, peer)) {
-			ArgumentCaptor<String> frames = ArgumentCaptor.forClass(String.class);
-			verify(coach, times(2)).send(frames.capture());
-			for (String frame : frames.getAllValues()) {
-				JsonObject message = JsonObject.readFrom(frame);
-				assertEquals("setupState", message.getString("type", ""));
-				assertNull(message.get("coachChanges"));
-			}
+			ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
+			verify(coach).send(frame.capture());
+			assertTrue(JsonObject.readFrom(frame.getValue()).getBoolean("coachChanges", false));
 		}
-		verify(setup, never()).coachChange("match", 1);
+		ArgumentCaptor<String> offer = ArgumentCaptor.forClass(String.class);
+		verify(peer).sendWithOptionalPredecessor(isNull(), offer.capture());
+		assertTrue(JsonObject.readFrom(offer.getValue()).get("patch").isNull());
+
 	}
 
 	@Test void oversizedPublicRecordStillProducesTheSmallCorrelatedRepairEnvelope() throws Exception {
@@ -424,11 +403,12 @@ class ActiveMatchPublisherTest {
 		publisher.enrollPlayer(coach, mock(AuthenticatedPrincipal.class), "match");
 		publisher.watch(spectator, mock(AuthenticatedPrincipal.class), "match", "watch");
 		JsonObject status = JsonObject.readFrom("{\"status\":\"ACTIVE\",\"proposalId\":null,\"proposer\":null,\"expiresAt\":null}");
-		publisher.publish("match", null, new JsonObject().add("phase", "FULL_TIME").add("decisionKind", "none")
+		stubPublicRecord(setup, 1);
+		publisher.publish("match", null, new JsonObject().add("revision", 1).add("phase", "FULL_TIME").add("decisionKind", "none")
 			.add("saveResume", status).add("chatWatermark", 512));
 		ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
-		verify(coach).send(frame.capture());
-		JsonObject coachState = JsonObject.readFrom(frame.getValue()).get("state").asObject();
+		verify(coach).sendWithOptionalPredecessor(anyString(), frame.capture());
+		JsonObject coachState = sections(frame.getValue(), "patch");
 		assertEquals("away", coachState.getString("callerRole", null));
 		assertEquals(512, coachState.getInt("chatWatermark", -1));
 		JsonObject coachStatus = coachState.get("saveResume").asObject();
@@ -437,7 +417,7 @@ class ActiveMatchPublisherTest {
 		assertEquals(JsonValue.NULL, coachStatus.get("proposer"));
 		assertEquals(JsonValue.NULL, coachStatus.get("expiresAt"));
 		verify(spectator).send(frame.capture());
-		JsonObject spectatorState = JsonObject.readFrom(frame.getValue()).get("state").asObject();
+		JsonObject spectatorState = sections(frame.getValue(), "status");
 		assertNull(spectatorState.get("saveResume").asObject().get("proposalId"));
 		assertEquals(512, spectatorState.getInt("chatWatermark", -1));
 	}
@@ -449,15 +429,16 @@ class ActiveMatchPublisherTest {
 		new PublicationTestGrants().allow(access, target -> "away");
 		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
 		publisher.enrollPlayer(peer, mock(AuthenticatedPrincipal.class), "match");
+		stubPublicRecord(setup, 900);
 		publisher.publish("match", null, new JsonObject().add("phase", "FULL_TIME").add("revision", 900)
 			.add("callerRole", "home").add("computer", new JsonObject()).add("threats", new JsonObject()));
 		ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
-		verify(peer).send(frame.capture());
-		JsonObject view = JsonObject.readFrom(frame.getValue()).get("state").asObject();
+		verify(peer).sendWithOptionalPredecessor(anyString(), frame.capture());
+		JsonObject view = sections(frame.getValue(), "patch");
 		assertEquals("away", view.getString("callerRole", null));
-		assertEquals(900, view.getInt("revision", -1));
+		assertEquals(900, JsonObject.readFrom(frame.getValue()).getInt("revision", -1));
 		assertNull(view.get("computer")); assertNull(view.get("threats"));
-		verifyNoInteractions(setup);
+		verify(setup).coachChange("match", 900);
 	}
 
 	@Test void sizeLimitNoticesUseCurrentPublicationAuthorizationWithoutReadingAnotherMatchState() throws Exception {
@@ -484,15 +465,15 @@ class ActiveMatchPublisherTest {
 		AuthenticatedPrincipal principal = mock(AuthenticatedPrincipal.class);
 		BrowserConnection peer = mock(BrowserConnection.class);
 		new PublicationTestGrants().allow(access, target -> "away");
-		when(setup.publishedState("match", "away", false)).thenReturn(new JsonObject()
+		when(setup.residentPublication("match", "away", false)).thenReturn(new JsonObject()
 			.add("type", "setupState").add("code", "ACCEPTED")
 			.add("state", new JsonObject().add("callerRole", "away").add("revision", 7)));
 		ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
 		publisher.enrollPlayer(peer, principal, "match");
 		publisher.publish("match", null, new JsonObject().add("callerRole", "home").add("revision", 7));
 		ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
-		verify(peer).send(frame.capture());
-		assertEquals("away", JsonObject.readFrom(frame.getValue()).get("state").asObject().getString("callerRole", null));
+		verify(peer).sendWithOptionalPredecessor(isNull(), frame.capture());
+		assertEquals("away", JsonObject.readFrom(frame.getValue()).getString("role", null));
 		verify(setup, never()).handle(any(String.class), any(JsonObject.class));
 	}
 
@@ -523,16 +504,17 @@ class ActiveMatchPublisherTest {
 		publisher.enrollPlayer(awayConnection, away, "match");
 		JsonObject terminal = new JsonObject().add("revision", 7).add("saveResume", new JsonObject().add("status", "ABANDONED"));
 
+		stubPublicRecord(setup, 7);
 		publisher.publishAbandonment("match", new JsonObject(terminal).add("callerRole", "home"),
 			new JsonObject(terminal).add("callerRole", "away"));
 
 		ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
-		verify(homeConnection).send(frame.capture());
-		verify(awayConnection).send(frame.capture());
-		List<JsonObject> states = frame.getAllValues().stream().map(value -> JsonObject.readFrom(value).get("state").asObject()).toList();
+		verify(homeConnection).sendWithOptionalPredecessor(anyString(), frame.capture());
+		verify(awayConnection).sendWithOptionalPredecessor(anyString(), frame.capture());
+		List<JsonObject> states = frame.getAllValues().stream().map(value -> sections(value, "patch")).toList();
 		assertEquals(List.of("home", "away"), states.stream().map(state -> state.getString("callerRole", null)).toList());
 		for (JsonObject state : states) assertEquals("ABANDONED", state.get("saveResume").asObject().getString("status", null));
-		verifyNoInteractions(setup);
+		verify(setup).coachChange("match", 7);
 	}
 
 	@Test void placementSendsIdenticalFramesToEnrolledPeersWithoutServiceReads() throws Exception {
@@ -567,6 +549,7 @@ class ActiveMatchPublisherTest {
 		verify(spectator).send(frame.toString());
 		verify(computer).send(frame.toString());
 		verify(setup).spectatorView("match");
+		verify(setup).chatWatermark("match");
 		verify(directory).reauthorize(watcher);
 		verify(memberships).isActive("match");
 		verifyNoMoreInteractions(setup, directory, memberships);
@@ -613,13 +596,14 @@ class ActiveMatchPublisherTest {
 			.add("reaction", new JsonObject().add("id", "private").add("actor", "away").add("expiresAt", 250))
 			.add("threats", new JsonObject().add("role", "away")).add("savedFormations", new com.eclipsesource.json.JsonArray()).add("blockPreview", new JsonObject());
 
+		stubPublicRecord(setup, 51);
 		publisher.publish("match", null, coach);
 
 		ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
 		verify(spectator).send(frame.capture());
-		JsonObject view = JsonObject.readFrom(frame.getValue()).get("state").asObject();
+		JsonObject view = sections(frame.getValue(), "status");
 		assertEquals("spectator", view.getString("callerRole", null));
-		assertEquals(51, view.getInt("revision", -1));
+		assertEquals(51, JsonObject.readFrom(frame.getValue()).get("record").asObject().getInt("revision", -1));
 		assertEquals("reroll", view.getString("decisionKind", null));
 		assertEquals("away", view.getString("actor", null));
 		assertTrue(view.get("actions").asArray().isEmpty());
@@ -633,6 +617,15 @@ class ActiveMatchPublisherTest {
 		assertEquals("away", coach.getString("callerRole", null));
 		assertNotNull(coach.get("computer"));
 		assertNotNull(coach.get("threats"));
+	}
+
+	private JsonObject sections(String frame, String patch) {
+		return JsonObject.readFrom(frame).get(patch).asObject().get("sections").asObject();
+	}
+
+	private void stubPublicRecord(SetupApplication setup, int revision) throws Exception {
+		when(setup.coachChange("match", revision)).thenReturn(new CoachChange(new JsonObject().add("revision", revision),
+			new JsonObject().add("matchId", "match").add("revision", revision)));
 	}
 
 	@Test void chatDoesNotTreatTheComputerAsAHumanOrRemoveItsGameplaySubscription() throws Exception {
