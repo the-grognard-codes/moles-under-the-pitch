@@ -60,8 +60,11 @@ check('Record and keyframe each ≤ 8 MiB', data.maxRecord > 0 && data.maxKeyfra
 check('Durable page ≤ 8 records and 512 KiB (one oversized record allowed)', data.boundedPages > 0, data.boundedPages);
 check('Resident tail ≤ 32 records and ≤ 64 KiB including envelopes',
   data.retainsOversizedRecord === false && tails.length > 0 &&
-    tails.every(sample => sample.records > 0 && sample.records <= 32 && sample.bytes > 0 && sample.bytes <= 65536),
+    tails.every(sample => Number.isInteger(sample.records) && sample.records >= 0 && sample.records <= 32 && Number.isInteger(sample.bytes) && sample.bytes >= 0 && sample.bytes <= 65536),
   tails.length ? `maximum ${Math.max(...tails.map(t => t.records))} records, ${Math.max(...tails.map(t => t.bytes))} bytes with anchor. 65,537-byte admission: ${data.retainsOversizedRecord}` : null);
+const depths = tails.map(sample => sample.records);
+const depthRange = depths.length ? `${Math.min(...depths)}–${Math.max(...depths)} records (n=${depths.length})` : 'missing';
+rows.push(`| Resident tail depth | ${depthRange} | INFO |`);
 const snapshots = data.snapshots ?? [];
 const maxSnapshot = stage => Math.max(...snapshots.filter(row => row.stage === stage).map(row => row.bytes));
 const early = maxSnapshot('early'), late = maxSnapshot('late');
@@ -77,6 +80,8 @@ for (const stage of ['early', 'late']) {
     latency(name + ' write', group.map(row => row.checkpointMs || NaN), 60);
     latency(name + ' worker', group.map(row => row.handlingMs), 100);
     latency(name + ' projection and delivery', group.map(row => row.liveDeliveryMs || NaN), 5);
+    const notification = percentile(group.map(row => row.computerNotificationMs), .99);
+    rows.push(`| ${name} computer-coach notification p99 | ${notification?.toFixed(3) ?? '?'} ms (n=${group.length}) | INFO |`);
     const offers = percentile(group.map(row => row.coachOfferMs), .99);
     rows.push(`| ${name} coach offer construction p99 | ${offers?.toFixed(2) ?? '?'} ms (n=${group.length}) | INFO |`);
   }

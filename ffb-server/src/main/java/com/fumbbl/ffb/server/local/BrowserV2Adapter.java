@@ -671,23 +671,25 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 
 	private void notifyComputerOfSetupOutcome(String matchId, JsonObject request, SetupApplication.HandleOutcome outcome,
 		boolean fromComputer) {
-		JsonObject response = outcome.response();
-		String code = response.getString("code", "");
-		if ("MATCH_ABANDONED".equals(code)) dispatcher.ended(matchId);
-		else if (outcome.publish()) {
-			JsonObject state = response.get("state").asObject();
-			if (isSuspended(state)) {
-				dispatcher.suspended(matchId);
-				return;
+		try (var ignored = timing.span(BrowserRequestTiming.Phase.COMPUTER_NOTIFICATION)) {
+			JsonObject response = outcome.response();
+			String code = response.getString("code", "");
+			if ("MATCH_ABANDONED".equals(code)) dispatcher.ended(matchId);
+			else if (outcome.publish()) {
+				JsonObject state = response.get("state").asObject();
+				if (isSuspended(state)) {
+					dispatcher.suspended(matchId);
+					return;
+				}
+				String operation = request.getString("operation", "");
+				boolean saveResumeChanged = "ACCEPTED".equals(code) && !response.getBoolean("duplicate", false)
+					&& SetupApplication.SAVE_RESUME_OPERATIONS.contains(operation);
+				if (saveResumeChanged && ("resumeRequest".equals(operation) || "resumeAccept".equals(operation)))
+					reenlistComputerJob(matchId, request.getString("requestId", null));
+				if (!fromComputer || saveResumeChanged || "concede".equals(operation) || "STALE_REVISION".equals(code)
+					|| "load".equals(operation)) dispatcher.changed(matchId, state, saveResumeChanged);
+				else if ("FULL_TIME".equals(state.getString("phase", null))) dispatcher.forget(matchId);
 			}
-			String operation = request.getString("operation", "");
-			boolean saveResumeChanged = "ACCEPTED".equals(code) && !response.getBoolean("duplicate", false)
-				&& SetupApplication.SAVE_RESUME_OPERATIONS.contains(operation);
-			if (saveResumeChanged && ("resumeRequest".equals(operation) || "resumeAccept".equals(operation)))
-				reenlistComputerJob(matchId, request.getString("requestId", null));
-			if (!fromComputer || saveResumeChanged || "concede".equals(operation) || "STALE_REVISION".equals(code)
-				|| "load".equals(operation)) dispatcher.changed(matchId, state, saveResumeChanged);
-			else if ("FULL_TIME".equals(state.getString("phase", null))) dispatcher.forget(matchId);
 		}
 	}
 

@@ -25,7 +25,8 @@
     "STORAGE_DECOMPRESSION",
     "RESPONSE_SERIALIZE",
     "LIVE_DELIVERY",
-    "COACH_OFFER"
+    "COACH_OFFER",
+    "COMPUTER_NOTIFICATION"
   ],
   "traceValues": [
     "revision",

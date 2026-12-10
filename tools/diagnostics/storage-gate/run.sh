@@ -4,6 +4,17 @@ set -euo pipefail
 umask 077
 mkdir -p .tools
 out=$(mktemp -d "$PWD/.tools/storage-gate-XXXXXXXX")
+if revision=$(git rev-parse HEAD 2>/dev/null); then
+  if [[ -n ${GITHUB_SHA:-} && $GITHUB_SHA != "$revision" ]]; then
+    echo "GITHUB_SHA differs from checkout $revision" >&2
+    exit 2
+  fi
+  git status --porcelain >"$out/checkout-status"
+  if [[ -s "$out/checkout-status" ]]; then revision+=" (working tree changes)"; fi
+else
+  revision="${GITHUB_SHA:?Missing checkout metadata and GITHUB_SHA} (working tree status unavailable)"
+fi
+printf '%s\n' "$revision" >"$out/revision"
 ENVELOPE_TEST_PASSWORD=$(openssl rand -hex 24)
 export ENVELOPE_TEST_PASSWORD
 export STORAGE_GATE_OUTPUT="$out/workload.json"
@@ -45,14 +56,9 @@ else
 fi
 export ENVELOPE_TEST_URL="jdbc:mariadb://127.0.0.1:$port/ffb_envelope_test"
 echo "Storage gate evidence: $out"
-if [[ -n ${GITHUB_SHA:-} ]]; then
-  printf '%s\n' "$GITHUB_SHA" >"$out/revision"
-else
-  git rev-parse HEAD >"$out/revision"
-fi
 java_status=0
 mvn -B -pl ffb-server -am test -Dtest=OperatingEnvelopeTest#storageAcceptance -Dsurefire.failIfNoSpecifiedTests=false \
-  "-DargLine=-Xmx768m -XX:+UseG1GC -Dffb.browser.timing=true -Xlog:gc:file=$out/gc.log" >"$out/run.log" 2>&1 || java_status=$?
+  "-DargLine=-Xmx768m -XX:+UseG1GC -Dffb.browser.timing=true -Xlog:gc:file=$out/gc.log" 2>&1 | tee "$out/run.log" || java_status=$?
 printf '%s\n' "$java_status" >"$out/java.exit"
 if [[ -f "$out/playback.json" ]]; then
   browser_status=0

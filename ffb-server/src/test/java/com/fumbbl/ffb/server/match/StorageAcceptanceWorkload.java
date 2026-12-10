@@ -79,6 +79,7 @@ final class StorageAcceptanceWorkload {
 						assertTrue(rows.next());
 						snapshots.add(new JsonObject().add("stage", stage).add("bytes", rows.getLong(1)));
 					}
+					if (revision > 0) tails.add(probe.control(() -> application.residentCatchupTailMetrics(id)));
 					// Evict only volatile state, then time the next authorized socket load through native installation.
 					probe.control(() -> { application.releaseEngine(id); return null; });
 					view = wire.accepted(actor, wire.setup(id, "load").set("requestId", stage + "-restore-" + revision))

@@ -164,6 +164,20 @@ class BrowserRequestTimingTest {
 		}
 	}
 
+	@Test void separatesLiveDeliveryFromOfferAndComputerNotification() {
+		try (var work = timing.handling(timing.queued())) {
+			timing.selectRequest(action());
+			try (var delivery = timing.span(BrowserRequestTiming.Phase.LIVE_DELIVERY)) { nanos.addAndGet(1_000_000); }
+			try (var offer = timing.span(BrowserRequestTiming.Phase.COACH_OFFER)) { nanos.addAndGet(2_000_000); }
+			try (var notification = timing.span(BrowserRequestTiming.Phase.COMPUTER_NOTIFICATION)) { nanos.addAndGet(3_000_000); }
+		}
+		JsonObject event = event();
+		assertEquals(1.0, event.get("liveDeliveryMs").asDouble());
+		assertEquals(2.0, event.get("coachOfferMs").asDouble());
+		assertEquals(3.0, event.get("computerNotificationMs").asDouble());
+		assertEquals(6.0, event.get("handlingMs").asDouble());
+	}
+
 	@Test void nestedSpansCountOnceAndFailureClearsWorkerContext() {
 		BrowserRequestTiming.Request queued = timing.queued();
 		nanos.set(2000000);
@@ -189,7 +203,8 @@ class BrowserRequestTimingTest {
 		assertEquals(0.0, event.get("checkpointMs").asDouble());
 		assertEquals(0.0, event.get("liveDeliveryMs").asDouble());
 		assertEquals(0.0, event.get("coachOfferMs").asDouble());
-		assertEquals(28, event.size());
+		assertEquals(0.0, event.get("computerNotificationMs").asDouble());
+		assertEquals(29, event.size());
 		assertFalse(lines.get(0).contains("private-"));
 		try (BrowserRequestTiming.Scope work = timing.handling(timing.queued())) {
 			try (BrowserRequestTiming.Scope span = timing.span(BrowserRequestTiming.Phase.CHECKPOINT)) { nanos.incrementAndGet(); }
