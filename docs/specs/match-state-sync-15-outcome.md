@@ -21,6 +21,19 @@ The MariaDB-backed compact two-coach journey measured 92.61 ms at p99 in the per
 
 On legacy storage, the MariaDB healthy-worker benchmark measured 89.52 ms action p99 across 200 actions and 43.68 ms load p99 across 800 loads. Two coach accounts took actions with one snapshot subscriber and a synthetic identity provider (`JdbcHealthyWorkerMariaDbTest`, `JDBC_BOUNDS_PUBLICATION_PEERS=1`). This exercises checkpoint upkeep when no viewer requests changes. Each of the 20 measured matches ran for ten actions after restore, so the result does not measure eviction at the 32-record limit or two change-capable coaches on legacy storage.
 
+### Full-tail legacy benchmark
+
+Two legacy coaches negotiated changes and live keyframes. Each run used MariaDB 11.8.9, one warm-up match and eight measured matches of 72 decisions. Both coaches received the public record and their own offer on every move. The timer covers the production ingress worker task with immediate socket write callbacks. It excludes queue wait and network transit.
+
+| Eviction workload | Verified samples | Worker p50 | Worker p99 | Worker max | Queue p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32-record limit, alternating player selection and end-action | 328 | 47.71 ms | 112.16 ms | 137.36 ms | 0.067 ms |
+| 64 KiB limit, mixed actions with 24–25 retained records | 344 | 50.18 ms | 123.72 ms | 410.93 ms | 0.063 ms |
+
+Both workloads exceeded the 100 ms worker p99 target. Eight tasks in each eviction cohort exceeded 100 ms. The samples cover early-match revisions 29–78. These end-to-end measurements do not isolate how much time eviction itself contributed.
+
+To reproduce, use the disposable MariaDB schema and connection settings for `JdbcHealthyWorkerMariaDbTest`. Select `successfulHealthyAndColdProviderPathsMeasureFreshConnectionsAndFullWorkerOccupancy` with `JDBC_BOUNDS_POOL=true` and `JDBC_BOUNDS_LEGACY_TAIL=true`. Add `JDBC_BOUNDS_LEGACY_TAIL_MIXED=true` for the byte-limit workload. Set `JDBC_BOUNDS_MEASUREMENT_OUTPUT` to an absolute path to retain individual samples.
+
 ## Worker validation
 
 The implementation passed the Maven test suite, clean install, four Java shards, native coverage gate and fresh-database persistence contracts. For the outcome report correction on PR head `9a496a9`, static delivery passed all 642 browser unit tests and verified both development and production Hosting artifacts. The focused Chromium catch-up journey and local review tools also passed.
