@@ -221,6 +221,13 @@ final class StorageAcceptanceWorkload {
 		JsonObject decision, Client actor, Client peer, List<Client> spectators, Client other, String otherId) throws Exception {
 		int prior = decision.getInt("expectedRevision", -1);
 		for (int sample = 1; sample < 100; sample++) {
+			// Finish each spectator's terminal watch while its repair record still exists.
+			for (Client spectator : spectators) {
+				var terminal = wire.accepted(spectator, wire.request("watch").add("matchId", id).add("spectatorChanges", true));
+				var state = terminal.get("state").asObject();
+				assertEquals("FULL_TIME", state.getString("phase", ""));
+				assertEquals(prior + 1, state.getInt("revision", -1));
+			}
 			probe.control(() -> {
 				boundary.rewind(id, prior);
 				application.releaseEngine(id);

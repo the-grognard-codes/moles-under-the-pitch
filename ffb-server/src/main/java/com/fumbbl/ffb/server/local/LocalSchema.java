@@ -14,7 +14,7 @@ import java.util.Scanner;
 import java.util.Set;
 /** Versioned migrations for the dedicated local database; never deletes existing data. */
 public class LocalSchema {
-	public static final int CURRENT_VERSION = 12;
+	public static final int CURRENT_VERSION = 13;
 
 	/** Startup verifies the separately provisioned V2 schema without migrating existing data. */
 	public void initialize(DbConnectionManager manager) throws SQLException {

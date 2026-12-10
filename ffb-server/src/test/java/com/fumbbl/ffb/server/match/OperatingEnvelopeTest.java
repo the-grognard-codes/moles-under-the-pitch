@@ -142,7 +142,7 @@ class OperatingEnvelopeTest {
 				membership.insert(new MatchMembership(id, HOME, "home")); membership.insert(new MatchMembership(id, AWAY, "away"));
 			}
 			MatchService matches = new MatchService(documents, null, new RosterCatalog());
-			SetupApplication application = compact ? SetupApplication.compactForTests(nativeServer, matches, Clock.systemUTC(), store, recovery) : new SetupApplication(nativeServer, matches, recovery, true, true);
+			SetupApplication application = compact ? SetupApplication.forLiveMatches(nativeServer, matches, connections, Clock.systemUTC(), new MatchMemoryBudget(), new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED)) : new SetupApplication(nativeServer, matches, recovery, true, true);
 			application.configureStorageAdmission(connections::requireAvailable);
 			AtomicInteger spectatorProviderReads = new AtomicInteger();
 			AtomicBoolean providerOutage = new AtomicBoolean(); AtomicInteger providerCalls = new AtomicInteger();
@@ -329,11 +329,10 @@ class OperatingEnvelopeTest {
 					for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)--[^\\r\\n]*", "").split(";")) if (!statement.isBlank()) sql.execute(statement);
 				}
 			if (compact) {
-				try (var input = getClass().getResourceAsStream("/local-schema/012-compact-match.sql")) {
+				for (String file : List.of("012-compact-match.sql", "013-compact-playable-until.sql")) try (var input = getClass().getResourceAsStream("/local-schema/" + file)) {
 					for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).split(";"))
 						if (!statement.isBlank()) sql.execute(statement);
 				}
-				sql.execute("ALTER TABLE compact_state ADD COLUMN playable_until BIGINT NOT NULL, ADD INDEX (playable_until)");
 			}
 			var roles = compact ? List.of("home", "away", "spectator", "viewer2", "viewer3", "viewer4")
 				: List.of("home", "away", "spectator");

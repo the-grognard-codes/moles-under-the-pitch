@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
+
 import com.eclipsesource.json.JsonObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -183,7 +184,7 @@ class JdbcRecoveryRepositoryTest {
 	}
 
 	@Test void initialCheckpointsSupportEveryPublishedRecoverySchema() throws Exception {
-		for (int version : new int[] { 5, 6, 7, 8, 9, 10, 11, 12 }) {
+		for (int version = 5; version <= 12; version++) {
 			setup(); when(schema.getInt(1)).thenReturn(version);
 			when(statement.executeUpdate()).thenReturn(1);
 			assertTrue(repository.save(record(1), 0));

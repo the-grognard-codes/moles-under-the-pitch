@@ -70,10 +70,10 @@ paths before creating anything.
    health and verify the target volume is `ffb-match-review_database`.
 2. Once, run `node tools/match-review-provision.mjs`. It checks the exact source
    and target containers, distinct volumes, empty destination, and schema
-   marker 7 through 12. It streams a consistent database snapshot directly into the
-   review container, retains accounts, teams and settings,
-   and clears match documents, memberships, invitations, consent, recovery and compact match rows
-   from the copy. It then upgrades the review copy to marker 12.
+   marker 7 through 13. It streams a consistent database snapshot directly into the
+   review container and retains accounts, teams and settings. It clears match
+   documents, memberships, invitations, consent, recovery, compact storage and
+   native game rows from the copy before upgrading it to marker 13.
    If import or cleanup is interrupted, inspect the target and provision
    a fresh empty review volume; the script refuses to overwrite populated data.
 3. Build and start the review game container with `docker compose -f
@@ -110,7 +110,9 @@ changing data. `--apply` permanently deletes every prepared, active and complete
 match, including results/replays stored in match documents, checkpoints, consent,
 invitations, request records, compact snapshots, history and receipts. It preserves
 memberships, including each coach’s expiry acknowledgements.
-It requires the existing review database to be running at schema marker 7 through 12.
+It requires the existing review database to be running at schema marker 7 through 13.
+At markers 12 and 13 the clear also removes rows in `ffb_games_info` and
+`ffb_games_serialized` when those tables exist.
 No build, Firebase login or matching game/client version is required.
 
 The script verifies the local Docker endpoint, exact review containers, Compose
@@ -149,10 +151,11 @@ node tools/match-review-adc-check.mjs
 node tools/dev-local.mjs --start
 ```
 
-The explicit bootstrap creates schema marker 12 without importing accounts,
-teams or matches. It can upgrade a verified marker-7 through marker-11 database while preserving
-its records, rejects populated marker-5/6 schemas, and never targets the
-retained current-dev database. Do not run the laptop-copy provisioning script
+The explicit bootstrap creates schema marker 13 without importing accounts,
+teams or matches. It upgrades verified databases at markers 7 through 12. All game tables must
+be empty before migration 013. For an existing review database at marker 12,
+back it up and use the review game clear above before running the bootstrap.
+Populated marker-5/6 schemas are refused. Do not run the laptop-copy provisioning script
 for this path. The computer-player token file must match the SHA-256 configured
 in `server.match-review.ini`; daily startup also requires Firebase CLI and nginx.
 

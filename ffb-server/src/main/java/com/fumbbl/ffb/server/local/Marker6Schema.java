@@ -14,7 +14,7 @@ final class Marker6Schema {
 	void verify(Connection connection) throws SQLException {
 		verifyMarker(connection);
 		verifyLegacyTables(connection);
-		verifyCompactTables(connection);
+		verifyCompactTables(connection, true);
 	}
 
 	void verifyLegacyTables(Connection connection) throws SQLException {
@@ -54,13 +54,18 @@ final class Marker6Schema {
 			set("PRIMARY|0|matchid", "PRIMARY|0|account_id", "PRIMARY|0|request_id"), set("octet_lengthfingerprintbetween1and255"), set());
 	}
 
-	private void verifyCompactTables(Connection connection) throws SQLException {
-		verifyTable(connection, "compact_state",
-			new String[] {"match_id|varbinary(128)|NO|null|null", "storage_version|tinyint|NO|null|null",
+	void verifyCompactTables(Connection connection, boolean playableUntil) throws SQLException {
+		String[] columns = new String[] {"match_id|varbinary(128)|NO|null|null", "storage_version|tinyint|NO|null|null",
 				"generation|bigint|NO|null|null", "revision|int|NO|null|null", "snapshot|longblob|NO|null|null",
 				"checksum|char(64)|NO|ascii|ascii_bin", "digest|char(64)|NO|ascii|ascii_bin",
-				"summary|text|NO|utf8mb4|utf8mb4_bin", "computer_work_until|bigint|NO|null|null", "terminal|tinyint(1)|NO|null|null"},
-			set("PRIMARY|0|match_id|1"), set(), set());
+				"summary|text|NO|utf8mb4|utf8mb4_bin", "computer_work_until|bigint|NO|null|null", "terminal|tinyint(1)|NO|null|null"};
+		Set<String> indexes = set("PRIMARY|0|match_id|1");
+		if (playableUntil) {
+			columns = Arrays.copyOf(columns, columns.length + 1);
+			columns[columns.length - 1] = "playable_until|bigint|NO|null|null";
+			indexes.add("playable_until|1|playable_until|1");
+		}
+		verifyTable(connection, "compact_state", columns, indexes, set(), set());
 		verifyTable(connection, "compact_record",
 			new String[] {"match_id|varbinary(128)|NO|null|null", "revision|int|NO|null|null",
 				"generation|bigint|NO|null|null", "record_json|mediumblob|NO|null|null", "keyframe|mediumblob|YES|null|null"},
@@ -90,7 +95,7 @@ final class Marker6Schema {
 
 	private void verifyMarker(Connection connection) throws SQLException {
 		try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery("SELECT version FROM ffb_local_schema")) {
-			if (!rows.next() || rows.getInt(1) != LocalSchema.CURRENT_VERSION || rows.next()) throw new SQLException("Compact match schema version 12 is required");
+			if (!rows.next() || rows.getInt(1) != LocalSchema.CURRENT_VERSION || rows.next()) throw new SQLException("Compact match schema version 13 is required");
 		}
 	}
 

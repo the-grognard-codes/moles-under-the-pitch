@@ -41,7 +41,7 @@ class LocalSchemaTest {
 		ResultSet version = mock(ResultSet.class);
 		when(manager.openDbConnection()).thenReturn(connection); when(connection.createStatement()).thenReturn(statement);
 		when(statement.executeQuery("SELECT version FROM ffb_local_schema")).thenReturn(version);
-		when(version.next()).thenReturn(true, false); when(version.getInt(1)).thenReturn(12);
+		when(version.next()).thenReturn(true, false); when(version.getInt(1)).thenReturn(LocalSchema.CURRENT_VERSION);
 		LocalSchema schema = spy(new LocalSchema());
 		doNothing().when(schema).verifySavedTeams(connection); doNothing().when(schema).verifyCompletedMatches(connection);
 		doNothing().when(schema).verifyRecovery(connection, true); doNothing().when(schema).verifyMarker6(connection);
@@ -55,7 +55,7 @@ class LocalSchemaTest {
 
 	@Test
 	void startupRefusesUnsupportedMarkersWithoutMigrationWrites() throws Exception {
-		for (int marker : new int[] {5, 11, 13}) assertStartupRefusesMarker(marker);
+		for (int marker : new int[] {5, 11, 12, LocalSchema.CURRENT_VERSION + 1}) assertStartupRefusesMarker(marker);
 	}
 
 	private void assertStartupRefusesMarker(int marker) throws Exception {
