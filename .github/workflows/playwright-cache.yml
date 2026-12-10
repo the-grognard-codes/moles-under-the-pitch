@@ -1,0 +1,38 @@
+name: Seed Playwright Chromium cache
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - browser-client/package-lock.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seed-cache:
+    name: Seed Playwright Chromium cache on main
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26'
+      # Keep the cache path and key in sync with browser-validation.yml.
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('browser-client/package-lock.json') }}
+      - run: npm ci --prefix browser-client
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+      - run: npx playwright install chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        working-directory: browser-client

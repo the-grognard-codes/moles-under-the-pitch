@@ -52,6 +52,7 @@ jobs:
           BROWSER_COMMIT: ${{ needs.resolve.outputs.commit }}
         run: node tools/validation/resolve-browser-commit.mjs --checkout
       - run: npm ci --prefix browser-client
+      # Keep the cache path and key in sync with playwright-cache.yml.
       - name: Cache Playwright Chromium
         uses: actions/cache@v5
         with:
@@ -96,6 +97,7 @@ jobs:
           BROWSER_COMMIT: ${{ needs.resolve.outputs.commit }}
         run: node tools/validation/resolve-browser-commit.mjs --checkout
       - run: npm ci --prefix browser-client
+      # Keep the cache path and key in sync with playwright-cache.yml.
       - name: Cache Playwright Chromium
         uses: actions/cache@v5
         with:
