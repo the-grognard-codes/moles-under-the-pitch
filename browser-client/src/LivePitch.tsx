@@ -21,8 +21,8 @@ import { PitchScenery } from './PitchScenery.tsx';
 import { LiveGatehouse, useLiveGatehouse } from './LiveGatehouse.tsx';
 import { PitchGrid } from './PitchGrid.tsx';
 import { PitchProjection, type Point, type PitchDirection, type PitchProjectionMode, type PerspectiveElevation } from './pitch-projection.ts';
-import { resolvePlayerArt, resolvePlayerPortrait, playerArtPlacement, type PlayerFacing } from './player-art.ts';
-import { updatePlayerFacings } from './player-facing.ts';
+import { resolvePlayerArt, resolvePlayerPortrait, playerArtPlacement } from './player-art.ts';
+import { updatePlayerFacings, type PlayerFacings } from './player-facing.ts';
 import { canPlaceReserve } from './setup-protocol.ts';
 import { matchTeamName } from './match-team-name.ts';
 import type { PushChoice } from './push-choice.ts';
@@ -236,8 +236,11 @@ export function LivePitch({ view, selectedId, selectedIds = [], actions, pinnedA
   const onBackgroundError = useCallback(() => setBackgroundFailed(true), []);
   const [failedArt, setFailedArt] = useState<Set<string>>(() => new Set());
   const onArtError = (url: string) => setFailedArt(current => current.has(url) ? current : new Set([...current, url]));
-  const [facings, setFacings] = useState<Record<string, PlayerFacing>>({});
-  const prior = useRef<SetupState | null>(null);
+  const [{ view: previousView, facings }, setFacingState] = useState<{ view: SetupState; facings: PlayerFacings }>({ view, facings: {} });
+  // React rerenders this component before committing the new view.
+  if (previousView !== view) {
+    setFacingState({ view, facings: updatePlayerFacings(facings, previousView, view) });
+  }
   const end = effectiveCameraEnd(cameraPreferences);
   const camera = useMemo(() => new PitchProjection({ ...size, ...travel, end, mode, zoom, perspectiveElevation }),
     [size, travel, end, mode, zoom, perspectiveElevation]);
@@ -288,11 +291,6 @@ export function LivePitch({ view, selectedId, selectedIds = [], actions, pinnedA
     element.addEventListener('wheel', wheel, { passive: false });
     return () => element.removeEventListener('wheel', wheel);
   }, [onBlurPlayer, setZoom]);
-  useEffect(() => {
-    const previous = prior.current;
-    setFacings(current => updatePlayerFacings(current, previous, view));
-    prior.current = view;
-  }, [view]);
   const activePlayer = view.players.find(player => player.id === view.activePlayerId), selected = view.players.find(player => player.id === selectedId);
   const followUpAction = !readOnly && !playback ? actions.find(action => action.kind === 'followUp'
     && action.actor === view.callerRole && action.target && 'x' in action.target) : undefined;
