@@ -17,8 +17,12 @@ markers before the clear. [Gate report](match-state-sync-19a-outcome.md)
 · [Prior rehearsal](match-state-sync-11a-outcome.md)
 · [Marker implementation](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/723)
 
-The shared-stack cutover awaits the maintainer-host Compose gate report and
-the maintainer’s explicit decision. The retained database and its matching
+The maintainer-host Compose gate passed at `0dd4ef6bb`. With the JVM in WSL2,
+first-half ordinary worker p99 was 82.52 ms against the 100 ms budget.
+All five recipients received 891 contiguous moves. The shared-stack clear
+and switch are separate operator steps. [Maintainer’s gate report](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/681#issuecomment-7601443435)
+
+The retained database and its matching
 pre-cutover distribution are the rollback pair. Later writes to any table need
 reconciliation if that pair is restored.
 
@@ -43,8 +47,7 @@ In the #678 gate, first-half ordinary worker p99 was 57.50 ms and write p99
 was 9.13 ms. This run leaves 8.46 ms under the 100 ms worker budget.
 The format-4 runtime skips the legacy admission count when seeding a match.
 Both runs use the compact commit path for ordinary moves. The measurements
-cannot distinguish host load or database I/O variability from a change in that path. Before switching, verify that the maintainer-host
-Compose run also meets the first-half worker budget. [Earlier measurements](match-state-sync-19a-outcome.md)
+cannot distinguish host load or database I/O variability from a change in that path. [Earlier measurements](match-state-sync-19a-outcome.md)
 
 Peak heap was 174 MiB within 768 MiB. The largest retained tail was 65,353
 bytes with its anchor. All record, keyframe, page, admission and snapshot
@@ -92,5 +95,4 @@ coaches and all three spectators with zero deferred reloads. Both halves
 completed 100 full-time samples each. Ordinary worker p99 was 43.60 ms in
 the first half and 32.32 ms in the second, within the 100 ms budget.
 Chromium verified gap repair and full-time playback at both desktop and
-mobile sizes. The shared-stack decision still requires the maintainer-host
-Compose gate.
+mobile sizes.

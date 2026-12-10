@@ -29,7 +29,8 @@ ffb-server/.../server/match/
   SetupSession                                setup and engine hand-off
   *Actions (CoreTurnActions, KickoffActions…) browser decisions → native commands
   *Presentation / *Projection                 read-only views sent to browsers
-  RecoveryJournal, MatchTranscript            durable checkpoint and transcript
+  CompactMatchWrite, CompactMatchStore        format-4 snapshot, record, receipt and keyframe writes
+  MatchCatchupTail, CompactMatchHistory       recent live changes and paged durable history
   Jdbc*Repository                             persistence
 ffb-server/.../server/
   GameState, StepExecutor                     native engine state and step stack
