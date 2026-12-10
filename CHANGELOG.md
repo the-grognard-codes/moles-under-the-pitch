@@ -4,6 +4,8 @@
 
 - New matches use format-4 storage for live play, recovery and replay. The cutover clears previous matches and preserves coach accounts, memberships, teams and settings.
 
+- Update a pushed player's pose as soon as they reach their new square.
+
 - Correct live boards when a periodic match keyframe detects drift, and leave a bounded local diagnostic for the mismatch.
 
 - Spectators can follow each move from public changes, including decisions and splash cues. Coaches and spectators catch up on short gaps from recent records and continue playback through longer gaps in order.
