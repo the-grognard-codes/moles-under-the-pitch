@@ -68,4 +68,4 @@ assert.equal(await query(target, 'SELECT version FROM ffb_local_schema'), review
 assert.equal(await query(target, 'SELECT COUNT(*) FROM ffb_match_recovery_journal'), '0');
 for (const table of compactTables)
   assert.equal(await query(target, `SELECT COUNT(*) FROM ${table}`), '0');
-console.log('Isolated review schema verified at marker 12; match tables empty; accounts, teams and skill use preferences retained.');
+console.log('Isolated review schema verified at marker 13; match tables empty; accounts, teams and skill use preferences retained.');

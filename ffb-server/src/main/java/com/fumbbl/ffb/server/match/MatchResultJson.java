@@ -30,9 +30,10 @@ public final class MatchResultJson {
                 || (includeHistory && !request.get("includeHistory").equals(JsonValue.TRUE))
                 || (!replay && !"load".equals(request.getString("operation", null)))) throw new IllegalArgumentException();
             String matchId = request.get("matchId").asString();
-            if (!replay && setup != null) {
+            if (setup != null && (!replay || setup.compactOnly())) {
                 JsonObject compact = setup.compactResult(owner, matchId);
                 if (compact != null) {
+                    if (replay) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
                     JsonObject reply = response(id, "ACCEPTED", compact.get("result"), JsonValue.NULL);
                     return includeHistory ? reply.add("history", compact.get("history")) : reply;
                 }

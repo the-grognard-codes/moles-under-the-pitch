@@ -40,7 +40,7 @@ test('rejects another container, unsupported schema marker and malformed existin
   }
 });
 
-for (const marker of ['11', '12']) test(`marker ${marker} verifies the acknowledgement index supplied by the stopped-service migration`, () => {
+for (const marker of ['11', '12', '13']) test(`marker ${marker} verifies the acknowledgement index supplied by the stopped-service migration`, () => {
   const valid = fixture({ marker, indexes: '1\t1\taccount_id\n2\t1\tacknowledged_at_epoch_ms\n3\t1\tmatchid' });
   assert.equal(ensureReviewCurrentMatchesIndex(valid.run), false);
   assert.deepEqual(valid.writes, []);

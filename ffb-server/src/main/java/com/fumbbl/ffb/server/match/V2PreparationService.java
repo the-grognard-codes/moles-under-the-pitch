@@ -66,6 +66,11 @@ public final class V2PreparationService {
 		this.recovery = recovery;
 	}
 
+	public static V2PreparationService forLiveMatches(Connections connections, SavedTeamService teams, RosterCatalog catalog,
+		Clock clock, ComputerOpponentService computers) {
+		return new V2PreparationService(connections, teams, catalog, clock, computers, null);
+	}
+
 	public JsonObject handle(String accountId, JsonObject request) {
 		String requestId = request == null ? null : request.getString("requestId", null);
 		try {
@@ -132,9 +137,13 @@ public final class V2PreparationService {
 	/** Active jobs are replayed when the independent computer process reconnects. */
 	public ComputerInventory activeComputerMatches() throws SQLException {
 		Set<String> result = new LinkedHashSet<>();
+		long now = clock.millis();
+		if (recovery == null) {
+			readCompactComputerMatches(now, result);
+			return new ComputerInventory(result.stream().sorted().toList(), false);
+		}
 		Set<String> unclassified = new HashSet<>();
 		List<LegacyCandidate> legacy = new ArrayList<>();
-		long now = clock.millis();
 		persistLegacyComputerWork();
 		try (Connection connection = connections.open(); PreparedStatement query = connection.prepareStatement(
 			"SELECT p.match_id,computer.role,r.computer_work_until_epoch_ms,r.generation FROM ffb_prepared_matches p "
@@ -159,22 +168,7 @@ public final class V2PreparationService {
 				}
 			}
 		}
-		if (!compactTableMissing) {
-			try (Connection db = connections.open(); var query = db.prepareStatement(
-				"SELECT p.match_id FROM compact_state s JOIN ffb_prepared_matches p ON p.match_id=s.match_id "
-				+ "JOIN ffb_v2_match_members computer ON computer.matchid=p.match_id AND computer.account_id=? "
-				+ "JOIN ffb_v2_match_members opponent ON opponent.matchid=p.match_id AND opponent.role<>computer.role "
-				+ "WHERE p.document_version=3 AND s.storage_version=4 AND s.terminal=0 AND s.computer_work_until>? ORDER BY p.match_id")) {
-				query.setString(1, computers.memberId());
-				query.setLong(2, now);
-				try (var rows = query.executeQuery()) {
-					while (rows.next()) result.add(rows.getString(1));
-				}
-			} catch (SQLException error) {
-				if (error.getErrorCode() != 1146) throw error;
-				compactTableMissing = true;
-			}
-		}
+		readCompactComputerMatches(now, result);
 		legacyRetries.keySet().retainAll(unclassified);
 		// Use the snapshot for every dispatcher. Only a successful CAS can remove a legacy job from it.
 		legacy.sort(Comparator.comparing(candidate -> candidate.matchId().compareTo(lastLegacyComputerMatch) <= 0));
@@ -202,6 +196,25 @@ public final class V2PreparationService {
 			else if (work.workUntil() <= now) result.remove(candidate.matchId());
 		}
 		return new ComputerInventory(result.stream().sorted().toList(), deferred || pendingLegacyComputerWork != null);
+	}
+
+	private void readCompactComputerMatches(long now, Set<String> result) throws SQLException {
+		if (!compactTableMissing) {
+			try (Connection db = connections.open(); var query = db.prepareStatement(
+				"SELECT p.match_id FROM compact_state s JOIN ffb_prepared_matches p ON p.match_id=s.match_id "
+				+ "JOIN ffb_v2_match_members computer ON computer.matchid=p.match_id AND computer.account_id=? "
+				+ "JOIN ffb_v2_match_members opponent ON opponent.matchid=p.match_id AND opponent.role<>computer.role "
+				+ "WHERE p.document_version=3 AND s.storage_version=4 AND s.terminal=0 AND s.computer_work_until>? ORDER BY p.match_id")) {
+				query.setString(1, computers.memberId());
+				query.setLong(2, now);
+				try (var rows = query.executeQuery()) {
+					while (rows.next()) result.add(rows.getString(1));
+				}
+			} catch (SQLException error) {
+				if (recovery == null || error.getErrorCode() != 1146) throw error;
+				compactTableMissing = true;
+			}
+		}
 	}
 
 	private JdbcRecoveryRepository.LegacyComputerWork classifyLegacyComputerWork(LegacyCandidate candidate)

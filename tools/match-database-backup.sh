@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline whole-database backup for the marker-11 to marker-12 rollout.
+# Offline whole-database backup for the marker-11 through marker-13 cutover.
 set -euo pipefail
 umask 077
 if [[ $# != 4 || ! $1 =~ ^(backup|restore|verify)$ || ! $3 =~ ^[A-Za-z0-9_]+$ ]]; then
@@ -13,12 +13,15 @@ dump=$4
 client=(--defaults-file="$connection" --max-allowed-packet=1G)
 query() { mariadb "${client[@]}" --batch --skip-column-names "$database" -e "$1"; }
 check_marker() {
-  local marker tables
+  local marker tables admission
   marker=$(query 'SELECT version FROM ffb_local_schema')
   tables=$(query "SELECT CONCAT(COUNT(*), '/', COUNT(IF(ENGINE='InnoDB' AND TABLE_TYPE='BASE TABLE', 1, NULL)))
     FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
     AND TABLE_NAME IN ('compact_chat','compact_record','compact_receipt','compact_state')")
-  if [[ "$marker:$tables" != '11:0/0' && "$marker:$tables" != '12:4/4' ]]; then
+  admission=$(query "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+    AND TABLE_NAME='compact_state' AND INDEX_NAME='playable_until' AND COLUMN_NAME='playable_until'")
+  if [[ "$marker:$tables:$admission" == '13:4/4:1' ]]; then return; fi
+  if [[ "$admission" != 0 || "$marker:$tables" != '11:0/0' && "$marker:$tables" != '12:4/4' ]]; then
     echo "Incomplete or unsupported schema" >&2
     return 1
   fi

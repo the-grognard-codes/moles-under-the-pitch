@@ -14,7 +14,7 @@ Today a match's whole history is part of its recovery document. Compaction, rest
 
 **D1–D30** mark the maintainer decisions recorded in #611. Everything else was accepted with this ADR.
 
-**It isn't built yet.** Until the cutover below, running matches are stored and restored as ADRs 0002 and 0004 describe, and their rules hold for the old storage until it is removed.
+**Implementation update, 2026-12-10.** The marker-13 candidate uses format 4 for new matches. The shared-stack switch awaits the maintainer’s Compose gate and decision. ADRs 0002 and 0004 govern matches on the pre-cutover build. [Cutover evidence and status](../specs/match-state-sync-11b-outcome.md)
 
 ## Decision and boundaries
 

@@ -52,13 +52,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** Current-schema MariaDB and native engine; provider authentication is an explicit test double. */
+/** Legacy format-2 MariaDB contract at marker 12 and native engine; provider authentication is an explicit test double. */
 class V2RuntimeIntegrationTest {
 	private static final int SCHEMA_VERSION = 12;
 
 	@Test void twoAccountsAndViewerShareNativeStateAndRecoverWithoutReexecuting() throws Exception {
 		String url = ContractDatabase.url("M6_TEST_JDBC_URL");
-		assumeTrue(url != null, "Opt-in isolated current-schema database required");
+		assumeTrue(url != null, "Opt-in isolated marker-12 database required");
 		assertTrue(url.startsWith("jdbc:mariadb://127.0.0.1:"));
 		String password = new String(Files.readAllBytes(Paths.get(System.getenv("M6_TEST_PASSWORD_FILE"))), StandardCharsets.UTF_8).trim();
 		JdbcConnections connections = () -> DriverManager.getConnection(url, ContractDatabase.user(), password);
@@ -150,7 +150,7 @@ class V2RuntimeIntegrationTest {
 
 	private void assertTerminalPublication(boolean loseCheckpointAcknowledgement) throws Exception {
 		String url = ContractDatabase.url("M6_TEST_JDBC_URL");
-		assumeTrue(url != null, "Opt-in isolated current-schema database required");
+		assumeTrue(url != null, "Opt-in isolated marker-12 database required");
 		assertTrue(url.startsWith("jdbc:mariadb://127.0.0.1:"));
 		String password = new String(Files.readAllBytes(Paths.get(System.getenv("M6_TEST_PASSWORD_FILE"))), StandardCharsets.UTF_8).trim();
 		JdbcConnections connections = () -> DriverManager.getConnection(url, ContractDatabase.user(), password);

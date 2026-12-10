@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Scanner;
 import java.util.Set;
-/** Explicit marker-5 through marker-12 bootstrap for the isolated acceptance profile. */
+/** Explicit marker-5 through marker-13 bootstrap for the isolated acceptance profile. */
 public final class LocalAcceptanceBootstrap {
 	private static final Set<String> MARKER5_TABLES = new HashSet<>(Arrays.asList(
 		"ffb_local_schema", "ffb_saved_teams", "ffb_prepared_matches", "ffb_match_recovery"));
@@ -55,7 +55,7 @@ public final class LocalAcceptanceBootstrap {
 		manager.setDbPassword(password);
 		manager.setDbType("mariadb");
 		bootstrap(manager);
-		System.out.println("Acceptance database schema verified at marker 12; no records were imported.");
+		System.out.println("Acceptance database schema verified at marker 13; no records were imported.");
 	}
 
 	static void validateBootstrapProfile(Properties properties) {
@@ -155,7 +155,22 @@ public final class LocalAcceptanceBootstrap {
 			}
 			version = 12;
 		}
-		if (version != 12) throw new SQLException("Acceptance bootstrap accepts only empty or marker-5-through-12 databases");
+		if (version == 12) {
+			requireInventory(manager, MARKER12_TABLES);
+			Set<String> games = tableNames(manager);
+			try (InputStream source = LocalAcceptanceBootstrap.class.getResourceAsStream("/local-schema/game-tables.txt")) {
+				if (source == null) throw new SQLException("Missing game table inventory");
+				games.retainAll(new String(source.readAllBytes(), StandardCharsets.UTF_8).lines().toList());
+			} catch (IOException failure) { throw new SQLException("Unable to read game table inventory", failure); }
+			requireNoRows(manager, games);
+			try (Connection connection = manager.openDbConnection(); Statement statement = connection.createStatement()) {
+				new Marker6Schema().verifyCompactTables(connection, false);
+				executeResource(statement, "/local-schema/013-compact-playable-until.sql");
+				connection.commit();
+			}
+			version = 13;
+		}
+		if (version != 13) throw new SQLException("Acceptance bootstrap accepts only empty or marker-5-through-13 databases");
 		requireInventory(manager, MARKER12_TABLES);
 		schema.initialize(manager);
 		try (Connection connection = manager.openDbConnection()) { new Marker6Schema().ensureCurrentMatchIndex(connection); connection.commit(); }
