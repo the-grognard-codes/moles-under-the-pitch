@@ -58,8 +58,7 @@ final class LiveMatchTranscript {
 		try {
 			var change = setup.coachChange(matchId, revision);
 			if (change == null) return publicRecord;
-			String encoded = new JsonObject().add("version", 2).add("type", "coachRecord")
-				.add("matchId", matchId).add("requestId", JsonValue.NULL).add("code", "ACCEPTED").add("record", change.record()).toString();
+			String encoded = change.publicFrame();
 			if (fits(encoded)) {
 				publicRecord = encoded;
 				recordedState = change.state();

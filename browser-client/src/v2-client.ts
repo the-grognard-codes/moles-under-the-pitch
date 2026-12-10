@@ -81,6 +81,7 @@ export class V2Client {
   private repairTimer: ReturnType<typeof setTimeout> | null = null;
   private repairBackoff = new ReadBackoff();
   private repairRevision = -1;
+  private offerRepairBase = true;
   private baselineRequests = new Set<string>();
   private baselineUnavailable = false;
   lastAcceptedActionId: string | null = null;
@@ -341,8 +342,10 @@ export class V2Client {
     const requestId = crypto.randomUUID();
     this.repairRequest = requestId;
     try {
-      if (this.selection.watch) this.requestWithId('watch', { matchId }, false, requestId);
-      else this.requestWithId('setup', { matchId, operation: 'load' }, false, requestId);
+      const base = this.changes.recorded;
+      const fields = this.offerRepairBase && this.state?.matchId === matchId && base?.matchId === matchId ? { matchId, repairBase: base.revision } : { matchId };
+      if (this.selection.watch) this.requestWithId('watch', fields, false, requestId);
+      else this.requestWithId('setup', { ...fields, operation: 'load' }, false, requestId);
     } catch {
       this.finishRequest(requestId);
       this.repairRequest = null;
@@ -444,7 +447,7 @@ export class V2Client {
   }
 
   private get expectsExpandedTranscript() {
-    return this.coachChanges || this.liveTranscript && this.state?.chatWatermark !== undefined;
+    return this.coachChanges || this.spectatorChanges || this.liveTranscript && this.state?.chatWatermark !== undefined;
   }
 
   private receive(raw: string) {
@@ -596,6 +599,34 @@ export class V2Client {
     if (message.type === 'error' && ['AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'CONNECTION_REPLACED'].includes(message.code)) {
       this.disconnect(); this.options.onChange(message); return;
     }
+    if (request?.repairBase !== undefined && (message.type === 'error' || message.type === 'setupState')
+      && ['INVALID_REQUEST', 'MALFORMED_MESSAGE', 'UNSUPPORTED_MESSAGE'].includes(message.code)) {
+      this.offerRepairBase = false;
+      this.finishRequest(request.requestId);
+      this.repairRequest = null;
+      this.repairMatch(request.matchId);
+      return;
+    }
+    if (message.type === 'matchRepair') {
+      if (!request || request.requestId !== this.repairRequest || !this.selection
+        || request.repairBase === undefined || request.matchId !== this.selection.matchId || message.code !== 'ACCEPTED'
+        || message.duplicate !== false || (message.spectatorChanges === true) !== this.selection.watch
+        || (message.coachChanges === true) === this.selection.watch)
+        throw Error('Unrequested match repair');
+      const repaired = this.changes.repairPage(request.matchId, request.repairBase, message.page);
+      message.state = repaired.state;
+      if (message.state && message.state.callerRole !== this.state?.callerRole) throw Error('Wrong repair recipient');
+      for (const { revision, paths } of repaired.drift) this.reportDrift(request.matchId, revision, paths);
+      for (const history of repaired.history) this.options.onChange(history);
+      if (!repaired.state) {
+        this.finishRequest(request.requestId);
+        this.repairRequest = null;
+        this.repairMatch(request.matchId, repaired.revision);
+        return;
+      }
+      message.type = 'setupState';
+      delete message.page;
+    }
     if (message.type === 'error' && request?.type === 'watch' && request.spectatorChanges && this.selection?.watch
       && request.matchId === this.selection.matchId && ['MALFORMED_MESSAGE', 'UNSUPPORTED_MESSAGE'].includes(message.code)) {
       this.offerSpectatorChanges = false;
@@ -610,7 +641,7 @@ export class V2Client {
       if (!this.spectatorChanges || !this.selection?.watch || message.matchId !== this.selection.matchId
         || message.requestId !== null || message.code !== 'ACCEPTED') throw Error('Foreign spectator update');
       const revision = message.record?.revision;
-      if (!Number.isSafeInteger(revision) || revision < 1 || revision > 8192) throw Error('Invalid spectator revision');
+      if (!Number.isSafeInteger(revision) || revision < 1 || revision > 2_147_483_646) throw Error('Invalid spectator revision');
       if (this.state && revision < this.state.revision) return;
       if (Object.hasOwn(message, 'keyframe') && !this.liveKeyframes) throw Error('Unrequested live keyframe');
       const applied = this.changes.record(message.matchId, message.record, message.keyframe);

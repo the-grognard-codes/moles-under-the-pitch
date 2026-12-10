@@ -4,7 +4,7 @@
 
 - Correct live boards when a periodic match keyframe detects drift, and leave a bounded local diagnostic for the mismatch.
 
-- Spectators can follow each move from public changes, including decisions and splash cues. Missed changes reload the spectator view.
+- Spectators can follow each move from public changes, including decisions and splash cues. Coaches and spectators catch up on short gaps from recent records and continue playback through longer gaps in order.
 
 - Load recent Game Log events and chat when joining a match, and fetch earlier pages as you browse. Replay seeks load the history near the selected event. For older servers without a turn index, the replay turn menu fills in as you browse.
 
@@ -16,7 +16,7 @@
 
 - Require the MariaDB persistence contracts to pass on pull requests that need Java validation.
 
-- Send coaches the changes from each move and their own available actions. A missed update triggers a match reload while playback catches up in order.
+- Send coaches the changes from each move and their own available actions.
 
 - In the test-only compact match store, full time seals the score and replay history together. Finishing, abandonment and expiry free a recovery slot while preserving the match records.
 

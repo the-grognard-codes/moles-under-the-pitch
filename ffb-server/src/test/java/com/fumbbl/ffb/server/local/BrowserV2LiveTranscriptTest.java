@@ -107,6 +107,35 @@ class BrowserV2LiveTranscriptTest {
 		assertNull(joined.get("coachChanges"));
 	}
 
+	@Test void deniedSpectatorDriftReportStopsSubsequentPublications() throws Exception {
+		Fixture fixture = new Fixture();
+		when(fixture.setup.supportsSpectatorChanges(MATCH)).thenReturn(true);
+		Connection coach = fixture.connect("home", false);
+		Connection viewer = new Connection();
+		fixture.adapter.receive(viewer, request("authenticate", "viewer").add("bearer", "spectator")
+			.add("liveTranscript", true).add("liveKeyframes", true).toString());
+		fixture.adapter.receive(viewer, request("watch", "watch").add("matchId", MATCH).add("spectatorChanges", true).toString());
+		JsonObject recorded = state(32).add("callerRole", "home");
+		when(fixture.setup.coachChange(MATCH, 32)).thenReturn(new CoachChange(new JsonObject().add("revision", 32), recorded));
+		var first = outcome("move", 32, true);
+		var next = outcome("next", 33, true);
+		when(fixture.setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class)))
+			.thenReturn(first, next);
+		fixture.mutate(coach);
+		assertEquals(recorded, viewer.messages.getLast().get("keyframe"));
+
+		doThrow(new MatchService.Failure("AUTHORIZATION")).when(fixture.access).spectatorTranscript(fixture.spectator, MATCH);
+		fixture.adapter.receive(viewer, request("matchDrift", "report").add("matchId", MATCH).add("revision", 32)
+			.add("clientBuild", "development").add("paths", new JsonArray().add("homeScore")).toString());
+		JsonObject denial = viewer.messages.getLast();
+		assertEquals("report", denial.getString("requestId", ""));
+		assertEquals("AUTHORIZATION", denial.getString("code", ""));
+		viewer.messages.clear();
+		fixture.mutate(coach);
+		assertEquals(33, coach.messages.getLast().get("state").asObject().getInt("revision", -1));
+		assertTrue(viewer.messages.isEmpty());
+	}
+
 	@Test void liveKeyframesShareTheSettledViewAndReportOnlyOnceWithAllowlistedPaths() throws Exception {
 		Fixture fixture = new Fixture();
 		when(fixture.setup.supportsCoachChanges(MATCH)).thenReturn(true);
@@ -219,7 +248,7 @@ class BrowserV2LiveTranscriptTest {
 			assertStateOnly(source, "move"); assertStateOnly(peer, null);
 			verify(fixture.setup).liveTranscriptPage(MATCH, 10);
 			// Existing paged reads are still the recovery path after a missing live delivery.
-			when(fixture.setup.transcriptPage(MATCH, 0, 1)).thenReturn(page(0));
+			when(fixture.setup.authorizedTranscriptPage(eq(MATCH), eq(0), eq(1), any())).thenReturn(page(0));
 			fixture.adapter.receive(source, request("matchTranscript", "catch-up").add("matchId", MATCH)
 				.add("from", 0).add("limit", 1).toString());
 			assertEquals(page(0), source.messages.get(1).get("page"));
@@ -278,7 +307,7 @@ class BrowserV2LiveTranscriptTest {
 		reconnect.messages.clear();
 		fixture.load(reconnect);
 		assertHistoryBeforeState(reconnect, 10);
-		when(fixture.setup.transcriptPage(MATCH, 0, 1)).thenReturn(page(0));
+		when(fixture.setup.authorizedTranscriptPage(eq(MATCH), eq(0), eq(1), any())).thenReturn(page(0));
 		fixture.adapter.receive(reconnect, request("matchTranscript", "gap").add("matchId", MATCH)
 			.add("from", 0).add("limit", 1).toString());
 		assertEquals("gap", reconnect.messages.get(2).getString("requestId", ""));

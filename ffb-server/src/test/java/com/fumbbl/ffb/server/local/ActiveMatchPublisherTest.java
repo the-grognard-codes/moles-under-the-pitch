@@ -37,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
@@ -208,7 +209,7 @@ class ActiveMatchPublisherTest {
 		verify(setup).coachChange("match", 1);
 	}
 
-	@Test void deferredTerminalRepairUsesOneAuthorizedPublicRecordAfterLiveWatchingEnds() throws Exception {
+	@Test void deferredTerminalRepairChecksAccessOnEachPageUntilTheFinalOffer() throws Exception {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		SetupApplication setup = mock(SetupApplication.class);
 		when(setup.supportsSpectatorChanges("match")).thenReturn(true);
@@ -231,7 +232,13 @@ class ActiveMatchPublisherTest {
 		verify(access, never()).spectatorSnapshot(any(), any());
 		assertEquals("spectator", response.get("state").asObject().getString("callerRole", ""));
 		assertEquals(42, response.get("state").asObject().getInt("revision", -1));
-		publisher.sendWatchSnapshot(socket, "match", response);
+		when(setup.repairPage(eq(33), any())).thenReturn(new JsonObject().add("offer", JsonValue.NULL));
+		publisher.sendWatchSnapshot(socket, "match", response, 33);
+		assertEquals(1, publisher.spectatorCount("match"));
+		var last = publisher.watch(socket, principal, "match", "last-page", true);
+		verify(access, times(2)).spectatorTranscript(principal, "match");
+		when(setup.repairPage(eq(41), any())).thenReturn(new JsonObject().add("offer", new JsonObject()));
+		publisher.sendWatchSnapshot(socket, "match", last, 41);
 		publisher.retryPublications();
 		assertFalse(publisher.hasPending());
 		assertEquals(0, publisher.spectatorCount("match"));
@@ -369,7 +376,7 @@ class ActiveMatchPublisherTest {
 			publisher.enrollPlayer(coach, mock(AuthenticatedPrincipal.class), "match");
 			publisher.enableCoachChanges(coach);
 			publisher.sendCoachSnapshot(coach, "match", new JsonObject(reply).add("requestId", "load"),
-				publisher.transcript("match", state));
+				publisher.transcript("match", state), -1);
 		}
 		when(setup.publishedState("match", "away", false)).thenReturn(new JsonObject(reply));
 		var transcript = publisher.transcript("match", state);
