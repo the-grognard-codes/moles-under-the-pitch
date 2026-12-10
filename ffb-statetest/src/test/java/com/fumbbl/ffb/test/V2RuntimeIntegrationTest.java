@@ -82,7 +82,7 @@ class V2RuntimeIntegrationTest {
 		JsonObject initial = send(adapter, home, load(match)).get("state").asObject();
 		JsonObject awayInitial = send(adapter, away, load(match)).get("state").asObject();
 		if ("away".equals(initial.getString("actor", null))) initial = awayInitial;
-		JsonObject watched = send(adapter, viewer, request("watch").add("matchId", match)); accepted(watched);
+		JsonObject watched = send(adapter, viewer, watch(match)); accepted(watched);
 		assertSpectatorParity(initial, watched.get("state").asObject());
 		JsonObject spectatorChat = request("matchChat").add("operation", "send").add("matchId", match).add("text", "Watching live");
 		JsonObject posted = send(adapter, viewer, spectatorChat); accepted(posted);
@@ -101,13 +101,16 @@ class V2RuntimeIntegrationTest {
 		assertEquals(before, recovery.find(match).json);
 		Peer actor = "home".equals(initial.getString("actor", null)) ? home : away;
 		JsonObject changed = send(adapter, actor, choice); accepted(changed);
-		JsonObject state = changed.get("state").asObject();
-		assertSpectatorParity(state, viewer.last.get("state").asObject());
+		assertEquals("coachOffer", changed.getString("type", null));
+		assertEquals("spectatorChange", viewer.last.getString("type", null));
+		JsonObject state = send(adapter, actor, load(match)).get("state").asObject();
+		assertEquals(changed.getInt("revision", -1), state.getInt("revision", -2));
+		assertSpectatorParity(state, send(adapter, viewer, watch(match)).get("state").asObject());
 		String after = recovery.find(match).json;
 		BrowserV2Adapter recreated = runtime(connections, run);
 		Peer restoredViewer = new Peer(), restoredActor = new Peer();
 		authenticate(recreated, restoredViewer, "viewer");
-		JsonObject restored = send(recreated, restoredViewer, request("watch").add("matchId", match)); accepted(restored);
+		JsonObject restored = send(recreated, restoredViewer, watch(match)); accepted(restored);
 		assertSpectatorParity(state, restored.get("state").asObject());
 		JsonObject chatAfterRestart = send(recreated, restoredViewer, request("matchChat").add("operation", "load")
 			.add("matchId", match).add("from", 0).add("limit", 32));
@@ -123,14 +126,15 @@ class V2RuntimeIntegrationTest {
 		JsonObject receive = request("setup").add("operation", "choice").add("matchId", match)
 			.add("expectedRevision", receiveView.get("revision")).add("promptId", receiveView.get("prompt").asObject().get("id")).add("optionId", "receive");
 		JsonObject deployed = send(recreated, receiver, receive); accepted(deployed);
-		JsonObject deployedState = deployed.get("state").asObject();
+		assertEquals("coachOffer", deployed.getString("type", null));
+		JsonObject deployedState = send(recreated, receiver, load(match)).get("state").asObject();
 		assertEquals("SETUP", deployedState.getString("phase", null));
 		int placed = 0;
 		for (com.eclipsesource.json.JsonValue player : deployedState.get("players").asArray()) if (!player.asObject().get("x").isNull()) placed++;
 		assertEquals(11, placed);
 		String deployedArtifact = recovery.find(match).json;
 		BrowserV2Adapter finalRuntime = runtime(connections, run); Peer finalViewer = new Peer(); authenticate(finalRuntime, finalViewer, "viewer");
-		JsonObject finalState = send(finalRuntime, finalViewer, request("watch").add("matchId", match)); accepted(finalState);
+		JsonObject finalState = send(finalRuntime, finalViewer, watch(match)); accepted(finalState);
 		assertSpectatorParity(deployedState, finalState.get("state").asObject());
 		assertEquals(deployedArtifact, recovery.find(match).json);
 		System.out.println("V2 native integration PASS: match=" + match + ", revision=" + deployedState.getInt("revision", -1) + ", preparation-notification/default-setup/recovery/exact-retry=true");
@@ -200,7 +204,7 @@ class V2RuntimeIntegrationTest {
 			.add("matchId", match).add("expectedRevision", 2)));
 		JsonObject initial = send(adapter, home, load(match)).get("state").asObject();
 		accepted(send(adapter, away, load(match)));
-		accepted(send(adapter, viewer, request("watch").add("matchId", match)));
+		accepted(send(adapter, viewer, watch(match)));
 		SetupSession session = (SetupSession) ((Map<?, ?>) field(setup, "sessions")).get(match);
 		GameState engine = (GameState) field(session, "state");
 		JsonObject view = initial, terminalRequest = null;
@@ -241,7 +245,7 @@ class V2RuntimeIntegrationTest {
 				assertEquals(0, completionWrites[0]);
 			} else {
 				accepted(response);
-				view = response.get("state").asObject();
+				view = send(adapter, acting, load(match)).get("state").asObject();
 				if (!"FULL_TIME".equals(view.getString("phase", null))) continue;
 				assertFalse(loseCheckpointAcknowledgement);
 			}
@@ -261,9 +265,11 @@ class V2RuntimeIntegrationTest {
 			assertTrue(retry.getBoolean("duplicate", false));
 		}
 		assertEquals(peerFrames + 1, opponent.unsolicited.size());
-		assertEquals("FULL_TIME", opponent.unsolicited.get(peerFrames).get("state").asObject().getString("phase", null));
+		assertEquals("coachOffer", opponent.unsolicited.get(peerFrames).getString("type", null));
 		assertEquals(viewerFrames + 1, viewer.unsolicited.size());
-		JsonObject finalSpectator = viewer.unsolicited.get(viewerFrames).get("state").asObject();
+		var terminalNotice = viewer.unsolicited.get(viewerFrames);
+		assertTrue(List.of("spectatorChange", "publicationDelayed").contains(terminalNotice.getString("type", null)));
+		JsonObject finalSpectator = send(adapter, viewer, watch(match)).get("state").asObject();
 		assertEquals("FULL_TIME", finalSpectator.getString("phase", null));
 		assertEquals("spectator", finalSpectator.getString("callerRole", null));
 		for (int attempt = 0; attempt < 2; attempt++) {
@@ -324,7 +330,7 @@ class V2RuntimeIntegrationTest {
 			new V2PreparationService(connections::open, teams, catalog, clock), new BrowserSavedTeamJson(teams, true));
 	}
 
-	private void authenticate(BrowserV2Adapter adapter, Peer peer, String identity) { accepted(send(adapter, peer, request("authenticate").add("bearer", identity))); }
+	private void authenticate(BrowserV2Adapter adapter, Peer peer, String identity) { accepted(send(adapter, peer, request("authenticate").add("bearer", identity).add("liveTranscript", true).add("coachChanges", !"viewer".equals(identity)))); }
 	private JsonObject request(String type) { return new JsonObject().add("version", 2).add("type", type).add("requestId", UUID.randomUUID().toString()); }
 	private void assertSpectatorParity(JsonObject coach, JsonObject spectator) {
 		assertTrue(spectator.get("prompt").isNull());
@@ -334,6 +340,7 @@ class V2RuntimeIntegrationTest {
 		assertEquals(projection.live(coach, "spectator"), projection.live(spectator, "spectator"));
 	}
 
+	private JsonObject watch(String match) { return request("watch").add("matchId", match).add("spectatorChanges", true); }
 	private JsonObject load(String match) { return request("setup").add("operation", "load").add("matchId", match); }
 	private JsonObject send(BrowserV2Adapter adapter, Peer peer, JsonObject request) {
 		adapter.receive(peer, request.toString()); return peer.responses.get(request.getString("requestId", null));

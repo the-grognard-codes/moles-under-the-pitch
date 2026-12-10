@@ -4,7 +4,6 @@ import com.fumbbl.ffb.server.match.CoachChange;
 import com.fumbbl.ffb.server.match.MatchViewPatch;
 import com.fumbbl.ffb.server.match.SetupApplication;
 
-import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
@@ -18,8 +17,6 @@ final class LiveMatchTranscript {
 	private final SetupApplication setup;
 	private final String matchId;
 	private final int revision;
-	private boolean loaded;
-	private String frame;
 	private boolean publicRecordLoaded;
 	private String publicRecord;
 	private ChangeFrame keyframedRecord;
@@ -32,7 +29,7 @@ final class LiveMatchTranscript {
 	}
 
 	int retainedCharacters() {
-		return (frame == null ? 0 : frame.length()) + (publicRecord == null ? 0 : publicRecord.length())
+		return (publicRecord == null ? 0 : publicRecord.length())
 			+ (keyframedRecord == null || !keyframedRecord.keyframe() ? 0 : keyframedRecord.text().length())
 			+ (recordedState == null ? 0 : recordedState.toString().length());
 	}
@@ -101,30 +98,4 @@ final class LiveMatchTranscript {
 		return offer;
 	}
 
-	String frame(JsonObject state) {
-		if (revision < 0 || revision > 8192 || state.getInt("revision", -1) != revision) return null;
-		if (!loaded) {
-			loaded = true;
-			try {
-				JsonObject page = setup.liveTranscriptPage(matchId, revision);
-				if (page == null || page.getInt("formatVersion", -1) != 2
-					|| page.getInt("from", -1) != revision || page.getInt("next", -1) != revision + 1
-					|| page.getInt("total", -1) != revision + 1) return null;
-				JsonArray records = page.get("records").asArray();
-				if (records.size() != 1 || records.get(0).asObject().getInt("index", -1) != revision
-					|| records.get(0).asObject().getInt("revision", -1) != revision
-					|| records.get(0).asObject().get("state").asObject().getInt("revision", -1) != revision
-					|| page.toString().getBytes(StandardCharsets.UTF_8).length > 512 * 1024) return null;
-				String candidate = new JsonObject().add("version", 2).add("type", "matchTranscript")
-					.add("requestId", JsonValue.NULL).add("code", "ACCEPTED").add("matchId", matchId)
-					.add("page", page).toString();
-				// Live history retains its smaller frame budget than the paged transcript protocol. The transport
-				// additionally reserves the following state and all already queued messages before admission.
-				if (candidate.getBytes(StandardCharsets.UTF_8).length <= BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES) frame = candidate;
-			} catch (SQLException | RuntimeException unavailable) {
-				// A committed action must still receive its state acknowledgement; paged catch-up remains available.
-			}
-		}
-		return frame;
-	}
 }

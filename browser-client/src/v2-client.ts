@@ -161,12 +161,12 @@ export class V2Client {
       const bearer = await this.options.getToken();
       if (this.socket !== socket) return;
       this.authenticationId = crypto.randomUUID();
-      this.authenticationOfferedLiveTranscript = this.options.purpose === 'play' && this.offerLiveTranscript;
+      this.authenticationOfferedLiveTranscript = !!this.options.purpose && this.offerLiveTranscript;
       this.offeredCoachChanges = this.authenticationOfferedLiveTranscript && this.offerCoachChanges && !this.selection?.watch;
       this.sendMessage(socket, { version: 2, type: 'authenticate', requestId: this.authenticationId, bearer,
         ...(this.options.purpose === 'preparation' ? { purpose: 'preparation' } : {}),
         ...(this.authenticationOfferedLiveTranscript ? { liveTranscript: true } : {}),
-        ...(this.authenticationOfferedLiveTranscript && this.offerLiveKeyframes ? { liveKeyframes: true } : {}),
+        ...(this.options.purpose === 'play' && this.authenticationOfferedLiveTranscript && this.offerLiveKeyframes ? { liveKeyframes: true } : {}),
         ...(this.offeredCoachChanges ? { coachChanges: true } : {}) });
     } catch {
       if (this.socket === socket) {
@@ -873,7 +873,7 @@ export class V2Client {
       if (!this.selection || state.matchId !== this.selection.matchId || (request?.matchId && request.matchId !== state.matchId)) throw Error('Foreign match');
       if (this.selection.watch !== (state.callerRole === 'spectator')) throw Error('Wrong recipient role');
       if (message.coachChanges) {
-        if (!this.coachChangesNegotiated || this.selection.watch || request?.type !== 'setup' || request.operation !== 'load')
+        if (!this.coachChangesNegotiated || this.selection.watch || request?.type !== 'setup' || !['load', 'concessionStatus'].includes(request.operation))
           throw Error('Unrequested match coach changes');
         this.coachChanges = true;
       }
@@ -882,7 +882,7 @@ export class V2Client {
           throw Error('Unrequested spectator changes');
         this.spectatorChanges = message.spectatorChanges === true;
       }
-      const snapshot = this.spectatorChanges && request?.type === 'watch' || this.coachChanges && request?.operation === 'load';
+      const snapshot = this.spectatorChanges && request?.type === 'watch' || this.coachChanges && ['load', 'concessionStatus'].includes(request?.operation);
       if (snapshot && message.chatTotal === undefined) message.repairChat = true;
       if (!this.baselineUnavailable && snapshot && request
         && this.changes.recorded?.revision !== state.revision) {

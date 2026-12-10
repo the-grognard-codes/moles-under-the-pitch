@@ -12,6 +12,7 @@ import com.eclipsesource.json.JsonValue;
 
 final class StagedPlacementMessage {
 	JsonObject encode(String matchId, int revision, int sequence, Map<String, FieldCoordinate> squares, Set<String> selection) {
+		if (revision < 0 || revision == Integer.MAX_VALUE) throw new IllegalArgumentException("Invalid match revision");
 		JsonArray players = new JsonArray();
 		squares.forEach((playerId, square) -> {
 			boolean pitch = FieldCoordinateBounds.FIELD.isInBounds(square);

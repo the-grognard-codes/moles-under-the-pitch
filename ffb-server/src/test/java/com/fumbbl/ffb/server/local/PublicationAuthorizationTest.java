@@ -37,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -60,6 +61,13 @@ class PublicationAuthorizationTest {
 			assertEquals("VIEW_UNAVAILABLE", fixture.connections.get(0).last().getString("code", null));
 			assertEquals("ACCEPTED", fixture.connections.get(1).last().getString("code", null));
 			fixture.directory.sqlFailure = true; fixture.publish(family);
+			if (family == V2PublicationAuthorization.Family.STATE) {
+				assertEquals(1, fixture.connections.get(1).messages.size());
+				fixture.directory.sqlFailure = false;
+				fixture.withBudget(() -> fixture.retry(family));
+				assertEquals("ACCEPTED", fixture.connections.get(1).last().getString("code", ""));
+				continue;
+			}
 			assertEquals(1, fixture.connections.get(0).messages.size()); assertEquals("VIEW_UNAVAILABLE", fixture.connections.get(1).last().getString("code", null));
 			fixture.reset(); fixture.publish(family); assertEquals(0, fixture.directory.batches);
 		}
@@ -67,7 +75,7 @@ class PublicationAuthorizationTest {
 	@Test void expiryDuringProjectionPreventsBothStateAndOptionalTranscriptDelivery() throws Exception {
 		Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.STATE, 1); fixture.reset();
 		fixture.publisher.liveTranscript(fixture.connections.getFirst(), true);
-		when(fixture.setup.publishedState(anyString(), anyString(), anyBoolean())).thenAnswer(call -> { fixture.millis.set(10_000); return state(call.getArgument(1)); });
+		when(fixture.setup.residentPublication(anyString(), anyString(), anyBoolean())).thenAnswer(call -> { fixture.millis.set(10_000); return state(call.getArgument(1)); });
 		fixture.publish(V2PublicationAuthorization.Family.STATE);
 		assertEquals(1, fixture.connections.getFirst().messages.size());
 		assertEquals("VIEW_UNAVAILABLE", fixture.connections.getFirst().last().getString("code", null));
@@ -135,17 +143,14 @@ class PublicationAuthorizationTest {
 			for (Connection connection : fixture.connections) assertEquals("ACCEPTED", connection.last().getString("code", null));
 		}
 	}
-	@Test void projectionJdbcDeadlineRefusalPreservesPlayersAndSpectatorsForTheNextFreshBatch() throws Exception {
-		for (SQLException refusal : new SQLException[] {new JdbcConnections.NotStarted(), new JdbcConnections.DeadlineExpired(new SQLException("synthetic projection deadline"))}) {
-			Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.STATE, 2); fixture.reset();
-			when(fixture.setup.publishedState(anyString(), anyString(), anyBoolean())).thenThrow(refusal);
-			fixture.withBudget(() -> fixture.publish(V2PublicationAuthorization.Family.STATE));
-			assertTrue(fixture.connections.stream().allMatch(connection -> connection.messages.isEmpty()));
-			doAnswer(call -> state(call.getArgument(1))).when(fixture.setup).publishedState(anyString(), anyString(), anyBoolean());
-			fixture.reset(); fixture.withBudget(() -> fixture.retry(V2PublicationAuthorization.Family.STATE));
-			assertEquals(1, fixture.directory.batches);
-			for (Connection connection : fixture.connections) assertEquals("ACCEPTED", connection.last().getString("code", null));
-		}
+	@Test void missingResidentProjectionAsksForAuthorizedRepair() throws Exception {
+		Fixture fixture = new Fixture();
+		fixture.enroll(V2PublicationAuthorization.Family.STATE, 2);
+		fixture.reset();
+		when(fixture.setup.residentPublication(MATCH, "home", false)).thenReturn(null);
+		fixture.publish(V2PublicationAuthorization.Family.STATE);
+		assertEquals("PUBLICATION_DELAYED", fixture.connections.getFirst().last().getString("code", ""));
+		assertEquals("spectatorChange", fixture.connections.getLast().last().getString("type", ""));
 	}
 	@Test void retryLimitReleasesPayloadButPreservesEveryFamilysEnrollment() throws Exception {
 		for (V2PublicationAuthorization.Family family : V2PublicationAuthorization.Family.values()) {
@@ -197,7 +202,7 @@ class PublicationAuthorizationTest {
 			fixture.reset(); fixture.directory.requestRefusal = null; fixture.withBudget(() -> fixture.retry(family));
 			assertEquals(1, fixture.directory.batches);
 			for (Connection connection : fixture.connections) assertEquals("PUBLICATION_DELAYED", connection.last().getString("code", ""));
-			verify(fixture.setup, never()).publishedState(anyString(), anyString(), anyBoolean());
+			verify(fixture.setup, never()).residentPublication(anyString(), anyString(), anyBoolean());
 		}
 	}
 
@@ -235,6 +240,13 @@ class PublicationAuthorizationTest {
 			fixture.withBudget(() -> fixture.retry(family));
 			assertEquals(1, fixture.directory.batches, "A separate control task authorizes only the notice");
 			assertEquals(0, fixture.directory.providerCalls);
+			if (family == V2PublicationAuthorization.Family.STATE && "database".equals(denial)) {
+				assertTrue(fixture.connections.stream().allMatch(connection -> connection.messages.isEmpty()));
+				fixture.directory.sqlFailure = false;
+				fixture.withBudget(() -> fixture.retry(family));
+				for (Connection connection : fixture.connections) assertEquals("PUBLICATION_DELAYED", connection.last().getString("code", ""));
+				continue;
+			}
 			for (Connection connection : fixture.connections) {
 				assertEquals(1, connection.messages.size());
 				assertEquals("VIEW_UNAVAILABLE", connection.last().getString("code", ""));
@@ -270,7 +282,8 @@ class PublicationAuthorizationTest {
 			fixture.adapter.receive(fixture.connections.getFirst(), new JsonObject().add("version", 2).add("type", family == V2PublicationAuthorization.Family.STATE ? "setup" : "preparedMatch")
 				.add("requestId", "after-rejection").add("operation", family == V2PublicationAuthorization.Family.STATE ? "confirm" : "create").add("matchId", MATCH).toString());
 			assertEquals("ACCEPTED", fixture.connections.getFirst().last().getString("code", null));
-			assertTrue(fixture.connections.get(1).messages.isEmpty()); assertEquals(0, fixture.directory.batches);
+			assertTrue(fixture.connections.get(1).messages.isEmpty());
+			assertEquals(family == V2PublicationAuthorization.Family.STATE ? 1 : 0, fixture.directory.batches);
 		}
 	}
 
@@ -278,14 +291,15 @@ class PublicationAuthorizationTest {
 		for (String phase : new String[] {"PLAY", "FULL_TIME"}) {
 			Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.STATE, 2); fixture.reset();
 			JsonObject handoff = new JsonObject().add("revision", 2).add("phase", phase).add("actor", "away");
-			when(fixture.setup.publishedState(anyString(), anyString(), anyBoolean())).thenReturn(state("away").set("state", handoff));
+			when(fixture.setup.residentPublication(anyString(), anyString(), anyBoolean())).thenReturn(state("away").set("state", handoff));
 			fixture.withBudget(() -> { fixture.nanos.addAndGet(BrowserRequestTiming.REQUEST_BUDGET_NANOS); fixture.publisher.publish(MATCH, null, handoff); });
 			assertEquals(1, fixture.publisher.spectatorCount(MATCH));
 			fixture.withBudget(fixture.publisher::retryPublications);
 			for (Connection connection : fixture.connections) {
 				assertEquals(1, connection.messages.size());
-				assertEquals("away", connection.last().get("state").asObject().getString("actor", ""));
-				assertEquals(phase, connection.last().get("state").asObject().getString("phase", ""));
+				JsonObject patch = connection.last().get(connection == fixture.connections.getFirst() ? "patch" : "status").asObject();
+				assertEquals("away", patch.get("sections").asObject().getString("actor", ""));
+				assertEquals(phase, patch.get("sections").asObject().getString("phase", ""));
 			}
 			assertEquals("FULL_TIME".equals(phase) ? 0 : 1, fixture.publisher.spectatorCount(MATCH));
 			assertEquals(1, fixture.directory.batches); assertEquals(0, fixture.directory.providerCalls);
@@ -315,44 +329,13 @@ class PublicationAuthorizationTest {
 		});
 		for (Connection connection : fixture.connections) assertTrue(connection.messages.isEmpty());
 		fixture.withBudget(fixture.publisher::retryPublications);
-		assertEquals(1, fixture.directory.batches); assertEquals(0, fixture.directory.providerCalls);
-		assertEquals(100, fixture.connections.get(1).last().get("state").asObject().getInt("revision", -1));
-		for (Connection connection : fixture.connections) assertEquals(1, connection.messages.size());
-		org.mockito.Mockito.verify(fixture.setup, org.mockito.Mockito.times(1)).publishedState(MATCH, "home", false);
+		assertEquals(2, fixture.directory.batches); assertEquals(0, fixture.directory.providerCalls);
+		assertEquals(100, fixture.connections.get(1).messages.getFirst().get("record").asObject().getInt("revision", -1));
+		for (Connection connection : fixture.connections) assertEquals("PUBLICATION_DELAYED", connection.last().getString("code", ""));
+		org.mockito.Mockito.verify(fixture.setup, org.mockito.Mockito.times(1)).residentPublication(MATCH, "home", false);
 	}
 
-	@Test void deferredStateCannotLoadTranscriptEnabledAfterReservation() throws Exception {
-		Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.STATE, 1); fixture.reset();
-		fixture.withBudget(() -> {
-			fixture.nanos.addAndGet(BrowserRequestTiming.REQUEST_BUDGET_NANOS);
-			fixture.publish(V2PublicationAuthorization.Family.STATE);
-		});
-		fixture.publisher.liveTranscript(fixture.connections.getFirst(), true);
-		fixture.withBudget(fixture.publisher::retryPublications);
-		assertEquals(1, fixture.connections.getFirst().messages.size());
-		assertEquals(0, fixture.connections.getFirst().predecessors);
-		org.mockito.Mockito.verify(fixture.setup, org.mockito.Mockito.never()).liveTranscriptPage(anyString(), org.mockito.ArgumentMatchers.anyInt());
-		fixture.withBudget(() -> fixture.publish(V2PublicationAuthorization.Family.STATE));
-		assertEquals(1, fixture.connections.getFirst().predecessors);
-	}
-
-	@Test void supersededLiveStatesLoadOnlyLatestOptionalFrame() throws Exception {
-		Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.STATE, 2); fixture.reset();
-		Connection spectator = fixture.connections.get(1); fixture.publisher.liveTranscript(spectator, true);
-		when(fixture.setup.liveTranscriptPage(MATCH, 3)).thenReturn(new JsonObject().add("formatVersion", 2).add("from", 3).add("next", 4).add("total", 4)
-			.add("records", new JsonArray().add(new JsonObject().add("index", 3).add("revision", 3).add("state", new JsonObject().add("revision", 3)))));
-		fixture.withBudget(() -> {
-			fixture.nanos.addAndGet(BrowserRequestTiming.REQUEST_BUDGET_NANOS);
-			for (int revision = 1; revision <= 3; revision++) fixture.publisher.publish(MATCH, null, new JsonObject().add("revision", revision).add("phase", "PLAY"));
-		});
-		fixture.withBudget(fixture.publisher::retryPublications);
-		assertEquals(1, spectator.predecessors); assertEquals(3, spectator.last().get("state").asObject().getInt("revision", -1));
-		org.mockito.Mockito.verify(fixture.setup, org.mockito.Mockito.times(1)).liveTranscriptPage(MATCH, 3);
-		org.mockito.Mockito.verify(fixture.setup, org.mockito.Mockito.never()).liveTranscriptPage(MATCH, 1);
-		org.mockito.Mockito.verify(fixture.setup, org.mockito.Mockito.never()).liveTranscriptPage(MATCH, 2);
-	}
-
-	@Test void sixteenMatchesWithoutLiveTranscriptDoNotReserveSixteenMaximumFrames() throws Exception {
+	@Test void sixteenDeferredComputersDoNotReserveBrowserChangeFrames() throws Exception {
 		Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.STATE, 1); fixture.reset();
 		fixture.publisher.remove(fixture.connections.getFirst());
 		List<Connection> viewers = new ArrayList<>();
@@ -361,7 +344,7 @@ class PublicationAuthorizationTest {
 			for (int index = 0; index < 16; index++) {
 				String matchId = "00000000-0000-0000-0000-%012d".formatted(index);
 				Connection viewer = new Connection(); viewers.add(viewer);
-				fixture.publisher.enrollPlayer(viewer, fixture.principals.getFirst(), matchId);
+				fixture.publisher.enrollComputer(viewer, matchId, false);
 				fixture.publisher.publish(matchId, null, new JsonObject().add("revision", 1).add("phase", "PLAY"));
 			}
 		});
@@ -374,7 +357,7 @@ class PublicationAuthorizationTest {
 	@Test void adapterRewatchRetainsQueuedChatWithFreshPerRequestPrincipalAndRejectsReauthentication() throws Exception {
 		Fixture fixture = new Fixture(); fixture.enrollAdapterPlayers(); fixture.directory.freshPrincipal = true;
 		Connection spectator = fixture.connections.get(1);
-		String watch = new JsonObject().add("version", 2).add("type", "watch").add("requestId", "watch")
+		String watch = new JsonObject().add("version", 2).add("type", "watch").add("spectatorChanges", true).add("requestId", "watch")
 			.add("matchId", MATCH).toString();
 		fixture.adapter.receive(spectator, watch);
 		assertEquals("ACCEPTED", spectator.last().getString("code", ""));
@@ -433,6 +416,13 @@ class PublicationAuthorizationTest {
 		for (V2PublicationAuthorization.Family family : V2PublicationAuthorization.Family.values()) {
 			Fixture fixture = new Fixture(); fixture.enroll(family, 2); fixture.reset(); fixture.directory.requestRefusal = new JdbcConnections.Unavailable();
 			fixture.publish(family);
+			if (family == V2PublicationAuthorization.Family.STATE) {
+				assertTrue(fixture.connections.stream().allMatch(connection -> connection.messages.isEmpty()));
+				fixture.directory.requestRefusal = null;
+				fixture.withBudget(() -> fixture.retry(family));
+				for (Connection connection : fixture.connections) assertEquals("ACCEPTED", connection.last().getString("code", ""));
+				continue;
+			}
 			for (Connection connection : fixture.connections) assertEquals("VIEW_UNAVAILABLE", connection.last().getString("code", ""));
 			fixture.directory.requestRefusal = null; fixture.reset(); fixture.withBudget(() -> fixture.retry(family));
 			assertEquals(0, fixture.directory.batches);
@@ -521,12 +511,10 @@ class PublicationAuthorizationTest {
 	}
 
 	private void enableCoachChanges(Fixture fixture, Connection connection) {
-		when(fixture.setup.supportsCoachChanges(MATCH)).thenReturn(true);
 		fixture.publisher.enableCoachChanges(connection);
-		assertTrue(fixture.publisher.enrollCoachChanges(connection, MATCH));
 	}
 
-	private static JsonObject state(String role) { return new JsonObject().add("type", "setupState").add("code", "ACCEPTED").add("state", new JsonObject().add("revision", 1).add("phase", "PLAY").add("callerRole", role)); }
+	private static JsonObject state(String role) { return new JsonObject().add("type", "setupState").add("code", "ACCEPTED").add("state", new JsonObject().add("matchId", MATCH).add("revision", 1).add("phase", "PLAY").add("callerRole", role)); }
 	private static final class Connection implements BrowserConnection {
 		final List<JsonObject> messages = new ArrayList<>(); int predecessors; Runnable afterSend = () -> { };
 		@Override public void send(String message) { messages.add(JsonObject.readFrom(message)); afterSend.run(); }
@@ -547,8 +535,8 @@ class PublicationAuthorizationTest {
 			batches++; if (sqlFailure) throw new SQLException("synthetic local failure");
 			if (requestRefusal != null && refusalsRemaining-- > 0) { beforeRefusal.run(); throw requestRefusal; }
 			Map<Integer, String> roles = new HashMap<>();
-			for (int slot = 0; slot < targets.size(); slot++) if (!denied.contains(targets.get(slot).principal().accountId()))
-				roles.put(slot, targets.get(slot).audience() == Audience.SPECTATOR ? "spectator" : "home");
+			for (int slot = 0; slot < targets.size(); slot++) if (targets.get(slot).principal() == null || !denied.contains(targets.get(slot).principal().accountId()))
+				roles.put(slot, targets.get(slot).audience() == Audience.SPECTATOR ? "spectator" : targets.get(slot).audience() == Audience.COMPUTER ? "away" : "home");
 			afterBatch.run(); return new Snapshot(roles);
 		}
 	}
@@ -564,14 +552,18 @@ class PublicationAuthorizationTest {
 			MatchMembershipRepository membership = mock(MatchMembershipRepository.class); when(membership.isActive(MATCH)).thenReturn(true);
 			when(membership.find(anyString(), anyString())).thenAnswer(call -> new MatchMembership(call.getArgument(0), call.getArgument(1), "home"));
 			access = new V2MatchAccess(membership, directory, clock); publisher = new ActiveMatchPublisher(access, setup);
+			when(setup.coachChange(anyString(), org.mockito.ArgumentMatchers.anyInt())).thenAnswer(call -> {
+				int revision = call.getArgument(1);
+				var record = new JsonObject().add("revision", revision);
+				return new com.fumbbl.ffb.server.match.CoachChange(record, new JsonObject(record).add("matchId", (String) call.getArgument(0)));
+			});
 			when(setup.spectatorView(MATCH)).thenReturn(new JsonObject().add("revision", 1).add("phase", "PLAY"));
-			when(setup.publishedState(anyString(), anyString(), anyBoolean())).thenAnswer(call -> state(call.getArgument(1)));
+			when(setup.publishedState(anyString(), anyString(), eq(true))).thenAnswer(call -> state(call.getArgument(1)));
+			when(setup.residentPublication(anyString(), anyString(), anyBoolean())).thenAnswer(call -> state(call.getArgument(1)));
 			when(setup.handlePlayerWithOutcome(anyString(), any(JsonObject.class), any(String.class))).thenAnswer(call -> {
 				SetupApplication.HandleOutcome outcome = mock(SetupApplication.HandleOutcome.class);
-				when(outcome.response()).thenReturn(state("home")); when(outcome.publish()).thenReturn(!"load".equals(call.<JsonObject>getArgument(1).getString("operation", ""))); return outcome;
+				when(outcome.response()).thenReturn(state("home").add("requestId", call.<JsonObject>getArgument(1).get("requestId"))); when(outcome.publish()).thenReturn(!"load".equals(call.<JsonObject>getArgument(1).getString("operation", ""))); return outcome;
 			});
-			when(setup.liveTranscriptPage(MATCH, 1)).thenReturn(new JsonObject().add("formatVersion", 2).add("from", 1).add("next", 2).add("total", 2)
-				.add("records", new JsonArray().add(new JsonObject().add("index", 1).add("revision", 1).add("state", new JsonObject().add("revision", 1)))));
 			V2PreparationService preparation = mock(V2PreparationService.class);
 			when(preparation.handle(anyString(), any(JsonObject.class))).thenReturn(new JsonObject().add("type", "preparedMatch").add("code", "ACCEPTED").add("document", new JsonObject().add("matchId", MATCH)));
 			adapter = new BrowserV2Adapter(authenticator, access, setup, mock(MatchService.class), preparation,
@@ -592,7 +584,7 @@ class PublicationAuthorizationTest {
 			for (int index = 0; index < 2; index++) {
 				principals.add(new FirebaseProviderProbe(null).principal("synthetic-publication", "aaaaaaaa-aaaa-aaaa-aaaa-%012d".formatted(index), "subject-" + index, 100, 10_000));
 				Connection connection = new Connection(); connections.add(connection);
-				adapter.receive(connection, new JsonObject().add("version", 2).add("type", "authenticate").add("requestId", "auth-" + index).add("bearer", Integer.toString(index)).toString());
+				adapter.receive(connection, new JsonObject().add("version", 2).add("type", "authenticate").add("requestId", "auth-" + index).add("bearer", Integer.toString(index)).add("liveTranscript", true).add("coachChanges", true).toString());
 				adapter.receive(connection, new JsonObject().add("version", 2).add("type", "setup").add("requestId", "load-" + index).add("operation", "load").add("matchId", MATCH).toString());
 			}
 		}

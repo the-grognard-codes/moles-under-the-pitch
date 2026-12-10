@@ -125,7 +125,6 @@ final class LegacyTailWorkerBenchmark {
 		assertTrue(socket.read("authentication").getBoolean("coachChanges", false));
 		socket.send(new JsonObject().add("type", "setup").add("matchId", match).add("operation", "load").add("requestId", "load-" + role));
 		worker(() -> null);
-		socket.read("matchTranscript");
 		var load = socket.read("setupState");
 		assertTrue(load.getBoolean("coachChanges", false), load::toString);
 		assertEquals(role, load.get("state").asObject().getString("callerRole", ""));

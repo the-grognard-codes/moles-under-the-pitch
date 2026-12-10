@@ -169,8 +169,9 @@ function instrument() {
           soak.arrivals.push({ at: performance.now(), wall: Date.now(), revision: message.revision, bytes: recordBytes + new TextEncoder().encode(event.data).length });
           if (soak.arrivals.length > 20_000) soak.arrivals.splice(0, 10_000);
         }
+        if (message.requestId === null && (message.type === 'setupState' && message.state || message.type === 'matchTranscript'))
+          soak.drift = 'Applied-state check received an unexpected ' + message.type + ' publication';
         if (message.type === 'setupState' && message.state) {
-          soak.state = message.state; soak.revision = message.state.revision;
           soak.arrivals.push({ at: performance.now(), wall: Date.now(), revision: message.state.revision, actor: message.state.prompt?.actor ?? message.state.actor,
             phase: message.state.phase, stageSeq: message.state.stageSeq, bytes: event.data.length });
           if (soak.arrivals.length > 20_000) soak.arrivals.splice(0, 10_000);

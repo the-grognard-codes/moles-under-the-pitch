@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Live matches send changes to coaches and spectators. Joining and repair can still load a snapshot. Older tabs prompt you to reload.
+
 - Correct live boards when a periodic match keyframe detects drift, and leave a bounded local diagnostic for the mismatch.
 
 - Spectators can follow each move from public changes, including decisions and splash cues. Coaches and spectators catch up on short gaps from recent records and continue playback through longer gaps in order.

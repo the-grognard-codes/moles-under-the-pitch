@@ -69,7 +69,7 @@ class SetupApplicationCheckpointTest {
 	@Test void liveTranscriptNeverRestoresAnAbsentNativeSession() throws Exception {
 		try (Fixture fixture = new Fixture()) {
 			MatchService.Failure unavailable = assertThrows(MatchService.Failure.class,
-				() -> fixture.application.liveTranscriptPage(MATCH, 3));
+				() -> fixture.application.coachChange(MATCH, 3));
 			assertEquals("SESSION_UNAVAILABLE", unavailable.code);
 			assertEquals(0, fixture.construction.constructed().size());
 			verify(fixture.recovery, never()).find(MATCH);
@@ -103,7 +103,7 @@ class SetupApplicationCheckpointTest {
 		try (Fixture fixture = new Fixture()) {
 			SetupApplication legacy = new SetupApplication(fixture.server, fixture.matches);
 			MatchService.Failure unavailable = assertThrows(MatchService.Failure.class,
-				() -> legacy.liveTranscriptPage(MATCH, 3));
+				() -> legacy.coachChange(MATCH, 3));
 			assertEquals("SESSION_UNAVAILABLE", unavailable.code);
 			assertEquals(0, fixture.construction.constructed().size());
 		}
@@ -112,9 +112,9 @@ class SetupApplicationCheckpointTest {
 	@Test void liveTranscriptReusesLoadedPublicProjectionWithoutExecutingOrCheckpointing() throws Exception {
 		try (Fixture fixture = new Fixture()) {
 			fixture.application.handle("home", load());
-			JsonObject page = new JsonObject().add("formatVersion", 2);
-			when(fixture.session().transcriptPage(3, 1)).thenReturn(page);
-			assertSame(page, fixture.application.liveTranscriptPage(MATCH, 3));
+			CoachChange record = new CoachChange(new JsonObject().add("revision", 3), new JsonObject().add("matchId", MATCH));
+			when(fixture.session().legacyChange(3)).thenReturn(record);
+			assertSame(record, fixture.application.coachChange(MATCH, 3));
 			assertEquals(1, fixture.construction.constructed().size());
 			assertEquals(0, fixture.executed.get());
 			verify(fixture.recovery, never()).save(any(RecoveryRepository.Record.class), anyLong());
