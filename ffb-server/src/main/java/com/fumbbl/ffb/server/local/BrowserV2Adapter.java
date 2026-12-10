@@ -201,7 +201,11 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			if (type == BrowserV2RequestType.MATCH_DRIFT) {
 				fields(request, "version", "type", "requestId", "matchId", "revision", "clientBuild", "paths");
 				if (principal == null) throw new MatchService.Failure("AUTHENTICATION_REQUIRED");
-				drift.receive(connection, principal, access, request);
+				AuthenticatedPrincipal reporter = principal;
+				drift.receive(connection, request, (id, spectator) -> {
+					if (spectator) spectatorTranscript(connection, reporter, id);
+					else playerRole(connection, reporter, id);
+				});
 				send(connection, new JsonObject().add("type", "matchDrift").add("requestId", requestId).add("code", "ACCEPTED"));
 				return;
 			}
@@ -352,6 +356,15 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				sendLobby(connection, budget, new JsonObject().add("type", "browse").add("requestId", requestId).add("code", "ACCEPTED").add("matches", list));
 				return;
 			}
+			int repairBase = -1;
+			if (request.get("repairBase") != null) {
+				if (!(type == BrowserV2RequestType.WATCH && JsonValue.TRUE.equals(request.get("spectatorChanges"))
+					|| type == BrowserV2RequestType.SETUP && "load".equals(request.getString("operation", "")) && publisher.usesCoachChanges(connection)))
+					throw new IllegalArgumentException();
+				repairBase = request.get("repairBase").asInt();
+				if (repairBase < 0 || repairBase > Integer.MAX_VALUE - 1) throw new IllegalArgumentException();
+				request.remove("repairBase");
+			}
 			if (type == BrowserV2RequestType.WATCH) {
 				boolean changes = request.get("spectatorChanges") != null;
 				if (changes) {
@@ -361,7 +374,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				String id = request.get("matchId").asString();
 				JsonObject state = publisher.watch(connection, principal, id, requestId, changes);
 				preparationSubscriptions.remove(connection);
-				publisher.sendWatchSnapshot(connection, id, state); return;
+				publisher.sendWatchSnapshot(connection, id, state, repairBase); return;
 			}
 			if (type == BrowserV2RequestType.MATCH_TRANSCRIPT || type == BrowserV2RequestType.MATCH_RECORD_PAGE) {
 				boolean compact = type == BrowserV2RequestType.MATCH_RECORD_PAGE;
@@ -379,12 +392,12 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					player = false;
 					spectatorTranscript(connection, principal, id);
 				}
-				boolean compactTranscript = !compact && publisher.usesLiveTranscript(connection) && setup.usesCompactStorage(id);
-				if (!compact && !compactTranscript && revision > 8193) throw new IllegalArgumentException();
+				if (!compact && revision > 8193 && !(publisher.usesLiveTranscript(connection) && setup.usesCompactStorage(id)))
+					throw new IllegalArgumentException();
 				JsonObject page;
 				if (seek) page = setup.seekMatchRecords(id, revision, limit);
 				else if (compact) page = setup.matchRecordPage(id, revision, limit);
-				else if (compactTranscript) {
+				else if (publisher.usesLiveTranscript(connection)) {
 					var reader = principal;
 					boolean participant = player;
 					page = setup.authorizedTranscriptPage(id, revision, limit, () -> {
@@ -516,7 +529,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 						state != null && state.isObject() ? state.asObject() : new JsonObject());
 					if (outcome.publish() && "ACCEPTED".equals(response.getString("code", ""))
 						&& !"load".equals(request.getString("operation", "")) && !"concessionStatus".equals(request.getString("operation", ""))) publisher.acknowledgeCommit(connection, response, transcript);
-					else if ("load".equals(request.getString("operation", ""))) publisher.sendCoachSnapshot(connection, id, response, transcript);
+					else if ("load".equals(request.getString("operation", ""))) publisher.sendCoachSnapshot(connection, id, response, transcript, repairBase);
 					else publisher.sendState(connection, response, transcript);
 					publisher.publishStopped(id, connection, response.getString("code", ""));
 					notifyComputerOfSetupOutcome(id, request, outcome, false);

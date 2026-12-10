@@ -12,8 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -59,13 +57,14 @@ final class StorageAcceptanceWorkload {
 		report.add("snapshots", snapshots);
 		var tails = new JsonArray();
 		report.add("tails", tails);
-		// Even the ASCII payload alone exceeds the D29 limit before envelope or keyframe overhead.
-		report.add("retainsOversizedRecord", SetupSession.retainForCoachDelivery("a".repeat(64 * 1024 + 1)));
+		var tail = new MatchCatchupTail();
+		var oversizedRecord = new JsonObject().add("revision", 1).add("padding", "a".repeat(64 * 1024 + 1));
+		tail.append(new CoachChange(oversizedRecord, new JsonObject().add("matchId", id).add("revision", 1)));
+		report.add("retainsOversizedRecord", tail.retainedRecords() != 0);
 		var boundary = new StorageGateBoundary(db);
 		JsonObject lastDecision = null;
 		JsonObject homeBaseline = null, awayBaseline = null;
 		int revision = 0;
-		Deque<Integer> deliveredBytes = new ArrayDeque<>();
 		try (var size = db.prepareStatement("SELECT OCTET_LENGTH(snapshot) FROM compact_state WHERE match_id=?")) {
 			size.setString(1, id);
 			for (;;) {
@@ -80,7 +79,6 @@ final class StorageAcceptanceWorkload {
 						assertTrue(rows.next());
 						snapshots.add(new JsonObject().add("stage", stage).add("bytes", rows.getLong(1)));
 					}
-					deliveredBytes.clear();
 					// Evict only volatile state, then time the next authorized socket load through native installation.
 					probe.control(() -> { application.releaseEngine(id); return null; });
 					view = wire.accepted(actor, wire.setup(id, "load").set("requestId", stage + "-restore-" + revision))
@@ -88,8 +86,7 @@ final class StorageAcceptanceWorkload {
 					assertEquals(revision, view.getInt("revision", -1));
 				}
 				if (revision >= 100 && revision % 32 == 4) {
-					int sampleRevision = revision;
-					tails.add(probe.control(() -> residentTail(application, id, sampleRevision, deliveredBytes)));
+					tails.add(probe.control(() -> application.residentCatchupTailMetrics(id)));
 					var repair = wire.accepted(home, wire.setup(id, "load").set("requestId", stage + "-snapshot-" + revision));
 					assertEquals(revision, repair.get("state").asObject().getInt("revision", -1));
 					var baseline = wire.accepted(home, wire.request("matchTranscript").set("requestId", stage + "-baseline-" + revision)
@@ -122,11 +119,6 @@ final class StorageAcceptanceWorkload {
 				}
 				Client peer = actor == home ? away : home;
 				received(peer, id, revision, false, moveId);
-				var frame = peer.lastCoachRecord;
-				if (frame != null && frame.get("record").asObject().getInt("revision", -1) == revision) {
-					deliveredBytes.addLast(frame.toString().getBytes(StandardCharsets.UTF_8).length);
-					if (deliveredBytes.size() > 32) deliveredBytes.removeFirst();
-				} else deliveredBytes.clear();
 				boolean terminal = false;
 				for (Client spectator : spectators) {
 					var delivered = received(spectator, id, revision, true, moveId);
@@ -250,34 +242,6 @@ final class StorageAcceptanceWorkload {
 			for (Client spectator : spectators)
 				assertEquals("FULL_TIME", received(spectator, id, prior + 1, true, key).getString("phase", ""));
 		}
-	}
-
-	/** Ask the resident publication reader for successive predecessors. Count the encoded public
-	 * envelopes and charge the durable anchor even when it must be read from storage. */
-	private JsonObject residentTail(SetupApplication application, String id, int revision, Deque<Integer> deliveredBytes) throws Exception {
-		int records = 0;
-		long bytes = 0;
-		for (int from = revision; from >= revision - 32; from--) {
-			var change = application.coachChange(id, from);
-			if (change == null) break;
-			var frame = new JsonObject().add("version", 2).add("type", "coachRecord").add("matchId", id)
-				.add("requestId", JsonValue.NULL).add("code", "ACCEPTED").add("record", change.record());
-			bytes += frame.toString().getBytes(StandardCharsets.UTF_8).length;
-			records++;
-		}
-		// These samples are four moves after the last keyframe and cold restore. Even a cold
-		// cache has seen each measured frame since that anchor.
-		var anchor = application.seekMatchRecords(id, revision - deliveredBytes.size(), 1).get("keyframe");
-		int anchorBytes = anchor.toString().getBytes(StandardCharsets.UTF_8).length;
-		long charge = anchorBytes;
-		int fit = 0;
-		for (var it = deliveredBytes.descendingIterator(); it.hasNext();) {
-			charge += it.next();
-			if (charge > 64 * 1024) break;
-			fit++;
-		}
-		return new JsonObject().add("records", records).add("bytes", bytes + anchorBytes).add("recentFramesThatFit", fit)
-			.add("residents", application.lifecycleMetrics().get("residentSessions"));
 	}
 
 	/** Spend the active player's safe movement allowance before selecting the next player. */

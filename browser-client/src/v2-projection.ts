@@ -20,6 +20,7 @@ const fields: Record<string, string[]> = {
   stagedPlacement: ['code', 'matchId', 'baseRevision', 'stageSeq', 'players', 'selectedPlayerIds'],
   preparationChanged: ['code', 'matchId'], setupState: ['code', 'duplicate', 'state'],
   matchResult: ['code', 'result', 'event'],
+  matchRepair: ['code', 'duplicate', 'page'],
   matchRecordPage: ['code', 'matchId', 'page'],
   matchDrift: ['code'],
   spectatorChange: ['code', 'matchId', 'record', 'status'],
@@ -69,17 +70,17 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
       allowed.push('revision');
     }
   }
-  if (message.type === 'setupState' && Object.hasOwn(message, 'spectatorChanges')) {
+  if ((message.type === 'setupState' || message.type === 'matchRepair') && Object.hasOwn(message, 'spectatorChanges')) {
     if (message.code !== 'ACCEPTED' || message.spectatorChanges !== true || message.requestId === null)
       throw Error('Invalid match spectator changes');
     allowed.push('spectatorChanges');
   }
-  if (message.type === 'setupState' && Object.hasOwn(message, 'coachChanges')) {
+  if ((message.type === 'setupState' || message.type === 'matchRepair') && Object.hasOwn(message, 'coachChanges')) {
     if (message.code !== 'ACCEPTED' || message.coachChanges !== true || message.requestId === null)
       throw Error('Invalid match coach changes');
     allowed.push('coachChanges');
   }
-  if (message.type === 'setupState' && Object.hasOwn(message, 'chatTotal')) {
+  if ((message.type === 'setupState' || message.type === 'matchRepair') && Object.hasOwn(message, 'chatTotal')) {
     if (message.code !== 'ACCEPTED' || typeof message.chatTotal !== 'number' || !Number.isInteger(message.chatTotal)
       || message.chatTotal < 0 || message.chatTotal > 512) throw Error('Invalid chat watermark');
     allowed.push('chatTotal');
@@ -90,9 +91,9 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
     allowed.push('setupErrors');
   }
   // Format-4 status and retry receipts are part of ticket #664.
-  if ((message.type === 'setupState' || message.type === 'coachOffer') && Object.hasOwn(message, 'status')) {
+  if ((message.type === 'setupState' || message.type === 'coachOffer' || message.type === 'matchRepair') && Object.hasOwn(message, 'status')) {
     const status = validateMatchStatus(message.status);
-    const state = message.type === 'coachOffer' ? message : message.state as Record<string, unknown> | null | undefined;
+    const state = message.type === 'coachOffer' ? message : (message.type === 'matchRepair' ? message.page : message.state) as Record<string, unknown> | null | undefined;
     if (state?.matchId !== status.matchId || state.revision !== status.revision)
       throw Error('Status does not match the snapshot');
     allowed.push('status');

@@ -4,11 +4,11 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.function.IntFunction;
 
 /** Bounded public record of accepted decisions and the native outcomes they caused. */
 final class MatchTranscript {
@@ -145,19 +145,28 @@ final class MatchTranscript {
     long lastTime() { return lastRecordedAt; }
 
     JsonObject page(int from, int limit) {
-        if (from < 0 || from > records.size() || limit < 1 || limit > 8) throw new IllegalArgumentException("Invalid transcript page");
-        JsonArray selected = new JsonArray();
-        PublicMatchRecord projection = new PublicMatchRecord();
-        int selectedBytes = 0;
-        for (int index = from; index < records.size() && selected.size() < limit; index++) {
-            String record = records.get(index);
-            int length = record.getBytes(StandardCharsets.UTF_8).length;
-            if (selected.size() > 0 && selectedBytes + length > 512 * 1024) break;
-            selected.add(projection.record(JsonObject.readFrom(record)));
-            selectedBytes += length;
+        return page(from, limit, records.size(), records::get);
+    }
+
+    static JsonObject savedPage(String matchId, JsonObject saved, int from, int limit) {
+        if (saved.getInt("formatVersion", -1) != FORMAT_VERSION) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
+        var stored = saved.get("records").asArray();
+        return page(from, limit, stored.size(), index -> {
+            if (!(stored.get(index) instanceof JsonObject record) || !(record.get("state") instanceof JsonObject state)
+                || !matchId.equals(state.getString("matchId", null)) || state.getInt("revision", -1) != index)
+                throw new MatchService.Failure("RECOVERY_CORRUPT");
+            return record.toString();
+        });
+    }
+
+    private static JsonObject page(int from, int limit, int total, IntFunction<String> source) {
+        var page = new PublicTranscriptPage(from, total, limit);
+        var projection = new PublicMatchRecord();
+        for (int offset = 0; offset < Math.min(limit, total - from); offset++) {
+            String record = source.apply(from + offset);
+            if (!page.add(projection.record(JsonObject.readFrom(record)), new Utf8Size().bytes(record))) break;
         }
-        return new JsonObject().add("formatVersion", FORMAT_VERSION).add("from", from)
-            .add("next", from + selected.size()).add("total", records.size()).add("records", selected);
+        return page.json();
     }
 
     private void add(JsonObject record) {

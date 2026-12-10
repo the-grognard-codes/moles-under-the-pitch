@@ -11,9 +11,10 @@ await server.listen();
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
   || (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : undefined) });
 try {
-  for (const delivery of ['latest page', 'full state only', 'coach offer without record', 'spectator change after a gap']) {
+  for (const delivery of ['latest page', 'full state only', 'coach offer without record', 'spectator change after a gap', 'spectator tail repair']) {
     const coachChanges = delivery === 'coach offer without record';
-    const spectator = delivery === 'spectator change after a gap';
+    const tailRepair = delivery === 'spectator tail repair';
+    const spectator = tailRepair || delivery === 'spectator change after a gap';
     const needsRepair = coachChanges || spectator;
     const liveFrame = delivery === 'latest page';
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -21,7 +22,7 @@ try {
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.route('**/play/match?**', route => route.fulfill({ contentType: 'text/html', body:
       '<div id="app"></div><script type="module">import {mountPlay} from "/src/play-entry.tsx"; mountPlay(document.getElementById("app"), {environment:"dev",url:"ws://unused",getToken:async()=>"token"});</script>' }));
-    await page.addInitScript(({ journey, coachChanges, spectator }) => {
+    await page.addInitScript(({ journey, coachChanges, spectator, tailRepair }) => {
       const transport = { frame: journey.frames[0], reads: [], deliveredStates: [], pending: null, loads: 0, holdLoad: false, releaseLoad: null, chat: [] };
       window.testTransport = transport;
       window.WebSocket = class {
@@ -41,10 +42,29 @@ try {
           });
           if (request.type === (spectator ? 'watch' : 'setup')) {
             transport.loads++;
-            const loaded = () => reply({ type:'setupState',code:'ACCEPTED',duplicate:false,
+            const loaded = () => {
+              if (tailRepair && request.repairBase !== undefined) {
+                const all = transport.frame.records;
+                const { matchId, revision } = transport.frame.state;
+                const records = all.slice(request.repairBase + 1).map(({ state, ...record }) => {
+                  const before = all[record.revision - 1].state;
+                  const fields = value => Object.entries(value).filter(([key]) => !['revision', 'matchId', 'players'].includes(key));
+                  const sections = Object.fromEntries(fields(state).filter(([key, value]) =>
+                    JSON.stringify(before[key]) !== JSON.stringify(value)));
+                  return { ...record, patch: { baseRevision: before.revision, sections,
+                    removeSections: fields(before).map(([key]) => key).filter(key => !(key in state)),
+                    players: state.players, playerOrder: state.players.map(player => player.id),
+                    removePlayers: before.players.filter(old => !state.players.some(player => player.id === old.id)).map(player => player.id) } };
+                });
+                return reply({ type: 'matchRepair', code: 'ACCEPTED', duplicate: false, spectatorChanges: true,
+                  chatTotal: transport.chat.length, page: { matchId, base: request.repairBase, revision, records,
+                    offer: { baseRevision: revision, sections: { callerRole: 'spectator' }, players: [], removePlayers: [], removeSections: [] } } });
+              }
+              return reply({ type:'setupState',code:'ACCEPTED',duplicate:false,
               state:spectator ? {...transport.frame.records.at(-1).state, callerRole:'spectator'} : transport.frame.state,
               ...(spectator && request.spectatorChanges ? {spectatorChanges:true} : {}),
               ...(coachChanges ? {coachChanges:true} : {}) });
+            };
             if (transport.holdLoad) transport.releaseLoad = loaded; else queueMicrotask(loaded);
           }
           if (request.type === 'matchTranscript') {
@@ -74,7 +94,7 @@ try {
           matchId:frame.state.matchId,revision,role:frame.state.callerRole,patch:null});
         else window.testSocket.emit({version:2,type:'setupState',requestId:null,code:'ACCEPTED',duplicate:false,state:frame.state});
       };
-    }, { journey, coachChanges, spectator });
+    }, { journey, coachChanges, spectator, tailRepair });
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/play/match?matchId=${journey.frames[0].state.matchId}${spectator ? '&watch=1' : ''}`);
     const log = page.getByRole('log', { name: 'Authoritative match events' }); await log.waitFor();
     await page.waitForFunction(() => document.querySelector('[role="log"] [data-revision="2"]'));
@@ -83,11 +103,12 @@ try {
     const reads = await page.evaluate(() => window.testTransport.reads);
     const expectedReads = [{from:0,next:3},{from:3,next:liveFrame ? 5 : 6}];
     if (needsRepair) expectedReads.splice(1, 0, {from:2,next:3});
-    if (needsRepair) expectedReads.push({from:5,next:6});
+    if (tailRepair) expectedReads.pop();
+    else if (needsRepair) expectedReads.push({from:5,next:6});
     assert.deepEqual(reads.toSorted((left, right) => left.from - right.from), expectedReads,
       'Recovery fills the missing range, reuses the pushed tail, and reads snapshot baselines at their revisions');
     assert.equal(await page.evaluate(() => window.testTransport.loads), needsRepair ? 2 : 1,
-      'A missing change base requests an authorized snapshot');
+      'A missing change base requests one authorized repair');
     assert.deepEqual(await page.evaluate(() => window.testTransport.deliveredStates), [5], 'Intermediate states were not pushed');
     for (const revision of [3,4,5]) assert.ok(await log.locator(`[data-revision="${revision}"]`).count(), `Recovered revision ${revision}`);
     const before = await log.locator('p').count();

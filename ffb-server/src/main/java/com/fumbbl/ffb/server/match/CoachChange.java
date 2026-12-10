@@ -2,12 +2,18 @@ package com.fumbbl.ffb.server.match;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
 
 import java.util.HashSet;
 import java.util.Set;
 
 /** Public wire record and the exact settled base for projecting a recipient's private offer. */
-public record CoachChange(JsonObject record, JsonObject state) {
+public record CoachChange(String publicFrame, JsonObject state) {
+    public CoachChange(JsonObject record, JsonObject state) {
+        this(new JsonObject().add("version", 2).add("type", "coachRecord").add("matchId", state.get("matchId"))
+            .add("requestId", JsonValue.NULL).add("code", "ACCEPTED").add("record", record).toString(), state);
+    }
+
     /** The compact committed projection and its legacy transcript equivalent share a cadence. */
     public static boolean keyframeRevision(int revision) {
         return revision > 0 && revision % Format4Json.KEYFRAME_INTERVAL == 0;

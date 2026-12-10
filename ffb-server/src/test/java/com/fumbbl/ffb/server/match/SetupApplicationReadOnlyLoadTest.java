@@ -38,6 +38,19 @@ class SetupApplicationReadOnlyLoadTest {
 	private static final long HOUR = 60 * 60_000L;
 	private static final long SAVED_RETENTION = 30 * 24 * HOUR;
 
+	@Test void coldTranscriptReadRechecksAccessWithoutOpeningAnEngine() throws Exception {
+		Fixture fixture = new Fixture("away");
+		SetupApplication application = fixture.application();
+		var page = application.authorizedTranscriptPage(fixture.id, 0, 1, () -> { });
+		assertEquals(0, page.get("records").asArray().get(0).asObject().getInt("revision", -1));
+		var checks = new AtomicLong();
+		assertThrows(SQLException.class, () -> application.authorizedTranscriptPage(fixture.id, 0, 1, () -> {
+			if (checks.incrementAndGet() == 2) throw new SQLException("Access withdrawn");
+		}));
+		assertEquals(0, application.lifecycleMetrics().getInt("residentSessions", -1));
+		assertEquals(0, fixture.recovery.saves);
+	}
+
 	@Test void coldComputerLoadRefusesAnOversizedCheckpointBeforeValidation() throws Exception {
 		Fixture fixture = new Fixture("away");
 		MatchMemoryBudget budget = new MatchMemoryBudget(64L * 1024 * 1024);

@@ -57,7 +57,7 @@ final class CompactCoachTranscript {
         return roster;
     }
 
-    private JsonObject board(JsonObject view) {
+    JsonObject board(JsonObject view) {
         var state = new JsonObject(view).set("players", namedPlayers(view)).add("projectionVersion", 4)
             .add("homeTeamName", home).add("awayTeamName", away)
             .add("callerRole", "home").add("actions", new JsonArray()).add("prompt", JsonValue.NULL);
@@ -157,7 +157,7 @@ final class CompactCoachTranscript {
         // The requested record owns its outcomes, even when it coincides with the keyframe.
         access.check();
         var wanted = history.recordPage(from, limit);
-        var records = new JsonArray();
+        var page = new PublicTranscriptPage(from, wanted.getInt("total", -1), limit);
         if (!wanted.get("records").asArray().isEmpty()) {
             access.check();
             var frame = history.keyframeAtOrBefore(from);
@@ -165,22 +165,18 @@ final class CompactCoachTranscript {
             var patches = new MatchViewPatch();
             for (int cursor = frame.revision() + 1; cursor < from;) {
                 access.check();
-                var page = history.recordPage(cursor, Math.min(8, from - cursor));
-                for (var item : page.get("records").asArray()) view = patches.apply(view, item.asObject());
-                cursor = page.get("next").asInt();
+                var preceding = history.recordPage(cursor, Math.min(8, from - cursor));
+                for (var item : preceding.get("records").asArray()) view = patches.apply(view, item.asObject());
+                cursor = preceding.get("next").asInt();
             }
-            long bytes = 0;
             for (var item : wanted.get("records").asArray()) {
                 var source = item.asObject();
                 if (source.get("revision").asInt() != frame.revision()) view = patches.apply(view, source);
                 var entry = record(source, board(view));
-                bytes += new Utf8Size().bytes(entry.toString());
-                if (!records.isEmpty() && bytes > 512 * 1024) break;
-                records.add(entry);
+                if (!page.add(entry, new Utf8Size().bytes(entry.toString()))) break;
             }
         }
         access.check();
-        return new JsonObject().add("formatVersion", 2).add("from", from).add("next", from + records.size())
-            .add("total", wanted.get("total")).add("records", records);
+        return page.json();
     }
 }

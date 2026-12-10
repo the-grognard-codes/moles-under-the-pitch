@@ -23,7 +23,9 @@
     "STORAGE_DECODE",
     "STORAGE_COMPRESSION",
     "STORAGE_DECOMPRESSION",
-    "RESPONSE_SERIALIZE"
+    "RESPONSE_SERIALIZE",
+    "LIVE_DELIVERY",
+    "COACH_OFFER"
   ],
   "traceValues": [
     "revision",

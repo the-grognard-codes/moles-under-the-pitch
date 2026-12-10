@@ -187,7 +187,9 @@ class BrowserRequestTimingTest {
 		assertEquals(2000000000002L, event.get("serverStartUtcMs").asLong());
 		assertEquals(2000000000006L, event.get("serverEndUtcMs").asLong());
 		assertEquals(0.0, event.get("checkpointMs").asDouble());
-		assertEquals(26, event.size());
+		assertEquals(0.0, event.get("liveDeliveryMs").asDouble());
+		assertEquals(0.0, event.get("coachOfferMs").asDouble());
+		assertEquals(28, event.size());
 		assertFalse(lines.get(0).contains("private-"));
 		try (BrowserRequestTiming.Scope work = timing.handling(timing.queued())) {
 			try (BrowserRequestTiming.Scope span = timing.span(BrowserRequestTiming.Phase.CHECKPOINT)) { nanos.incrementAndGet(); }

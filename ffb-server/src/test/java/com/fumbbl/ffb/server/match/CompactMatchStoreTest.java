@@ -736,7 +736,7 @@ class CompactMatchStoreTest {
             var start = seat.getValue().exchange(transcriptRequest(0)).get("page").asObject().get("records").asArray().get(0);
             journeys.add(new JsonObject().add("baseline", start).add("sampledLater", true).add("moves", moves.get(seat.getKey())));
         }
-        assertFalse(app.supportsSpectatorChanges(id), "Compact spectators still need a watch snapshot");
+        assertTrue(app.supportsSpectatorChanges(id));
         boolean staged = false;
         long[] warmedMoves = new long[41];
         for (int revision = 1; revision <= 51; revision++) {
@@ -786,6 +786,14 @@ class CompactMatchStoreTest {
                     .add("expected", expected).add("recorded", recorded));
                 bytes += (record == null ? 0 : new Utf8Size().bytes(record.toString())) + new Utf8Size().bytes(offer.toString());
             }
+            if (revision == 4) {
+                var repair = waiting.exchange(request("repair", "load").add("repairBase", 2));
+                assertEquals("matchRepair", repair.getString("type", ""), repair::toString);
+                var page = repair.get("page").asObject();
+                assertEquals(2, page.get("records").asArray().size());
+                assertEquals(4, page.get("offer").asObject().getInt("baseRevision", -1));
+                assertEquals(4, repair.get("status").asObject().getInt("revision", -1));
+            }
             waiting.dropRecord = false;
             if (revision == 2) {
                 var replacement = new ChatSocket(adapter, "home".equals(role) ? COACH : SPECTATOR, true);
@@ -821,6 +829,9 @@ class CompactMatchStoreTest {
             for (int index = 0; index < records.size(); index++) {
                 int revision = from + index;
                 var single = cold.authorizedTranscriptPage(id, revision, 1, () -> {}).get("records").asArray().get(0);
+                var live = moves.get("home").get(revision - 1).asObject().get("recorded");
+                assertEquals(canonical.encode(live, 512 * 1024), canonical.encode(single, 512 * 1024),
+                    "Resident and stored record at revision " + revision);
                 // A keyframe and a patched view can have different JSON object field order.
                 assertEquals(canonical.encode(single, 512 * 1024), canonical.encode(records.get(index), 512 * 1024),
                     "Coach transcript revision " + revision);

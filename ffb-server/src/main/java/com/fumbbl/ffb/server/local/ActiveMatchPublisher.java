@@ -65,7 +65,9 @@ final class ActiveMatchPublisher {
 				throw denied;
 			}
 			try {
-				JsonObject page = setup.transcriptPage(matchId, previous.terminalRevision, 1);
+				JsonObject page = setup.usesCompactStorage(matchId)
+					? setup.authorizedTranscriptPage(matchId, previous.terminalRevision, 1, () -> access.spectatorTranscript(principal, matchId))
+					: setup.transcriptPage(matchId, previous.terminalRevision, 1);
 				if (page != null && page.get("records") instanceof JsonArray records && records.size() == 1
 					&& records.get(0) instanceof JsonObject record && record.get("state") instanceof JsonObject state
 					&& matchId.equals(state.getString("matchId", "")) && state.getInt("revision", -1) == previous.terminalRevision
@@ -98,7 +100,8 @@ final class ActiveMatchPublisher {
 		if (viewer.spectatorDelivery) {
 			response.add("spectatorChanges", true);
 			try {
-				response.add("chatTotal", setup.chatWatermark(viewer.matchId));
+				JsonValue watermark = view.get("chatWatermark");
+				response.add("chatTotal", watermark == null ? setup.chatWatermark(viewer.matchId) : watermark.asInt());
 			} catch (SQLException | RuntimeException unavailable) {
 				// A repair without a watermark prompts a bounded chat read.
 			}
@@ -106,7 +109,7 @@ final class ActiveMatchPublisher {
 		return response;
 	}
 
-	void sendWatchSnapshot(BrowserConnection connection, String matchId, JsonObject response) throws SQLException {
+	void sendWatchSnapshot(BrowserConnection connection, String matchId, JsonObject response, int repairBase) throws SQLException {
 		LiveMatchTranscript transcript = transcript(matchId, response.get("state").asObject());
 		Viewer viewer = viewers.get(connection);
 		if (!viewer.spectatorDelivery) {
@@ -116,9 +119,9 @@ final class ActiveMatchPublisher {
 		var target = new V2PublicationAuthorization.Target(viewer.principal, viewer.audience());
 		try {
 			var grant = access.publication(matchId, V2PublicationAuthorization.Family.STATE, List.of(target));
-			sendState(connection, response, transcript, () -> access.publicationRole(grant, target, 0), true);
+			boolean current = sendRepairOrState(connection, repairBase, response, transcript, () -> access.publicationRole(grant, target, 0));
 			repairs.remove(connection);
-			if (viewer.terminalRevision >= 0) remove(connection);
+			if (current && viewer.terminalRevision >= 0) remove(connection);
 		} catch (MatchService.Failure denied) {
 			remove(connection);
 			throw denied;
@@ -181,7 +184,7 @@ final class ActiveMatchPublisher {
 		else liveTranscriptConnections.remove(connection);
 	}
 
-	void sendCoachSnapshot(BrowserConnection connection, String matchId, JsonObject response, LiveMatchTranscript transcript) {
+	void sendCoachSnapshot(BrowserConnection connection, String matchId, JsonObject response, LiveMatchTranscript transcript, int repairBase) {
 		if ("ACCEPTED".equals(response.getString("code", "")) && enrollCoachChanges(connection, matchId)) {
 			response.add("coachChanges", true);
 			try {
@@ -191,8 +194,26 @@ final class ActiveMatchPublisher {
 				// The client reads from its own chat cursor when the watermark is unavailable.
 			}
 		}
-		sendState(connection, response, transcript);
+		sendRepairOrState(connection, repairBase, response, transcript, () -> { });
 		if ("ACCEPTED".equals(response.getString("code", ""))) repairs.remove(connection);
+	}
+
+	/** A partial repair keeps a terminal spectator enrolled until the current status is delivered. */
+	private boolean sendRepairOrState(BrowserConnection connection, int base, JsonObject response, LiveMatchTranscript transcript, Runnable admission) {
+		if (base >= 0 && (response.getBoolean("spectatorChanges", false) || response.getBoolean("coachChanges", false))) {
+			JsonObject page;
+			try { page = setup.repairPage(base, response.get("state").asObject()); }
+			catch (RuntimeException unavailable) { page = null; }
+			if (page != null) {
+				var repair = new JsonObject(response).remove("state").set("type", "matchRepair").add("page", page);
+				if (repair.toString().getBytes(StandardCharsets.UTF_8).length + 16 <= BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES) {
+					send(connection, repair, admission);
+					return !page.get("offer").isNull();
+				}
+			}
+		}
+		sendState(connection, response, transcript, admission, true);
+		return true;
 	}
 
 	void enableCoachChanges(BrowserConnection connection) { coachChanges.add(connection); }

@@ -1,8 +1,6 @@
 package com.fumbbl.ffb.server.local;
 
-import com.fumbbl.ffb.server.match.AuthenticatedPrincipal;
 import com.fumbbl.ffb.server.match.CoachChange;
-import com.fumbbl.ffb.server.match.V2MatchAccess;
 
 import com.eclipsesource.json.JsonObject;
 
@@ -56,7 +54,7 @@ final class MatchDriftReports {
 		}
 	}
 
-	void receive(BrowserConnection connection, AuthenticatedPrincipal principal, V2MatchAccess access, JsonObject request)
+	void receive(BrowserConnection connection, JsonObject request, ReportAccess access)
 		throws SQLException {
 		String matchId = request.get("matchId").asString();
 		String build = request.get("clientBuild").asString();
@@ -84,11 +82,15 @@ final class MatchDriftReports {
 		// Charge admission before authorization so repeated failing requests cannot amplify worker I/O.
 		entry.lastReport = now;
 		reports++;
-		if (entry.spectator) access.spectatorTranscript(principal, matchId);
-		else access.playerRole(principal, matchId);
+		access.check(matchId, entry.spectator);
 		if (LOG.isLoggable(Level.WARNING))
 			System.err.println("MATCH_DRIFT matchId=" + matchId + " revision=" + revision + " clientBuild=" + build
 				+ " paths=" + String.join(",", distinct));
+	}
+
+	@FunctionalInterface
+	interface ReportAccess {
+		void check(String matchId, boolean spectator) throws SQLException;
 	}
 
 	private static final class Connection {

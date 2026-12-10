@@ -843,6 +843,7 @@ public final class SetupApplication {
 	}
 
 	private void checkpointRecorded(String id, SetupSession session, MatchMemoryBudget.ResidentSize size) {
+		session.rememberPreviousRecord();
 		residentSizes.put(id, size);
 		if (session.endedForSizeLimit()) {
 			stoppedMatches.put(id, MatchStopReason.MATCH_SIZE_LIMIT);
@@ -1772,7 +1773,20 @@ public final class SetupApplication {
 
 	/** Renew the viewer's grant at every bounded history read. */
 	public JsonObject authorizedTranscriptPage(String matchId, int from, int limit, HistoryReadAccess access) throws SQLException {
-		if (!usesCompactStorage(matchId)) return transcriptPage(matchId, from, limit);
+		access.check();
+		SetupSession session = sessions.get(matchId);
+		if (session != null && !session.isFailed()) {
+			var cached = session.catchupTail.transcript(from, limit, session.revision());
+			if (cached != null) {
+				access.check();
+				return cached;
+			}
+		}
+		if (!usesCompactStorage(matchId)) {
+			JsonObject page = transcriptPage(matchId, from, limit);
+			access.check();
+			return page;
+		}
 		access.check();
 		var history = openRecordHistory(matchId);
 		access.check();
@@ -1781,8 +1795,7 @@ public final class SetupApplication {
 	}
 
 	public boolean supportsSpectatorChanges(String matchId) {
-		SetupSession session = sessions.get(matchId);
-		return session != null && session.supportsLegacyTranscript() && !session.isFailed();
+		return supportsCoachChanges(matchId);
 	}
 
 	/** Negotiation requires a resident session with readable committed history. */
@@ -1794,22 +1807,54 @@ public final class SetupApplication {
 	/** Read a bounded publication range once for all recipients, without restoring the engine. */
 	public CoachChange coachChange(String matchId, int revision) throws SQLException {
 		SetupSession session = sessions.get(matchId);
-		if (session != null && session.usesCompactStorage()) return session.compactCoachChange(revision);
-		JsonObject page = session != null && !session.isFailed() ? session.transcriptPage(revision - 1, 2)
-			: transcriptPage(matchId, revision - 1, 2, false);
-		return CoachChange.fromTranscript(matchId, revision, page);
+		if (session != null && session.usesCompactStorage()) {
+			if (!session.canPublishCompactRecord(revision)) return null;
+			var change = session.cachedCompactChange(revision);
+			if (change != null) return change;
+			// A record can fit the live transport but exceed the tail budget. Read it once for the publication.
+			var page = matchRecordPage(matchId, revision, 1);
+			return session.projectCompactChange(page.get("records").asArray().get(0).asObject());
+		}
+		if (session != null && !session.isFailed()) return session.legacyChange(revision);
+		return CoachChange.fromTranscript(matchId, revision, transcriptPage(matchId, revision - 1, 2, false));
 	}
 
-	private JsonObject transcriptPage(String matchId, int from, int limit, boolean restoreMissing) throws SQLException {
+	JsonObject residentCatchupTailMetrics(String matchId) {
+		var tail = sessions.get(matchId).catchupTail;
+		return new JsonObject().add("records", tail.retainedRecords()).add("bytes", tail.retainedBytes())
+			.add("residents", sessions.size());
+	}
+
+	/** Bounded public changes followed by the freshly authorized recipient's current offer. */
+	public JsonObject repairPage(int base, JsonObject state) {
+		String id = state.get("matchId").asString();
+		SetupSession session = sessions.get(id);
+		if (session == null || session.isFailed()) return null;
+		var page = session.catchupTail.page(base, state);
+		if (page == null && session.supportsLegacyTranscript() && session.catchupTail.needs(state.getInt("revision", 0))) {
+			session.legacyChange(state.get("revision").asInt());
+			page = session.catchupTail.page(base, state);
+		}
+		return page;
+	}
+
+	private JsonObject transcriptPage(String matchId, int from, int limit, boolean readCold) throws SQLException {
 		MatchDocument document = matches.load("home", matchId).document;
 		if (document.lifecycle == MatchDocument.Lifecycle.COMPLETED) {
 			return matches.openHistory(document).recordPage(from, limit);
 		}
 		if (document.lifecycle != MatchDocument.Lifecycle.ACTIVATED) throw new MatchService.Failure("NOT_FOUND");
-		if (!restoreMissing && recovery == null) throw new MatchService.Failure("SESSION_UNAVAILABLE");
-		if (restoreMissing) {
-			releaseIdle();
-			if (recovery != null && !sessions.containsKey(matchId)) restore(matchId, document);
+		if (!readCold && recovery == null) throw new MatchService.Failure("SESSION_UNAVAILABLE");
+		if (readCold && recovery != null && !sessions.containsKey(matchId)) {
+			var record = recoveryRecord(matchId, false);
+			if (record == null) throw new MatchService.Failure("SESSION_UNAVAILABLE");
+			var payload = checkpoints.validate(record.json).payload();
+			if (!matchId.equals(payload.getString("matchId", ""))) throw new MatchService.Failure("RECOVERY_CORRUPT");
+			if (!(payload.get("transcript") instanceof JsonObject saved)) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
+			if (payload.getBoolean("failed", true)) throw new MatchService.Failure("SESSION_UNAVAILABLE");
+			if (saved.get("records").asArray().size() != payload.getInt("revision", -1) + 1)
+				throw new MatchService.Failure("RECOVERY_CORRUPT");
+			return MatchTranscript.savedPage(matchId, saved, from, limit);
 		}
 		SetupSession session = sessions.get(matchId);
 		if (session == null || session.isFailed()) throw new MatchService.Failure("SESSION_UNAVAILABLE");
@@ -1821,6 +1866,7 @@ public final class SetupApplication {
 	public int chatWatermark(String matchId) throws SQLException {
 		SetupSession session = sessions.get(matchId);
 		if (session != null) return session.chatWatermark();
+		if (usesCompactStorage(matchId)) return compactStore.chat().watermark(matchId);
 		MatchDocument document = matches.load("home", matchId).document;
 		if (document.lifecycle != MatchDocument.Lifecycle.COMPLETED) throw new MatchService.Failure("CHAT_UNAVAILABLE");
 		return new CompletedMatchChat(document.completion).page(0, 1).getInt("total", 0);

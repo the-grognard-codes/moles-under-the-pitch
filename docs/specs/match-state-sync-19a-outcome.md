@@ -1,6 +1,6 @@
 # Format-4 storage cutover decision (#678)
 
-**Hold the cutover.** The published ADR 0014 decision 29 budgets and ADR 0006 whole-worker limit were the targets before the run. Decision 30 also requires live changes for both coaches and spectators. On this checkout all three spectators requested changes and received full snapshots. The resident delivery predicate also admits a 65,537-byte ASCII record before charging the keyframe or envelope. Five-recipient projection and delivery also missed 5 ms in both halves. These misses hold ticket 11b.
+**Hold the cutover.** The published ADR 0014 decision 29 budgets and ADR 0006 whole-worker limit were the targets before the run. Decision 30 also requires live changes for both coaches and spectators. In the measured pre-#753 run, all three spectators requested changes and received full snapshots. The resident delivery predicate admitted a 65,537-byte ASCII record before charging the keyframe or envelope. Five-recipient projection and delivery missed 5 ms in both halves. Ticket 11b remains on hold pending a passing run on the integrated code.
 
 ## Reproduce the gate
 
@@ -11,6 +11,8 @@ tools/diagnostics/storage-gate/run.sh
 ```
 
 The script creates a separate Compose project, an empty MariaDB schema and a G1 worker with a 768 MiB maximum heap. The worker alternative, `tools/diagnostics/storage-gate/run.sh --local-mariadb`, starts a private MariaDB instance and requires Python 3 plus the MariaDB client, server and installation utility. Both modes remove their database at exit. Raw socket captures, worker timing, GC logs, screenshots and the generated report stay in the printed directory under ignored `.tools/`. A missed target, incomplete workload or failed browser assertion returns a nonzero exit status.
+
+The gate now samples the resident catch-up tail added by #753, including its encoded keyframe and envelopes. The results below describe the earlier checkout.
 
 ## What the measurements cover
 

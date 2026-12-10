@@ -100,7 +100,9 @@ public final class SetupSession {
 	private final MatchPhases phases;
 	private Format4Records.Baseline pendingFormat4;
 	private Format4Records.Baseline committedFormat4;
-	private String committedCoachRecord;
+	private boolean compactRecordFitsLive;
+	private CompactCoachTranscript compactTranscript;
+	final MatchCatchupTail catchupTail = new MatchCatchupTail();
 	private CompactMatchWrite.History compactHistory;
 	private final MatchTurnIndex compactTurns = new MatchTurnIndex();
 	private JsonObject unfinishedMovement;
@@ -607,11 +609,9 @@ public final class SetupSession {
 				compactHistory = boundary;
 				if (compactCapture != null) compactTurns.add(compactCapture.turn());
 				if (pendingFormat4 != null) {
-					// Larger records can only travel through an authorized history read.
-					String record = compactCapture.record();
-					committedCoachRecord = retainForCoachDelivery(record) ? record : null;
 					committedFormat4 = pendingFormat4;
 					pendingFormat4 = null;
+					rememberCompactRecord(compactCapture.record());
 				}
 				compactCapture = null;
 				durable = true;
@@ -1517,14 +1517,50 @@ public final class SetupSession {
 	}
 
 	boolean usesCompactStorage() { return compact; }
-	static boolean retainForCoachDelivery(String record) {
-		return record.length() <= 256 * 1024;
+	private CompactCoachTranscript compactTranscript() {
+		if (compactTranscript == null) compactTranscript = new CompactCoachTranscript(document);
+		return compactTranscript;
 	}
 
-	CoachChange compactCoachChange(int revision) {
-		if (failed || committedCoachRecord == null || revision != this.revision) return null;
-		var transcript = new CompactCoachTranscript(document);
-		return transcript.change(JsonObject.readFrom(committedCoachRecord), committedFormat4.view());
+	private void rememberCompactRecord(String record) {
+		compactRecordFitsLive = record.length() <= 256 * 1024;
+		if (revision == 0) return;
+		if (compactRecordFitsLive) {
+			try {
+				catchupTail.append(projectCompactChange(JsonObject.readFrom(record)));
+				return;
+			} catch (RuntimeException unavailable) {
+				// A projection failure cannot unwind a committed decision.
+			}
+		}
+		catchupTail.discardThrough(revision);
+	}
+
+	boolean canPublishCompactRecord(int requestedRevision) {
+		return !failed && compactRecordFitsLive && revision == requestedRevision;
+	}
+
+	CoachChange cachedCompactChange(int requestedRevision) {
+		String frame = catchupTail.latestFrame(requestedRevision);
+		return frame == null ? null : new CoachChange(frame, compactTranscript().board(committedFormat4.view()));
+	}
+
+	CoachChange projectCompactChange(JsonObject record) {
+		return compactTranscript().change(record, committedFormat4.view());
+	}
+
+	CoachChange legacyChange(int requestedRevision) {
+		var change = CoachChange.fromTranscript(matchId, requestedRevision, transcriptPage(requestedRevision - 1, 2));
+		if (change != null && catchupTail.needs(requestedRevision)) catchupTail.append(change);
+		return change;
+	}
+
+	/** A publication normally fills the legacy tail. Retain an undelivered predecessor on the next commit. */
+	void rememberPreviousRecord() {
+		int previous = revision - 1;
+		if (failed || !catchupTail.needs(previous) || !supportsLegacyTranscript()) return;
+		try { legacyChange(previous); }
+		catch (RuntimeException unavailable) { catchupTail.discardThrough(previous); }
 	}
 
 	boolean supportsLegacyTranscript() { return !compact && transcriptV2; }

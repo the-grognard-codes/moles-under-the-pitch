@@ -58,13 +58,10 @@ check('Every 32nd revision has a keyframe', data.cadenceErrors === 0, data.caden
 check('Record and keyframe each ≤ 8 MiB', data.maxRecord > 0 && data.maxKeyframe > 0 &&
   Math.max(data.maxRecord, data.maxKeyframe) <= 8 * 1024 ** 2, `${data.maxRecord ?? '?'} / ${data.maxKeyframe ?? '?'} bytes`);
 check('Durable page ≤ 8 records and 512 KiB (one oversized record allowed)', data.boundedPages > 0, data.boundedPages);
-// The deployed reader retains one publication. Probe its real admission predicate with a payload
-// that already exceeds the byte budget, and look up the preceding small record before a cold read.
 check('Resident tail ≤ 32 records and ≤ 64 KiB including envelopes',
   data.retainsOversizedRecord === false && tails.length > 0 &&
-    tails.every(sample => sample.records <= 32 && sample.bytes > 0 && sample.bytes <= 65536),
+    tails.every(sample => sample.records > 0 && sample.records <= 32 && sample.bytes > 0 && sample.bytes <= 65536),
   tails.length ? `maximum ${Math.max(...tails.map(t => t.records))} records, ${Math.max(...tails.map(t => t.bytes))} bytes with anchor. 65,537-byte admission: ${data.retainsOversizedRecord}` : null);
-rows.push(`| Resident tail depth | up to ${Math.max(0, ...tails.map(t => t.records))} retained, up to ${Math.max(0, ...tails.map(t => t.recentFramesThatFit))} recent frames fit | INFO |`);
 const snapshots = data.snapshots ?? [];
 const maxSnapshot = stage => Math.max(...snapshots.filter(row => row.stage === stage).map(row => row.bytes));
 const early = maxSnapshot('early'), late = maxSnapshot('late');
