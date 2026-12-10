@@ -613,6 +613,45 @@ class CompactMatchSnapshotTest {
         }
     }
 
+    @Test
+    void halftimeSendOffKeepsTheTouchdownDriveInCompactSnapshots() throws Exception {
+        try (BogrukEngineFixture fixture = fixture("Human", "Orc", 47)) {
+            SetupSession session = fixture.session;
+            JsonObject ready = advanceToTurn(fixture);
+            String role = ready.getString("actor", null);
+            int expectedDrive = ready.getInt("drive", -1) + 1;
+            Game game = nativeState(session).getGame();
+            game.getTurnDataHome().setTurnNr(8);
+            game.getTurnDataAway().setTurnNr(8);
+            game.getOptions().addOption(new GameOptionBoolean(GameOptionId.ARGUE_THE_CALL).setValue(true));
+            Player<?> scorer = game.getActingTeam().getPlayers()[0];
+            Player<?> weapon = game.getActingTeam().getPlayers()[1];
+            UtilBox.putAllPlayersIntoBox(game);
+            int endZone = game.isHomePlaying() ? 25 : 0;
+            place(game, scorer, endZone, 7);
+            place(game, weapon, 8, 6);
+            grant(game, weapon, "Secret Weapon");
+            game.getFieldModel().setBallCoordinate(new FieldCoordinate(endZone, 7));
+            game.getFieldModel().setBallInPlay(true);
+            game.getFieldModel().setBallMoving(false);
+
+            applyChoice(session, role, "endTurn", "");
+            assertEquals(1, view(session, role).getInt("half", -1));
+            String paused = commit(session, 0);
+            SetupSession resumed = restoreAndCompare(fixture, session, paused);
+            assertEquals(expectedDrive, view(resumed, role).getInt("drive", -1));
+            assertEquals(expectedDrive, JsonObject.readFrom(paused).get("driveTracker").asObject().getInt("drive", -1));
+
+            applyChoice(resumed, role, "argueTheCall", ":argue:no");
+            assertEquals(StepId.SETUP, nativeState(resumed).getCurrentStep().getId());
+            assertEquals(2, view(resumed, role).getInt("half", -1));
+            String accepted = commit(resumed, 0);
+            SetupSession afterHalftime = restoreAndCompare(fixture, resumed, accepted);
+            assertEquals(expectedDrive, view(afterHalftime, role).getInt("drive", -1));
+            assertEquals(expectedDrive, JsonObject.readFrom(accepted).get("driveTracker").asObject().getInt("drive", -1));
+        }
+    }
+
     private List<String> announcementKinds(CompactMatchWrite.Capture capture) {
         return RecordedMatchAnnouncements.events(JsonArray.readFrom(capture.nativeOutcomes())).stream()
             .map(event -> event.getString("kind", null)).toList();

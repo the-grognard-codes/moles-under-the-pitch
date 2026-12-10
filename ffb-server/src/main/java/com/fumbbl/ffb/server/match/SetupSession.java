@@ -1299,6 +1299,8 @@ public final class SetupSession {
 		long oldTurnStarted = state.getTurnTimeStarted();
 		boolean oldHomePlaying = game.isHomePlaying();
 		Boolean pendingTouchdownEndingHome = homeTurnEndingBeforeStarOfTheShow();
+		boolean finishingHalfAfterTouchdown = state.getCurrentStep() instanceof StepEndTurn endTurn
+			&& endTurn.isFinishingHalfAfterTouchdown();
 		boolean normalHomePlaying = clockOwnerHome(pendingTouchdownEndingHome);
 		long oldElapsed = oldTurnStarted > 0 ? Math.max(0L, System.currentTimeMillis() - oldTurnStarted) : game.getTurnTime();
 		int oldScore = homeScore() + awayScore();
@@ -1381,7 +1383,8 @@ public final class SetupSession {
 			boolean touchdown = homeScore() + awayScore() != oldScore;
 			// A scoring update can pause for Star of the Show before the drive transition.
 			boolean startsNextDrive = (newHalf || touchdown || resolvedStarOfTheShow) && !awaitingStarOfTheShow;
-			if (!isComplete() && startsNextDrive) drive++;
+			// A touchdown that entered cleanup in an earlier decision already advanced the drive.
+			if (!isComplete() && startsNextDrive && !(newHalf && finishingHalfAfterTouchdown)) drive++;
 			if (defaultSetup && step() == StepId.SETUP && (oldStep != StepId.SETUP || !oldActor.equals(actor())))
 				deployDefaultSetup();
             JsonObject progress = narrative.finishMovement(game, movement, pendingRoute != null);
