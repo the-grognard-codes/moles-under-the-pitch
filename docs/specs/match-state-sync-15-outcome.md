@@ -13,6 +13,8 @@ Spectators on the test-only compact store can negotiate public changes so they c
 - The tail tests exercise 33 records, exactly 65,536 bytes and one extra byte. They check the next page and the final role-specific offer.
 - The client test overlaps a pushed record with a nine-record repair. It checks that each revision reaches playback once and that the last page supplies current actions and the chat watermark.
 - The compact-store integration exercises a two-coach repair, compares resident records with stored pages, and reads finished history on a cold worker after the native snapshot has been made unreadable. The legacy cold-read test withdraws access before delivery and checks that the resident session count stays zero.
+- A resident legacy match commits 42 native decisions with no change-capable viewer. Repair fills the newest record on demand, rejects a base just outside the retained window, and rebuilds the final private offer. Authorized pages from the tail match the session transcript for every retained revision.
+- A spectator who loses access after receiving a keyframe gets an authorization error on a drift report. A subsequent coach move succeeds and sends the spectator no publication.
 - The production Chromium journey exercises a spectator tail hit and snapshot fallback, including the order of recovered Game Log entries.
 
 The MariaDB-backed compact two-coach journey measured 92.61 ms at p99 in the persistence CI job and 62.43 ms in a focused run. Each measured 41 moves after ten warm-ups, including delivery through the live adapter. The ADR 0006 budget is 100 ms.
