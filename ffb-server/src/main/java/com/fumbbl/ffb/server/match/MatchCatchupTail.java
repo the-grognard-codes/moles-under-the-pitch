@@ -19,6 +19,9 @@ final class MatchCatchupTail {
 
     private record Entry(String json, long bytes) { }
 
+    int retainedRecords() { return entries.size(); }
+    long retainedBytes() { return recordBytes + frameBytes; }
+
     boolean needs(int revision) { return revision > latest && revision > 0; }
 
     String latestFrame(int revision) {

@@ -117,6 +117,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		if (retired.contains(connection)) return;
 		String requestId = null;
 		String setupMatchId = null;
+		String historyMatchId = null;
 		boolean lobbyRead = false;
 		try {
 			catalog.checkEnvelope(text);
@@ -381,6 +382,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				fields(request, "version", "type", "requestId", "matchId", seek ? "target" : "from", "limit");
 				String id = request.get("matchId").asString();
 				if (!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) throw new IllegalArgumentException();
+				historyMatchId = id;
 				int revision = request.get(seek ? "target" : "from").asInt(), limit = request.get("limit").asInt();
 				boolean player = true;
 				if (revision < 0 || limit < 1 || limit > 8) throw new IllegalArgumentException();
@@ -522,16 +524,18 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					return;
 				}
 				JsonValue state = response.get("state");
-				LiveMatchTranscript transcript = publisher.transcript(id,
-					state != null && state.isObject() ? state.asObject() : new JsonObject());
-				if (outcome.publish() && "ACCEPTED".equals(response.getString("code", ""))
-					&& !"load".equals(request.getString("operation", "")) && !"concessionStatus".equals(request.getString("operation", ""))) publisher.acknowledgeCommit(connection, response, transcript);
-				else if ("load".equals(request.getString("operation", ""))) publisher.sendCoachSnapshot(connection, id, response, transcript, repairBase);
-				else publisher.sendState(connection, response, transcript);
-				publisher.publishStopped(id, connection, response.getString("code", ""));
-				notifyComputerOfSetupOutcome(id, request, outcome, false);
-				if (outcome.publish()) {
-					publisher.publish(id, connection, state.asObject(), transcript);
+				try (var ignored = timing.span(BrowserRequestTiming.Phase.PUBLICATION)) {
+					LiveMatchTranscript transcript = publisher.transcript(id,
+						state != null && state.isObject() ? state.asObject() : new JsonObject());
+					if (outcome.publish() && "ACCEPTED".equals(response.getString("code", ""))
+						&& !"load".equals(request.getString("operation", "")) && !"concessionStatus".equals(request.getString("operation", ""))) publisher.acknowledgeCommit(connection, response, transcript);
+					else if ("load".equals(request.getString("operation", ""))) publisher.sendCoachSnapshot(connection, id, response, transcript, repairBase);
+					else publisher.sendState(connection, response, transcript);
+					publisher.publishStopped(id, connection, response.getString("code", ""));
+					notifyComputerOfSetupOutcome(id, request, outcome, false);
+					if (outcome.publish()) {
+						publisher.publish(id, connection, state.asObject(), transcript);
+					}
 				}
 				return;
 			} else if (type == BrowserV2RequestType.MATCH_RESULT) {
@@ -580,6 +584,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		catch (MatchService.Failure rejected) { fail(connection, requestId, rejected.code); }
 		catch (SQLException unavailable) {
 			if (setupMatchId != null) new MatchPersistenceLog().rejected("setup-access", setupMatchId, requestId, unavailable);
+			if (historyMatchId != null) new MatchPersistenceLog().rejected("history-read", historyMatchId, requestId, unavailable);
 			fail(connection, requestId, lobbyRead && unavailable instanceof JdbcConnections.NotStarted ? "RATE_LIMITED" : "PERSISTENCE_FAILED");
 		}
 		catch (RuntimeException malformed) { fail(connection, requestId, "MALFORMED_MESSAGE"); }
@@ -666,23 +671,25 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 
 	private void notifyComputerOfSetupOutcome(String matchId, JsonObject request, SetupApplication.HandleOutcome outcome,
 		boolean fromComputer) {
-		JsonObject response = outcome.response();
-		String code = response.getString("code", "");
-		if ("MATCH_ABANDONED".equals(code)) dispatcher.ended(matchId);
-		else if (outcome.publish()) {
-			JsonObject state = response.get("state").asObject();
-			if (isSuspended(state)) {
-				dispatcher.suspended(matchId);
-				return;
+		try (var ignored = timing.span(BrowserRequestTiming.Phase.COMPUTER_NOTIFICATION)) {
+			JsonObject response = outcome.response();
+			String code = response.getString("code", "");
+			if ("MATCH_ABANDONED".equals(code)) dispatcher.ended(matchId);
+			else if (outcome.publish()) {
+				JsonObject state = response.get("state").asObject();
+				if (isSuspended(state)) {
+					dispatcher.suspended(matchId);
+					return;
+				}
+				String operation = request.getString("operation", "");
+				boolean saveResumeChanged = "ACCEPTED".equals(code) && !response.getBoolean("duplicate", false)
+					&& SetupApplication.SAVE_RESUME_OPERATIONS.contains(operation);
+				if (saveResumeChanged && ("resumeRequest".equals(operation) || "resumeAccept".equals(operation)))
+					reenlistComputerJob(matchId, request.getString("requestId", null));
+				if (!fromComputer || saveResumeChanged || "concede".equals(operation) || "STALE_REVISION".equals(code)
+					|| "load".equals(operation)) dispatcher.changed(matchId, state, saveResumeChanged);
+				else if ("FULL_TIME".equals(state.getString("phase", null))) dispatcher.forget(matchId);
 			}
-			String operation = request.getString("operation", "");
-			boolean saveResumeChanged = "ACCEPTED".equals(code) && !response.getBoolean("duplicate", false)
-				&& SetupApplication.SAVE_RESUME_OPERATIONS.contains(operation);
-			if (saveResumeChanged && ("resumeRequest".equals(operation) || "resumeAccept".equals(operation)))
-				reenlistComputerJob(matchId, request.getString("requestId", null));
-			if (!fromComputer || saveResumeChanged || "concede".equals(operation) || "STALE_REVISION".equals(code)
-				|| "load".equals(operation)) dispatcher.changed(matchId, state, saveResumeChanged);
-			else if ("FULL_TIME".equals(state.getString("phase", null))) dispatcher.forget(matchId);
 		}
 	}
 

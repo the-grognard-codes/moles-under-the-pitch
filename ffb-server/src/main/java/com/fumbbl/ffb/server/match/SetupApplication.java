@@ -174,7 +174,7 @@ public final class SetupApplication {
 
 	private void release(String id) { releaseEngine(id); pendingCompletions.remove(id); pendingTimerRestores.remove(id); }
 
-	private void releaseEngine(String id) {
+	void releaseEngine(String id) {
 		sessions.remove(id);
 		compactClockChecks.remove(id);
 		residentSizes.remove(id);
@@ -372,10 +372,12 @@ public final class SetupApplication {
 		if (sessions.containsKey(id)) lastAccess.put(id, now);
 		String fingerprint = read ? null : new JsonDigest().sha256(new CanonicalJson().encode(request, 1024 * 1024));
 		if (!sessions.containsKey(id) && (read || "concede".equals(operation) || document.lifecycle == MatchDocument.Lifecycle.COMPLETED)) {
-			var state = loadCompactRequest(id, read ? null : actor, key);
-			if (state != null && state.incompatible())
-				return compactRetainedRequest(document, state, role, actor, request, fingerprint, now);
-			installCompact(id, state);
+			try (var ignored = timing.span(BrowserRequestTiming.Phase.RECOVERY_RESTORE)) {
+				var state = loadCompactRequest(id, read ? null : actor, key);
+				if (state != null && state.incompatible())
+					return compactRetainedRequest(document, state, role, actor, request, fingerprint, now);
+				installCompact(id, state);
+			}
 		}
 		CompactMatchStore.Receipt previous = read ? null : compactStore.receipt(id, actor, key);
 		if (previous != null) return compactRetry(id, role, actor, key, fingerprint, "STALE_REVISION");
@@ -412,7 +414,9 @@ public final class SetupApplication {
 			JsonValue errors = reply.get("setupErrors");
 			var receipt = new CompactMatchStore.Receipt(actor, key, fingerprint, session.revision(), code,
 				errors == null ? null : errors.toString());
-			commitCompact(id, session, receipt);
+			try (var ignored = timing.span(BrowserRequestTiming.Phase.CHECKPOINT)) {
+				commitCompact(id, session, receipt);
+			}
 			reply.add("acceptedRevision", session.revision());
 			return outcome(compactReply(id, session, reply, now, false), "ACCEPTED".equals(code));
 		} catch (MatchService.Failure refused) {
@@ -483,10 +487,12 @@ public final class SetupApplication {
 	}
 
 	private JsonObject compactReply(String id, SetupSession session, JsonObject reply, long now, boolean currentChat) throws SQLException {
-		reply.add("status", JsonObject.readFrom(session.format4Status(generations.get(id), now)));
-		if (reply.get("state") instanceof JsonObject state)
-			publicView.withChatWatermark(state, currentChat ? compactStore.chat().watermark(id) : snapshotChatWatermark(session));
-		return session.decorateSaveResume(reply);
+		try (var ignored = timing.span(BrowserRequestTiming.Phase.PUBLICATION)) {
+			reply.add("status", JsonObject.readFrom(session.format4Status(generations.get(id), now)));
+			if (reply.get("state") instanceof JsonObject state)
+				publicView.withChatWatermark(state, currentChat ? compactStore.chat().watermark(id) : snapshotChatWatermark(session));
+			return session.decorateSaveResume(reply);
+		}
 	}
 
 	private record CompactMaintenance(boolean changed, boolean saveResumeChanged, boolean reaction) { }
@@ -1811,6 +1817,12 @@ public final class SetupApplication {
 		}
 		if (session != null && !session.isFailed()) return session.legacyChange(revision);
 		return CoachChange.fromTranscript(matchId, revision, transcriptPage(matchId, revision - 1, 2, false));
+	}
+
+	JsonObject residentCatchupTailMetrics(String matchId) {
+		var tail = sessions.get(matchId).catchupTail;
+		return new JsonObject().add("records", tail.retainedRecords()).add("bytes", tail.retainedBytes())
+			.add("residents", sessions.size());
 	}
 
 	/** Bounded public changes followed by the freshly authorized recipient's current offer. */
