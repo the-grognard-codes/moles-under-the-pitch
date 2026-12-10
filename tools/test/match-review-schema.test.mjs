@@ -5,12 +5,14 @@ import { reviewMatchInventory, reviewMigrations, reviewSchemaMarker } from '../m
 test('provisions review copies in order and accepts an existing marker 12 source', () => {
   const ack = '011-expired-match-acknowledgement.sql';
   const compact = '012-compact-match.sql';
-  assert.equal(reviewSchemaMarker, '12');
-  assert.deepEqual(reviewMigrations('12'), []);
-  assert.deepEqual(reviewMigrations('11'), [compact]);
-  assert.deepEqual(reviewMigrations('10'), [ack, compact]);
-  assert.deepEqual(reviewMigrations('9'), ['010-computer-job-availability.sql', ack, compact]);
-  for (const marker of ['6', '13', '11x']) assert.throws(() => reviewMigrations(marker), /Unsupported/);
+  const admission = '013-compact-playable-until.sql';
+  assert.equal(reviewSchemaMarker, '13');
+  assert.deepEqual(reviewMigrations('13'), []);
+  assert.deepEqual(reviewMigrations('12'), [admission]);
+  assert.deepEqual(reviewMigrations('11'), [compact, admission]);
+  assert.deepEqual(reviewMigrations('10'), [ack, compact, admission]);
+  assert.deepEqual(reviewMigrations('9'), ['010-computer-job-availability.sql', ack, compact, admission]);
+  for (const marker of ['6', '14', '11x']) assert.throws(() => reviewMigrations(marker), /Unsupported/);
 });
 
 test('provisioning deletes memberships together with their matches and requires transactional storage', () => {

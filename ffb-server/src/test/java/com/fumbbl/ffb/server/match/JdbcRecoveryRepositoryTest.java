@@ -1,6 +1,8 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
+import com.fumbbl.ffb.server.local.LocalSchema;
+
 import com.eclipsesource.json.JsonObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -183,7 +185,7 @@ class JdbcRecoveryRepositoryTest {
 	}
 
 	@Test void initialCheckpointsSupportEveryPublishedRecoverySchema() throws Exception {
-		for (int version : new int[] { 5, 6, 7, 8, 9, 10, 11, 12 }) {
+		for (int version = 5; version <= LocalSchema.CURRENT_VERSION; version++) {
 			setup(); when(schema.getInt(1)).thenReturn(version);
 			when(statement.executeUpdate()).thenReturn(1);
 			assertTrue(repository.save(record(1), 0));
@@ -192,7 +194,7 @@ class JdbcRecoveryRepositoryTest {
 	}
 
 	@Test void initialCheckpointsRejectUnsupportedSchemasBeforeWriting() throws Exception {
-		for (int version : new int[] { 4, 13 }) {
+		for (int version : new int[] { 4, LocalSchema.CURRENT_VERSION + 1 }) {
 			setup(); when(schema.getInt(1)).thenReturn(version);
 			assertThrows(SQLException.class, () -> repository.save(record(1), 0));
 			verify(statement, never()).executeUpdate(); verify(connection, never()).commit(); verify(connection).rollback();

@@ -4,7 +4,8 @@ const migrations = [
   [9, '009-recovery-journal.sql'],
   [10, '010-computer-job-availability.sql'],
   [11, '011-expired-match-acknowledgement.sql'],
-  [12, '012-compact-match.sql']
+  [12, '012-compact-match.sql'],
+  [13, '013-compact-playable-until.sql']
 ];
 
 export const reviewSchemaMarker = String(migrations.at(-1)[0]);

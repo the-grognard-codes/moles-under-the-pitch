@@ -134,12 +134,12 @@ test('rejects wrong targets and unsupported schemas before stopping or deleting'
   }
 });
 
-for (const marker of ['9', '10', '11', '12']) {
+for (const marker of ['9', '10', '11', '12', '13']) {
   test(`marker ${marker} requires the journal and clears it before its parent while preserving preferences`, () => {
     const f = fixture(); f.state.marker = marker;
     f.state.inventory += '\nffb_v2_skill_use_preferences\tInnoDB\nffb_match_recovery_journal\tInnoDB';
     f.rows.ffb_v2_skill_use_preferences = '18'; f.rows.ffb_match_recovery_journal = '12';
-    if (marker === '12') {
+    if (Number(marker) >= 12) {
       for (const name of ['compact_chat', 'compact_record', 'compact_receipt', 'compact_state']) {
         f.state.inventory += `\n${name}\tInnoDB`;
         f.rows[name] = '1';
@@ -150,7 +150,7 @@ for (const marker of ['9', '10', '11', '12']) {
     assert.equal(result.ffb_match_recovery_journal, '0');
     assert.equal(f.rows.ffb_v2_skill_use_preferences, '18');
     const deletion = f.operations.find(({ input }) => input?.includes('DELETE FROM')).input;
-    if (marker === '12') assert.match(deletion, /DELETE FROM `compact_chat`;\s*DELETE FROM `compact_receipt`;\s*DELETE FROM `compact_record`;\s*DELETE FROM `compact_state`;/);
+    if (Number(marker) >= 12) assert.match(deletion, /DELETE FROM `compact_chat`;\s*DELETE FROM `compact_receipt`;\s*DELETE FROM `compact_record`;\s*DELETE FROM `compact_state`;/);
     assert.match(deletion, /DELETE FROM `ffb_match_recovery_journal`;[\s\S]*DELETE FROM `ffb_match_recovery`;/);
     const missing = fixture(); missing.state.marker = marker;
     missing.state.inventory += '\nffb_v2_skill_use_preferences\tInnoDB';
@@ -227,7 +227,7 @@ test('interrupted compact DDL refuses cleanup before the server is stopped', () 
 
 test('rejects a future marker before stopping the server or deleting rows', () => {
   const f = fixture();
-  f.state.marker = '13';
+  f.state.marker = '14';
   assert.throws(() => f.invoke(true), /REVIEW_SCHEMA_MISMATCH/);
   assert.ok(f.operations.every(({ args, input }) => args[0] !== 'stop' && !input?.includes('DELETE')));
 });

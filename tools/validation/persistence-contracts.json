@@ -10,7 +10,7 @@
     "module": "ffb-server",
     "url": "M6_TEST_JDBC_URL",
     "password": "M6_TEST_PASSWORD_FILE",
-    "marker": 12
+    "marker": 13
   },
   {
     "suite": "com.fumbbl.ffb.server.local.BrowserSchemaMariaDbTest",
@@ -53,14 +53,14 @@
     "module": "ffb-server",
     "url": "M6_TEST_JDBC_URL",
     "password": "M6_TEST_PASSWORD_FILE",
-    "marker": 12
+    "marker": 13
   },
   {
     "suite": "com.fumbbl.ffb.test.V2RuntimeIntegrationTest",
     "module": "ffb-statetest",
     "url": "M6_TEST_JDBC_URL",
     "password": "M6_TEST_PASSWORD_FILE",
-    "marker": 12,
+    "marker": 13,
     "cases": [
       "twoAccountsAndViewerShareNativeStateAndRecoverWithoutReexecuting",
       "lostResultAcknowledgementPublishesFullTimeOnceAndExactRetryKeepsTheCheckpoint",

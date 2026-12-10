@@ -6,7 +6,6 @@ import com.fumbbl.ffb.server.match.ComputerOpponentService;
 import com.fumbbl.ffb.server.match.FirebaseV2PrincipalAuthenticator;
 import com.fumbbl.ffb.server.match.JdbcMatchMembershipRepository;
 import com.fumbbl.ffb.server.match.JdbcMatchRepository;
-import com.fumbbl.ffb.server.match.JdbcRecoveryRepository;
 import com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectory;
 import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.MatchMemoryBudget;
@@ -47,12 +46,7 @@ public final class BrowserV2Runtime {
 		SavedTeamService teams = new SavedTeamService(new JdbcSavedTeamRepository(connections::open, true), catalog);
 		MatchMemoryBudget memoryBudget = new MatchMemoryBudget();
 		MatchService matches = new MatchService(new JdbcMatchRepository(connections::open, memoryBudget), teams, catalog);
-		// Live recovery uses staged-placement checkpoints and schema v10 computer scheduling.
-		JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(connections::open, true, true,
-			memoryBudget, server.getMatchSafety());
-		SetupApplication setup = new SetupApplication(server, matches, recovery, true, clock, true,
-			memoryBudget, server.getMatchSafety());
-		setup.configureStorageAdmission(connections::requireAvailable);
+		SetupApplication setup = SetupApplication.forLiveMatches(server, matches, connections, clock, memoryBudget, server.getMatchSafety());
 		SkillUsePreferenceService skillUsePreferences = new SkillUsePreferenceService(
 			new JdbcSkillUsePreferenceRepository(connections::open), new JdbcMatchMembershipRepository(connections::open));
 		setup.configureSkillUsePreferences(skillUsePreferences);
@@ -69,7 +63,7 @@ public final class BrowserV2Runtime {
 			computerTokenHash = System.getenv("FFB_COMPUTER_SERVICE_TOKEN_SHA256");
 		ComputerOpponentService computers = new ComputerOpponentService(computerTokenHash);
 		BrowserV2Adapter adapter = new BrowserV2Adapter(verifier, access,
-			setup, matches, new V2PreparationService(connections::open, teams, catalog, clock, computers, recovery),
+			setup, matches, V2PreparationService.forLiveMatches(connections::open, teams, catalog, clock, computers),
 			new BrowserSavedTeamJson(teams, true), computers);
 		adapter.configureSkillUsePreferences(skillUsePreferences);
 		adapter.configureDiagnostics(policy.diagnosticsAllowed());

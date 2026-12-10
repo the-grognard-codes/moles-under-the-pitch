@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Scanner;
 import java.util.Set;
-/** Explicit marker-5 through marker-12 bootstrap for the isolated acceptance profile. */
+/** Explicit marker-5 through marker-13 bootstrap for the isolated acceptance profile. */
 public final class LocalAcceptanceBootstrap {
 	private static final Set<String> MARKER5_TABLES = new HashSet<>(Arrays.asList(
 		"ffb_local_schema", "ffb_saved_teams", "ffb_prepared_matches", "ffb_match_recovery"));
@@ -55,7 +55,7 @@ public final class LocalAcceptanceBootstrap {
 		manager.setDbPassword(password);
 		manager.setDbType("mariadb");
 		bootstrap(manager);
-		System.out.println("Acceptance database schema verified at marker 12; no records were imported.");
+		System.out.println("Acceptance database schema verified at marker 13; no records were imported.");
 	}
 
 	static void validateBootstrapProfile(Properties properties) {
@@ -155,7 +155,21 @@ public final class LocalAcceptanceBootstrap {
 			}
 			version = 12;
 		}
-		if (version != 12) throw new SQLException("Acceptance bootstrap accepts only empty or marker-5-through-12 databases");
+		if (version == 12) {
+			requireInventory(manager, MARKER12_TABLES);
+			Set<String> games = new HashSet<>(Set.of("ffb_prepared_matches", "ffb_match_recovery",
+				"ffb_v2_preparation_invites", "ffb_v2_preparation_requests", "compact_state",
+				"ffb_games_info", "ffb_games_serialized"));
+			games.retainAll(tableNames(manager));
+			requireNoRows(manager, games);
+			try (Connection connection = manager.openDbConnection(); Statement statement = connection.createStatement()) {
+				new Marker6Schema().verifyCompactTables(connection, false);
+				executeResource(statement, "/local-schema/013-compact-playable-until.sql");
+				connection.commit();
+			}
+			version = 13;
+		}
+		if (version != 13) throw new SQLException("Acceptance bootstrap accepts only empty or marker-5-through-13 databases");
 		requireInventory(manager, MARKER12_TABLES);
 		schema.initialize(manager);
 		try (Connection connection = manager.openDbConnection()) { new Marker6Schema().ensureCurrentMatchIndex(connection); connection.commit(); }

@@ -249,6 +249,15 @@ public final class SetupApplication {
 		this.server = server; this.matches = matches; this.recovery = recovery;
 	}
 
+	/** Wire the single format-4 writer, its bounded in-flight reservation and runtime admission. */
+	public static SetupApplication forLiveMatches(FantasyFootballServer server, MatchService matches, JdbcConnections connections,
+		Clock clock, MatchMemoryBudget memoryBudget, MatchSafetyJournal safety) {
+		var store = new CompactMatchStore(connections::open, () -> CompactMatchStore.RESERVATION_BYTES);
+		var application = new SetupApplication(server, matches, null, false, clock, false, memoryBudget, safety, store);
+		application.configureStorageAdmission(connections::requireAvailable);
+		return application;
+	}
+
 	/** Package-only activation for the format-4 integration harness. */
 	static SetupApplication compactForTests(FantasyFootballServer server, MatchService matches, Clock clock,
 		CompactMatchStore store) {
@@ -265,8 +274,14 @@ public final class SetupApplication {
 	public boolean usesCompactStorage(String id) throws SQLException {
 		if (compactStore == null) return false;
 		var resident = sessions.get(id);
-		return recovery == null || (resident == null ? compactStore.contains(id) : resident.usesCompactStorage());
+		if (resident != null) return resident.usesCompactStorage();
+		if (compactStore.contains(id)) return true;
+		if (!compactOnly()) return false;
+		matches.requirePublishedMatch(id);
+		throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
 	}
+
+	boolean compactOnly() { return compactStore != null && recovery == null; }
 
 	private record Probe(long due, long delay) { }
 	private final LinkedHashMap<String, Probe> compactProbes = new LinkedHashMap<>();
@@ -275,6 +290,8 @@ public final class SetupApplication {
 	private JsonObject activateCompact(String owner, String text, JsonObject request, String id) {
 		try {
 			MatchDocument document = matches.load(owner, id).document;
+			if (compactOnly() && document.documentVersion >= 3 && !compactStore.contains(id))
+				throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
 			if (document.lifecycle == MatchDocument.Lifecycle.AWAITING_SETUP
 				&& document.documentVersion == request.getInt("expectedRevision", -1)
 				&& request.get("requestId").asString().matches("[A-Za-z0-9_-]{1,100}")
@@ -286,6 +303,7 @@ public final class SetupApplication {
 					installCompact(id, staged);
 					release(id);
 				} else try (var reserved = compactStore.reserve()) {
+					if (compactOnly()) compactStore.rejectLegacySeed(id);
 					SetupSession seed = SetupSession.startCompact(server, document, engineId--, true, true);
 					seed.startSaveResumeRetention(clock.millis());
 					commitCompact(id, seed, null);
@@ -1266,6 +1284,7 @@ public final class SetupApplication {
 					return outcome(setupReplies.create(requestId, "UNCHANGED", false, JsonValue.NULL)
 						.add("revision", row.summary().revision()).add("storageGeneration", row.generation()), false);
 			}
+			if (compactOnly() && document.documentVersion < 3) throw new MatchService.Failure("NOT_ACTIVATED");
 			if (usesCompactStorage(id)) {
 				if (computerChannel && request.get("computerDecision") == null && isComputerGameOperation(operation))
 					throw new IllegalArgumentException("Missing computer decision");
@@ -1701,7 +1720,11 @@ public final class SetupApplication {
 
 	/** Timestamp from the terminal record for an already authorized preparation liveness check. */
 	public OptionalLong compactCompletedAt(MatchDocument document) throws SQLException {
-		if (compactStore == null || !compactStore.contains(document.matchId)) return OptionalLong.empty();
+		if (compactStore == null) return OptionalLong.empty();
+		if (!compactStore.contains(document.matchId)) {
+			if (compactOnly()) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+			return OptionalLong.empty();
+		}
 		var seal = JsonObject.readFrom(document.completion.json());
 		return OptionalLong.of(seal.get("completedAt").asLong());
 	}
@@ -1712,7 +1735,10 @@ public final class SetupApplication {
 		MatchDocument document = matches.load(owner, matchId).document;
 		if (document.documentVersion < 3) return null;
 		var summary = compactStore.resultSummary(matchId);
-		if (summary == null) return null;
+		if (summary == null) {
+			if (compactOnly()) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+			return null;
+		}
 		if (document.lifecycle == MatchDocument.Lifecycle.COMPLETED) {
 			var seal = JsonObject.readFrom(document.completion.json());
 			if (!summary.digest().equals(seal.getString("digest", null)) || summary.revision() != seal.getInt("finalRevision", -1)
@@ -1755,7 +1781,7 @@ public final class SetupApplication {
 		if (compactStore == null) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
 		matches.requirePublishedMatch(matchId);
 		MatchRecordHistory history = compactStore.openHistory(matchId);
-		if (history == null) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
+		if (history == null) throw new MatchService.Failure(compactOnly() ? "RECOVERY_UNSUPPORTED" : "REPLAY_UNSUPPORTED");
 		return history;
 	}
 
@@ -1840,6 +1866,10 @@ public final class SetupApplication {
 
 	private JsonObject transcriptPage(String matchId, int from, int limit, boolean readCold) throws SQLException {
 		MatchDocument document = matches.load("home", matchId).document;
+		if (compactOnly()) {
+			var history = openRecordHistory(matchId);
+			return new CompactCoachTranscript(document).page(history, from, limit, () -> { });
+		}
 		if (document.lifecycle == MatchDocument.Lifecycle.COMPLETED) {
 			return matches.openHistory(document).recordPage(from, limit);
 		}

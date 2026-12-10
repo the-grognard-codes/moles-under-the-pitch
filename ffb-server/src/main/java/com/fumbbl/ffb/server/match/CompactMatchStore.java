@@ -16,7 +16,7 @@ import java.util.Set;
 import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
 
-/** Test-activated format-4 persistence. No production schema or activation selects this store. */
+/** Format-4 match persistence. */
 final class CompactMatchStore {
     static final int RECEIPT_LIMIT = 64 * 1024;
     // Snapshot, record, keyframe and private receipt, including its indexed identity.
@@ -186,10 +186,27 @@ final class CompactMatchStore {
     }
 
     boolean contains(String id) throws SQLException {
-        try (var db = connections.open(); var query = db.prepareStatement("SELECT 1 FROM compact_state WHERE match_id=?")) {
+        try (var db = connections.open(); var query = db.prepareStatement("SELECT storage_version FROM compact_state WHERE match_id=?")) {
             query.setString(1, id);
-            try (var row = query.executeQuery()) { return row.next(); }
+            try (var row = query.executeQuery()) {
+                if (!row.next()) return false;
+                requireSupported(row.getInt(1));
+                return true;
+            }
         }
+    }
+
+    void rejectLegacySeed(String id) throws SQLException {
+        try (var db = connections.open(); var query = db.prepareStatement("SELECT 1 FROM ffb_match_recovery WHERE matchid=?")) {
+            query.setString(1, id);
+            try (var row = query.executeQuery()) {
+                if (row.next()) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+            }
+        }
+    }
+
+    private void requireSupported(int storageVersion) {
+        if (storageVersion != 4) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
     }
 
     Map<String, MatchRowSummary.Stored> summaries(List<String> ids, LobbyReadBudget budget) throws SQLException {
@@ -222,7 +239,8 @@ final class CompactMatchStore {
             try (ResultSet row = query.executeQuery()) {
                 if (!row.next()) return null;
                 int revision = row.getInt(2);
-                if (row.getInt(1) != 4 || revision < 0 || revision == Integer.MAX_VALUE)
+                requireSupported(row.getInt(1));
+                if (revision < 0 || revision == Integer.MAX_VALUE)
                     throw new MatchService.Failure("RECOVERY_CORRUPT");
                 return new CompactMatchHistory(connections, id, revision + 1);
             }
@@ -237,7 +255,8 @@ final class CompactMatchStore {
             try (ResultSet row = query.executeQuery()) {
                 if (!row.next()) return null;
                 int revision = row.getInt(2);
-                if (row.getInt(1) != 4 || revision < 0 || revision == Integer.MAX_VALUE || row.getString(4) == null)
+                requireSupported(row.getInt(1));
+                if (revision < 0 || revision == Integer.MAX_VALUE || row.getString(4) == null)
                     throw new MatchService.Failure("RECOVERY_CORRUPT");
                 if (!row.getBoolean(3)) throw new MatchService.Failure("NOT_COMPLETED");
                 try {
@@ -300,6 +319,7 @@ final class CompactMatchStore {
                 query.setString(2, id);
                 try (ResultSet row = query.executeQuery()) {
                     if (!row.next()) { db.rollback(); return null; }
+                    requireSupported(row.getInt(6));
                     long generation = row.getLong(1);
                     int revision = row.getInt(2);
                     long size = row.getLong(7);
@@ -309,7 +329,7 @@ final class CompactMatchStore {
                     if (stored == null) throw new RecoveryRepository.CorruptRecord(id, generation);
                     String snapshot = new String(stored, StandardCharsets.UTF_8);
                     String digest = row.getString(5);
-                    if (row.getInt(6) != 4 || revision < 0 || generation <= revision
+                    if (revision < 0 || generation <= revision
                         || !checksum(id, generation, revision, digest, snapshot).equals(row.getString(4)))
                         throw new RecoveryRepository.CorruptRecord(id, generation);
                     JsonObject data = new MatchJson().parse(snapshot, CompletedMatch.MAX_BYTES, 96);

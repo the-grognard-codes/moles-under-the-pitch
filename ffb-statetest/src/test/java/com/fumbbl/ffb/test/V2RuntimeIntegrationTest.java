@@ -8,6 +8,7 @@ import com.fumbbl.ffb.server.db.JdbcConnections;
 import com.fumbbl.ffb.server.local.BrowserConnection;
 import com.fumbbl.ffb.server.local.BrowserSavedTeamJson;
 import com.fumbbl.ffb.server.local.BrowserV2Adapter;
+import com.fumbbl.ffb.server.local.LocalSchema;
 import com.fumbbl.ffb.server.match.JdbcMatchMembershipRepository;
 import com.fumbbl.ffb.server.match.JdbcMatchRepository;
 import com.fumbbl.ffb.server.match.JdbcRecoveryRepository;
@@ -54,7 +55,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Current-schema MariaDB and native engine; provider authentication is an explicit test double. */
 class V2RuntimeIntegrationTest {
-	private static final int SCHEMA_VERSION = 12;
+	private static final int SCHEMA_VERSION = LocalSchema.CURRENT_VERSION;
 
 	@Test void twoAccountsAndViewerShareNativeStateAndRecoverWithoutReexecuting() throws Exception {
 		String url = ContractDatabase.url("M6_TEST_JDBC_URL");

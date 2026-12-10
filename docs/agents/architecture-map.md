@@ -69,12 +69,10 @@ canonical art synced into the browser by `npm run assets:sync`.
   have no durable boundary; only their confirming action does
   ([ADR 0014](../adr/0014-match-state-records-and-live-sync.md),
   [ADR 0008](../adr/0008-staged-placements.md)).
-- **ADR 0014 isn't built yet.** It supersedes ADRs 0002 and 0004. Until its
-  cutover ([#651](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/651)),
-  running matches use the checkpoint, journal and format-2 transcript
-  ([ADR 0004](../adr/0004-durable-recovery-journal.md)), and a change to that
-  storage must keep their rules. The new storage is used only in tests until then,
-  and nothing is written in both formats.
+- **Marker 13 selects format 4 at activation.** The live runtime reads compact
+  snapshots, records, receipts and chat. The cutover clears existing matches
+  on the maintainer’s word. Older builds and their matching backups are needed
+  for rollback. [Cutover runbook](../operations/recovery-journal-schema.md#switch-the-shared-stack-to-format-4-680)
 - **Recovery never reruns game commands.** It restores through the native restore
   path and does not rerun commands, dice, clocks or optional-skill decisions. In
   the new storage, a match is rebuilt from its compact snapshot alone, after a

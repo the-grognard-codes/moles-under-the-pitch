@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# From the repository root, pass the marker-11 and marker-12 server distribution zips.
+# From the repository root, pass the marker-11 and marker-13 server distribution zips.
 set -euo pipefail
 umask 077
 PATH="$PATH:/usr/sbin"
-[[ $# == 2 ]] || { echo "Expected marker-11 and marker-12 ffb-server.zip paths" >&2; exit 2; }
+[[ $# == 2 ]] || { echo "Expected marker-11 and marker-13 ffb-server.zip paths" >&2; exit 2; }
 dir=$(mktemp -d)
 server=''
 game=''
@@ -14,7 +14,7 @@ cleanup() {
 }
 trap cleanup EXIT
 stamp() { date -u "+%FT%T.%3NZ $*"; }
-for marker in 11 12; do
+for marker in 11 13; do
   mkdir "$dir/$marker"
   unzip -q "$1" -d "$dir/$marker"
   shift
@@ -41,6 +41,7 @@ GRANT ALL ON ffb_local.* TO ffb_m6_runtime@127.0.0.1;
 CREATE DATABASE ffb_local;
 CREATE DATABASE partial;
 CREATE DATABASE upgraded;
+CREATE DATABASE partial13;
 SQL
 printf '127.0.0.1 localhost host.docker.internal\n' > "$dir/hosts"
 sed -e "s|/run/secrets/db_password|$dir/password|" -e "s|/data/backup|$dir/backup|" \
@@ -86,6 +87,8 @@ INSERT INTO ffb_v2_match_members VALUES ('expired','coach','home',1700000000000)
 INSERT INTO ffb_v2_saved_teams VALUES ('team','coach',1,'catalog','{"name":"Rehearsal"}');
 INSERT INTO ffb_saved_teams VALUES ('old-team','home',1,'catalog','{}');
 INSERT INTO ffb_v2_skill_use_preferences VALUES ('coach','catch','always-ask');
+CREATE TABLE ffb_games_serialized (id INT PRIMARY KEY);
+INSERT INTO ffb_games_serialized VALUES (10);
 CREATE TABLE ffb_user_settings (id INT PRIMARY KEY, value VARCHAR(20));
 INSERT INTO ffb_user_settings VALUES (1,'retained');
 INSERT INTO ffb_prepared_matches VALUES ('legacy',1,'{}');
@@ -117,34 +120,19 @@ stamp "Back up and restore mixed inventory at marker 12"
 backup backup upgraded marker12
 fresh_slot
 backup restore ffb_local marker12
-health 12
 [[ $(sql ffb_local -e 'SELECT artifact_json FROM ffb_match_recovery WHERE matchid="legacy"') == '{"legacy":true}' ]]
 [[ $(sql ffb_local -e 'SELECT HEX(record_json) FROM compact_record WHERE match_id="compact"') == 00FF ]]
 stamp "Clear game data and compare all retained rows"
-# Generate the same ordered transaction and safety queries as the review cleanup tool.
-node --input-type=module - "$dir" <<'JS'
-import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
-import { clearReviewSql, reviewInventoryQuery, parseReviewInventory, reviewMatchInventory,
-  externalReferenceQuery, gameTriggerQuery } from './tools/match-review-schema.mjs';
-const dir = process.argv[2];
-const query = sql => execFileSync('mariadb', [`--defaults-file=${dir}/client.cnf`, '--batch',
-  '--skip-column-names', 'ffb_local', '-e', sql], { encoding: 'utf8' }).trim();
-const { selected, retained } = reviewMatchInventory(query('SELECT version FROM ffb_local_schema'), parseReviewInventory(query(reviewInventoryQuery)));
-if ([externalReferenceQuery(selected), gameTriggerQuery(selected)].some(sql => query(sql) !== '0')) throw Error('Unsafe clear');
-writeFileSync(dir + '/clear.sql', clearReviewSql(selected));
-writeFileSync(dir + '/selected', selected.join('\n') + '\n');
-writeFileSync(dir + '/retained', retained.join('\n') + '\n');
-JS
-mapfile -t retained < "$dir/retained"
-retained_dump() {
-  mariadb-dump --defaults-file="$dir/client.cnf" --skip-comments --hex-blob --order-by-primary ffb_local "${retained[@]}"
-}
-retained_dump > "$dir/before.sql"
-sql ffb_local < "$dir/clear.sql"
-retained_dump > "$dir/after.sql"
-cmp "$dir/before.sql" "$dir/after.sql"
-while read -r table; do [[ $(sql ffb_local -e "SELECT COUNT(*) FROM $table") == 0 ]]; done < "$dir/selected"
+node tools/clear-matches-for-cutover.mjs "$dir/client.cnf" ffb_local
+node tools/clear-matches-for-cutover.mjs "$dir/client.cnf" ffb_local --apply
+migration13=ffb-server/src/main/resources/local-schema/013-compact-playable-until.sql
+backup restore partial13 marker12
+sed '/UPDATE ffb_local_schema/,$d' "$migration13" | sql partial13
+[[ $(sql partial13 -e 'SELECT version FROM ffb_local_schema') == 12 ]]
+if backup backup partial13 interrupted13; then exit 1; fi
+sql ffb_local < "$migration13"
+backup backup ffb_local marker13
+health 13
 stamp "Roll back the build and database together"
 fresh_slot
 backup restore ffb_local marker11
