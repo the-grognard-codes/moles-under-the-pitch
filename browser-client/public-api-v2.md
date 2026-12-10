@@ -78,15 +78,15 @@ provider/JDBC exception details and request bodies are not logged.
 | `computer` | PLAYER for `status`; service credential for `register` | `READY`, `UNAVAILABLE`, or rejection code | `register` designates the daemon dispatcher; service workers can open separate connections |
 | `computerJobs` (server event) | Delivered only to the registered service dispatcher | Active computer match IDs, without team documents | The daemon starts one independent away-side WebSocket client per match, up to its configured capacity |
 | `preparationChanged` (server event) | Rechecked PLAYER scope and persisted membership of a preparation subscriber | Match ID only; no invitation or team document | Read invalidation only; recipient denial `VIEW_UNAVAILABLE` |
-| `setup` | PLAYER plus account-to-match membership, or a service connection for the verified computer away side, before every load/action/retry | Existing R2 public setup state | Existing server-issued decisions and exact retries; non-member `NOT_FOUND` |
+| `setup` | PLAYER plus account-to-match membership, or a service connection for the verified computer away side, before every load/action/retry | Join and repair snapshots, coach offers for durable moves, full states for the computer | Browser setup requires negotiated coach changes. Missing capability returns `RELOAD_REQUIRED` before execution. Server-issued decisions and exact retries; non-member `NOT_FOUND` |
 | `browse` | SPECTATOR | Up to 100 active marker-6 match IDs, Home vs Away | Read only; copied R2-only rows never listed |
 | `currentMatches` | PLAYER, current identity | Keyset pages of the caller's durable unfinished marker-6 memberships, frozen team names and public phase | Read only; includes unactivated preparations, excludes completed matches, never restores an engine |
-| `watch` | SPECTATOR plus active match with both marker-6 membership rows | Same public state as players; `callerRole:"spectator"` | Live read-only subscription; unavailable/finished/reference match `NOT_FOUND` |
+| `watch` | SPECTATOR plus active match with both marker-6 membership rows | Public snapshot with `callerRole:"spectator"`, followed by `spectatorChange` frames | Requires negotiated `liveTranscript: true` and `spectatorChanges: true` on each watch. Missing capability returns `RELOAD_REQUIRED`; unavailable/finished/reference match `NOT_FOUND` |
 | `matchResult` | PLAYER plus completed-match participant membership | Final score/metadata on `load`; one bounded recorded event on `replay` | Read-only; spectator and non-member `NOT_FOUND`; existing R2 result codes |
 | Admin, support, legacy HTTP routes | Not exposed | None | HTTP 404; unknown protocol message `UNSUPPORTED_MESSAGE` |
 
-Watchers get the final public frame of their active subscription; a completed
-match cannot be newly watched or browsed. No spectator chat, account profile,
+An enrolled spectator can repair a missed terminal change through an authorized
+watch on the same connection. Completion closes the match to new watchers and browse requests. No spectator chat, account profile,
 saved-team document, private dice/checkpoint/request history or replay is sent on the live subscription.
 Recipient reauthorization failure stops delivery with `VIEW_UNAVAILABLE`.
 The browser clears views on disconnect, sign-out and access loss.
@@ -384,11 +384,13 @@ During native `HIT_AND_RUN` square selection, offered `hitAndRun` actions carry 
 
 ## Negotiated coach changes
 
-A play socket may include both `liveTranscript: true` and `coachChanges: true` when authenticating. The server echoes the capabilities it grants. Each negotiated device keeps its own match revision and pending request. An authorized load of a supported legacy match returns a full `setupState` with `coachChanges: true`, its revision, the latest transcript page when it fits, and the chat count when available. A match whose initial load omits the flag continues with full-state delivery.
+Play and preparation sockets that use `setup` must negotiate `liveTranscript: true` and `coachChanges: true` at authentication. The server echoes both flags. A browser receiving `RELOAD_REQUIRED` prompts the user to reload the tab.
 
-For a committed format-2 move, `coachRecord` is an optional, public, uncorrelated frame. It contains the stored record with a whole-section and whole-player patch in place of its state. The base is the previous **recorded** revision. Staged placements, clocks and private offers do not advance this baseline.
+Authorized `load` and `concessionStatus` reads return a full `setupState` with `coachChanges: true`, the revision and the chat count when available. A live match reads its recorded baseline through `matchTranscript`. The lobby uses the concession status revision to submit its request and needs no playback baseline.
 
-The mandatory `coachOffer` names the match, revision and recipient role. Its patch changes the public state at that revision into the role's live state. The acting socket receives its original request ID. Other sockets receive a null ID. A null patch or a missing base triggers one authorized setup load. Transient read failures retry with backoff. When the actor's post-commit grant is unavailable, a correlated `coachReceipt` confirms acceptance without disclosing match data.
+For a committed move, `coachRecord` is an optional, public, uncorrelated frame. It contains the stored record with a whole-section and whole-player patch in place of its state. The base is the previous **recorded** revision. Staged placements, clocks and private offers do not advance this baseline.
+
+The mandatory `coachOffer` names the match, revision and recipient role. Its patch changes the public state at that revision into the role's live state. The acting socket receives its original request ID. An accepted exact retry also returns a correlated offer with `duplicate: true`. Other sockets receive a null ID. A null patch or a missing base triggers one authorized setup load. Transient read failures retry with backoff. When the actor's post-commit grant is unavailable, a correlated `coachReceipt` confirms acceptance without disclosing match data. A reconnecting coach can settle a retained request from either reply before loading a baseline. The live match repairs its view and the lobby can return directly to preparation.
 
 Forward playback keeps its own completed revision while the live state repairs. Missing records are read from the paged transcript. A reconnect establishes a new playback baseline and preserves the unresolved mutation's request ID for an explicit retry.
 

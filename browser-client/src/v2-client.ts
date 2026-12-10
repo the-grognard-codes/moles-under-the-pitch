@@ -46,7 +46,7 @@ export class V2Client {
   private socket: WebSocket | null = null;
   private requests = new Map<string, V2Message>();
   private historyBases = new WeakMap<V2Message, ReducedMatch>();
-  private selection: { matchId: string; watch: boolean } | null = null;
+  private selection: { matchId: string; watch: boolean; concessionOnly?: boolean } | null = null;
   private preparationMatchId: string | null = null;
   private authenticationId = '';
   private offerLiveTranscript = true;
@@ -124,7 +124,8 @@ export class V2Client {
           && ['setup', 'preparedMatch', 'savedTeam', 'matchChat'].includes(saved.request.type)
           && !('bearer' in saved.request)) {
           this.pending = saved;
-          if (saved.request.type === 'setup' && uuid.test(saved.request.matchId)) this.selection = { matchId: saved.request.matchId, watch: false };
+          if (saved.request.type === 'setup' && uuid.test(saved.request.matchId)) this.selection = { matchId: saved.request.matchId, watch: false,
+            concessionOnly: options.purpose === 'preparation' && saved.request.operation === 'concede' };
         }
       }
     } catch { /* Invalid local recovery data never causes an automatic mutation. */ }
@@ -304,7 +305,7 @@ export class V2Client {
     for (const [id, request] of this.requests)
       if (request.type === 'preparedMatch' && request.operation === 'load') this.requests.delete(id);
     this.resetMatchRepair();
-    this.selection = { matchId, watch }; this.state = null; this.expiredMatchId = null;
+    this.selection = { matchId, watch, concessionOnly }; this.state = null; this.expiredMatchId = null;
     this.preparationMatchId = null;
     return this.request(watch ? 'watch' : 'setup', watch ? { matchId } : { matchId, operation: concessionOnly ? 'concessionStatus' : 'load' });
   }
@@ -319,9 +320,11 @@ export class V2Client {
   private resetMatchRepair() {
     if (this.repairTimer !== null) clearTimeout(this.repairTimer);
     this.repairTimer = null;
+    if (this.repairRequest) this.requests.delete(this.repairRequest);
     this.repairRequest = null;
     this.repairBackoff.reset();
     this.repairRevision = -1;
+    for (const id of this.baselineRequests) this.requests.delete(id);
     this.baselineRequests.clear();
     this.baselineUnavailable = false;
     this.coachChanges = false;
@@ -331,7 +334,7 @@ export class V2Client {
   }
 
   private repairMatch(matchId: string, revision = -1) {
-    if (this.baselineUnavailable) return;
+    if (this.baselineUnavailable || this.selection?.concessionOnly) return;
     this.repairRevision = Math.max(this.repairRevision, revision);
     if (this.repairRequest || this.repairTimer !== null || !this.accountId || this.selection?.matchId !== matchId) return;
     const load = [...this.requests.values()].find(r => r.matchId === matchId && (this.selection?.watch ? r.type === 'watch' : r.type === 'setup' && r.operation === 'load'));
@@ -372,7 +375,12 @@ export class V2Client {
     if (!this.pending || this.pending.accountId !== this.accountId || this.socket?.readyState !== 1)
       throw Error('Reconnect with the account that submitted this request.');
     const request = this.pending.request;
-    if (request.type === 'setup') this.selection = { matchId: request.matchId, watch: false };
+    if (request.type === 'setup') {
+      for (const [id, pending] of this.requests)
+        if (pending.type === 'preparedMatch' && pending.operation === 'load') this.requests.delete(id);
+      this.selection = { matchId: request.matchId, watch: false,
+        concessionOnly: this.options.purpose === 'preparation' && request.operation === 'concede' };
+    }
     this.requests.set(request.requestId, request); this.sendMessage(this.socket, request, true);
     this.options.onChange({ type: 'pending', requestType: request.type, operation: request.operation, mutation: true });
   }
@@ -518,7 +526,7 @@ export class V2Client {
       diagnostics?.connection(true);
       this.request('browse');
       if (!this.options.browseOnly) { this.request('savedTeam', { operation: 'list' }); this.request('catalog'); }
-      if (this.selection) this.open(this.selection.matchId, this.selection.watch);
+      if (this.selection) this.open(this.selection.matchId, this.selection.watch, this.selection.concessionOnly);
       else if (this.preparationMatchId) this.request('preparedMatch', { operation: 'load', matchId: this.preparationMatchId });
       return;
     }
@@ -550,7 +558,7 @@ export class V2Client {
       if (message.family === 'PREPARATION' && message.matchId === this.preparationMatchId) {
         if (![...this.requests.values()].some(pending => pending.type === 'preparedMatch' && pending.operation === 'load' && pending.matchId === message.matchId))
           this.request('preparedMatch', { operation: 'load', matchId: message.matchId });
-      } else if (this.selection && message.matchId === this.selection.matchId) {
+      } else if (this.selection && !this.selection.concessionOnly && message.matchId === this.selection.matchId) {
         if (message.family === 'STATE' && (this.coachChanges || this.spectatorChanges)) {
           this.repairMatch(message.matchId);
         } else if (message.family === 'STATE') {
@@ -662,7 +670,7 @@ export class V2Client {
       }
     }
     if (message.type === 'coachReceipt') {
-      if (!this.coachChanges || !request || request.type !== 'setup' || request.operation === 'load' || message.code !== 'ACCEPTED'
+      if (!this.coachChangesNegotiated || !request || request.type !== 'setup' || request.requestId !== this.pending?.request.requestId || message.code !== 'ACCEPTED'
         || request.matchId !== this.selection?.matchId || this.selection?.watch) throw Error('Invalid coach receipt');
       this.settleCoachReceipt(request);
       this.repairMatch(request.matchId);
@@ -670,7 +678,11 @@ export class V2Client {
       return;
     }
     if (message.type === 'coachRecord' || message.type === 'coachOffer') {
-      if (!this.coachChanges || !this.selection || this.selection.watch || this.selection.matchId !== message.matchId
+      // A reconnect can acknowledge an exact retry before the selected match has a playback baseline.
+      if (this.coachChangesNegotiated && !this.coachChanges && message.requestId === null
+        && (message.type === 'coachRecord' || this.selection?.concessionOnly)) return;
+      if (!this.coachChangesNegotiated || !this.coachChanges && (!request || request.requestId !== this.pending?.request.requestId)
+        || !this.selection || this.selection.watch || this.selection.matchId !== message.matchId
         || message.code !== 'ACCEPTED') throw Error('Foreign coach update');
       if (message.type === 'coachRecord') {
         if (message.requestId !== null) throw Error('Correlated public record');
@@ -690,7 +702,7 @@ export class V2Client {
         || request && (request.type !== 'setup' || request.matchId !== message.matchId || request.operation === 'load'))
         throw Error('Invalid coach offer');
       if (!this.state || this.state.revision <= message.revision) {
-        const next = this.state && this.changes.offer(message.matchId, message.revision, message.patch);
+        const next = this.coachChanges && this.state && this.changes.offer(message.matchId, message.revision, message.patch);
         if (next) {
           message.state = next;
           if (message.state.callerRole !== message.role) throw Error('Wrong offer recipient');
@@ -875,14 +887,14 @@ export class V2Client {
       if (message.coachChanges) {
         if (!this.coachChangesNegotiated || this.selection.watch || request?.type !== 'setup' || !['load', 'concessionStatus'].includes(request.operation))
           throw Error('Unrequested match coach changes');
-        this.coachChanges = true;
+        this.coachChanges = request.operation === 'load';
       }
       if (request?.type === 'watch' || message.spectatorChanges) {
         if (message.spectatorChanges && (!this.selection.watch || !request?.spectatorChanges))
           throw Error('Unrequested spectator changes');
         this.spectatorChanges = message.spectatorChanges === true;
       }
-      const snapshot = this.spectatorChanges && request?.type === 'watch' || this.coachChanges && ['load', 'concessionStatus'].includes(request?.operation);
+      const snapshot = this.spectatorChanges && request?.type === 'watch' || this.coachChanges && request?.operation === 'load';
       if (snapshot && message.chatTotal === undefined) message.repairChat = true;
       if (!this.baselineUnavailable && snapshot && request
         && this.changes.recorded?.revision !== state.revision) {

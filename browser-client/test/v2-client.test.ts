@@ -189,10 +189,13 @@ test('preparation selection reloads on reconnect but is removed when opening ano
   assert.equal(reconnected.sent.length, count);
 });
 
-test('restoring setup after a lobby concession keeps notifications and reconnect on that setup', async () => {
-  const { client, connect } = fixture(); const socket = await connect();
+for (const type of ['coachOffer', 'coachReceipt']) test(`a restored lobby concession settles from a duplicate ${type}`, async () => {
+  const { client, connect } = fixture(new Map(), undefined, false, 'preparation'); const socket = await connect(true, account, true);
   socket.reply({ ...prepared, requestId: client.request('preparedMatch', { operation: 'load', matchId: match }) });
-  client.open(account, false);
+  const status = client.open(account, false, true);
+  socket.reply({ type: 'setupState', requestId: status, code: 'ACCEPTED', coachChanges: true,
+    duplicate: false, state: { ...state, matchId: account, callerRole: 'home' } });
+  assert.equal(socket.sent.some(r => r.type === 'matchTranscript'), false);
   const pending = client.request('setup', { operation: 'concede', matchId: account, expectedRevision: 1 }, true);
   const restore = client.restorePreparation(match);
   socket.reply({ ...prepared, requestId: restore });
@@ -200,11 +203,39 @@ test('restoring setup after a lobby concession keeps notifications and reconnect
   assert.equal(socket.sent.at(-1).matchId, match);
   assert.equal(socket.sent.at(-1).type, 'preparedMatch');
   assert.equal(client.pending?.request.requestId, pending);
-  const latest = await connect();
+  const latest = await connect(true, account, true);
   assert.equal(latest.sent.at(-1).matchId, match);
   assert.equal(latest.sent.at(-1).type, 'preparedMatch');
   client.retry();
   assert.equal(latest.sent.at(-1).requestId, pending);
+  const count = latest.sent.length;
+  if (type === 'coachOffer') {
+    latest.reply({ type: 'coachRecord', code: 'ACCEPTED', requestId: null, matchId: account,
+      record: { index: 2, revision: 2, actor: 'home', kind: 'FULL_TIME', at: 1, decision: { operation: 'concede' }, native: [] } });
+    latest.reply({ type, requestId: pending, code: 'ACCEPTED', duplicate: true, role: 'home', matchId: account, revision: 2, patch: null });
+  } else latest.reply({ type, requestId: pending, code: 'ACCEPTED' });
+  assert.equal(latest.closed, false);
+  assert.equal(client.pending, null);
+  assert.equal(latest.sent.length, count, 'The lobby needs no match repair after acceptance');
+});
+
+test('a play retry after a failed reconnect load settles and a superseded repair reply is ignored', async () => {
+  const { client, connect } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
+  await connect(true, account, true);
+  const pending = client.request('setup', { operation: 'concede', matchId: match, expectedRevision: 2 }, true);
+  const socket = await connect(true, account, true);
+  socket.reply({ type: 'error', requestId: socket.sent.at(-1).requestId, code: 'PERSISTENCE_FAILED' });
+  client.retry();
+  socket.reply({ type: 'coachOffer', code: 'ACCEPTED', duplicate: true, role: 'home', matchId: match,
+    revision: 3, patch: null, requestId: pending });
+  assert.equal(client.pending, null);
+  const repair = socket.sent.at(-1);
+  assert.equal(repair.operation, 'load');
+  client.restorePreparation(account);
+  socket.reply({ type: 'setupState', requestId: repair.requestId, code: 'ACCEPTED', duplicate: false,
+    coachChanges: true, state: { ...state, revision: 3, callerRole: 'home' } });
+  assert.equal(socket.closed, false);
+  assert.equal(client.state, null);
 });
 
 test('a superseded preparation read cannot clear the match selected for concession', async () => {

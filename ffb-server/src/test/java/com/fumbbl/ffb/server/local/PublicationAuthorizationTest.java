@@ -335,6 +335,32 @@ class PublicationAuthorizationTest {
 		org.mockito.Mockito.verify(fixture.setup, org.mockito.Mockito.times(1)).residentPublication(MATCH, "home", false);
 	}
 
+	@Test void deferredCoachesBeyondTheRetentionBudgetReceiveRepairNotices() throws Exception {
+		Fixture fixture = new Fixture();
+		fixture.enroll(V2PublicationAuthorization.Family.STATE, 1);
+		fixture.publisher.remove(fixture.connections.getFirst());
+		int capacity = PublicationDelivery.MAX_RETAINED_CHARACTERS / (2 * BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES);
+		List<Connection> coaches = new ArrayList<>();
+		fixture.withBudget(() -> {
+			fixture.nanos.addAndGet(BrowserRequestTiming.REQUEST_BUDGET_NANOS);
+			for (int index = 0; index < capacity + 2; index++) {
+				String matchId = "00000000-0000-0000-0000-%012d".formatted(index);
+				Connection coach = new Connection();
+				coaches.add(coach);
+				fixture.publisher.enrollPlayer(coach, fixture.principals.getFirst(), matchId);
+				fixture.publisher.publish(matchId, null, new JsonObject().add("revision", 1).add("phase", "PLAY"));
+			}
+		});
+		assertTrue(coaches.stream().allMatch(coach -> coach.messages.isEmpty()));
+		fixture.withBudget(fixture.publisher::retryPublications);
+		for (int index = 0; index < coaches.size(); index++) {
+			Connection coach = coaches.get(index);
+			assertEquals(1, coach.messages.size());
+			assertEquals(index < capacity ? "coachOffer" : "publicationDelayed", coach.last().getString("type", ""));
+			assertEquals(index < capacity ? "ACCEPTED" : "PUBLICATION_DELAYED", coach.last().getString("code", ""));
+		}
+	}
+
 	@Test void sixteenDeferredComputersDoNotReserveBrowserChangeFrames() throws Exception {
 		Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.STATE, 1); fixture.reset();
 		fixture.publisher.remove(fixture.connections.getFirst());
