@@ -18,12 +18,19 @@
 !browser-client/test/
 !browser-client/test/fixtures/
 !browser-client/test/fixtures/catalog-v1.json
+!browser-client/test/fixtures/catalog-orc-v1.json
 !browser-client/test/fixtures/diagnostic-contract.json
+!browser-client/test/fixtures/manual-skill-rerolls.json
+!browser-client/test/fixtures/match-splash-events.json
 !computer-player/
 !computer-player/src/
 !computer-player/src/**
 !computer-player/test/
 !computer-player/test/native-decision.mjs
+# ffb-server's Surefire excludesFile.
+!tools/
+!tools/validation/
+!tools/validation/measurement-suites.txt
 # Parent directory exceptions must never admit generated classes or dependencies.
 **/target
 **/node_modules
