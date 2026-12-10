@@ -150,6 +150,11 @@ public class StepEndTurn extends AbstractStep {
 		return useStarOfTheShow == null ? touchdownTurnEndingHome : null;
 	}
 
+	/** Whether a half-ending touchdown has settled and is still in drive cleanup. */
+	public boolean isFinishingHalfAfterTouchdown() {
+		return fNextSequencePushed && fNewHalf && Boolean.TRUE.equals(fTouchdown);
+	}
+
 	@Override
 	public void start() {
 		super.start();

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Advance the drive counter only once when a halftime touchdown pauses for Secret Weapon send-offs.
+
 - Correct live boards when a periodic match keyframe detects drift, and leave a bounded local diagnostic for the mismatch.
 
 - Spectators can follow each move from public changes, including decisions and splash cues. Coaches and spectators catch up on short gaps from recent records and continue playback through longer gaps in order.
