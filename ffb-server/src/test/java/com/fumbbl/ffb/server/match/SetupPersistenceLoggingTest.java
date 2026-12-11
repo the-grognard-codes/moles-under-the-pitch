@@ -46,10 +46,8 @@ class SetupPersistenceLoggingTest {
 	@Test void eachSetupMappingLogsOneSafeDiagnostic() throws SQLException {
 		String matchId = "12345678-1234-1234-1234-123456789abc";
 		MatchService matches = mock(MatchService.class);
-		SetupApplication legacy = new SetupApplication(null, matches);
-		SetupApplication recoverable = new SetupApplication(null, matches, mock(RecoveryRepository.class));
+		SetupApplication application = SetupApplication.compactForTests(null, matches, java.time.Clock.systemUTC(), mock(CompactMatchStore.class));
 		when(matches.load("home", matchId)).thenThrow(new SQLException("private player name", "42000", 123));
-		when(matches.loadForSetup("home", matchId)).thenThrow(new SQLException("private player name", "42000", 123));
 		JsonObject request = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
 			.add("requestId", "activate-test").add("matchId", matchId).add("expectedRevision", 1);
 		Logger logger = Logger.getLogger("com.fumbbl.ffb.server.match.persistence");
@@ -61,17 +59,14 @@ class SetupPersistenceLoggingTest {
 		};
 		logger.addHandler(capture);
 		try {
-			assertEquals("PERSISTENCE_FAILED", legacy.activate("home", request.toString()).getString("code", null));
-			assertEquals("PERSISTENCE_FAILED", recoverable.activate("home", request.toString()).getString("code", null));
+			assertEquals("PERSISTENCE_FAILED", application.activate("home", request.toString()).getString("code", null));
 			request.set("type", "setup").set("operation", "load").set("requestId", "load-test").remove("expectedRevision");
-			assertEquals("PERSISTENCE_FAILED", recoverable.handle("home", request).getString("code", null));
+			assertEquals("PERSISTENCE_FAILED", application.handle("home", request).getString("code", null));
 		} finally {
 			logger.removeHandler(capture);
 		}
-		assertEquals(3, messages.size());
-		assertTrue(messages.get(0).contains("legacy-activation"));
-		assertTrue(messages.get(1).contains("recoverable-activation"));
-		assertTrue(messages.get(2).contains("match-load"));
+		assertEquals(1, messages.size());
+		assertTrue(messages.get(0).contains("match-load"));
 		for (String message : messages) {
 			assertTrue(message.contains(matchId));
 			assertTrue(message.contains("42000"));

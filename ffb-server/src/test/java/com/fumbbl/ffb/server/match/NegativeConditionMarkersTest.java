@@ -19,7 +19,6 @@ import java.lang.reflect.Field;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NegativeConditionMarkersTest {
@@ -146,19 +145,16 @@ class NegativeConditionMarkersTest {
             .add("actionId", end.get("id"))).get("state").asObject();
         JsonArray expected = new JsonArray().add("rooted").add("dodgySnack").add("greasyCleats").add("eyeGouged");
         assertEquals(expected, fixture.player(after, player.getId()).get("conditions"));
-        String artifact = fixture.session.recoveryArtifact();
-        SetupSession restored = new SetupSession(fixture.server, fixture.document, artifact);
+        var restored = fixture.session.restart();
         for (String viewer : new String[] { "home", "away", "spectator" })
             assertEquals(expected, fixture.player(view(restored, viewer), player.getId()).get("conditions"));
-        JsonArray events = JsonArray.readFrom(JsonObject.readFrom(artifact).get("payload").asObject().getString("eventsJson", ""));
-        assertEquals(expected, fixture.player(events.get(events.size() - 1).asObject().get("state").asObject(), player.getId()).get("conditions"));
-        SetupSession completed = new SetupSession(fixture.server, fixture.document, artifact);
+        int revision = after.getInt("revision", -1);
+        JsonArray events = restored.transcriptPage(revision, 1).get("records").asArray();
+        assertEquals(expected, fixture.player(events.get(0).asObject().get("state").asObject(), player.getId()).get("conditions"));
+        var completed = fixture.session.restart();
         completed.apply(role, fixture.request("concede", "condition-completed-replay", view(completed, role)));
-        JsonObject replay = JsonObject.readFrom(completed.completedMatch().json());
-        JsonArray completedEvents = replay.get("events").asArray();
-        assertEquals(expected, fixture.player(completedEvents.get(completedEvents.size() - 2).asObject()
-            .get("state").asObject(), player.getId()).get("conditions"));
-        new MatchJson().validateCompletion(completed.completedMatch(), fixture.document);
+        JsonArray completedEvents = completed.transcriptPage(revision, 2).get("records").asArray();
+        assertEquals(expected, fixture.player(completedEvents.get(0).asObject().get("state").asObject(), player.getId()).get("conditions"));
         Game recoveredGame = nativeState(restored).getGame();
         Player<?> recoveredPlayer = recoveredGame.getPlayerById(player.getId());
         UtilBox.putAllPlayersIntoBox(recoveredGame);
@@ -169,22 +165,16 @@ class NegativeConditionMarkersTest {
         assertEquals(new JsonArray().add("dodgySnack"), fixture.player(view(restored, "spectator"), player.getId()).get("conditions"));
     }
 
-    @Test void recoveryAcceptsLegacyPlayerProjectionsWithoutConditions() throws Exception {
+    @Test void compactRecoveryUsesNativeStateWhenTheRecordedBaselineOmitsConditions() throws Exception {
         SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
         fixture.advanceToTurn();
         Game game = nativeState(fixture.session).getGame();
         Player<?> affectedPlayer = game.getActingTeam().getPlayers()[0];
         game.getFieldModel().addEnhancements(affectedPlayer, KickoffResult.DODGY_SNACK.getName());
         JsonObject expected = view(fixture.session, "spectator");
-        JsonObject envelope = JsonObject.readFrom(fixture.session.recoveryArtifact());
-        JsonObject payload = envelope.get("payload").asObject();
-        stripConditions(payload);
-        // Historical event JSON is stored as a string, separate from the checkpoint view.
-        JsonArray events = JsonArray.readFrom(payload.getString("eventsJson", ""));
-        stripConditions(events);
-        payload.set("eventsJson", events.toString());
-        envelope.set("sha256", new JsonDigest().sha256(payload));
-        SetupSession restored = new SetupSession(fixture.server, fixture.document, envelope.toString());
+        JsonObject snapshot = JsonObject.readFrom(fixture.session.snapshot());
+        stripConditions(snapshot.get("recordedView"));
+        var restored = fixture.session.restore(snapshot.toString());
         assertEquals("PLAY", view(restored, "home").getString("phase", null));
         // Missing legacy projection fields do not erase conditions in native state.
         for (JsonValue player : view(restored, "spectator").get("players").asArray()) {
@@ -194,27 +184,21 @@ class NegativeConditionMarkersTest {
         }
     }
 
-    @Test void completedReplayAcceptsOptionalConditionsAndRejectsMalformedOrDuplicateConditions() throws Exception {
+    @Test void compactReplayBaselineAcceptsOptionalConditions() throws Exception {
         SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
         JsonObject ready = fixture.advanceToTurn();
         String role = ready.getString("actor", null);
         fixture.session.apply(role, fixture.request("concede", "condition-validation", ready));
-        JsonObject artifact = JsonObject.readFrom(fixture.session.completedMatch().json());
-        JsonObject player = artifact.get("events").asArray().get(0).asObject().get("state").asObject()
-            .get("players").asArray().get(0).asObject();
-        artifact.get("transcript").asObject().get("records").asArray().get(0).asObject()
-            .set("state", artifact.get("events").asArray().get(0).asObject().get("state"));
-        MatchJson codec = new MatchJson();
+        var snapshot = JsonObject.readFrom(fixture.session.snapshot());
+        var baseline = snapshot.get("recordedView").asObject();
+        var player = baseline.get("players").asArray().get(0).asObject();
+        var codec = new Format4Json();
+        var at = snapshot.get("lastRecordTime");
+        int revision = fixture.session.revision();
         player.set("conditions", new JsonArray().add("rooted").add("greasyCleats"));
-        codec.validateCompletion(new CompletedMatch(artifact.toString()), fixture.document);
-        for (JsonValue invalid : new JsonValue[] { JsonValue.NULL, JsonValue.valueOf("rooted"),
-            new JsonArray().add("rooted").add("rooted"), new JsonArray().add("unknown"), new JsonArray().add(1) }) {
-            player.set("conditions", invalid);
-            assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-                () -> codec.validateCompletion(new CompletedMatch(artifact.toString()), fixture.document)).code);
-        }
+        codec.validateBaseline(baseline, fixture.document.matchId, revision, at);
         player.remove("conditions");
-        codec.validateCompletion(new CompletedMatch(artifact.toString()), fixture.document);
+        codec.validateBaseline(baseline, fixture.document.matchId, revision, at);
     }
 
     private void stripConditions(JsonValue value) {
@@ -225,12 +209,12 @@ class NegativeConditionMarkersTest {
         } else if (value.isArray()) for (JsonValue child : value.asArray()) stripConditions(child);
     }
 
-    private JsonObject view(SetupSession session, String role) {
+    private JsonObject view(CompactSessionFixture session, String role) {
         return session.reply("load", "ACCEPTED", false, role).get("state").asObject();
     }
-    private GameState nativeState(SetupSession session) throws Exception {
+    private GameState nativeState(CompactSessionFixture session) throws Exception {
         Field field = SetupSession.class.getDeclaredField("state");
         field.setAccessible(true);
-        return (GameState) field.get(session);
+        return (GameState) field.get(session.engine());
     }
 }

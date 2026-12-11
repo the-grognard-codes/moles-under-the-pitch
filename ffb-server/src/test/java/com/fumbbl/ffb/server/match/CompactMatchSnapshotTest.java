@@ -64,7 +64,7 @@ class CompactMatchSnapshotTest {
 
     private void fullMatch(String home, String away, long seed, boolean measure) throws Exception {
         try (BogrukEngineFixture fixture = fixture(home, away, seed)) {
-            SetupSession baseline = fixture.session;
+            SetupSession baseline = fixture.session.engine();
             String snapshot = commit(baseline, 0);
             JsonObject early = null, late = null;
             int captureCount = 0, passDependencyBoundaries = 0, reactions = 0;
@@ -190,7 +190,7 @@ class CompactMatchSnapshotTest {
     @Test
     void restoresRouteMovementNarrativeAndResolvesTheSameDodgeChoice() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 43)) {
-            SetupSession baseline = fixture.session;
+            SetupSession baseline = fixture.session.engine();
             advanceToTurn(fixture);
             GameState nativeState = nativeState(baseline);
             Game game = nativeState.getGame();
@@ -245,7 +245,7 @@ class CompactMatchSnapshotTest {
     @Test
     void aSuccessfulRerollOfAnOrdinaryRushDoesNotRollTheBallAndChainStep() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 49)) {
-            SetupSession baseline = fixture.session;
+            SetupSession baseline = fixture.session.engine();
             advanceToTurn(fixture);
             GameState state = nativeState(baseline);
             Game game = state.getGame();
@@ -283,7 +283,7 @@ class CompactMatchSnapshotTest {
     @Test
     void restoresAnOrderedChainPushBeforeSelectingTheSecondDestination() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 50)) {
-            SetupSession baseline = fixture.session;
+            SetupSession baseline = fixture.session.engine();
             advanceToTurn(fixture);
             GameState state = nativeState(baseline);
             Game game = state.getGame();
@@ -343,7 +343,7 @@ class CompactMatchSnapshotTest {
     void steadyFootingRestoresAFailedRushAndADeferredBlockKnockdown() throws Exception {
         for (boolean block : List.of(false, true)) {
             try (BogrukEngineFixture fixture = fixture("Human", "Orc", 43)) {
-                SetupSession baseline = fixture.session;
+                SetupSession baseline = fixture.session.engine();
                 advanceToTurn(fixture);
                 GameState state = nativeState(baseline);
                 Game game = state.getGame();
@@ -407,7 +407,7 @@ class CompactMatchSnapshotTest {
     @Test
     void preservesTheMarkedJumpOriginAcrossABoneHeadReroll() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 44)) {
-            SetupSession baseline = fixture.session;
+            SetupSession baseline = fixture.session.engine();
             String role = advanceToTurn(fixture).getString("actor", null);
             GameState state = nativeState(baseline);
             Game game = state.getGame();
@@ -455,7 +455,7 @@ class CompactMatchSnapshotTest {
     @Test
     void opposingReactionTimesOutAndContinuesAfterRestore() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 43)) {
-            SetupSession baseline = fixture.session;
+            SetupSession baseline = fixture.session.engine();
             String role = advanceToTurn(fixture).getString("actor", null);
             GameState state = nativeState(baseline);
             Game game = state.getGame();
@@ -502,7 +502,7 @@ class CompactMatchSnapshotTest {
     @Test
     void restoresCleanupBeforeResolvingASecretWeaponDecision() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 43)) {
-            SetupSession baseline = fixture.session;
+            SetupSession baseline = fixture.session.engine();
             String role = advanceToTurn(fixture).getString("actor", null);
             Game game = nativeState(baseline).getGame();
             Player<?> weapon = game.getActingTeam().getPlayers()[1];
@@ -526,7 +526,7 @@ class CompactMatchSnapshotTest {
     @Test
     void driveTrackerReadsPendingNativeReportsWithoutConsumingThem() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 43)) {
-            SetupSession session = fixture.session;
+            SetupSession session = fixture.session.engine();
             commit(session, 0);
             for (int sequence = 0; sequence < 2; sequence++) {
                 JsonObject current = actorView(session);
@@ -564,7 +564,7 @@ class CompactMatchSnapshotTest {
     @Test
     void restoresDeferredHalftimeFromCompactSnapshotAndCapturesItOnce() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 47)) {
-            SetupSession session = fixture.session;
+            SetupSession session = fixture.session.engine();
             String role = advanceToTurn(fixture).getString("actor", null);
             Game game = nativeState(session).getGame();
             game.getTurnDataHome().setTurnNr(8);
@@ -616,7 +616,7 @@ class CompactMatchSnapshotTest {
     @Test
     void halftimeSendOffKeepsTheTouchdownDriveInCompactSnapshots() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 47)) {
-            SetupSession session = fixture.session;
+            SetupSession session = fixture.session.engine();
             JsonObject ready = advanceToTurn(fixture);
             String role = ready.getString("actor", null);
             int expectedDrive = ready.getInt("drive", -1) + 1;
@@ -681,7 +681,7 @@ class CompactMatchSnapshotTest {
     @Test
     void restoresAnActivationQueuedBehindAnOptionalSkillChoice() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Orc", "Human", 45)) {
-            SetupSession baseline = fixture.session;
+            SetupSession baseline = fixture.session.engine();
             JsonObject ready = advanceToTurn(fixture);
             String role = ready.getString("actor", null);
             GameState state = nativeState(baseline);
@@ -726,7 +726,7 @@ class CompactMatchSnapshotTest {
     }
 
     private JsonObject advanceToTurn(BogrukEngineFixture fixture) throws Exception {
-        SetupSession baseline = fixture.session;
+        SetupSession baseline = fixture.session.engine();
         commit(baseline, 0);
         JsonObject ready = actorView(baseline);
         for (int sequence = 0; sequence < 20 && !"REGULAR".equals(ready.getString("turnMode", null)); sequence++) {
@@ -771,9 +771,9 @@ class CompactMatchSnapshotTest {
     }
 
     @Test
-    void stageRestoresToBaseAndSuspensionKeepsClockAndBoundedSaveRequests() throws Exception {
+    void stageRestoresToBaseAndSuspensionKeepsClockWithoutRequestHistory() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 46)) {
-            SetupSession baseline = fixture.session;
+            SetupSession baseline = fixture.session.engine();
             String snapshot = commit(baseline, 7);
             for (int sequence = 0; sequence < 2; sequence++) {
                 JsonObject view = actorView(baseline);
@@ -808,7 +808,10 @@ class CompactMatchSnapshotTest {
             SetupSession recovered = restoreAndCompare(fixture, afterCrash, suspended);
             assertEquals(suspended, commit(recovered, 7));
             assertEquals(17_000L, nativeState(recovered).getTurnTimeStarted());
-            assertTrue(recovered.saveResume("away", accept, 21_600L).getBoolean("duplicate", false));
+            JsonObject older = JsonObject.readFrom(suspended);
+            assertNull(older.get("saveResume").asObject().get("history"));
+            older.get("saveResume").asObject().add("history", new JsonArray());
+            assertEquals(suspended, commit(SetupSession.restoreCompactSnapshot(fixture.server, older.toString()), 7));
             assertEquals(ask.toJson(), nativeState(recovered).getOptionalSkillUse().snapshot().asObject().get("home"));
             JsonObject resume = request(recovered, "resumeRequest", "resume");
             JsonValue resumeId = recovered.decorateSaveResume(recovered.saveResume("away", resume, 22_000L))
@@ -825,7 +828,7 @@ class CompactMatchSnapshotTest {
     @Test
     void resumesDuringPlayAndConsumesTheSameNextRushRoll() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 43)) {
-            SetupSession baseline = fixture.session;
+            SetupSession baseline = fixture.session.engine();
             String role = advanceToTurn(fixture).getString("actor", null);
             GameState engine = nativeState(baseline);
             Game game = engine.getGame();
@@ -869,7 +872,7 @@ class CompactMatchSnapshotTest {
     void onlyDurableWritesPruneFrozenCommandsAndUncertainWritesEvict() throws Exception {
         for (CompactMatchWrite.Result result : CompactMatchWrite.Result.values()) {
             try (BogrukEngineFixture fixture = fixture("Human", "Orc", 47)) {
-                SetupSession session = fixture.session;
+                SetupSession session = fixture.session.engine();
                 GameState engine = nativeState(session);
                 String initial = commit(session, 0);
                 JsonObject before = actorView(session);
@@ -915,7 +918,7 @@ class CompactMatchSnapshotTest {
     @Test
     void invalidWriteBoundaryEvictsAndReentrantWriteLeavesTheOuterWriterInCharge() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 47)) {
-            SetupSession session = fixture.session;
+            SetupSession session = fixture.session.engine();
             var boundary = boundary(session, 0);
             assertEquals(CompactMatchWrite.Result.DURABLE, session.writeCompactSnapshot(boundary, candidate -> {
                 assertThrows(IllegalStateException.class, () -> session.writeCompactSnapshot(boundary,
@@ -939,7 +942,7 @@ class CompactMatchSnapshotTest {
     @Test
     void rejectsLogHistoryAndMismatchedCommandOrRecordBoundary() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Orc", "Human", 48)) {
-            String snapshot = commit(fixture.session, 0);
+            String snapshot = commit(fixture.session.engine(), 0);
             JsonObject withLog = JsonObject.readFrom(snapshot);
             withLog.get("native").asObject().add("gameLog", new JsonObject().add("commandArray", new JsonArray()));
             JsonObject withEvents = JsonObject.readFrom(snapshot).add("eventsJson", "[]");
@@ -958,9 +961,9 @@ class CompactMatchSnapshotTest {
 
     private BogrukEngineFixture fixture(String home, String away, long seed) throws Exception {
         BogrukEngineFixture fixture = new BogrukEngineFixture(home, away, seed, true, BogrukEngineFixture.Mode.MEASURED);
-        fixture.session = SetupSession.startCompact(fixture.server, fixture.document, -2, true, true);
+        fixture.session = new CompactSessionFixture(fixture.server, fixture.document, -2, true, true, false);
         fixture.seedRecoveryDice(seed);
-        nativeState(fixture.session).getGame().getFieldModel().setWeather(Weather.NICE);
+        nativeState(fixture.session.engine()).getGame().getFieldModel().setWeather(Weather.NICE);
         return fixture;
     }
 

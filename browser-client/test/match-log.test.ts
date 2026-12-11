@@ -140,14 +140,6 @@ test('renders fan, weather, and injury rolls as current numeric dice with concis
 });
 
 
-test('describes a server size stop without attributing a coach action', () => {
-  const terminal: TranscriptRecord = { index: 1, revision: 1, kind: 'FULL_TIME', actor: 'system', at: 101,
-    decision: { operation: 'sizeLimit', reason: 'MATCH_SIZE_LIMIT' }, native: [],
-    state: { ...state(1, 4), phase: 'FULL_TIME', homeScore: 1, awayScore: 0 } };
-  assert.ok(matchLogLines([terminal]).some(line => line.text === 'Match ended at the server memory limit. Score 1-0.'));
-});
-
-
 test('links identical Multiple Block pools to their own choices in either order', () => {
   const multiple = (revision: number, reports: Record<string, unknown>[]): TranscriptRecord => ({
     ...start, index: revision, revision, kind: 'ACTION',

@@ -17,8 +17,6 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -47,7 +45,6 @@ class JdbcHealthyWorkerMariaDbTest {
 		exercise(true);
 	}
 	private void exercise(boolean realProvider) throws Exception {
-		boolean measureLegacyTail = !realProvider && Boolean.parseBoolean(System.getenv("JDBC_BOUNDS_LEGACY_TAIL"));
 		String base = System.getenv("JDBC_BOUNDS_TEST_URL"), password = System.getenv("JDBC_BOUNDS_TEST_PASSWORD");
 		Assumptions.assumeTrue(base != null && password != null, "Explicit synthetic JDBC bounds database required");
 		if (!base.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_jdbc_bounds_test")) throw new IllegalArgumentException("Only synthetic JDBC bounds schema allowed");
@@ -68,12 +65,9 @@ class JdbcHealthyWorkerMariaDbTest {
 		FantasyFootballServer nativeServer = new FantasyFootballServer(ServerMode.STANDALONE, new Properties());
 		nativeServer.setDebugLog(new DebugLog(nativeServer, logs.resolve("synthetic-worker.log").toFile(), logs.toFile(), 1));
 		nativeServer.setCommunication(new ServerCommunication(nativeServer));
-		LegacyTailWorkerBenchmark legacyTail = measureLegacyTail
-			? new LegacyTailWorkerBenchmark(nativeServer, Boolean.parseBoolean(System.getenv("JDBC_BOUNDS_LEGACY_TAIL_MIXED"))) : null;
 		try {
 		try (Connection connection = DriverManager.getConnection(url, "root", password); Statement sql = connection.createStatement()) {
-			sql.execute("CREATE TABLE ffb_local_schema(version INT PRIMARY KEY)"); sql.execute("INSERT INTO ffb_local_schema VALUES (7)");
-			for (String name : new String[] {"003-prepared-matches", "005-match-recovery", "006-v2-membership", "008-skill-use-preferences", "009-recovery-journal"}) resource(sql, name);
+			new JdbcMatchTestSeed().initialize(sql, true);
 			sql.executeUpdate("INSERT INTO ffb_v2_account VALUES ('" + HOME + "','ACTIVE'),('" + AWAY + "','ACTIVE')");
 			try (java.sql.PreparedStatement identities = connection.prepareStatement("INSERT INTO ffb_v2_identity VALUES (?,?,?,'ACTIVE'),(?,?,?,'ACTIVE')")) {
 				String issuer = realProvider ? "https://securetoken.google.com/dev-moles-under-the-pitch-org" : "synthetic";
@@ -83,18 +77,10 @@ class JdbcHealthyWorkerMariaDbTest {
 			sql.executeUpdate("INSERT INTO ffb_v2_account_scope VALUES ('" + HOME + "','PLAYER'),('" + HOME + "','SPECTATOR'),('" + AWAY + "','PLAYER'),('" + AWAY + "','SPECTATOR')");
 		}
 		// Record a separate complete native warmup; do not disguise JVM/class warmup as steady-state p99.
-		int matches = measureLegacyTail ? LegacyTailWorkerBenchmark.MEASURED_MATCHES : 20;
+		int matches = 20;
 		for (int repeat = -1; repeat < matches; repeat++) {
 			SetupSessionMovementTest.Fixture engine = new SetupSessionMovementTest.Fixture(0, true);
-			engine.advanceToTurn(); engine.session.startSaveResumeRetention(System.currentTimeMillis());
-			String initial = engine.session.recoveryArtifact();
-			String fixtureDirectory = System.getenv("JDBC_BOUNDS_FIXTURE_DIRECTORY");
-			if (fixtureDirectory != null) {
-				Path directory = Path.of(fixtureDirectory); if (!directory.isAbsolute()) throw new IllegalArgumentException("Fixture directory must be absolute");
-				Files.createDirectories(directory); Path fixture = directory.resolve("synthetic-" + Math.max(0, repeat) % 3 + ".json");
-				if (Files.exists(fixture)) initial = Files.readString(fixture); else Files.writeString(fixture, initial);
-			}
-			if (repeat >= 0) fixtureDigests.add(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(initial.getBytes(StandardCharsets.UTF_8))));
+
 			try (JdbcRequestConnections connections = new JdbcRequestConnections(url, "root", password, Boolean.parseBoolean(System.getenv("JDBC_BOUNDS_POOL")))) {
 				JdbcMatchRepository prepared = new JdbcMatchRepository(connections::open);
 				java.util.Map<String, MatchDocument.Request> history = new java.util.LinkedHashMap<>();
@@ -104,13 +90,17 @@ class JdbcHealthyWorkerMariaDbTest {
 				MatchDocument persisted = new MatchDocument(engine.document.matchId, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
 					engine.document.home, engine.document.away, history);
 				prepared.insert(new MatchRepository.Record(persisted.matchId, 3, new MatchJson().storageText(persisted)));
-				JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(connections::open, true);
-				assertTrue(recovery.save(new RecoveryRepository.Record(engine.document.matchId, 1, initial), 0));
+				var store = new CompactMatchStore(connections::open, () -> CompactMatchStore.RESERVATION_BYTES);
+				var seed = new SetupSession(nativeServer, persisted, -2, true, true);
+				seed.startSaveResumeRetention(System.currentTimeMillis());
+				assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(persisted.matchId, 0, seed, null, () -> {}));
+				new JdbcMatchTestSeed().advanceToTurn(store, seed, persisted.matchId);
+				if (repeat >= 0) fixtureDigests.add(store.load(persisted.matchId, null, null).digest());
 				JdbcMatchMembershipRepository membership = new JdbcMatchMembershipRepository(connections);
 				membership.insert(new MatchMembership(engine.document.matchId, HOME, "home")); membership.insert(new MatchMembership(engine.document.matchId, AWAY, "away"));
 				MatchService matchService = new MatchService(prepared, null, new RosterCatalog());
-				SetupApplication application = new SetupApplication(nativeServer, matchService, recovery, true, true);
-				application.configureStorageAdmission(connections::requireAvailable);
+				SetupApplication application = SetupApplication.forLiveMatches(nativeServer, matchService, connections, Clock.systemUTC(),
+					new MatchMemoryBudget(), new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED));
 				application.configureSkillUsePreferences(new SkillUsePreferenceService(new JdbcSkillUsePreferenceRepository(connections), membership));
 				AtomicInteger providerCalls = new AtomicInteger(), nextProviderDelay = new AtomicInteger();
 				JdbcV2PrincipalDirectory directory = new JdbcV2PrincipalDirectory(connections::open, Clock.systemUTC());
@@ -136,40 +126,32 @@ class JdbcHealthyWorkerMariaDbTest {
 				AuthenticatedPrincipal home = realProvider ? requestScope.within(() -> verifier.authenticate(homeBearer)) : new AuthenticatedPrincipal(HOME, EnumSet.of(ApplicationScope.PLAYER, ApplicationScope.SPECTATOR), expires, "synthetic", "home");
 				AuthenticatedPrincipal away = realProvider ? requestScope.within(() -> verifier.authenticate(awayBearer)) : new AuthenticatedPrincipal(AWAY, EnumSet.of(ApplicationScope.PLAYER, ApplicationScope.SPECTATOR), expires, "synthetic", "away");
 				assertEquals(HOME, home.accountId()); assertEquals(AWAY, away.accountId());
-				if (legacyTail != null) {
-					legacyTail.play(repeat, application, matchService, access, home, away, engine.document.matchId);
-				} else {
-					CaptureRequestProbe.Publication publication = requestScope.publication(access, application, home, engine.document.matchId, publicationPeers);
-					JsonObject[] current = {engine.session.reply("load", "ACCEPTED", false, "home").get("state").asObject()};
-					for (int index = 0; index < 43; index++) {
-						JsonObject request = load(engine.document.matchId, "healthy-load-" + index);
-						JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, home, request, current, realProvider);
-						if (index >= 3 && repeat >= 0) loads.add(sample);
-						else warmupLoads.add(sample);
-					}
-					for (int index = 0; index < 10; index++) {
-						JsonObject request = action(engine.document.matchId, "healthy-action-" + index, current[0], requestScope, application);
-						AuthenticatedPrincipal principal = "home".equals(current[0].getString("actor", null)) ? home : away;
-						JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, principal, request, current, realProvider);
-						assertEquals(publicationPeers, sample.getInt("deliveries", -1));
-						if (repeat < 0) warmup.add(sample); else actions.add(sample);
-					}
-					if (realProvider) providerNanos.addAndGet(FirebaseSessionVerification.VALIDITY_NANOS); else nextProviderDelay.set(1000);
-					JsonObject request = action(engine.document.matchId, "cold-provider-action", current[0], requestScope, application);
+				CaptureRequestProbe.Publication publication = requestScope.publication(access, application, home, engine.document.matchId, publicationPeers);
+				JsonObject[] current = {seed.reply("load", "ACCEPTED", false, "home").get("state").asObject()};
+				for (int index = 0; index < 43; index++) {
+					JsonObject request = load(engine.document.matchId, "healthy-load-" + index);
+					JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, home, request, current, realProvider);
+					if (index >= 3 && repeat >= 0) loads.add(sample);
+					else warmupLoads.add(sample);
+				}
+				for (int index = 0; index < 10; index++) {
+					JsonObject request = action(engine.document.matchId, "healthy-action-" + index, current[0], requestScope, application);
 					AuthenticatedPrincipal principal = "home".equals(current[0].getString("actor", null)) ? home : away;
 					JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, principal, request, current, realProvider);
-					if (realProvider) assertEquals(1, sample.getInt("providerCalls", -1));
-					assertTrue(sample.getDouble("executionMs", 0) < 2000); cold.add(sample);
+					assertEquals(publicationPeers, sample.getInt("deliveries", -1));
+					if (repeat < 0) warmup.add(sample); else actions.add(sample);
 				}
+				if (realProvider) providerNanos.addAndGet(FirebaseSessionVerification.VALIDITY_NANOS); else nextProviderDelay.set(1000);
+				JsonObject request = action(engine.document.matchId, "cold-provider-action", current[0], requestScope, application);
+				AuthenticatedPrincipal principal = "home".equals(current[0].getString("actor", null)) ? home : away;
+				JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, principal, request, current, realProvider);
+				if (realProvider) assertEquals(1, sample.getInt("providerCalls", -1));
+				assertTrue(sample.getDouble("executionMs", 0) < 2000); cold.add(sample);
 				}
 			}
 			try (Connection connection = DriverManager.getConnection(url, "root", password); Statement sql = connection.createStatement()) {
-				for (String table : new String[] {"ffb_match_recovery", "ffb_prepared_matches", "ffb_v2_match_members"}) sql.executeUpdate("DELETE FROM " + table);
+				for (String table : new String[] {"compact_chat", "compact_receipt", "compact_record", "compact_state", "ffb_prepared_matches", "ffb_v2_match_members"}) sql.executeUpdate("DELETE FROM " + table);
 			}
-		}
-		if (legacyTail != null) {
-			legacyTail.report(fixtureDigests);
-			return;
 		}
 		JsonObject report = new JsonObject().add("providerMode", realProvider ? "actual DEV Firebase Admin through production bounded transport; explicit cache misses" : "bounded provider double")
 			.add("providerDouble", realProvider ? JsonValue.NULL : JsonValue.valueOf("zero-ms healthy/cache-hit; one 1000-ms cold operation; no production Firebase controls"))
@@ -184,7 +166,7 @@ class JdbcHealthyWorkerMariaDbTest {
 		} finally {
 			nativeServer.shutdownResources();
 			try (Connection connection = DriverManager.getConnection(url, "root", password); Statement sql = connection.createStatement()) {
-				for (String table : new String[] {"ffb_match_recovery_journal", "ffb_match_recovery", "ffb_prepared_matches", "ffb_v2_skill_use_preferences", "ffb_v2_account_scope", "ffb_v2_identity", "ffb_v2_account", "ffb_v2_match_members", "ffb_local_schema"}) sql.execute("DROP TABLE IF EXISTS " + table);
+				for (String table : new String[] {"compact_chat", "compact_receipt", "compact_record", "compact_state", "ffb_prepared_matches", "ffb_v2_skill_use_preferences", "ffb_v2_account_scope", "ffb_v2_identity", "ffb_v2_account", "ffb_v2_match_members", "ffb_local_schema"}) sql.execute("DROP TABLE IF EXISTS " + table);
 			}
 		}
 	}
@@ -230,5 +212,4 @@ class JdbcHealthyWorkerMariaDbTest {
 		return load(id, requestId).set("operation", "action")
 			.add("expectedRevision", state.getInt("revision", -1)).add("actionId", endTurn.get("id"));
 	}
-	private void resource(Statement sql, String name) throws Exception { try (InputStream input = getClass().getResourceAsStream("/local-schema/" + name + ".sql")) { for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)--[^\\r\\n]*", "").split(";")) if (!statement.isBlank()) sql.execute(statement); } }
 }

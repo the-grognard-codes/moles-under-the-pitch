@@ -10,7 +10,7 @@ final class PublicMatchRecord {
     private final PublicMatchFields fields = new PublicMatchFields();
 
     private static final Set<String> OPERATIONS = Set.of("action", "choice", "concede", "confirm",
-        "formation", "movement", "place", "route", "sizeLimit");
+        "formation", "movement", "place", "route");
     private static final Set<String> MODEL_CHANGES = Set.of("fieldModelSetBallCoordinate", "fieldModelSetBallMoving",
         "fieldModelSetBallInPlay", "fieldModelSetPlayerState", "fieldModelSetPlayerCoordinate");
 
@@ -21,8 +21,6 @@ final class PublicMatchRecord {
         JsonObject result = fields.scalars(source, "index", "revision", "kind", "actor", "at");
         fields.object(source, result, "state", state -> board.recorded(state, "home"));
         fields.object(source, result, "decision", this::decision);
-        if (source.get("decision") instanceof JsonObject decision && "sizeLimit".equals(decision.getString("operation", null)))
-            result.get("state").asObject().set("stopReason", MatchStopReason.MATCH_SIZE_LIMIT.name());
         fields.objects(source, result, "native", this::outcome);
         return result;
     }
@@ -33,8 +31,6 @@ final class PublicMatchRecord {
         if (OPERATIONS.contains(operation)) result.add("operation", operation);
         if ("choice".equals(operation) && Set.of("heads", "tails", "receive", "kick").contains(source.getString("optionId", "")))
             result.add("optionId", source.get("optionId"));
-        if ("sizeLimit".equals(operation) && MatchStopReason.MATCH_SIZE_LIMIT.name().equals(source.getString("reason", null)))
-            result.add("reason", MatchStopReason.MATCH_SIZE_LIMIT.name());
         if ("place".equals(operation)) {
             if (source.get("playerId") != null && source.get("playerId").isString()) result.add("playerId", source.get("playerId"));
             fields.object(source, result, "to", fields::square);

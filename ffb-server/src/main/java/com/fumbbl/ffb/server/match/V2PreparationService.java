@@ -21,54 +21,32 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /** V2 account membership and bearer-invitation preparation over immutable R2 match documents. */
 public final class V2PreparationService {
 	private static final long INVITATION_LIFETIME_MS = 60L * 60L * 1000L;
-	private static final int LEGACY_BACKFILL_LIMIT = 4;
-	private static final long LEGACY_CLASSIFICATION_RETRY_MILLIS = 5 * 60_000L;
 	public interface Connections { Connection open() throws SQLException; }
 	private final Connections connections;
 	private final SavedTeamService teams;
 	private final RosterCatalog catalog;
 	private final Clock clock;
 	private final ComputerOpponentService computers;
-	private final JdbcRecoveryRepository recovery;
 	private final MatchJson json = new MatchJson();
 	private final BoundedJsonStorageCodec storageCodec = new BoundedJsonStorageCodec(
 		BoundedJsonStorageCodec.PREPARED_ENCODED_LIMIT, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT);
 	private final SecureRandom random = new SecureRandom();
-	private boolean compactTableMissing;
-	private String lastLegacyComputerMatch = "";
-	private JdbcRecoveryRepository.LegacyComputerWork pendingLegacyComputerWork;
-	private final Map<String, LegacyRetry> legacyRetries = new LinkedHashMap<>();
-
 	public V2PreparationService(Connections connections, SavedTeamService teams, RosterCatalog catalog, Clock clock) {
 		this(connections, teams, catalog, clock, new ComputerOpponentService(null));
 	}
 
 	public V2PreparationService(Connections connections, SavedTeamService teams, RosterCatalog catalog, Clock clock,
 		ComputerOpponentService computers) {
-		this(connections, teams, catalog, clock, computers, new JdbcRecoveryRepository(connections::open, true, true));
-	}
-
-	public V2PreparationService(Connections connections, SavedTeamService teams, RosterCatalog catalog, Clock clock,
-		ComputerOpponentService computers, JdbcRecoveryRepository recovery) {
 		this.connections = connections; this.teams = teams; this.catalog = catalog; this.clock = clock; this.computers = computers;
-		this.recovery = recovery;
-	}
-
-	public static V2PreparationService forLiveMatches(Connections connections, SavedTeamService teams, RosterCatalog catalog,
-		Clock clock, ComputerOpponentService computers) {
-		return new V2PreparationService(connections, teams, catalog, clock, computers, null);
 	}
 
 	public JsonObject handle(String accountId, JsonObject request) {
@@ -127,125 +105,25 @@ public final class V2PreparationService {
 		return computer != null && computer.role.equals(role);
 	}
 
-	public record ComputerInventory(List<String> matches, boolean inventoryPending) {
+	public record ComputerInventory(List<String> matches) {
 		public ComputerInventory { matches = List.copyOf(matches); }
 	}
 
-	private record LegacyCandidate(String matchId, String role, long generation) { }
-	private record LegacyRetry(long generation, long retryAt) { }
-
 	/** Active jobs are replayed when the independent computer process reconnects. */
 	public ComputerInventory activeComputerMatches() throws SQLException {
-		Set<String> result = new LinkedHashSet<>();
-		long now = clock.millis();
-		if (recovery == null) {
-			readCompactComputerMatches(now, result);
-			return new ComputerInventory(result.stream().sorted().toList(), false);
-		}
-		Set<String> unclassified = new HashSet<>();
-		List<LegacyCandidate> legacy = new ArrayList<>();
-		persistLegacyComputerWork();
-		try (Connection connection = connections.open(); PreparedStatement query = connection.prepareStatement(
-			"SELECT p.match_id,computer.role,r.computer_work_until_epoch_ms,r.generation FROM ffb_prepared_matches p "
-				+ "JOIN ffb_v2_match_members computer ON computer.matchid=p.match_id AND computer.account_id=? "
-				+ "JOIN ffb_v2_match_members opponent ON opponent.matchid=p.match_id AND opponent.role<>computer.role "
-				+ "JOIN ffb_match_recovery r ON r.matchid=p.match_id "
-				+ "WHERE p.document_version=3 AND (r.computer_work_until_epoch_ms>? OR r.computer_work_until_epoch_ms IS NULL) ORDER BY p.match_id")) {
+		List<String> result = new ArrayList<>();
+		try (Connection db = connections.open(); var query = db.prepareStatement(
+			"SELECT p.match_id FROM compact_state s JOIN ffb_prepared_matches p ON p.match_id=s.match_id "
+			+ "JOIN ffb_v2_match_members computer ON computer.matchid=p.match_id AND computer.account_id=? "
+			+ "JOIN ffb_v2_match_members opponent ON opponent.matchid=p.match_id AND opponent.role<>computer.role "
+			+ "WHERE p.document_version=3 AND s.storage_version=4 AND s.terminal=0 AND s.computer_work_until>? ORDER BY p.match_id")) {
 			query.setString(1, computers.memberId());
-			query.setLong(2, now);
-			try (ResultSet rows = query.executeQuery()) {
-				while (rows.next()) {
-					String id = rows.getString(1);
-					// Version 3 is activated. Membership is checked again against the frozen seat on load.
-					result.add(id);
-					rows.getLong(3);
-					if (!rows.wasNull()) continue;
-					unclassified.add(id);
-					long generation = rows.getLong(4);
-					LegacyRetry retry = legacyRetries.get(id);
-					if (retry == null || generation != retry.generation() || now >= retry.retryAt())
-						legacy.add(new LegacyCandidate(id, rows.getString(2), generation));
-				}
+			query.setLong(2, clock.millis());
+			try (var rows = query.executeQuery()) {
+				while (rows.next()) result.add(rows.getString(1));
 			}
 		}
-		readCompactComputerMatches(now, result);
-		legacyRetries.keySet().retainAll(unclassified);
-		// Use the snapshot for every dispatcher. Only a successful CAS can remove a legacy job from it.
-		legacy.sort(Comparator.comparing(candidate -> candidate.matchId().compareTo(lastLegacyComputerMatch) <= 0));
-		int limit = Math.min(LEGACY_BACKFILL_LIMIT, legacy.size());
-		boolean deferred = legacy.size() > limit;
-		for (int index = 0; index < limit && pendingLegacyComputerWork == null; index++) {
-			LegacyCandidate candidate = legacy.get(index);
-			lastLegacyComputerMatch = candidate.matchId();
-			JdbcRecoveryRepository.LegacyComputerWork work;
-			try {
-				work = classifyLegacyComputerWork(candidate);
-			} catch (SQLException unavailable) {
-				deferred = true;
-				new MatchPersistenceLog().rejected("computer-inventory-backfill", candidate.matchId(), null, unavailable);
-				break;
-			} catch (RuntimeException invalid) {
-				// Leave the job eligible while the normal recovery path handles the authoritative load.
-				legacyRetries.put(candidate.matchId(), new LegacyRetry(candidate.generation(), now + LEGACY_CLASSIFICATION_RETRY_MILLIS));
-				new MatchPersistenceLog().coldComputerLoadFallback("computer-inventory-backfill", candidate.matchId(), invalid);
-				continue;
-			}
-			legacyRetries.remove(candidate.matchId());
-			pendingLegacyComputerWork = work;
-			if (!persistLegacyComputerWork()) deferred = true;
-			else if (work.workUntil() <= now) result.remove(candidate.matchId());
-		}
-		return new ComputerInventory(result.stream().sorted().toList(), deferred || pendingLegacyComputerWork != null);
-	}
-
-	private void readCompactComputerMatches(long now, Set<String> result) throws SQLException {
-		if (!compactTableMissing) {
-			try (Connection db = connections.open(); var query = db.prepareStatement(
-				"SELECT p.match_id FROM compact_state s JOIN ffb_prepared_matches p ON p.match_id=s.match_id "
-				+ "JOIN ffb_v2_match_members computer ON computer.matchid=p.match_id AND computer.account_id=? "
-				+ "JOIN ffb_v2_match_members opponent ON opponent.matchid=p.match_id AND opponent.role<>computer.role "
-				+ "WHERE p.document_version=3 AND s.storage_version=4 AND s.terminal=0 AND s.computer_work_until>? ORDER BY p.match_id")) {
-				query.setString(1, computers.memberId());
-				query.setLong(2, now);
-				try (var rows = query.executeQuery()) {
-					while (rows.next()) result.add(rows.getString(1));
-				}
-			} catch (SQLException error) {
-				if (recovery == null || error.getErrorCode() != 1146) throw error;
-				compactTableMissing = true;
-			}
-		}
-	}
-
-	private JdbcRecoveryRepository.LegacyComputerWork classifyLegacyComputerWork(LegacyCandidate candidate)
-		throws SQLException {
-		String id = candidate.matchId();
-		recovery.beginLegacyComputerClassification(id);
-		// A match can complete between inventory and classification. Read only the active version.
-		try (Connection connection = connections.open(); PreparedStatement query = connection.prepareStatement(
-			"SELECT document_json FROM ffb_prepared_matches WHERE match_id=? AND document_version=3")) {
-			query.setString(1, id);
-			try (ResultSet rows = query.executeQuery()) {
-				if (!rows.next() || !verifiedComputerRole(json.decode(
-					recovery.decodeLegacyComputerDocument(storageCodec, rows.getString(1)), 3), candidate.role()))
-					return new JdbcRecoveryRepository.LegacyComputerWork(id, candidate.generation(), 0);
-			}
-		}
-		return recovery.readLegacyComputerWork(candidate.matchId());
-	}
-
-	private boolean persistLegacyComputerWork() {
-		JdbcRecoveryRepository.LegacyComputerWork work = pendingLegacyComputerWork;
-		if (work == null) return false;
-		try {
-			boolean updated = recovery.backfillComputerWork(work);
-			pendingLegacyComputerWork = null;
-			return updated;
-		} catch (SQLException unavailable) {
-			// Keep only the bounded metadata so a subsequent refresh can retry with a fresh JDBC budget.
-			new MatchPersistenceLog().rejected("computer-inventory-backfill", work.matchId(), null, unavailable);
-			return false;
-		}
+		return new ComputerInventory(result);
 	}
 
 	/** A disconnect tracker must grant this permission; clients cannot express it through {@link #handle}. */

@@ -22,7 +22,7 @@ class PreviewCopyWorkloadTest {
     @EnabledIfEnvironmentVariable(named = "PREVIEW_COPY_WORKLOAD", matches = "true")
     void measureCopyAtRevision50AndBeforeFullTime() throws Exception {
         PreviewCopyFixture fixture = new PreviewCopyFixture();
-        SetupSession session = fixture.match.session;
+        CompactSessionFixture session = fixture.match.session;
         JsonObject view = fixture.turn;
         JsonObject early = null, late = null;
         int lateRevision = -1;

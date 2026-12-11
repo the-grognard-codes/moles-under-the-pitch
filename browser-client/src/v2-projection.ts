@@ -57,10 +57,6 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
   }
   if ((message.type === 'coachRecord' || message.type === 'spectatorChange') && Object.hasOwn(message, 'keyframe'))
     allowed.push('keyframe');
-  if (message.type === 'computer' && Object.hasOwn(message, 'inventoryPending')) {
-    if (message.code !== 'READY' || message.inventoryPending !== true) throw Error('Invalid computer inventory continuation');
-    allowed.push('inventoryPending');
-  }
   if (computer && message.type === 'setupState' && Object.hasOwn(message, 'storageGeneration')) {
     if (!Number.isSafeInteger(message.storageGeneration) || Number(message.storageGeneration) < 1) throw Error('Invalid storage generation');
     allowed.push('storageGeneration');

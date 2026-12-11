@@ -35,7 +35,7 @@ export function decodeTranscript(json: string, allowLive = false, coachPage = fa
     || typeof response.matchId !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(response.matchId))
     throw Error('Invalid transcript response');
   const page = object(response.page, ['formatVersion', 'from', 'next', 'total', 'records']);
-  const maximum = coachPage ? 2_147_483_647 : 8193;
+  const maximum = 2_147_483_647;
   const from = integer(page.from, maximum), next = integer(page.next, maximum), total = integer(page.total, maximum);
   if (page.formatVersion !== 2 || next < from || next > total || !Array.isArray(page.records)
     || page.records.length > 8 || page.records.length !== next - from) throw Error('Invalid transcript page');
@@ -44,12 +44,8 @@ export function decodeTranscript(json: string, allowLive = false, coachPage = fa
   let priorCommand = 0;
   const records = page.records.map((entry, offset) => {
     const record = object(entry, ['index', 'revision', 'kind', 'actor', 'at', 'decision', 'native', 'state', ...(entry && typeof entry === 'object' && 'presentation' in entry ? ['presentation'] : [])]);
-    const systemSizeLimit = record.actor === 'system' && record.kind === 'FULL_TIME'
-      && record.decision !== null && typeof record.decision === 'object'
-      && (record.decision as Record<string, unknown>).operation === 'sizeLimit'
-      && (record.decision as Record<string, unknown>).reason === 'MATCH_SIZE_LIMIT';
     if (record.index !== from + offset || record.revision !== record.index
-      || (record.index === 0 ? record.actor !== 'system' : record.actor !== 'home' && record.actor !== 'away' && !systemSizeLimit)
+      || (record.index === 0 ? record.actor !== 'system' : record.actor !== 'home' && record.actor !== 'away')
       || !['START', 'ACTION', 'SELECTION', 'TOUCHDOWN', 'HALFTIME', 'FULL_TIME'].includes(record.kind as string))
       throw Error('Invalid transcript record');
     if (record.index === 0 ? record.kind !== 'START' : record.kind === 'START') throw Error('Invalid transcript start');

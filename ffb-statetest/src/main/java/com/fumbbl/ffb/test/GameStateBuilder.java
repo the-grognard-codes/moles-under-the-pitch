@@ -8,6 +8,7 @@ import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.factory.SkillFactory;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Keyword;
+import com.fumbbl.ffb.model.Roster;
 import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.model.RosterPosition;
 import com.fumbbl.ffb.model.Team;
@@ -20,9 +21,13 @@ import com.fumbbl.ffb.server.step.generator.Select;
 import com.fumbbl.ffb.server.step.generator.SequenceGenerator;
 import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
 
+import com.eclipsesource.json.JsonArray;
+
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 public class GameStateBuilder {
@@ -151,6 +156,23 @@ public class GameStateBuilder {
 		}
 	}
 
+	/** Give synthetic rule fixtures the same serializable roster boundary as prepared matches. */
+	private void attachRoster(Team team) {
+		if (team == null) return;
+		Map<String, RosterPosition> positions = new LinkedHashMap<>();
+		for (PlayerDef definition : playerDefs) {
+			RosterPosition position = definition.player.getPosition();
+			if (definition.team == team && position != null) positions.putIfAbsent(position.getId(), position);
+		}
+		Roster roster = new Roster();
+		roster.setId(team.getId());
+		roster.setName(team.getName());
+		JsonArray nativePositions = new JsonArray();
+		for (RosterPosition position : positions.values()) nativePositions.add(position.toJsonValue());
+		var serialized = roster.toJsonValue().asObject().set("positionArray", nativePositions);
+		team.updateRoster(roster.initFrom(game.getRules(), serialized), false, game.getRules());
+	}
+
 	public GameState build() {
 		if (!ruleSet) {
 			game.getOptions().addOption(
@@ -159,6 +181,8 @@ public class GameStateBuilder {
 		game.initializeRules();
 		gameState.initRulesDependentMembers();
 		SkillFactory skillFactory = game.getFactory(FactoryType.Factory.SKILL);
+		attachRoster(game.getTeamHome());
+		attachRoster(game.getTeamAway());
 		for (PlayerDef pd : playerDefs) {
 			pd.applySkills(skillFactory);
 		}

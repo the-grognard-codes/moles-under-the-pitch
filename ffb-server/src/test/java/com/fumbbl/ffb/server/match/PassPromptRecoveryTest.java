@@ -53,7 +53,7 @@ class PassPromptRecoveryTest {
 			try (var fixture = new BogrukEngineFixture(homeRoster, awayRoster, 43, false, BogrukEngineFixture.Mode.MEASURED)) {
 				pauseDuringPass(fixture, false, hailMary);
 				assertPassReroll(fixture, hailMary ? StepId.HAIL_MARY_PASS : StepId.PASS);
-				SetupSession restored = restore(fixture);
+				CompactSessionFixture restored = restore(fixture);
 				if (hailMary) {
 					JsonObject currentStep = checkpoint(restored).get("native").asObject().get("currentStep").asObject();
 					var rules = fixture.nativeState().getGame().getRules();
@@ -70,7 +70,7 @@ class PassPromptRecoveryTest {
 			GameState state = fixture.nativeState();
 			assertEquals(TurnMode.PASS_BLOCK, state.getGame().getTurnMode());
 			assertTrue(state.getGame().getDialogParameter() instanceof DialogPassBlockParameter);
-			SetupSession restored = restore(fixture);
+			CompactSessionFixture restored = restore(fixture);
 			if (accept) {
 				compareAction(fixture.session, restored, "away", hasKind("onTheBall"));
 				compareAction(fixture.session, restored, "away", hasKind("reactionMove"));
@@ -126,7 +126,7 @@ class PassPromptRecoveryTest {
 	}
 
 	private void advanceToHomeTurn(BogrukEngineFixture fixture) {
-		SetupSession session = fixture.session;
+		CompactSessionFixture session = fixture.session;
 		for (int index = 0; index < 40; index++) {
 			String role = view(session, "home").getString("actor", null);
 			JsonObject current = view(session, role);
@@ -154,13 +154,13 @@ class PassPromptRecoveryTest {
 		assertEquals(ReRolledActions.PASS, dialog.getReRolledAction());
 	}
 
-	private SetupSession restore(BogrukEngineFixture fixture) {
-		SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+	private CompactSessionFixture restore(BogrukEngineFixture fixture) {
+		CompactSessionFixture restored = fixture.session.restart();
 		assertSameCoachViews(fixture.session, restored);
 		return restored;
 	}
 
-	private void compareAction(SetupSession live, SetupSession restored, String role, Predicate<JsonObject> choice) {
+	private void compareAction(CompactSessionFixture live, CompactSessionFixture restored, String role, Predicate<JsonObject> choice) {
 		JsonObject request = actionRequest(view(live, role), choice);
 		apply(live, role, request);
 		apply(restored, role, request);
@@ -168,27 +168,27 @@ class PassPromptRecoveryTest {
 		JsonObject expected = checkpoint(live);
 		JsonObject actual = checkpoint(restored);
 		assertEquals(expected.get("dice"), actual.get("dice"), "Recovery must consume the same dice");
-		assertEquals(reports(expected), reports(actual), "Recovery must reveal the same outcomes");
+		assertEquals(reports(live), reports(restored), "Recovery must reveal the same outcomes");
 	}
 
-	private List<JsonValue> reports(JsonObject checkpoint) {
-		// The native log also contains wall-clock samples and model changes. Compare the gameplay reports.
-		return checkpoint.get("native").asObject().get("gameLog").asObject().get("commandArray").asArray()
+	private List<JsonValue> reports(CompactSessionFixture fixture) {
+		var page = fixture.transcriptPage(fixture.revision(), 1);
+		return page.get("records").asArray().get(0).asObject().get("native").asArray()
 			.values().stream().map(command -> command.asObject().get("reportList"))
 			.filter(report -> report != null && !report.isNull()).toList();
 	}
 
-	private void assertSameCoachViews(SetupSession live, SetupSession restored) {
+	private void assertSameCoachViews(CompactSessionFixture live, CompactSessionFixture restored) {
 		for (String role : List.of("home", "away")) {
 			assertEquals(view(live, role), view(restored, role), role + " coach's view and choices must match");
 		}
 	}
 
-	private JsonObject checkpoint(SetupSession session) {
-		return JsonObject.readFrom(session.recoveryArtifact()).get("payload").asObject();
+	private JsonObject checkpoint(CompactSessionFixture session) {
+		return JsonObject.readFrom(session.snapshot());
 	}
 
-	private JsonObject view(SetupSession session, String role) {
+	private JsonObject view(CompactSessionFixture session, String role) {
 		return session.reply("load", "ACCEPTED", false, role).get("state").asObject();
 	}
 
@@ -202,7 +202,7 @@ class PassPromptRecoveryTest {
 			.add("expectedRevision", revision).add("actionId", actionId);
 	}
 
-	private void apply(SetupSession session, String role, JsonObject request) {
+	private void apply(CompactSessionFixture session, String role, JsonObject request) {
 		JsonObject response = session.apply(role, request);
 		assertEquals("ACCEPTED", response.getString("code", null), request::toString);
 	}

@@ -141,8 +141,7 @@
           "optional": {}
         },
         "phaseCursor": "@phaseCursor",
-        "blockContext": "@blockContext",
-        "stopReason": ["MATCH_SIZE_LIMIT"]
+        "blockContext": "@blockContext"
       }
     },
     "patch": {
@@ -222,11 +221,10 @@
               "optional": {}
             },
             "phaseCursor": "@phaseCursor",
-            "blockContext": "@blockContext",
-            "stopReason": ["MATCH_SIZE_LIMIT"]
+            "blockContext": "@blockContext"
           }
         },
-        "removeSections": ["list",["activePlayerAction","ball","passing","kickPreview","kickoff","driveTracker","blockContext","stopReason"],8],
+        "removeSections": ["list",["activePlayerAction","ball","passing","kickPreview","kickoff","driveTracker","blockContext"],7],
         "players": ["list","@player",32],
         "removePlayers": ["list","id",32]
       },
@@ -243,10 +241,9 @@
         "decision": [
           "nullable",
           {
-            "required": {"operation":["action","choice","concede","confirm","formation","movement","place","route","sizeLimit"]},
+            "required": {"operation":["action","choice","concede","confirm","formation","movement","place","route"]},
             "optional": {
               "optionId": ["heads","tails","receive","kick"],
-              "reason": ["MATCH_SIZE_LIMIT"],
               "playerId": "id",
               "playerIds": ["list","id",32],
               "to": "@square",

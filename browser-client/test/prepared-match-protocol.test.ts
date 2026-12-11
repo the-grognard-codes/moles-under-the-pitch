@@ -15,7 +15,7 @@ test('enforces response and lifecycle invariants', () => { for (const invalid of
 test('allows only the durable revision-three activated lifecycle', () => { const activated = { ...response, document: { ...response.document, documentVersion: 3, lifecycle: 'ACTIVATED', away: member('away') } }; assert.equal(decodePreparedMatch(JSON.stringify(activated)).document?.lifecycle, 'ACTIVATED'); assert.throws(() => decodePreparedMatch(JSON.stringify({ ...activated, document: { ...activated.document, documentVersion: 2 } }))); });
 test('decodes the public terminal format while retaining format-one revisions', () => { const completed = { ...response, document: { ...response.document, formatVersion: 2, documentVersion: 4, lifecycle: 'COMPLETED', away: member('away') } }; assert.equal(decodePreparedMatch(JSON.stringify(completed)).document?.lifecycle, 'COMPLETED'); assert.throws(() => decodePreparedMatch(JSON.stringify({ ...completed, document: { ...completed.document, formatVersion: 1 } }))); });
 test('accepts bounded recovery errors without accepting unknown codes', () => {
-  for (const code of ['RECOVERY_UNSUPPORTED', 'RECOVERY_CORRUPT', 'RECOVERY_LIMIT']) {
+  for (const code of ['RECOVERY_UNSUPPORTED', 'RECOVERY_CORRUPT', 'RECOVERY_LIMIT', 'RETENTION_LIMIT', 'STORAGE_UNAVAILABLE']) {
     assert.equal(decodePreparedMatch(JSON.stringify({ ...response, code, callerRole: null, recoveryMatchId: null, document: null })).code, code);
   }
   assert.throws(() => decodePreparedMatch(JSON.stringify({ ...response, code: 'RECOVERY_UNKNOWN', callerRole: null, recoveryMatchId: null, document: null })));

@@ -1,5 +1,8 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SetupSession;
+
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.LeaderState;
@@ -15,13 +18,13 @@ import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.TurnData;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.MatchService;
-import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.mechanic.bb2025.RollMechanic;
 import com.fumbbl.ffb.server.mechanic.bb2025.StateMechanic;
 import com.fumbbl.ffb.server.step.bb2025.StepEndTurn;
 import com.fumbbl.ffb.server.step.bb2025.move.StepPickUp;
 import com.fumbbl.ffb.util.UtilBox;
 
+import com.eclipsesource.json.Json;
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
@@ -67,8 +70,8 @@ class RerollAccountingTest {
 				assertEquals(LeaderState.NONE, turn.getLeaderState());
 			}
 			TestRolls.on(state).general(1, mode.equals("mascot-fallback") || mode.equals("mascot-failure-only") ? 1 : 6, 6, 6, 6, 6);
-			SetupSession session = new SetupSessionTest().session(11, true);
-			Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session, state);
+			CompactSessionFixture session = new SetupSessionTest().session(11, true);
+			Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session.engine(), state);
 			String role = home ? "home" : "away", other = home ? "away" : "home";
 			submit(session, role, "declarePass"); submit(session, role, "move-9-7");
 			JsonObject offered = view(session, role);
@@ -101,7 +104,8 @@ class RerollAccountingTest {
 				.add("accepted", accepted).add("otherCoach", passive).add("spectator", spectator).add("offeredReports", offeredReports).add("acceptedReports", reports).add("reports", reports).add("before", before).add("after", turn.getReRolls()));
 		}
 		String json = journeys.toString(); Files.write(Paths.get("target", "adr0003-reroll-accounting.json"), json.getBytes(StandardCharsets.UTF_8));
-		assertTrue(new String(Files.readAllBytes(Paths.get("..", "browser-client", "test", "fixtures", "adr0003-reroll-accounting.json")), StandardCharsets.UTF_8).equals(json), "Native accounting fixture differs; inspect target/adr0003-reroll-accounting.json");
+		JsonValue expected = Json.parse(Files.readString(Paths.get("..", "browser-client", "test", "fixtures", "adr0003-reroll-accounting.json")));
+		ProjectionFixtureParity.assertFields(expected, journeys, "adr0003-reroll-accounting");
 	}
 	@Test void namedTeamSourcesCannotBypassBrilliantCoaching() throws Exception {
 		for (boolean home : new boolean[] {true, false}) for (ReRollSource source : new ReRollSource[] {
@@ -179,15 +183,16 @@ class RerollAccountingTest {
 			.withTeam(!home, team -> team.player("opponent", player -> player.at(20, 7).stats(6, 3, 3, 4, 9))).build();
 		return state;
 	}
-	private JsonArray reports(SetupSession session, int revision) {
+	private JsonArray reports(CompactSessionFixture session, int revision) {
 		JsonArray reports = new JsonArray();
+		String matchId = session.spectatorView().getString("matchId", "");
 		for (JsonValue sync : session.transcriptPage(revision, 1).get("records").asArray().get(0).asObject().get("native").asArray())
 			for (JsonValue report : sync.asObject().get("reportList").asObject().get("reports").asArray())
-				if (report.asObject().getString("reportId", "").equals("reRoll") || report.asObject().getString("reportId", "").equals("mascotUsed") || report.asObject().getString("reportId", "").equals("pickUpRoll")) reports.add(report);
+				if (report.asObject().getString("reportId", "").equals("reRoll") || report.asObject().getString("reportId", "").equals("mascotUsed") || report.asObject().getString("reportId", "").equals("pickUpRoll")) reports.add(ProjectionFixtureParity.legacyTeamIds(report.asObject(), matchId));
 		return reports;
 	}
 	private JsonObject normalize(JsonObject view) { return view.set("matchId", "00000000-0000-0000-0000-000000000118"); }
-	private JsonObject view(SetupSession session, String role) { return normalize(session.reply("load", "ACCEPTED", false, role).get("state").asObject()); }
+	private JsonObject view(CompactSessionFixture session, String role) { return normalize(session.reply("load", "ACCEPTED", false, role).get("state").asObject()); }
 	private JsonObject find(JsonObject view, String suffix) { for (JsonValue item : view.get("actions").asArray()) if (item.asObject().getString("kind", "").equals(suffix) || item.asObject().getString("id", "").endsWith(":" + suffix)) return item.asObject(); throw new AssertionError("Missing " + suffix); }
-	private void submit(SetupSession session, String role, String action) { JsonObject view = view(session, role); assertEquals("ACCEPTED", session.apply(role, new JsonObject().add("operation", "action").add("requestId", UUID.randomUUID().toString()).add("expectedRevision", view.get("revision")).add("actionId", find(view, action).get("id"))).getString("code", null)); }
+	private void submit(CompactSessionFixture session, String role, String action) { JsonObject view = view(session, role); assertEquals("ACCEPTED", session.apply(role, new JsonObject().add("operation", "action").add("requestId", UUID.randomUUID().toString()).add("expectedRevision", view.get("revision")).add("actionId", find(view, action).get("id"))).getString("code", null)); }
 }

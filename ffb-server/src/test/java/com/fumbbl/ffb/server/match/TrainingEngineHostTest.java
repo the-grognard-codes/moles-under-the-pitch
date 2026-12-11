@@ -7,11 +7,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -64,19 +61,4 @@ class TrainingEngineHostTest {
 		}
 	}
 
-	@Test
-	void captureWritesEachTerminalArtifactOnce(@TempDir Path directory) throws Exception {
-		try (BogrukEngineFixture fixture = new BogrukEngineFixture("Human", "Orc", 43, true, BogrukEngineFixture.Mode.MEASURED)) {
-			StateSyncFixtureCapture capture = new StateSyncFixtureCapture(directory);
-			capture.start(fixture.session);
-			fixture.session.endForSizeLimit(System.currentTimeMillis());
-			capture.advance(fixture.session, fixture.document.matchId);
-			JsonObject late = JsonObject.readFrom(Files.readString(directory.resolve("late.json"))).get("payload").asObject();
-			JsonObject terminal = JsonObject.readFrom(Files.readString(directory.resolve("terminal.json"))).get("payload").asObject();
-			assertEquals(0, late.getInt("revision", -1));
-			assertEquals(1, terminal.getInt("revision", -1));
-			assertTrue(terminal.getBoolean("pendingTerminal", false));
-			assertEquals("[]", Files.readString(directory.resolve("move-timing.json")));
-		}
-	}
 }

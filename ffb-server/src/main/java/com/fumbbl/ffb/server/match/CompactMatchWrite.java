@@ -4,11 +4,13 @@ import com.eclipsesource.json.JsonObject;
 
 /** Immutable handoff from the engine worker to the compact snapshot store. */
 record CompactMatchWrite(String snapshot, Capture capture) {
+    static final int SNAPSHOT_LIMIT = 64 * 1024 * 1024;
+
     enum Result { DURABLE, FAILED, UNKNOWN, CONFLICT }
 
     /** Native outcomes are serialized at capture, before a later command can change referenced state. */
     record Capture(int revision, int lastCapturedCommand, String nativeOutcomes, Format4Records.Encoded format4,
-        MatchHistory.TurnIndexEntry turn) {
+        MatchRecordHistory.TurnIndexEntry turn) {
         String record() { return format4.record(); }
         String keyframe() { return format4.keyframe(); }
     }

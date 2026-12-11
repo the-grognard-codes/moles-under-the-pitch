@@ -10,9 +10,9 @@ import com.fumbbl.ffb.server.local.BrowserSavedTeamJson;
 import com.fumbbl.ffb.server.local.BrowserV2Adapter;
 import com.fumbbl.ffb.server.match.JdbcMatchMembershipRepository;
 import com.fumbbl.ffb.server.match.JdbcMatchRepository;
-import com.fumbbl.ffb.server.match.JdbcRecoveryRepository;
 import com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectory;
-import com.fumbbl.ffb.server.match.MatchRepository;
+import com.fumbbl.ffb.server.match.MatchMemoryBudget;
+import com.fumbbl.ffb.server.match.MatchSafetyJournal;
 import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.PublicMatchView;
@@ -46,19 +46,18 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** Legacy format-2 MariaDB contract at marker 12 and native engine; provider authentication is an explicit test double. */
+/** Format-4 MariaDB contract at marker 14 and native engine; provider authentication is an explicit test double. */
 class V2RuntimeIntegrationTest {
-	private static final int SCHEMA_VERSION = 12;
+	private static final int SCHEMA_VERSION = 14;
 
 	@Test void twoAccountsAndViewerShareNativeStateAndRecoverWithoutReexecuting() throws Exception {
 		String url = ContractDatabase.url("M6_TEST_JDBC_URL");
-		assumeTrue(url != null, "Opt-in isolated marker-12 database required");
+		assumeTrue(url != null, "Opt-in isolated marker-14 database required");
 		assertTrue(url.startsWith("jdbc:mariadb://127.0.0.1:"));
 		String password = new String(Files.readAllBytes(Paths.get(System.getenv("M6_TEST_PASSWORD_FILE"))), StandardCharsets.UTF_8).trim();
 		JdbcConnections connections = () -> DriverManager.getConnection(url, ContractDatabase.user(), password);
@@ -92,13 +91,12 @@ class V2RuntimeIntegrationTest {
 		assertTrue(send(adapter, viewer, spectatorChat).getBoolean("duplicate", false));
 		assertEquals(1, send(adapter, home, request("matchChat").add("operation", "load").add("matchId", match)
 			.add("from", 0).add("limit", 32)).get("page").asObject().getInt("total", -1));
-		JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(connections::open);
-		String before = recovery.find(match).json;
+		String before = checkpoint(connections, match).snapshot();
 		JsonObject choice = request("setup").add("operation", "choice").add("matchId", match)
 			.add("expectedRevision", initial.get("revision")).add("promptId", initial.get("prompt").asObject().get("id"))
 			.add("optionId", "heads");
 		assertEquals("NOT_FOUND", send(adapter, viewer, choice).getString("code", null));
-		assertEquals(before, recovery.find(match).json);
+		assertEquals(before, checkpoint(connections, match).snapshot());
 		Peer actor = "home".equals(initial.getString("actor", null)) ? home : away;
 		JsonObject changed = send(adapter, actor, choice); accepted(changed);
 		assertEquals("coachOffer", changed.getString("type", null));
@@ -106,7 +104,7 @@ class V2RuntimeIntegrationTest {
 		JsonObject state = send(adapter, actor, load(match)).get("state").asObject();
 		assertEquals(changed.getInt("revision", -1), state.getInt("revision", -2));
 		assertSpectatorParity(state, send(adapter, viewer, watch(match)).get("state").asObject());
-		String after = recovery.find(match).json;
+		String after = checkpoint(connections, match).snapshot();
 		BrowserV2Adapter recreated = runtime(connections, run);
 		Peer restoredViewer = new Peer(), restoredActor = new Peer();
 		authenticate(recreated, restoredViewer, "viewer");
@@ -118,7 +116,7 @@ class V2RuntimeIntegrationTest {
 		assertEquals("Watching live", chatAfterRestart.get("page").asObject().get("messages").asArray().get(0).asObject().getString("text", null));
 		authenticate(recreated, restoredActor, actor == home ? "home" : "away");
 		JsonObject repeated = send(recreated, restoredActor, choice); accepted(repeated); assertTrue(repeated.getBoolean("duplicate", false));
-		assertEquals(after, recovery.find(match).json);
+		assertEquals(after, checkpoint(connections, match).snapshot());
 		// Reach actual setup, persist the default formation, then reconstruct a fresh runtime.
 		Peer restoredOther = new Peer(); authenticate(recreated, restoredOther, actor == home ? "away" : "home");
 		Peer receiver = state.getString("actor", null).equals(initial.getString("actor", null)) ? restoredActor : restoredOther;
@@ -132,15 +130,15 @@ class V2RuntimeIntegrationTest {
 		int placed = 0;
 		for (com.eclipsesource.json.JsonValue player : deployedState.get("players").asArray()) if (!player.asObject().get("x").isNull()) placed++;
 		assertEquals(11, placed);
-		String deployedArtifact = recovery.find(match).json;
+		String deployedArtifact = checkpoint(connections, match).snapshot();
 		BrowserV2Adapter finalRuntime = runtime(connections, run); Peer finalViewer = new Peer(); authenticate(finalRuntime, finalViewer, "viewer");
 		JsonObject finalState = send(finalRuntime, finalViewer, watch(match)); accepted(finalState);
 		assertSpectatorParity(deployedState, finalState.get("state").asObject());
-		assertEquals(deployedArtifact, recovery.find(match).json);
+		assertEquals(deployedArtifact, checkpoint(connections, match).snapshot());
 		System.out.println("V2 native integration PASS: match=" + match + ", revision=" + deployedState.getInt("revision", -1) + ", preparation-notification/default-setup/recovery/exact-retry=true");
 	}
 
-	@Test void lostResultAcknowledgementPublishesFullTimeOnceAndExactRetryKeepsTheCheckpoint() throws Exception {
+	@Test void rolledBackTerminalCommitPublishesFullTimeOnceAfterRetry() throws Exception {
 		assertTerminalPublication(false);
 	}
 
@@ -150,7 +148,7 @@ class V2RuntimeIntegrationTest {
 
 	private void assertTerminalPublication(boolean loseCheckpointAcknowledgement) throws Exception {
 		String url = ContractDatabase.url("M6_TEST_JDBC_URL");
-		assumeTrue(url != null, "Opt-in isolated marker-12 database required");
+		assumeTrue(url != null, "Opt-in isolated marker-14 database required");
 		assertTrue(url.startsWith("jdbc:mariadb://127.0.0.1:"));
 		String password = new String(Files.readAllBytes(Paths.get(System.getenv("M6_TEST_PASSWORD_FILE"))), StandardCharsets.UTF_8).trim();
 		JdbcConnections connections = () -> DriverManager.getConnection(url, ContractDatabase.user(), password);
@@ -161,29 +159,10 @@ class V2RuntimeIntegrationTest {
 		String run = UUID.randomUUID().toString();
 		RosterCatalog catalog = new RosterCatalog(); Clock clock = Clock.systemUTC();
 		SavedTeamService teams = new SavedTeamService(new JdbcSavedTeamRepository(connections::open, true), catalog);
-		MatchRepository durable = new JdbcMatchRepository(connections::open);
-		boolean[] loseResultAcknowledgement = {!loseCheckpointAcknowledgement};
-		int[] completionWrites = {0};
-		MatchRepository faulting = new MatchRepository() {
-			public Record find(String id) throws SQLException { return durable.find(id); }
-			public void insert(Record record) throws SQLException { durable.insert(record); }
-			public boolean replace(Record record, int expected) throws SQLException {
-				boolean replaced = durable.replace(record, expected);
-				if (record.documentVersion == 4 && replaced) {
-					completionWrites[0]++;
-					if (loseResultAcknowledgement[0]) {
-						loseResultAcknowledgement[0] = false;
-						throw new OutcomeUnknown(record, new SQLException("simulated lost acknowledgement after real commit"));
-					}
-				}
-				return replaced;
-			}
-		};
-		MatchService matches = new MatchService(faulting, teams, catalog);
+		MatchService matches = new MatchService(new JdbcMatchRepository(connections::open), teams, catalog);
 		var pendingCheckpointFault = new AtomicReference<SetupSession>();
-		JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(
-			() -> recoveryConnection(connections.open(), pendingCheckpointFault));
-		SetupApplication setup = new SetupApplication(new TestServer().getServer(), matches, recovery, true, true);
+		JdbcConnections faulting = () -> recoveryConnection(connections.open(), pendingCheckpointFault, loseCheckpointAcknowledgement);
+		SetupApplication setup = runtimeSetup(matches, faulting, clock);
 		JdbcV2PrincipalDirectory directory = new JdbcV2PrincipalDirectory(connections::open, clock);
 		V2PrincipalAuthenticator verifier = bearer -> {
 			try { return directory.authenticate(new VerifiedIdentity("local-test-issuer", run + "-" + bearer, clock.millis() + 3600000)); }
@@ -210,7 +189,7 @@ class V2RuntimeIntegrationTest {
 		JsonObject view = initial, terminalRequest = null;
 		Peer terminalActor = null, opponent = null;
 		int peerFrames = -1, viewerFrames = -1;
-		if (loseCheckpointAcknowledgement) pendingCheckpointFault.set(session);
+		pendingCheckpointFault.set(session);
 		for (int index = 0; index < 160 && !session.isComplete(); index++) {
 			JsonObject next = request("setup").add("matchId", match);
 			String role = view.getString("actor", null);
@@ -238,17 +217,16 @@ class V2RuntimeIntegrationTest {
 			Peer other = acting == home ? away : home;
 			int beforePeer = other.unsolicited.size(), beforeViewer = viewer.unsolicited.size();
 			JsonObject response = send(adapter, acting, next);
-			if ("MATCH_OUTCOME_UNKNOWN".equals(response.getString("code", null))) {
-				assertTrue(loseCheckpointAcknowledgement);
-				assertEquals(beforePeer, other.unsolicited.size());
-				assertEquals(beforeViewer, viewer.unsolicited.size());
-				assertEquals(0, completionWrites[0]);
-			} else {
+			if (pendingCheckpointFault.get() != null) {
 				accepted(response);
 				view = send(adapter, acting, load(match)).get("state").asObject();
-				if (!"FULL_TIME".equals(view.getString("phase", null))) continue;
-				assertFalse(loseCheckpointAcknowledgement);
+				continue;
 			}
+			assertEquals(loseCheckpointAcknowledgement ? "MATCH_OUTCOME_UNKNOWN" : "PERSISTENCE_FAILED",
+				response.getString("code", null));
+			assertEquals(beforePeer, other.unsolicited.size());
+			assertEquals(beforeViewer, viewer.unsolicited.size());
+			assertEquals(loseCheckpointAcknowledgement, checkpoint(connections, match).terminal());
 			terminalRequest = next;
 			terminalActor = acting;
 			opponent = other;
@@ -257,13 +235,18 @@ class V2RuntimeIntegrationTest {
 			break;
 		}
 		assertNotNull(terminalRequest, "Native match did not reach full time");
-		assertFalse(loseResultAcknowledgement[0], "The result write must have lost its acknowledgement");
-		var committedCheckpoint = recovery.find(match);
+		assertNull(pendingCheckpointFault.get(), "The terminal transaction must have hit the simulated failure");
+		JsonObject retry = send(adapter, terminalActor, terminalRequest);
+		accepted(retry);
+		assertEquals(loseCheckpointAcknowledgement, retry.getBoolean("duplicate", false));
 		if (loseCheckpointAcknowledgement) {
-			assertNull(pendingCheckpointFault.get(), "The terminal checkpoint must have lost its acknowledgement");
-			JsonObject retry = send(adapter, terminalActor, terminalRequest); accepted(retry);
-			assertTrue(retry.getBoolean("duplicate", false));
+			assertEquals(peerFrames, opponent.unsolicited.size());
+			assertEquals(viewerFrames, viewer.unsolicited.size());
+			// The worker's probe reconciles the lost acknowledgement for all viewers.
+			adapter.expireDecisions();
 		}
+		var committedCheckpoint = checkpoint(connections, match);
+		assertTrue(committedCheckpoint.terminal());
 		assertEquals(peerFrames + 1, opponent.unsolicited.size());
 		assertEquals("coachOffer", opponent.unsolicited.get(peerFrames).getString("type", null));
 		assertEquals(viewerFrames + 1, viewer.unsolicited.size());
@@ -273,33 +256,38 @@ class V2RuntimeIntegrationTest {
 		assertEquals("FULL_TIME", finalSpectator.getString("phase", null));
 		assertEquals("spectator", finalSpectator.getString("callerRole", null));
 		for (int attempt = 0; attempt < 2; attempt++) {
-			JsonObject retry = send(adapter, terminalActor, terminalRequest); accepted(retry);
+			retry = send(adapter, terminalActor, terminalRequest); accepted(retry);
+			adapter.expireDecisions();
 			assertTrue(retry.getBoolean("duplicate", false));
-			assertEquals(1, completionWrites[0]);
-			var checkpointAfterRetry = recovery.find(match);
-			assertEquals(committedCheckpoint.generation, checkpointAfterRetry.generation);
-			assertEquals(committedCheckpoint.json, checkpointAfterRetry.json);
+			assertEquals(committedCheckpoint, checkpoint(connections, match));
 			assertEquals(peerFrames + 1, opponent.unsolicited.size());
 			assertEquals(viewerFrames + 1, viewer.unsolicited.size());
 		}
 		JsonObject metadata = send(adapter, home, request("matchResult").add("operation", "load").add("matchId", match));
 		accepted(metadata);
 		assertEquals(2, metadata.getInt("version", -1));
-		int last = metadata.get("result").asObject().getInt("eventCount", 0) - 1;
-		JsonObject replay = send(adapter, away, request("matchResult").add("operation", "replay").add("matchId", match).add("index", last));
+		int last = metadata.get("result").asObject().get("finalRevision").asInt();
+		assertEquals(committedCheckpoint.revision(), last);
+		JsonObject replay = send(adapter, away, request("matchRecordPage").add("matchId", match)
+			.add("from", last).add("limit", 1));
 		accepted(replay);
-		assertEquals("FULL_TIME", replay.get("event").asObject().getString("kind", null));
+		assertEquals("FULL_TIME", replay.get("page").asObject().get("records").asArray().get(0).asObject().getString("kind", null));
 		assertEquals("NOT_FOUND", send(adapter, viewer, request("matchResult").add("operation", "load").add("matchId", match)).getString("code", null));
 	}
 
-	private Connection recoveryConnection(Connection db, AtomicReference<SetupSession> pendingCheckpointFault) {
+	private Connection recoveryConnection(Connection db, AtomicReference<SetupSession> pendingCheckpointFault,
+		boolean loseCheckpointAcknowledgement) {
 		return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Connection.class},
 			(proxy, method, args) -> {
 				SetupSession candidate = pendingCheckpointFault.get();
-				boolean loseAcknowledgement = "commit".equals(method.getName()) && candidate != null && candidate.isComplete();
+				boolean terminalCommit = "commit".equals(method.getName()) && candidate != null && candidate.isComplete();
+				if (terminalCommit && !loseCheckpointAcknowledgement) {
+					pendingCheckpointFault.set(null);
+					throw new JdbcConnections.CommitNotStarted();
+				}
 				try {
 					Object result = method.invoke(db, args);
-					if (loseAcknowledgement) {
+					if (terminalCommit) {
 						pendingCheckpointFault.set(null);
 						throw new SQLException("simulated lost terminal checkpoint acknowledgement after real commit");
 					}
@@ -326,8 +314,26 @@ class V2RuntimeIntegrationTest {
 			catch (SQLException failure) { throw new V2PrincipalAuthenticator.Rejected(); }
 		};
 		return new BrowserV2Adapter(verifier, new V2MatchAccess(new JdbcMatchMembershipRepository(connections::open), directory, clock),
-			new SetupApplication(new TestServer().getServer(), matches, new JdbcRecoveryRepository(connections::open), true, true), matches,
+			runtimeSetup(matches, connections, clock), matches,
 			new V2PreparationService(connections::open, teams, catalog, clock), new BrowserSavedTeamJson(teams, true));
+	}
+
+	private SetupApplication runtimeSetup(MatchService matches, JdbcConnections connections, Clock clock) throws Exception {
+		return SetupApplication.forLiveMatches(new TestServer().getServer(), matches, connections, clock,
+			new MatchMemoryBudget(), new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED));
+	}
+
+	private record Checkpoint(long generation, int revision, String snapshot, boolean terminal) { }
+
+	private Checkpoint checkpoint(JdbcConnections connections, String matchId) throws SQLException {
+		try (var connection = connections.open(); var query = connection.prepareStatement(
+			"SELECT generation,revision,snapshot,terminal FROM compact_state WHERE match_id=?")) {
+			query.setString(1, matchId);
+			try (var row = query.executeQuery()) {
+				assertTrue(row.next());
+				return new Checkpoint(row.getLong(1), row.getInt(2), row.getString(3), row.getBoolean(4));
+			}
+		}
 	}
 
 	private void authenticate(BrowserV2Adapter adapter, Peer peer, String identity) { accepted(send(adapter, peer, request("authenticate").add("bearer", identity).add("liveTranscript", true).add("coachChanges", !"viewer".equals(identity)))); }

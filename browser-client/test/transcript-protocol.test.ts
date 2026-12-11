@@ -13,6 +13,13 @@ const start = { index: 0, revision: 0, kind: 'START', actor: 'system', at: 100,
 const page = { formatVersion: 2, from: 0, next: 1, total: 1, records: [start] };
 const response = { version: 2, type: 'matchTranscript', requestId: 'history', code: 'ACCEPTED', matchId, page };
 
+test('accepts transcript cursors beyond the retired whole-match limit', () => {
+  const read = (cursor: number) => decodeTranscript(JSON.stringify({ ...response,
+    page: { ...page, from: cursor, next: cursor, total: cursor, records: [] } }));
+  assert.equal(read(50_000).page.next, 50_000);
+  assert.throws(() => read(2_147_483_648));
+});
+
 test('decodes the bounded public transcript and its authoritative snapshot', () => {
   assert.equal(decodeTranscript(JSON.stringify(response)).page.records[0].state.matchId, matchId);
   const action = { index: 1, revision: 1, kind: 'ACTION', actor: 'home', at: 101,
@@ -89,13 +96,13 @@ test('recovery pages cannot move public command order or time backward across a 
 });
 
 
-test('accepts a neutral server size stop but rejects system coach decisions', () => {
+test('rejects system decisions after the starting record', () => {
   const terminal = { index: 1, revision: 1, kind: 'FULL_TIME', actor: 'system', at: 101,
     decision: { operation: 'sizeLimit', reason: 'MATCH_SIZE_LIMIT' }, native: [],
     state: { ...state, revision: 1, phase: 'FULL_TIME' } };
   const read = (record: unknown) => decodeTranscript(JSON.stringify({ ...response,
     page: { ...page, from: 1, next: 2, total: 2, records: [record] } }));
-  assert.equal(read(terminal).page.records[0].actor, 'system');
+  assert.throws(() => read(terminal));
   assert.throws(() => read({ ...terminal, kind: 'ACTION' }));
   assert.throws(() => read({ ...terminal, decision: { operation: 'concede' } }));
   assert.throws(() => read({ ...terminal, decision: { operation: 'sizeLimit', reason: 'other' } }));

@@ -176,7 +176,7 @@ async function converge(revision) {
 }
 async function advanced(before, intent) {
   if (recovery?.pending) {
-    // The terminal result write is deliberately blocked; the process dies before acknowledgement.
+    // The terminal seal is deliberately blocked inside the record transaction.
     const action = intent().catch(() => {});
     await recovery.finishPending(); await action;
     return converge((await state(pages[0])).revision);

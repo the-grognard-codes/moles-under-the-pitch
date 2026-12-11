@@ -30,7 +30,7 @@ public final class CompactHistoryAudit {
     /** @throws SQLException if the database is unavailable
      *  @throws IllegalArgumentException if the match is unfinished or the history fails verification */
     public void verify(Connection db, String id) throws SQLException {
-        JsonObject seal;
+        CompletedMatch seal;
         var codec = new BoundedJsonStorageCodec(BoundedJsonStorageCodec.PREPARED_ENCODED_LIMIT,
             BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT);
         try (var query = db.prepareStatement("SELECT document_json FROM ffb_prepared_matches WHERE match_id=? AND document_version=4")) {
@@ -38,8 +38,8 @@ public final class CompactHistoryAudit {
             try (var row = query.executeQuery()) {
                 if (!row.next()) throw new MatchService.Failure("NOT_COMPLETED");
                 var completed = new MatchJson().decode(codec.decode(row.getString(1)), 4);
-                seal = JsonObject.readFrom(completed.completion.json());
-                if (seal.getInt("formatVersion", -1) != 4 || !id.equals(completed.matchId)) throw corrupt();
+                seal = completed.completion;
+                if (!id.equals(completed.matchId)) throw corrupt();
             }
         }
         CompactRecordDigest chain = new CompactRecordDigest();
@@ -71,9 +71,9 @@ public final class CompactHistoryAudit {
                 }
             }
         }
-        if (at != seal.getLong("completedAt", -1) || revision != seal.getInt("recordCount", -1) || !digest.equals(seal.getString("digest", null))
-            || !"FULL_TIME".equals(format.validateView(view).getString("phase", null)) || !seal.get("homeScore").equals(view.get("homeScore"))
-            || !seal.get("awayScore").equals(view.get("awayScore"))) throw corrupt();
+        if (at != seal.completedAt() || revision != seal.recordCount() || !digest.equals(seal.digest())
+            || !"FULL_TIME".equals(format.validateView(view).getString("phase", null)) || seal.homeScore() != view.get("homeScore").asInt()
+            || seal.awayScore() != view.get("awayScore").asInt()) throw corrupt();
     }
 
     private MatchService.Failure corrupt() { return new MatchService.Failure("RECOVERY_CORRUPT"); }

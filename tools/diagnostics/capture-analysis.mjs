@@ -13,8 +13,8 @@ const SERVER_METRICS = ['queue', 'handling', 'authorization', 'sessionApply', 'c
 const LABELS = { frame: 'rAF interval', rtt: 'Application RTT', probe: 'Probe RTT', feedback: 'Pending feedback',
   provisional: 'Provisional feedback', transcript: 'Transcript wait', presentation: 'Presentation opportunity',
   inputPresentation: 'Input to presentation opportunity', queue: 'Server queue', handling: 'Server handling',
-  authorization: 'Authorization', sessionApply: 'Session apply', checkpoint: 'Checkpoint', serialization: 'Recovery serialization',
-  sql: 'Checkpoint SQL', longtask: 'Long task', 'long-animation-frame': 'Long animation frame' };
+  authorization: 'Authorization', sessionApply: 'Session apply', checkpoint: 'Checkpoint', serialization: 'Database writes',
+  sql: 'Database commit', longtask: 'Long task', 'long-animation-frame': 'Long animation frame' };
 const FLAGS = { 'frame-gap': 'Frame gap', 'frame-pressure': 'Sustained frame-budget pressure', 'slow-rtt': 'Slow application RTT', 'slow-probe': 'Slow probe RTT',
   'slow-end-to-end': 'Slow input-to-presentation total',
   'server-queue': 'Server queue wait', 'server-handling': 'Server handling time', 'presentation-wait': 'Feedback or presentation wait',

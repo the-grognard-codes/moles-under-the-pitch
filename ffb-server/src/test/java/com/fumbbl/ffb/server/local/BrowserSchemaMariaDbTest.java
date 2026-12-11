@@ -52,10 +52,12 @@ class BrowserSchemaMariaDbTest {
 			}
 		}
 		assertEquals(Set.of("compact_chat", "compact_record", "compact_receipt", "compact_state", "ffb_local_schema", "ffb_saved_teams", "ffb_prepared_matches",
-			"ffb_match_recovery", "ffb_match_recovery_journal", "ffb_v2_match_members", "ffb_v2_account",
+			"ffb_v2_match_members", "ffb_v2_account",
 			"ffb_v2_identity", "ffb_v2_account_scope", "ffb_v2_saved_teams", "ffb_v2_preparation_invites",
 			"ffb_v2_preparation_requests", "ffb_v2_skill_use_preferences"), actual);
 		try (Connection connection = manager.openDbConnection(); Statement sql = connection.createStatement()) {
+			LocalAcceptanceBootstrap.executeResource(sql, "/local-schema/005-match-recovery.sql");
+			LocalAcceptanceBootstrap.executeResource(sql, "/local-schema/009-recovery-journal.sql");
 			sql.execute("ALTER TABLE compact_state DROP COLUMN playable_until");
 			sql.execute("UPDATE ffb_local_schema SET version=12");
 			sql.execute("CREATE TABLE ffb_games_info (id INT PRIMARY KEY)");
@@ -68,7 +70,8 @@ class BrowserSchemaMariaDbTest {
 				assertEquals(12, version.getInt(1));
 			}
 			sql.execute("DROP TABLE ffb_games_info");
-			LocalAcceptanceBootstrap.bootstrap(manager);
+			LocalAcceptanceBootstrap.executeResource(sql, "/local-schema/013-compact-playable-until.sql");
+			verifyLegacyRetirement(manager, connection, sql);
 
 			sql.execute("CREATE TABLE ffb_match_spectator_consent (legacy INT)");
 			try {
@@ -87,6 +90,36 @@ class BrowserSchemaMariaDbTest {
 			}
 		}
 		new LocalSchema().initialize(manager);
+	}
+
+	private void verifyLegacyRetirement(DbConnectionManager manager, Connection connection, Statement sql) throws SQLException {
+		sql.execute("INSERT INTO ffb_match_recovery (matchid, generation, artifact_json) VALUES ('legacy',1,'{}')");
+		sql.execute("INSERT INTO ffb_match_recovery_journal VALUES ('legacy',2,'{}',2)");
+		sql.execute("INSERT INTO compact_state VALUES ('compact',4,1,0,0x00FF,REPEAT('a',64),REPEAT('b',64),'{}',0,0,0)");
+		connection.commit();
+
+		SQLException refusal = assertThrows(SQLException.class, () -> LocalAcceptanceBootstrap.bootstrap(manager));
+		assertEquals("45000", refusal.getSQLState());
+		assertQueryValue(sql, "SELECT version FROM ffb_local_schema", "13");
+		assertQueryValue(sql, "SELECT COUNT(*) FROM ffb_match_recovery", "1");
+		assertQueryValue(sql, "SELECT COUNT(*) FROM ffb_match_recovery_journal", "1");
+
+		// An interrupted upgrade can leave the old marker and an already dropped journal.
+		sql.execute("DELETE FROM ffb_match_recovery");
+		sql.execute("DROP TABLE ffb_match_recovery_journal");
+		LocalAcceptanceBootstrap.bootstrap(manager);
+
+		assertQueryValue(sql, "SELECT version FROM ffb_local_schema", "14");
+		assertQueryValue(sql, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
+			+ "AND TABLE_NAME IN ('ffb_match_recovery', 'ffb_match_recovery_journal')", "0");
+		assertQueryValue(sql, "SELECT HEX(snapshot) FROM compact_state WHERE match_id='compact'", "00FF");
+	}
+
+	private void assertQueryValue(Statement sql, String query, String expected) throws SQLException {
+		try (ResultSet row = sql.executeQuery(query)) {
+			assertTrue(row.next(), query);
+			assertEquals(expected, row.getString(1), query);
+		}
 	}
 
 	private int latestMigrationVersion() throws Exception {

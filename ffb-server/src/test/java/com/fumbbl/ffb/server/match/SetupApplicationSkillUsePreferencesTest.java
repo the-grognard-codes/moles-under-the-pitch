@@ -51,7 +51,6 @@ class SetupApplicationSkillUsePreferencesTest {
 		actionOrder.verify(preferences).loadForMatch(MATCH, "home");
 		actionOrder.verify(preferences).loadForMatch(MATCH, "away");
 		actionOrder.verify(fixture.session).configureSkillUsePreferences(home, away);
-		actionOrder.verify(fixture.session).expireReactiveDecision(NOW);
 		actionOrder.verify(fixture.session).apply("home", action, NOW);
 		clearInvocations(preferences, fixture.session);
 		when(fixture.session.reactiveDecisionDue(NOW)).thenReturn(true);
@@ -106,13 +105,18 @@ class SetupApplicationSkillUsePreferencesTest {
 	private static final class Fixture {
 		final MatchService matches = mock(MatchService.class);
 		final SetupSession session = mock(SetupSession.class);
-		final SetupApplication application = new SetupApplication(mock(FantasyFootballServer.class), matches, null, false,
-			Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
+		final CompactMatchStore store = mock(CompactMatchStore.class);
+		final SetupApplication application = SetupApplication.compactForTests(mock(FantasyFootballServer.class), matches,
+			Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC), store);
 		Fixture() throws Exception {
 			MatchDocument document = new MatchDocument(MATCH, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
 				new MatchDocument.Member("home", "home", null), new MatchDocument.Member("away", "away", null));
 			when(matches.load("home", MATCH)).thenReturn(new MatchService.Result(document, false));
-			when(matches.loadForSetup("home", MATCH)).thenReturn(new MatchService.Result(document, false));
+			when(store.reserve()).thenReturn(mock(CompactMatchStore.Reservation.class));
+			when(store.commit(any(), anyLong(), any(), any(), any(), any(), any())).thenReturn(CompactMatchWrite.Result.DURABLE);
+			when(store.chat()).thenReturn(mock(CompactMatchChat.class));
+			when(session.format4Status(anyLong(), anyLong())).thenReturn("{}");
+			when(session.compactHistory()).thenReturn(new CompactMatchWrite.History(1, 0, CompactRecordDigest.SEED));
 			when(session.apply(eq("home"), any(JsonObject.class), eq(NOW))).thenReturn(reply());
 			when(session.reply("deadline", "ACCEPTED", false, "home")).thenReturn(reply());
 			when(session.decorateSaveResume(any(JsonObject.class))).thenAnswer(call -> call.getArgument(0));

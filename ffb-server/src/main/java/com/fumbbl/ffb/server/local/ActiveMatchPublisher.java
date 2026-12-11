@@ -60,9 +60,8 @@ final class ActiveMatchPublisher {
 				throw denied;
 			}
 			try {
-				JsonObject page = setup.usesCompactStorage(matchId)
-					? setup.authorizedTranscriptPage(matchId, previous.terminalRevision, 1, () -> access.spectatorTranscript(principal, matchId))
-					: setup.transcriptPage(matchId, previous.terminalRevision, 1);
+				JsonObject page = setup.authorizedTranscriptPage(matchId, previous.terminalRevision, 1,
+					() -> access.spectatorTranscript(principal, matchId));
 				if (page != null && page.get("records") instanceof JsonArray records && records.size() == 1
 					&& records.get(0) instanceof JsonObject record && record.get("state") instanceof JsonObject state
 					&& matchId.equals(state.getString("matchId", "")) && state.getInt("revision", -1) == previous.terminalRevision
@@ -269,7 +268,7 @@ final class ActiveMatchPublisher {
 
 	/** Publish a match-local stop through the same bounded, locally authorized delivery path. */
 	void publishStopped(String matchId, BrowserConnection source, String code) {
-		if (!"MATCH_SIZE_LIMIT".equals(code) && !"MATCH_QUARANTINED".equals(code)) return;
+		if (!"MATCH_QUARANTINED".equals(code)) return;
 		List<PublicationDelivery.Recipient> targets = new ArrayList<>();
 		for (Recipient recipient : recipients(matchId, source, false)) targets.add(new DeliveryRecipient(recipient) {
 			@Override public void send(V2PublicationAuthorization.Snapshot authorization, int slot) {

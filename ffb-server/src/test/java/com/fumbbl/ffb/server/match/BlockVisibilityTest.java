@@ -61,10 +61,10 @@ class BlockVisibilityTest {
             JsonObject ready = scenario.view();
             assertFalse(ready.names().contains("blockContext"));
             assertFalse(scenario.fixture.session.spectatorView().names().contains("blockPreview"));
-            String before = scenario.fixture.session.recoveryArtifact();
+            String before = scenario.fixture.session.snapshot();
             JsonObject plan = blitz ? scenario.fixture.session.movementPreview(scenario.role, ready.getInt("revision", -1),
                 scenario.attacker.getId(), "blitz", scenario.defender.getId(), new JsonArray().add(new JsonObject().add("x", 7).add("y", 7))) : null;
-            assertEquals(before, scenario.fixture.session.recoveryArtifact(), "Preview cannot mutate state");
+            assertEquals(before, scenario.fixture.session.snapshot(), "Preview cannot mutate state");
             if (plan != null) assertEquals(7, plan.get("blockHighlight").asObject().get("from").asObject().getInt("x", -1));
             scenario.forcePushes();
             JsonObject rolled;
@@ -83,7 +83,7 @@ class BlockVisibilityTest {
             assertEquals(uphill ? 0 : 1, block.get("offensiveAssists").asArray().size());
             assertEquals(uphill ? 2 : 0, block.get("defensiveAssists").asArray().size());
             assertEquals(context, scenario.fixture.session.spectatorView().get("blockContext"));
-            SetupSession recovered = new SetupSession(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session.recoveryArtifact());
+            CompactSessionFixture recovered = scenario.fixture.session.restart();
             assertEquals(context, recovered.reply("load", "ACCEPTED", false, scenario.role).get("state").asObject().get("blockContext"));
             JsonObject resolved = rolled;
             for (int index = 0; index < 12 && resolved.names().contains("blockContext"); index++) {
@@ -155,7 +155,7 @@ class BlockVisibilityTest {
         JsonObject rolled = scenario.act(declared, "block", scenario.attacker.getId());
         JsonObject frozen = rolled.get("blockContext").asObject();
         Field field = SetupSession.class.getDeclaredField("blockPresentation"); field.setAccessible(true);
-        CommittedBlockPresentation committed = (CommittedBlockPresentation) field.get(scenario.fixture.session);
+        CommittedBlockPresentation committed = (CommittedBlockPresentation) field.get(scenario.fixture.session.engine());
         scenario.place(scenario.own[1], 20, 8);
         committed.observe(scenario.state, sync);
         assertEquals(frozen, committed.json());
@@ -182,10 +182,10 @@ class BlockVisibilityTest {
             .add("actionId", option.get("actionId"))).get("state").asObject();
         JsonObject context = rolled.get("blockContext").asObject();
         assertEquals(2, context.get("blocks").asArray().size(), rolled.toString());
-        JsonObject checkpoint = JsonObject.readFrom(scenario.fixture.session.recoveryArtifact()).get("payload").asObject().get("blockPresentation").asObject();
+        JsonObject checkpoint = JsonObject.readFrom(scenario.fixture.session.snapshot()).get("blockPresentation").asObject();
         assertEquals(2, checkpoint.get("rolled").asArray().size(), "Both initial native rolls freeze before a response");
         JsonObject initialRoll = JsonObject.readFrom(rolled.toString());
-        SetupSession restored = new SetupSession(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session.recoveryArtifact());
+        CompactSessionFixture restored = scenario.fixture.session.restart();
         assertEquals(context, restored.reply("load", "ACCEPTED", false, scenario.role).get("state").asObject().get("blockContext"));
         for (int index = 0; index < 14 && rolled.names().contains("blockContext"); index++) {
             JsonObject choice = resolutionChoice(rolled);
@@ -249,7 +249,7 @@ class BlockVisibilityTest {
     }
 
     private void assertPublicMultipleBlockPools(Scenario scenario, JsonObject rolled, String firstChooser, String secondChooser) {
-        SetupSession session = scenario.fixture.session;
+        CompactSessionFixture session = scenario.fixture.session;
         JsonObject record = session.transcriptPage(rolled.getInt("revision", -1), 1).get("records").asArray().get(0).asObject();
         JsonObject replay = record.get("state").asObject();
         CanonicalJson canonical = new CanonicalJson();
@@ -269,7 +269,9 @@ class BlockVisibilityTest {
                 String target = report.getString("defenderId", null);
                 targets.add(target);
                 assertEquals(target, report.get("logBlock").asObject().getString("defenderId", null));
-                assertEquals(scenario.defender.getId().equals(target) ? firstChooser : secondChooser, report.getString("choosingTeamId", null));
+                String chooser = scenario.defender.getId().equals(target) ? firstChooser : secondChooser;
+                String role = scenario.game.getTeamHome().getId().equals(chooser) ? "home" : "away";
+                assertEquals(scenario.fixture.document.matchId + ":" + role, report.getString("choosingTeamId", null));
                 assertFalse(report.get("blockRoll").asArray().isEmpty());
             }
         }
@@ -292,7 +294,7 @@ class BlockVisibilityTest {
         assertPublicMultipleBlockPools(scenario, rolled, scenario.attacker.getTeam().getId(), scenario.defender.getTeam().getId());
         JsonObject frozen = JsonObject.readFrom(rolled.get("blockContext").toString());
         Field presentationField = SetupSession.class.getDeclaredField("blockPresentation"); presentationField.setAccessible(true);
-        CommittedBlockPresentation presentation = (CommittedBlockPresentation) presentationField.get(scenario.fixture.session);
+        CommittedBlockPresentation presentation = (CommittedBlockPresentation) presentationField.get(scenario.fixture.session.engine());
         assertEquals(2, presentation.checkpoint().get("rolled").asArray().size());
         scenario.place(scenario.own[1], 20, 8);
         presentation.observe(scenario.state, new ServerCommandModelSync(new ModelChangeList(), new ReportList(), null, null, 0, 0));
@@ -379,7 +381,7 @@ class BlockVisibilityTest {
         assertTrue(paused.get("actions").asArray().values().stream().anyMatch(value -> "reroll".equals(value.asObject().getString("kind", ""))), paused.toString());
         JsonObject context = paused.get("blockContext").asObject();
         assertEquals(plan.get("blockHighlight"), context.get("blocks").asArray().get(0));
-        SetupSession restored = new SetupSession(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session.recoveryArtifact());
+        CompactSessionFixture restored = scenario.fixture.session.restart();
         assertEquals(context, restored.reply("load", "ACCEPTED", false, scenario.role).get("state").asObject().get("blockContext"));
     }
 
@@ -407,8 +409,7 @@ class BlockVisibilityTest {
 
             // A paused decision and its rolled assists survive recovery even if account policy changes.
             scenario.place(scenario.own[1], 20, 8);
-            SetupSession restored = new SetupSession(scenario.fixture.server, scenario.fixture.document,
-                scenario.fixture.session.recoveryArtifact());
+            CompactSessionFixture restored = scenario.fixture.session.restart();
             restored.configureSkillUsePreferences(SkillUsePreferences.defaults(), SkillUsePreferences.defaults());
             JsonObject pending = SetupSessionMovementTest.Fixture.actingView(restored, paused);
             assertEquals(context, pending.get("blockContext"));
@@ -440,7 +441,7 @@ class BlockVisibilityTest {
         Scenario() throws Exception {
             role = fixture.advanceToTurn().getString("actor", null);
             Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true);
-            state = (GameState) field.get(fixture.session); game = state.getGame();
+            state = (GameState) field.get(fixture.session.engine()); game = state.getGame();
             own = game.getActingTeam().getPlayers(); other = game.getOtherTeam(game.getActingTeam()).getPlayers();
             attacker = own[0]; defender = other[0];
             UtilBox.putAllPlayersIntoBox(game);

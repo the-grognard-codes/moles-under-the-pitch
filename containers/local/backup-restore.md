@@ -1,6 +1,6 @@
 # Archived marker-6 R5 backup contract
 
-For marker-11 and marker-12 databases, use the [compact match backup and restore runbook](../../docs/operations/recovery-journal-schema.md#marker-12-and-compact-match-storage).
+For marker 11 and later, use the [current backup and restore runbook](../../docs/operations/recovery-journal-schema.md#marker-12-and-compact-match-storage).
 
 This contract applies only to the accepted marker-6 local runtime selected by
 `containers/local/compose.current-dev.yaml`: server image

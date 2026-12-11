@@ -23,7 +23,7 @@ class StartOfDriveConcessionTest {
         for (int index = 0; index < 30; index++) {
             view = SetupSessionMovementTest.Fixture.actingView(fixture.session, view);
             phases.add(view.getString("phase", null));
-            SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+            CompactSessionFixture restored = fixture.session.restart();
             String role = view.getString("actor", null);
             JsonObject request = fixture.request("concede", "concede-" + index, view);
             JsonObject result = restored.apply(role, request);
@@ -41,15 +41,15 @@ class StartOfDriveConcessionTest {
                 assertTrue(finalView.get("actions").asArray().isEmpty());
                 assertTrue(finalView.get("prompt").isNull());
             }
-            new MatchJson().validateCompletion(restored.completedMatch(), fixture.document);
-            JsonArray records = JsonObject.readFrom(restored.completedMatch().json()).get("transcript").asObject().get("records").asArray();
-            JsonObject last = records.get(records.size() - 1).asObject();
+            JsonObject last = restored.transcriptPage(restored.revision(), 1)
+                .get("records").asArray().get(0).asObject();
             assertEquals("FULL_TIME", last.getString("kind", null));
             assertEquals("concede", last.get("decision").asObject().getString("operation", null));
             assertFalse(last.get("native").asArray().isEmpty(), "Native end-game reports must survive into replay");
-            SetupSession recovered = new SetupSession(fixture.server, fixture.document, restored.recoveryArtifact());
-            assertTrue(recovered.apply(role, request).getBoolean("duplicate", false));
-            assertEquals(restored.completedMatch(), recovered.completedMatch());
+            CompactSessionFixture recovered = restored.restart();
+            assertEquals(restored.snapshot(), recovered.snapshot());
+            assertEquals(last, recovered.transcriptPage(recovered.revision(), 1)
+                .get("records").asArray().get(0).asObject());
             if ("REGULAR".equals(view.getString("turnMode", null))) break;
             JsonObject advance = fixture.request("action", "advance-" + index, view);
             if ("SETUP".equals(view.getString("phase", null))) advance.set("operation", "confirm");
@@ -69,9 +69,9 @@ class StartOfDriveConcessionTest {
         assertEquals("REGULAR", view.getString("turnMode", null), view.toString());
     }
 
-    private GameState nativeState(SetupSession session) throws Exception {
+    private GameState nativeState(CompactSessionFixture session) throws Exception {
         Field field = SetupSession.class.getDeclaredField("state");
         field.setAccessible(true);
-        return (GameState) field.get(session);
+        return (GameState) field.get(session.engine());
     }
 }

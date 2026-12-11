@@ -9,11 +9,12 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 
-/** Read-only structural verification for the separately provisioned marker-6 database. */
+/** Read-only structural verification for the separately provisioned browser database. */
 final class Marker6Schema {
 	void verify(Connection connection) throws SQLException {
 		verifyMarker(connection);
-		verifyLegacyTables(connection);
+		verifyTables(connection, true);
+		verifySkillUsePreferences(connection);
 		verifyCompactTables(connection, true);
 	}
 
@@ -95,7 +96,7 @@ final class Marker6Schema {
 
 	private void verifyMarker(Connection connection) throws SQLException {
 		try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery("SELECT version FROM ffb_local_schema")) {
-			if (!rows.next() || rows.getInt(1) != LocalSchema.CURRENT_VERSION || rows.next()) throw new SQLException("Compact match schema version 13 is required");
+			if (!rows.next() || rows.getInt(1) != LocalSchema.CURRENT_VERSION || rows.next()) throw new SQLException("Compact match schema version " + LocalSchema.CURRENT_VERSION + " is required");
 		}
 	}
 

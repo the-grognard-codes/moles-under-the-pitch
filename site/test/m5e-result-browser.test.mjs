@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { kickoffCodes, weatherCodes } from '../../browser-client/src/match-announcements.ts';
 import { revealPlayer } from '../../browser-client/test/projected-pitch-helper.mjs';
 import { setCameraAngle } from '../../browser-client/test/camera-controls.mjs';
 import test from 'node:test';
@@ -20,8 +21,38 @@ const fullTime = { projectionVersion: 4, matchId, revision: 2, callerRole: 'home
   half: 2, homeTurn: 8, awayTurn: 8, homeScore: 2, awayScore: 1, drive: 3 };
 const beforeFinalDecision = { ...fullTime, revision: 1, phase: 'PLAY', turnMode: 'PLAY',
   actions: [{ id: '1:end-turn', label: 'End Turn', actor: 'home', kind: 'endTurn', target: null, sourcePlayerId: null }] };
-const result = { formatVersion: 1, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: 'bb2025-human-2026-09-08.1',
+const result = { formatVersion: 4, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: 'bb2025-human-2026-09-08.1',
   presetId: 'human-exhibition-1150', presetVersion: 'bb2025-human-2026-09-08.1', matchId, homeScore: 2, awayScore: 1, finalRevision: 2, eventCount: 3 };
+
+const catalogue = codes => Object.fromEntries(codes.map(code => [code, { headline: code, reason: 'Rules text' }]));
+const history = { turns: [], homeName: 'Home', awayName: 'Away', players: { p1: 'Lineman', p2: 'Blitzer' },
+  announcements: { kickoff: catalogue(kickoffCodes), weather: catalogue(weatherCodes) } };
+
+function replyToReplay(send, request, outcomes = [[], [], []]) {
+  if (request.type === 'matchResult') {
+    send({ type: request.type, requestId: request.requestId, code: 'ACCEPTED', result, history, event: null });
+    return;
+  }
+  if (request.type !== 'matchRecordPage') return;
+  const { actions, prompt, callerRole, projectionVersion, homeTeamName, awayTeamName, players, ...board } = fullTime;
+  const roster = players.map(({ name, ...player }) => player);
+  const views = [0, 1, 2].map(revision => ({ ...board, revision, phase: revision === 2 ? 'FULL_TIME' : 'PLAY',
+    turnMode: revision === 2 ? 'END' : 'REGULAR', decisionKind: revision === 2 ? 'none' : 'turn', players: roster,
+    homeTeamArt: { rosterId: 'human', league: null }, awayTeamArt: { rosterId: 'human', league: null },
+    weather: 'NICE', ballState: { version: 1, carrierPlayerId: null, inPlay: true, moving: false } }));
+  const records = views.map(({ revision, matchId, players, ...sections }) => ({
+    formatVersion: 4, matchId, revision, kind: ['START', 'ACTION', 'FULL_TIME'][revision],
+    actor: revision === 0 ? null : { side: 'home', teamId: `${matchId}:home` }, at: 1000 + revision,
+    decision: revision === 0 ? null : { operation: 'action' }, presentation: [], outcomes: outcomes[revision],
+    patch: { baseRevision: revision === 0 ? null : revision - 1, sections, players, removeSections: [], removePlayers: [],
+      ...(revision === 0 && { playerOrder: players.map(player => player.id) }) },
+  }));
+  const from = request.target === undefined ? request.from : 1;
+  const next = Math.min(records.length, from + request.limit);
+  send({ type: request.type, requestId: request.requestId, code: 'ACCEPTED', matchId, page: { formatVersion: 4, from, next,
+    total: records.length, records: records.slice(from, next),
+    ...(request.target !== undefined && { keyframe: { formatVersion: 4, view: views[0] } }) } });
+}
 
 for (const reflowTiming of ['before drag', 'during drag']) {
   test(`active player's Stab icon offers Blitz - Stab after selecting the defender (${reflowTiming} reflow)`, async () => {
@@ -237,8 +268,9 @@ test('hosted final decision leads to participant result and read-only replay aft
           }
           send({ type: 'setupState', requestId: request.requestId, code: 'ACCEPTED', duplicate: false, state: completed ? fullTime : beforeFinalDecision });
         }
-        if (request.type === 'matchResult') send({ type: 'matchResult', requestId: request.requestId, code: 'ACCEPTED', result,
-          event: request.operation === 'replay' ? { revision: request.index, kind: request.index === 2 ? 'FULL_TIME' : 'START', state: { ...fullTime, revision: request.index } } : null });
+        replyToReplay(send, request);
+        if (request.type === 'matchChat') send({ type: request.type, requestId: request.requestId, code: 'ACCEPTED', matchId,
+          duplicate: false, page: { formatVersion: 1, from: 0, next: 0, total: 0, messages: [] } });
       });
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/play/match?matchId=${matchId}`);
@@ -380,13 +412,10 @@ test('completed replay keeps the selected event, native dice, log and chat toget
     await page.route('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js', route => route.fulfill({ contentType: 'text/javascript', body: `export function onAuthStateChanged(auth,callback){queueMicrotask(()=>callback({getIdToken:async()=>'fixture-home'}));return()=>{};}` }));
     const owner = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
     const spectator = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
-    const snapshots = [0, 1, 2].map(revision => ({ ...fullTime, revision }));
-    const records = snapshots.map((state, index) => ({ index, revision: index, kind: index === 0 ? 'START' : index === 2 ? 'FULL_TIME' : 'ACTION',
-      actor: index === 0 ? 'system' : 'home', at: 1000 + index, decision: index === 0 ? null : { operation: 'action', actionId: `action-${index}` },
-      native: index === 1 ? [{ commandNr: 1, reportList: { reports: [{ reportId: 'goForItRoll', roll: 3, minimumRoll: 2, successful: true, playerId: 'p1' },
+    const outcomes = [[], [{ commandNr: 1, reportList: { reports: [{ reportId: 'goForItRoll', roll: 3, minimumRoll: 2, successful: true, playerId: 'p1' },
         { reportId: 'apothecaryRoll', playerId: 'p2', casualtyRoll: [3, 2], numericDice: { version: 1, dice: [
           { sides: 16, value: 3, label: 'Casualty' }, { sides: 6, value: 2, label: 'Casualty' }] } }] } }]
-        : index === 2 ? [{ commandNr: 2, reportList: { reports: [{ reportId: 'blockChoice', blockRoll: [1, 6], diceIndex: 1, defenderId: 'p2' }] } }] : [], state }));
+        , [{ commandNr: 2, reportList: { reports: [{ reportId: 'blockChoice', blockRoll: [1, 6], diceIndex: 1, defenderId: 'p2' }] } }] ];
     const messages = [{ index: 0, at: 1001, revision: 1, authorId: owner, role: 'home', text: 'First turn' },
       { index: 1, at: 1002, revision: 2, authorId: spectator, role: 'spectator', text: 'Final play' }];
     await page.routeWebSocket('**/browser/v2', socket => {
@@ -396,10 +425,7 @@ test('completed replay keeps the selected event, native dice, log and chat toget
         if (request.type === 'authenticate') send({ type: 'authentication', requestId: request.requestId, code: 'ACCEPTED', accountId: owner });
         if (request.type === 'browse') send({ type: 'browse', requestId: request.requestId, code: 'ACCEPTED', matches: [] });
         if (request.type === 'savedTeam') send({ type: 'savedTeam', requestId: request.requestId, code: 'OK', teams: [], document: null, validation: null, versionStatus: null });
-        if (request.type === 'matchResult') send({ type: 'matchResult', requestId: request.requestId, code: 'ACCEPTED', result: { ...result, formatVersion: 3 },
-          event: request.operation === 'replay' ? { revision: request.index, kind: records[request.index].kind, state: snapshots[request.index] } : null });
-        if (request.type === 'matchTranscript') send({ type: 'matchTranscript', requestId: request.requestId, code: 'ACCEPTED', matchId,
-          page: { formatVersion: 2, from: request.from, next: records.length, total: records.length, records: records.slice(request.from) } });
+        replyToReplay(send, request, outcomes);
         if (request.type === 'matchChat') {
           const reply = () => send({ type: 'matchChat', requestId: request.requestId, code: 'ACCEPTED', matchId, duplicate: false,
             page: { formatVersion: 1, from: request.from, next: Math.min(request.from + request.limit, messages.length), total: messages.length, messages: messages.slice(request.from, request.from + request.limit) } });

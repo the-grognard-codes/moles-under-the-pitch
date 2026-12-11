@@ -212,11 +212,14 @@ class ActiveMatchPublisherTest {
 		publisher.publish("match", null, terminal);
 		assertTrue(publisher.hasPending());
 		JsonObject page = new JsonObject().add("records", new JsonArray().add(new JsonObject().add("state", terminal)));
-		when(setup.transcriptPage("match", 42, 1)).thenReturn(page);
+		when(setup.authorizedTranscriptPage(eq("match"), eq(42), eq(1), any())).thenAnswer(call -> {
+			call.getArgument(3, SetupApplication.HistoryReadAccess.class).check();
+			return page;
+		});
 		reset(access);
 		new PublicationTestGrants().allow(access, target -> "spectator");
 		JsonObject response = publisher.watch(socket, principal, "match", "repair");
-		verify(access).spectatorTranscript(principal, "match");
+		verify(access, times(2)).spectatorTranscript(principal, "match");
 		verify(access, never()).spectatorSnapshot(any(), any());
 		assertEquals("spectator", response.get("state").asObject().getString("callerRole", ""));
 		assertEquals(42, response.get("state").asObject().getInt("revision", -1));
@@ -224,7 +227,7 @@ class ActiveMatchPublisherTest {
 		publisher.sendWatchSnapshot(socket, "match", response, 33);
 		assertEquals(1, publisher.spectatorCount("match"));
 		var last = publisher.watch(socket, principal, "match", "last-page");
-		verify(access, times(2)).spectatorTranscript(principal, "match");
+		verify(access, times(4)).spectatorTranscript(principal, "match");
 		when(setup.repairPage(eq(41), any())).thenReturn(new JsonObject().add("offer", new JsonObject()));
 		publisher.sendWatchSnapshot(socket, "match", last, 41);
 		publisher.retryPublications();
@@ -240,7 +243,7 @@ class ActiveMatchPublisherTest {
 			V2MatchAccess access = mock(V2MatchAccess.class);
 			SetupApplication setup = mock(SetupApplication.class);
 			when(setup.spectatorView("match")).thenReturn(new JsonObject());
-			when(setup.transcriptPage("match", 42, 1)).thenReturn(new JsonObject().add("records", records));
+			when(setup.authorizedTranscriptPage(eq("match"), eq(42), eq(1), any())).thenReturn(new JsonObject().add("records", records));
 			AuthenticatedPrincipal principal = mock(AuthenticatedPrincipal.class);
 			BrowserConnection socket = mock(BrowserConnection.class);
 			ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
@@ -447,15 +450,15 @@ class ActiveMatchPublisherTest {
 			SetupApplication setup = mock(SetupApplication.class);
 			BrowserConnection peer = mock(BrowserConnection.class);
 			new PublicationTestGrants().allow(access, target -> allowed ? "home" : null);
-			when(setup.failure(null, "MATCH_SIZE_LIMIT")).thenReturn(new JsonObject().add("type", "setupState")
-				.add("requestId", com.eclipsesource.json.JsonValue.NULL).add("code", "MATCH_SIZE_LIMIT")
+			when(setup.failure(null, "MATCH_QUARANTINED")).thenReturn(new JsonObject().add("type", "setupState")
+				.add("requestId", com.eclipsesource.json.JsonValue.NULL).add("code", "MATCH_QUARANTINED")
 				.add("duplicate", false).add("state", com.eclipsesource.json.JsonValue.NULL));
 			ActiveMatchPublisher publisher = new ActiveMatchPublisher(access, setup);
 			publisher.enrollPlayer(peer, mock(AuthenticatedPrincipal.class), "match");
-			publisher.publishStopped("match", null, "MATCH_SIZE_LIMIT");
+			publisher.publishStopped("match", null, "MATCH_QUARANTINED");
 			ArgumentCaptor<String> frame = ArgumentCaptor.forClass(String.class);
 			verify(peer).send(frame.capture());
-			assertEquals(allowed ? "MATCH_SIZE_LIMIT" : "VIEW_UNAVAILABLE", JsonObject.readFrom(frame.getValue()).getString("code", null));
+			assertEquals(allowed ? "MATCH_QUARANTINED" : "VIEW_UNAVAILABLE", JsonObject.readFrom(frame.getValue()).getString("code", null));
 			verify(setup, never()).handle(any(String.class), any(JsonObject.class));
 		}
 	}

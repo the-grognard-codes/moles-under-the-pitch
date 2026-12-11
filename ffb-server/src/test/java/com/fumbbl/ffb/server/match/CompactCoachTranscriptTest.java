@@ -19,12 +19,12 @@ class CompactCoachTranscriptTest {
     @Test
     void coachAndReplayPresentTheSameTextForRareFormat4RecordFacts(@TempDir Path scratch) throws Exception {
         try (var fixture = new BogrukEngineFixture("Human", "Orc", 43, true, BogrukEngineFixture.Mode.FORMAT4)) {
-            var capture = fixture.session.compactCapture();
+            var capture = fixture.session.engine().compactCapture();
             var codec = new Format4Json();
             var keyframe = codec.readKeyframe(capture.keyframe());
             var start = keyframe.get("view").asObject();
             var names = new JsonObject();
-            for (var entry : fixture.session.spectatorView().get("players").asArray()) {
+            for (var entry : fixture.session.engine().spectatorView().get("players").asArray()) {
                 var player = entry.asObject();
                 names.add(player.get("id").asString(), player.get("name"));
             }
@@ -65,7 +65,7 @@ class CompactCoachTranscriptTest {
             var history = mock(MatchRecordHistory.class);
             var rawPage = new JsonObject().add("total", records.size()).add("records", records).toString();
             when(history.recordPage(0, records.size())).thenAnswer(call -> JsonObject.readFrom(rawPage));
-            when(history.keyframeAtOrBefore(0)).thenReturn(new MatchHistory.Keyframe(0, start));
+            when(history.keyframeAtOrBefore(0)).thenReturn(new MatchRecordHistory.Keyframe(0, start));
             var coach = new CompactCoachTranscript(fixture.document).page(history, 0, records.size(), () -> {});
             var replayNames = new JsonObject().add("homeName", fixture.document.home.team.teamName)
                 .add("awayName", fixture.document.away.team.teamName).add("players", names)

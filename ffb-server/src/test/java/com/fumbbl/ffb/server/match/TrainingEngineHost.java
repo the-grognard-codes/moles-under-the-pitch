@@ -3,12 +3,10 @@ package com.fumbbl.ffb.server.match;
 import com.eclipsesource.json.JsonObject;
 
 import java.io.BufferedReader;
-import java.io.IOException;
 import java.io.InputStreamReader;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryUsage;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -19,19 +17,15 @@ public final class TrainingEngineHost {
 
 	private final Map<String, BogrukEngineFixture> matches = new LinkedHashMap<>();
 	public static void main(String[] args) throws Exception {
-		String directory = System.getProperty("ffb.stateSync.artifacts");
-		StateSyncFixtureCapture capture = directory == null ? null : new StateSyncFixtureCapture(Path.of(directory));
-		if (capture != null) StateSyncMoveTiming.install();
-		new TrainingEngineHost().run(args.length == 0 ? 4 : Integer.parseInt(args[0]), capture,
+		new TrainingEngineHost().run(args.length == 0 ? 4 : Integer.parseInt(args[0]),
 			Boolean.getBoolean("ffb.format4.parity"));
 	}
 
-	private void run(int capacity, StateSyncFixtureCapture capture, boolean format4) throws Exception {
-		if (format4 && (capture != null || capacity != 1)) throw new IllegalArgumentException("Format-4 parity needs an isolated match");
+	private void run(int capacity, boolean format4) throws Exception {
+		if (format4 && capacity != 1) throw new IllegalArgumentException("Format-4 parity needs an isolated match");
 		if (capacity < 1 || capacity > 32) throw new IllegalArgumentException("Capacity must be 1..32");
-		if (capture != null && capacity != 1) throw new IllegalArgumentException("Fixture capture requires capacity 1");
 		BogrukEngineFixture.Mode mode = format4 ? BogrukEngineFixture.Mode.FORMAT4
-			: capture == null ? BogrukEngineFixture.Mode.MOCKED : BogrukEngineFixture.Mode.MEASURED;
+			: BogrukEngineFixture.Mode.MOCKED;
 		Format4ParityCapture parity = format4 ? new Format4ParityCapture() : null;
 		try (BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
 			String line;
@@ -52,7 +46,6 @@ public final class TrainingEngineHost {
 							throw new IllegalArgumentException("Host capacity or duplicate match");
 						matches.put(matchId, new BogrukEngineFixture(command.getString("homeRoster", "Human"),
 							command.getString("awayRoster", "Orc"), command.getLong("seed", 42), true, mode));
-						if (capture != null) capture.start(matches.get(matchId).session);
 						response = matches.get(matchId).reply(role);
 					} else if ("close".equals(operation)) {
 						closeMatch(matchId);
@@ -63,12 +56,12 @@ public final class TrainingEngineHost {
 						if ("load".equals(operation)) response = fixture.reply(role);
 						else if ("apply".equals(operation)) {
 							JsonObject request = command.get("request").asObject();
-							response = capture == null ? fixture.apply(role, request) : measuredApply(capture, fixture, role, request);
+							response = fixture.apply(role, request);
 						} else throw new IllegalArgumentException("Unknown operation");
 					}
 					BogrukEngineFixture active = matches.get(matchId);
 					if (active != null && parity != null && active.session.compactCapture() != null)
-						response.add("format4", parity.commit(active.session, workerStart));
+						response.add("format4", parity.commit(active.session.engine(), workerStart));
 					if (active != null && "home".equals(role)) response.add("trainingMovement", active.homeMovement());
 				} catch (Exception failure) {
 					closeMatch(matchId);
@@ -84,23 +77,6 @@ public final class TrainingEngineHost {
 			for (BogrukEngineFixture fixture : matches.values()) fixture.close();
 			matches.clear();
 		}
-	}
-
-	private JsonObject measuredApply(StateSyncFixtureCapture capture, BogrukEngineFixture fixture, String role, JsonObject request)
-		throws IOException {
-		int beforeRevision = fixture.session.revision();
-		boolean staged = fixture.session.isStagedRequest(request);
-		StateSyncMoveTiming.begin(beforeRevision, request.getString("operation", ""));
-		JsonObject response;
-		try {
-			response = fixture.apply(role, request);
-			if (fixture.session.revision() != beforeRevision) capture.recordMove(StateSyncMoveTiming.result(fixture.session.revision()));
-		} finally {
-			StateSyncMoveTiming.clear();
-		}
-		if (!staged && "ACCEPTED".equals(response.getString("code", null)) && !response.getBoolean("duplicate", false))
-			capture.advance(fixture.session, fixture.document.matchId);
-		return response;
 	}
 
 	private void closeMatch(String matchId) {

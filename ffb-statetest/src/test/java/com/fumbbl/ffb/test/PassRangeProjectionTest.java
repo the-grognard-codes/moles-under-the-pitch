@@ -8,6 +8,7 @@ import com.fumbbl.ffb.mechanics.PassMechanic;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
 import com.fumbbl.ffb.server.match.SetupSession;
 
 import com.eclipsesource.json.JsonArray;
@@ -16,7 +17,6 @@ import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -33,7 +33,9 @@ class PassRangeProjectionTest {
 	@Test void nativeRangesWeatherAndMovementArePublicForBothCoaches() throws Exception {
 		JsonArray journeys = new JsonArray();
 		for (boolean home : new boolean[] {true, false}) for (Weather weather : Weather.values()) {
-			GameState state = new GameState(new TestServer().getServer());
+			GameState state = new GameState(new TestServer().getServer()) {
+				@Override public boolean usesCompactSnapshot() { return true; }
+			};
 			new GameStateBuilder(state).withRule("BB2025").withWeather(weather).withBallAt(10, 7)
 				.withTeam(home, team -> team.player("actor", player -> player.at(10, 7).stats(6, 3, 3, 3, 9))
 					.player("mate", player -> player.at(14, 7)))
@@ -41,10 +43,11 @@ class PassRangeProjectionTest {
 			Game game = state.getGame();
 			game.setHomePlaying(home);
 			StepEngine.start(state);
-			SetupSession session = new SetupSessionTest().session(11, true);
+			CompactSessionFixture session = new SetupSessionTest().session(11, true);
+			state.initCommandNrGenerator(JsonObject.readFrom(session.snapshot()).getInt("lastCapturedCommand", 0));
 			Field engine = SetupSession.class.getDeclaredField("state");
 			engine.setAccessible(true);
-			engine.set(session, state);
+			engine.set(session.engine(), state);
 			String role = home ? "home" : "away";
 			JsonArray frames = new JsonArray();
 			capture(session, frames, role, "ready");
@@ -67,16 +70,9 @@ class PassRangeProjectionTest {
 			}
 			capture(session, frames, role, "declared");
 			if (weather == Weather.NICE) {
-				Method compare = SetupSession.class.getDeclaredMethod("matchesRecoveredView", JsonObject.class, String.class);
-				compare.setAccessible(true);
-				Method order = SetupSession.class.getDeclaredMethod("ordered", JsonValue.class);
-				order.setAccessible(true);
-				JsonObject saved = (JsonObject) order.invoke(session, declared);
-				assertTrue((Boolean) compare.invoke(session, saved, role), "Current passing checkpoint matches");
-				saved.get("passing").asObject().set("version", 2);
-				assertFalse((Boolean) compare.invoke(session, saved, role), "Unknown guidance cannot match a checkpoint");
-				saved.remove("passing");
-				assertTrue((Boolean) compare.invoke(session, saved, role), "Existing checkpoints without passing still match");
+				JsonObject restored = view(session.restart(), role);
+				assertEquals(declared.get("revision"), restored.get("revision"));
+				assertEquals(declared.get("passing"), restored.get("passing"));
 			}
 			// A native weather change is reflected by the next accepted movement snapshot.
 			if (weather == Weather.NICE) game.getFieldModel().setWeather(Weather.VERY_SUNNY);
@@ -93,8 +89,9 @@ class PassRangeProjectionTest {
 		Files.createDirectories(Paths.get("target"));
 		String json = journeys.toString();
 		Files.write(Paths.get("target", "adr0003-pass-ranges.json"), json.getBytes(StandardCharsets.UTF_8));
-		assertEquals(new String(Files.readAllBytes(Paths.get("..", "browser-client", "test", "fixtures",
-			"adr0003-pass-ranges.json")), StandardCharsets.UTF_8), json);
+		JsonArray prior = JsonArray.readFrom(Files.readString(
+			Paths.get("..", "browser-client", "test", "fixtures", "adr0003-pass-ranges.json"), StandardCharsets.UTF_8));
+		ProjectionFixtureParity.assertFields(prior, journeys, "adr0003-pass-ranges.json");
 	}
 
 	private void verify(Game game, JsonObject passing, int fromX) {
@@ -110,8 +107,8 @@ class PassRangeProjectionTest {
 		}
 	}
 	private char range(JsonObject passing, int x, int y) { return passing.get("ranges").asArray().get(x).asString().charAt(y); }
-	private JsonObject view(SetupSession session, String role) { return session.reply("load", "ACCEPTED", false, role).get("state").asObject(); }
-	private void capture(SetupSession session, JsonArray frames, String role, String checkpoint) {
+	private JsonObject view(CompactSessionFixture session, String role) { return session.reply("load", "ACCEPTED", false, role).get("state").asObject(); }
+	private void capture(CompactSessionFixture session, JsonArray frames, String role, String checkpoint) {
 		JsonObject actor = view(session, role);
 		assertEquals(actor.get("passing"), session.spectatorView().get("passing"));
 		actor.set("matchId", "00000000-0000-0000-0000-000000000115");
@@ -124,7 +121,7 @@ class PassRangeProjectionTest {
 	private JsonObject request(JsonObject view) {
 		return new JsonObject().add("operation", "action").add("requestId", UUID.randomUUID().toString()).add("expectedRevision", view.get("revision"));
 	}
-	private void submit(SetupSession session, String role, String kindOrId) {
+	private void submit(CompactSessionFixture session, String role, String kindOrId) {
 		JsonObject view = view(session, role);
 		for (JsonValue item : view.get("actions").asArray()) {
 			JsonObject action = item.asObject();
