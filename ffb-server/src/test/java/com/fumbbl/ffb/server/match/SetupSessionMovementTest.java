@@ -61,7 +61,7 @@ class SetupSessionMovementTest {
         String waitingRole = "home".equals(ball.role) ? "away" : "home";
         JsonObject waiting = session.reply("waiting", "ACCEPTED", false, waitingRole).get("state").asObject();
         JsonObject spectator = session.spectatorView();
-        JsonObject replay = session.transcriptPage(revision, 1).get("records").asArray().get(0).asObject().get("state").asObject();
+        JsonObject replay = CompactSessionFixture.transcriptPage(session, revision, 1).get("records").asArray().get(0).asObject().get("state").asObject();
 
         assertFalse(actor.get("actions").asArray().isEmpty());
         assertFalse(actor.get("passing").asObject().get("ranges").asArray().isEmpty());
@@ -95,10 +95,10 @@ class SetupSessionMovementTest {
             }
             JsonObject targetSquare = new JsonObject().add("x", 12).add("y", 8);
             JsonArray waypoints = moving ? points(8, 7) : new JsonArray();
-            String checkpoint = ball.fixture.session.recoveryArtifact();
+            String checkpoint = CompactSessionFixture.snapshot(ball.fixture.session);
             JsonObject plan = ball.fixture.session.movementPreview(ball.role, active.getInt("revision", -1),
                 ball.source.getId(), "pass", null, targetSquare, waypoints);
-            assertEquals(checkpoint, ball.fixture.session.recoveryArtifact(), "Preview is read only");
+            assertEquals(checkpoint, CompactSessionFixture.snapshot(ball.fixture.session), "Preview is read only");
             assertEquals(targetSquare, plan.get("targetSquare"));
             if (mode == 2) assertEquals(0, plan.get("range").asObject().getInt("remaining", -1));
             forceGeneralRolls(ball.fixture.session, 6, 6, 6, 6, 6, 6);
@@ -148,7 +148,7 @@ class SetupSessionMovementTest {
             ball.source.getId(), "pass", null, square, points(8, 7)));
         JsonObject active = ball.fixture.session.apply(ball.role, ball.fixture.request("action", "declare-square", ready)
             .add("actionId", offered(ready, "declarePass", ball.source.getId()).get("id"))).get("state").asObject();
-        String checkpoint = ball.fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(ball.fixture.session);
         for (JsonObject invalid : new JsonObject[] { new JsonObject().add("x", 26).add("y", 8),
             new JsonObject().add("x", 25).add("y", 14), new JsonObject().add("x", 7).add("y", 7) })
             assertThrows(MatchService.Failure.class, () -> ball.fixture.session.movementPreview(ball.role, active.getInt("revision", -1),
@@ -157,7 +157,7 @@ class SetupSessionMovementTest {
             ball.source.getId(), "pass", ball.target.getId(), square, new JsonArray()));
         assertThrows(MatchService.Failure.class, () -> ball.fixture.session.movementPreview(ball.role, active.getInt("revision", -1),
             ball.source.getId(), "handOff", null, square, new JsonArray()));
-        assertEquals(checkpoint, ball.fixture.session.recoveryArtifact());
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(ball.fixture.session));
     }
 
     @Test void squarePassResumesAfterADodgeRerollAndRecovery() throws Exception {
@@ -175,16 +175,16 @@ class SetupSessionMovementTest {
         assertEquals(com.fumbbl.ffb.server.step.StepId.MOVE_DODGE, nativeState(ball.fixture.session).getCurrentStep().getId(),
             "The confirmed route pauses at its failed dodge");
         assertEquals(1, nativeState(ball.fixture.session).getCurrentStep().toJsonValue().getInt("dodgeRoll", -1));
-        String checkpoint = ball.fixture.session.recoveryArtifact();
-        assertEquals(new JsonObject().add("x", 12).add("y", 8), JsonObject.readFrom(checkpoint).get("payload").asObject()
+        String checkpoint = CompactSessionFixture.snapshot(ball.fixture.session);
+        assertEquals(new JsonObject().add("x", 12).add("y", 8), JsonObject.readFrom(checkpoint)
             .get("pendingRoute").asObject().get("targetSquare"));
-        SetupSession restored = new SetupSession(ball.fixture.server, ball.fixture.document, checkpoint);
+        SetupSession restored = new CompactSessionFixture(ball.fixture.server, ball.fixture.document, checkpoint);
         assertTrue(restored.apply(ball.role, request).getBoolean("duplicate", false));
         forceGeneralRolls(restored, 6, 6, 6, 6, 6, 6);
         chooseReroll(restored, ball.role, paused, "team");
         Game resumed = nativeState(restored).getGame();
         assertTrue(UtilPlayer.hasBall(resumed, resumed.getPlayerById(ball.target.getId())));
-        assertTrue(JsonObject.readFrom(restored.recoveryArtifact()).get("payload").asObject().get("pendingRoute").isNull());
+        assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(restored)).get("pendingRoute").isNull());
     }
 
     @Test void squarePassWaitsForPickupAndCancelsWhenItsRerollIsDeclined() throws Exception {
@@ -199,19 +199,19 @@ class SetupSessionMovementTest {
         JsonObject paused = ball.fixture.session.apply(ball.role, request).get("state").asObject();
         assertTrue(hasAction(paused, "reroll"));
         assertEquals(com.fumbbl.ffb.server.step.StepId.PICK_UP, nativeState(ball.fixture.session).getCurrentStep().getId());
-        String checkpoint = ball.fixture.session.recoveryArtifact();
-        SetupSession declined = new SetupSession(ball.fixture.server, ball.fixture.document, checkpoint);
+        String checkpoint = CompactSessionFixture.snapshot(ball.fixture.session);
+        SetupSession declined = new CompactSessionFixture(ball.fixture.server, ball.fixture.document, checkpoint);
         chooseReroll(declined, ball.role, paused, "none");
         Game failed = nativeState(declined).getGame();
         assertFalse(UtilPlayer.hasBall(failed, failed.getPlayerById(ball.target.getId())));
-        assertTrue(JsonObject.readFrom(declined.recoveryArtifact()).get("payload").asObject().get("pendingRoute").isNull());
-        SetupSession restored = new SetupSession(ball.fixture.server, ball.fixture.document, checkpoint);
+        assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(declined)).get("pendingRoute").isNull());
+        SetupSession restored = new CompactSessionFixture(ball.fixture.server, ball.fixture.document, checkpoint);
         assertTrue(restored.apply(ball.role, request).getBoolean("duplicate", false));
         forceGeneralRolls(restored, 6, 6, 6, 6, 6, 6);
         chooseReroll(restored, ball.role, paused, "team");
         Game resumed = nativeState(restored).getGame();
         assertTrue(UtilPlayer.hasBall(resumed, resumed.getPlayerById(ball.target.getId())));
-        assertTrue(JsonObject.readFrom(restored.recoveryArtifact()).get("payload").asObject().get("pendingRoute").isNull());
+        assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(restored)).get("pendingRoute").isNull());
     }
 
     @Test void plannedTransfersValidateTheEndpointWithoutChangingTheGameAndExecuteOnce() throws Exception {
@@ -221,12 +221,12 @@ class SetupSessionMovementTest {
             if (loose && !moving) continue;
             BallFixture ball = new BallFixture(loose, "pass".equals(kind) ? 12 : moving ? 9 : 8, moving ? 7 : 8, 0);
             JsonObject ready = ball.ready();
-            String checkpoint = ball.fixture.session.recoveryArtifact();
+            String checkpoint = CompactSessionFixture.snapshot(ball.fixture.session);
             String nativeBefore = nativeState(ball.fixture.session).toJsonValue(true, 0).toString();
             JsonArray waypoints = moving ? points(8, 7) : new JsonArray();
             JsonObject plan = ball.fixture.session.movementPreview(ball.role, ready.getInt("revision", -1),
                 ball.source.getId(), kind, ball.target.getId(), waypoints);
-            assertEquals(checkpoint, ball.fixture.session.recoveryArtifact());
+            assertEquals(checkpoint, CompactSessionFixture.snapshot(ball.fixture.session));
             assertEquals(nativeBefore, nativeState(ball.fixture.session).toJsonValue(true, 0).toString());
             FieldCoordinate endpoint = new FieldCoordinate(moving ? 8 : 7, 7);
             String alternateKind = endpoint.isAdjacent(ball.game.getFieldModel().getPlayerCoordinate(ball.alternate)) ? "handOff" : "pass";
@@ -237,9 +237,9 @@ class SetupSessionMovementTest {
             JsonObject accepted = ball.fixture.session.apply(ball.role, request);
             assertTrue(UtilPlayer.hasBall(ball.game, ball.target), accepted.toString());
             assertTrue(ball.fixture.session.apply(ball.role, request).getBoolean("duplicate", false));
-            SetupSession restored = new SetupSession(ball.fixture.server, ball.fixture.document, ball.fixture.session.recoveryArtifact());
+            SetupSession restored = CompactSessionFixture.restart(ball.fixture.server, ball.fixture.document, ball.fixture.session);
             assertTrue(restored.apply(ball.role, request).getBoolean("duplicate", false));
-            assertTrue(JsonObject.readFrom(restored.recoveryArtifact()).get("payload").asObject().get("pendingRoute").isNull());
+            assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(restored)).get("pendingRoute").isNull());
             journeys.add(new JsonObject().add("kind", kind).add("loose", loose).add("moving", moving).add("sourceId", ball.source.getId())
                 .add("targetId", ball.target.getId()).add("alternateId", ball.alternate.getId()).add("ready", ready)
                 .add("plan", plan).add("alternatePlan", alternatePlan).add("movePlan",
@@ -288,7 +288,7 @@ class SetupSessionMovementTest {
             if (!success && hasAction(after, "reroll")) after = chooseReroll(ball.fixture.session, ball.role, after, "none");
             assertEquals(success, UtilPlayer.hasBall(ball.game, ball.target));
             if (!success) assertFalse(ball.role.equals(after.getString("actor", null)), "Failed pickup turns over normally: " + after);
-            assertTrue(JsonObject.readFrom(ball.fixture.session.recoveryArtifact()).get("payload").asObject().get("pendingRoute").isNull());
+            assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(ball.fixture.session)).get("pendingRoute").isNull());
         }
     }
 
@@ -316,14 +316,14 @@ class SetupSessionMovementTest {
     @Test void invalidImpliedTransfersRejectWithoutDeclaringOrChangingTheRoute() throws Exception {
         BallFixture ball = new BallFixture(true, 9, 7, 0);
         JsonObject ready = ball.ready();
-        String checkpoint = ball.fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(ball.fixture.session);
         assertThrows(MatchService.Failure.class, () -> ball.fixture.session.movementPreview(ball.role,
             ready.getInt("revision", -1), ball.source.getId(), "handOff", ball.target.getId(), points(7, 8)));
         assertThrows(MatchService.Failure.class, () -> ball.fixture.session.movementPreview(ball.role,
             ready.getInt("revision", -1), ball.source.getId(), "pass", ball.target.getId(), points(8, 7)));
         assertThrows(MatchService.Failure.class, () -> ball.fixture.session.movementPreview(ball.role,
             ready.getInt("revision", -1), ball.source.getId(), "handOff", ball.source.getId(), points(8, 7)));
-        assertEquals(checkpoint, ball.fixture.session.recoveryArtifact());
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(ball.fixture.session));
         ball.game.getTurnData().setHandOverUsed(true);
         assertThrows(MatchService.Failure.class, () -> ball.fixture.session.movementPreview(ball.role,
             ready.getInt("revision", -1), ball.source.getId(), "handOff", ball.target.getId(), points(8, 7)));
@@ -344,18 +344,18 @@ class SetupSessionMovementTest {
             JsonObject request = ball.request(ready, kind, points(8, 7));
             JsonObject paused = ball.fixture.session.apply(ball.role, request).get("state").asObject();
             assertTrue(hasAction(paused, "reroll"), paused.toString());
-            String checkpoint = ball.fixture.session.recoveryArtifact();
-            SetupSession declined = new SetupSession(ball.fixture.server, ball.fixture.document, checkpoint);
+            String checkpoint = CompactSessionFixture.snapshot(ball.fixture.session);
+            SetupSession declined = new CompactSessionFixture(ball.fixture.server, ball.fixture.document, checkpoint);
             chooseReroll(declined, ball.role, paused, "none");
-            assertTrue(JsonObject.readFrom(declined.recoveryArtifact()).get("payload").asObject().get("pendingRoute").isNull());
+            assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(declined)).get("pendingRoute").isNull());
             assertFalse(UtilPlayer.hasBall(nativeState(declined).getGame(),
                 nativeState(declined).getGame().getPlayerById(ball.target.getId())));
-            SetupSession resumed = new SetupSession(ball.fixture.server, ball.fixture.document, checkpoint);
+            SetupSession resumed = new CompactSessionFixture(ball.fixture.server, ball.fixture.document, checkpoint);
             assertTrue(resumed.apply(ball.role, request).getBoolean("duplicate", false));
             chooseReroll(resumed, ball.role, paused, "team");
             Game game = nativeState(resumed).getGame();
             assertTrue(UtilPlayer.hasBall(game, game.getPlayerById(ball.target.getId())));
-            assertTrue(JsonObject.readFrom(resumed.recoveryArtifact()).get("payload").asObject().get("pendingRoute").isNull());
+            assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(resumed)).get("pendingRoute").isNull());
         }
     }
 
@@ -371,7 +371,7 @@ class SetupSessionMovementTest {
             else ball.game.getFieldModel().setPlayerState(ball.target, new PlayerState(PlayerState.PRONE));
             chooseReroll(ball.fixture.session, ball.role, paused, "team");
             assertFalse(UtilPlayer.hasBall(ball.game, ball.target));
-            assertTrue(JsonObject.readFrom(ball.fixture.session.recoveryArtifact()).get("payload").asObject().get("pendingRoute").isNull());
+            assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(ball.fixture.session)).get("pendingRoute").isNull());
         }
     }
 
@@ -492,10 +492,10 @@ class SetupSessionMovementTest {
         game.getFieldModel().setBallMoving(true);
         ready = fixture.session.reply("load", "ACCEPTED", false, role).get("state").asObject();
         assertEquals(2, blockPreviewDice(ready, attacker.getId(), defender.getId()));
-        String checkpoint = fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(fixture.session);
         String nativeBefore = nativeState(fixture.session).toJsonValue(true, 0).toString();
         fixture.session.spectatorView();
-        assertEquals(checkpoint, fixture.session.recoveryArtifact());
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
         assertEquals(nativeBefore, nativeState(fixture.session).toJsonValue(true, 0).toString());
 
         place(game, helper, 20, 8, PlayerState.STANDING);
@@ -505,13 +505,13 @@ class SetupSessionMovementTest {
         place(game, attacker, 6, 7, PlayerState.STANDING);
         place(game, helper, 9, 8, PlayerState.STANDING);
         ready = fixture.session.reply("load", "ACCEPTED", false, role).get("state").asObject();
-        checkpoint = fixture.session.recoveryArtifact();
+        checkpoint = CompactSessionFixture.snapshot(fixture.session);
         nativeBefore = nativeState(fixture.session).toJsonValue(true, 0).toString();
         JsonObject plan = fixture.session.movementPreview(role, ready.getInt("revision", -1), attacker.getId(),
             "blitz", defender.getId(), points(7, 7));
         assertEquals(2, plan.getInt("blockDice", 0));
         assertEquals(new FieldCoordinate(6, 7), game.getFieldModel().getPlayerCoordinate(attacker));
-        assertEquals(checkpoint, fixture.session.recoveryArtifact());
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
         assertEquals(nativeBefore, nativeState(fixture.session).toJsonValue(true, 0).toString());
         JsonObject move = fixture.session.movementPreview(role, ready.getInt("revision", -1), attacker.getId(),
             "move", null, points(7, 7));
@@ -575,11 +575,11 @@ class SetupSessionMovementTest {
         GameState nativeGame = nativeState(fixture.session);
         nativeGame.setTeamIdsAdditionalAssist(Collections.singleton(game.getActingTeam().getId()));
         game.getTurnData().setCheeringFansBlockAssist(1);
-        String checkpoint = fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(fixture.session);
         ready = fixture.session.reply("load", "ACCEPTED", false, role).get("state").asObject();
         assertEquals(1, blockPreviewDice(ready, own[0].getId(), opponents[0].getId()));
         assertEquals(1, nativeGame.getAdditionalAssist(game.getActingTeam().getId()));
-        assertEquals(checkpoint, fixture.session.recoveryArtifact(), "Previewing must not consume the kickoff assist");
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session), "Previewing must not consume the kickoff assist");
     }
 
     @Test void anotherPlayerCanDeclareWithoutExplicitlyEndingTheCurrentActivation() {
@@ -699,7 +699,7 @@ class SetupSessionMovementTest {
             assertEquals(JsonValue.valueOf(next.getId()), switched.get("activePlayerId"), kind + ": " + switched.get("actions"));
             assertFalse(game.getFieldModel().getPlayerState(first).isActive(), kind);
             assertFalse(hasAction(switched, kind), kind + " must not be refunded");
-            SetupSession recovered = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+            SetupSession recovered = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
             assertFalse(hasAction(recovered.reply("load", "ACCEPTED", false, role).get("state").asObject(), kind));
         }
     }
@@ -715,12 +715,12 @@ class SetupSessionMovementTest {
         Field sequencing = SetupSession.class.getDeclaredField("activationSequencing");
         sequencing.setAccessible(true);
         sequencing.set(fixture.session, false);
-        JsonObject envelope = JsonObject.readFrom(fixture.session.recoveryArtifact());
+        JsonObject envelope = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
         JsonObject payload = envelope.get("payload").asObject();
         payload.remove("activationVersion");
         envelope.set("sha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
             .digest(payload.toString().getBytes(StandardCharsets.UTF_8))));
-        SetupSession restored = new SetupSession(fixture.server, fixture.document, envelope.toString());
+        SetupSession restored = new CompactSessionFixture(fixture.server, fixture.document, envelope.toString());
         JsonObject recovered = restored.reply("load", "ACCEPTED", false, role).get("state").asObject();
         assertEquals(active.get("activePlayerId"), recovered.get("activePlayerId"));
         assertTrue(hasAction(recovered, "select"), "Old checkpoints gain tentative player switching");
@@ -737,9 +737,9 @@ class SetupSessionMovementTest {
 
     private JsonObject movement(Fixture fixture, JsonObject view, String playerId, String kind, String target, JsonArray waypoints) {
         String role = view.getString("actor", null);
-        String checkpoint = fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(fixture.session);
         JsonObject plan = fixture.session.movementPreview(role, view.getInt("revision", -1), playerId, kind, target, waypoints);
-        assertEquals(checkpoint, fixture.session.recoveryArtifact(), "Planning another player must preserve the active player and dice");
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session), "Planning another player must preserve the active player and dice");
         JsonObject request = fixture.request("movement", "movement-" + view.getInt("revision", -1), view)
             .add("playerId", playerId).add("kind", kind).add("targetPlayerId", target == null ? JsonValue.NULL : JsonValue.valueOf(target))
             .add("waypoints", plan.get("waypoints"));
@@ -771,7 +771,7 @@ class SetupSessionMovementTest {
         Fixture fixture = new Fixture();
         JsonObject view = fixture.advanceToTurn();
         String role = view.getString("actor", null);
-        String checkpoint = fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(fixture.session);
         assertTrue(view.get("threats") == null);
         JsonObject live = fixture.session.decorateSaveResumeState(JsonObject.readFrom(view.toString()));
         assertEquals(1, live.get("threats").asObject().getInt("version", -1));
@@ -792,7 +792,7 @@ class SetupSessionMovementTest {
         JsonObject setup = JsonObject.readFrom(view.toString());
         setup.set("phase", "SETUP");
         assertTrue(fixture.session.decorateSaveResumeState(setup).get("threats") == null);
-        assertEquals(checkpoint, fixture.session.recoveryArtifact());
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
         assertTrue(fixture.session.reply("load", "ACCEPTED", false, role).get("state").asObject().get("threats") == null);
 
         JsonObject proposed = fixture.session.saveResume(role, fixture.request("saveRequest", "pause", view), 1000);
@@ -824,7 +824,7 @@ class SetupSessionMovementTest {
         game.getActingPlayer().setCurrentMove(1);
         for (TurnMode mode : new TurnMode[] { TurnMode.KICKOFF_RETURN, TurnMode.PASS_BLOCK }) {
             game.setTurnMode(mode);
-            String checkpoint = fixture.session.recoveryArtifact();
+            String checkpoint = CompactSessionFixture.snapshot(fixture.session);
             JsonObject active = fixture.session.movementRange(otherRole, revision, activeId);
             JsonObject inactive = fixture.session.movementRange(role, revision, inactiveId);
             assertEquals(2, active.getInt("remaining", -1));
@@ -832,7 +832,7 @@ class SetupSessionMovementTest {
             assertEquals(active.get("normal").toString(), active.get("full").toString());
             assertEquals(regularInactive.getInt("remaining", -1), inactive.getInt("remaining", -1));
             assertEquals(regularInactive.getInt("normalRemaining", -1), inactive.getInt("normalRemaining", -1));
-            assertEquals(checkpoint, fixture.session.recoveryArtifact());
+            assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
             game.getActingPlayer().setPlayerAction(PlayerAction.STAND_UP);
             assertEquals(0, fixture.session.movementRange(role, revision, activeId).get("full").asArray().size());
             game.getActingPlayer().setPlayerAction(PlayerAction.MOVE);
@@ -864,12 +864,12 @@ class SetupSessionMovementTest {
         game.getFieldModel().setPlayerState(player, new PlayerState(PlayerState.PRONE).changeActive(true));
         game.getActingPlayer().setPlayerId(playerId);
         game.getActingPlayer().setPlayerAction(PlayerAction.STAND_UP);
-        String checkpoint = fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(fixture.session);
         JsonObject prone = fixture.session.movementRange(otherRole, revision, playerId);
         assertEquals(3, prone.getInt("normalRemaining", -1));
         assertEquals(5, prone.getInt("remaining", -1));
         assertEquals(prone.toString(), fixture.session.movementRange(role, revision, playerId).toString());
-        assertEquals(checkpoint, fixture.session.recoveryArtifact());
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
 
         game.getFieldModel().setPlayerState(player, new PlayerState(PlayerState.STANDING).changeActive(true));
         game.getActingPlayer().setCurrentMove(3);
@@ -899,13 +899,13 @@ class SetupSessionMovementTest {
         Player<?> active = game.getPlayerById(activeId), inactive = game.getPlayerById(inactiveId);
         game.getFieldModel().setPlayerState(active, new PlayerState(PlayerState.STANDING));
         game.getFieldModel().setPlayerState(inactive, new PlayerState(PlayerState.STANDING));
-        String checkpoint = fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(fixture.session);
         JsonObject finished = fixture.session.movementRange(otherRole, revision, activeId);
         JsonObject forecast = fixture.session.movementRange(activeRole, revision, inactiveId);
         assertEquals(0, finished.get("full").asArray().size());
         assertTrue(forecast.get("full").asArray().size() > 0);
         assertEquals(forecast.toString(), fixture.session.movementRange(otherRole, revision, inactiveId).toString());
-        assertEquals(checkpoint, fixture.session.recoveryArtifact());
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
 
         game.getFieldModel().setPlayerState(inactive, new PlayerState(PlayerState.STANDING).changeRooted(true));
         assertEquals(0, fixture.session.movementRange(activeRole, revision, inactiveId).get("full").asArray().size());
@@ -924,7 +924,7 @@ class SetupSessionMovementTest {
         assertEquals(player.getMovement() - 1, player.getMovementWithModifiers(game));
         assertEquals(player.getArmour() - 1, player.getArmourWithModifiers(game));
 
-        String checkpoint = fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(fixture.session);
         for (boolean reverse : new boolean[] {false, true}) {
             JsonObject envelope = JsonObject.readFrom(checkpoint);
             JsonObject payload = envelope.get("payload").asObject();
@@ -937,12 +937,12 @@ class SetupSessionMovementTest {
             envelope.set("sha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(payload.toString().getBytes(StandardCharsets.UTF_8))));
 
-            SetupSession recovered = new SetupSession(fixture.server, fixture.document, envelope.toString());
+            SetupSession recovered = new CompactSessionFixture(fixture.server, fixture.document, envelope.toString());
             Game restoredGame = ((GameState) stateField.get(recovered)).getGame();
             Player<?> restored = restoredGame.getPlayerById(player.getId());
             assertEquals(player.getMovementWithModifiers(game), restored.getMovementWithModifiers(restoredGame));
             assertEquals(player.getArmourWithModifiers(game), restored.getArmourWithModifiers(restoredGame));
-            assertEquals(checkpoint, recovered.recoveryArtifact());
+            assertEquals(checkpoint, CompactSessionFixture.snapshot(recovered));
         }
     }
 
@@ -972,21 +972,21 @@ class SetupSessionMovementTest {
             .add("waypoints", plan.get("waypoints"));
         JsonObject paused = fixture.session.apply(role, request).get("state").asObject();
         assertTrue(hasAction(paused, "reroll"), paused.toString());
-        JsonObject saved = JsonObject.readFrom(fixture.session.recoveryArtifact()).get("payload").asObject();
+        JsonObject saved = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
         assertTrue(saved.get("pendingRoute").asObject().getBoolean("targetSelected", false));
         assertTrue(fixture.session.apply(role, request).getBoolean("duplicate", false));
-        String checkpoint = fixture.session.recoveryArtifact();
-        SetupSession declined = new SetupSession(fixture.server, fixture.document, checkpoint);
+        String checkpoint = CompactSessionFixture.snapshot(fixture.session);
+        SetupSession declined = new CompactSessionFixture(fixture.server, fixture.document, checkpoint);
         JsonObject decline = chooseReroll(declined, role, paused, "none");
         assertTrue(!hasAction(decline, "blockDie"), decline.toString());
-        assertTrue(JsonObject.readFrom(declined.recoveryArtifact()).get("payload").asObject().get("pendingRoute").isNull());
-        SetupSession resumed = new SetupSession(fixture.server, fixture.document, checkpoint);
+        assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(declined)).get("pendingRoute").isNull());
+        SetupSession resumed = new CompactSessionFixture(fixture.server, fixture.document, checkpoint);
         assertTrue(resumed.apply(role, request).getBoolean("duplicate", false));
         JsonObject continued = chooseReroll(resumed, role, paused, "team");
         assertTrue(hasAction(continued, "blockDie") || continued.get("actions").asArray().toString().contains("block-reroll"),
             continued.toString());
         assertEquals("Blocked", fixture.player(continued, targetId).getString("status", null));
-        assertTrue(JsonObject.readFrom(resumed.recoveryArtifact()).get("payload").asObject().get("pendingRoute").isNull());
+        assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(resumed)).get("pendingRoute").isNull());
         assertTrue(resumed.apply(role, request).getBoolean("duplicate", false));
     }
 
@@ -1105,7 +1105,7 @@ class SetupSessionMovementTest {
         assertTrue(selectable != null, state.toString());
         String playerId = selectable.get("target").asObject().getString("playerId", null);
         assertTrue(playerId != null, selectable.toString());
-        String checkpoint = fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(fixture.session);
         JsonObject own = fixture.session.movementRange(role, revision, playerId);
         JsonObject opponent = null;
         for (JsonValue value : state.get("players").asArray()) {
@@ -1126,14 +1126,14 @@ class SetupSessionMovementTest {
         assertEquals(other.get("full").toString(), offTurnOwn.get("full").toString());
         assertEquals(own.toString(), offTurnActive.toString());
         assertTrue(offTurnOwn.get("full").asArray().size() > 0);
-        assertEquals(checkpoint, fixture.session.recoveryArtifact());
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
         assertEquals(revision, fixture.session.spectatorView().getInt("revision", -1));
 
         assertTrue(destination != null, own.toString());
         JsonArray waypoints = new JsonArray().add(new JsonObject().add("x", destination.getInt("x", -1))
             .add("y", destination.getInt("y", -1)));
         JsonObject plan = fixture.session.movementPreview(role, revision, playerId, "move", null, waypoints);
-        assertEquals(checkpoint, fixture.session.recoveryArtifact());
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
         assertEquals(1, plan.getInt("planVersion", -1));
         JsonObject request = fixture.request("movement", "move-once", state)
             .add("playerId", playerId).add("kind", "move").add("targetPlayerId", JsonValue.NULL)
@@ -1164,7 +1164,7 @@ class SetupSessionMovementTest {
         assertThrows(MatchService.Failure.class, () -> fixture.session.movementPreview(role,
             acceptedState.getInt("revision", -1), playerId, "blitz", opponentId, new JsonArray()));
         assertTrue(fixture.session.apply(role, request).getBoolean("duplicate", false));
-        SetupSession recovered = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        SetupSession recovered = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
         assertTrue(recovered.apply(role, request).getBoolean("duplicate", false));
 
         Fixture blitz = new Fixture();
@@ -1197,7 +1197,7 @@ class SetupSessionMovementTest {
         JsonObject blitzAccepted = blitz.session.apply(blitzRole, blitzRequest);
         assertEquals("ACCEPTED", blitzAccepted.getString("code", null));
         assertTrue(blitz.session.apply(blitzRole, blitzRequest).getBoolean("duplicate", false));
-        SetupSession recoveredBlitz = new SetupSession(blitz.server, blitz.document, blitz.session.recoveryArtifact());
+        SetupSession recoveredBlitz = CompactSessionFixture.restart(blitz.server, blitz.document, blitz.session);
         assertTrue(recoveredBlitz.apply(blitzRole, blitzRequest).getBoolean("duplicate", false));
         assertTrue(blockStarted(blitzAccepted.get("state").asObject(), targetId), blitzAccepted.toString());
 
@@ -1231,12 +1231,12 @@ class SetupSessionMovementTest {
             JsonObject square = step.asObject();
             overlongApproach.add(new JsonObject().add("x", square.getInt("x", -1)).add("y", square.getInt("y", -1)));
         }
-        String beforeInvalid = distant.session.recoveryArtifact();
+        String beforeInvalid = CompactSessionFixture.snapshot(distant.session);
         String invalidMoverId = distantPlayerId, invalidTargetId = distantTargetId;
         assertEquals("NO_ROUTE", assertThrows(MatchService.Failure.class,
             () -> distant.session.movementPreview(distantRole, distantReady.getInt("revision", -1),
                 invalidMoverId, "blitz", invalidTargetId, overlongApproach)).code);
-        assertEquals(beforeInvalid, distant.session.recoveryArtifact());
+        assertEquals(beforeInvalid, CompactSessionFixture.snapshot(distant.session));
         JsonObject distantRequest = distant.request("movement", "distant-blitz", distantReady)
             .add("playerId", distantPlayerId).add("kind", "blitz").add("targetPlayerId", distantTargetId)
             .add("waypoints", distantPlan.get("waypoints"));
@@ -1413,7 +1413,7 @@ class SetupSessionMovementTest {
             when(server.getDebugLog()).thenReturn(mock(DebugLog.class));
             ServerCommunication communication = captureNative ? new ServerCommunication(server) : mock(ServerCommunication.class);
             when(server.getCommunication()).thenReturn(communication);
-            session = SetupSession.startRecoverable(server, document, -2, true, true);
+            session = new CompactSessionFixture(server, document, -2, true, true);
         }
 
         JsonObject request(String operation, String id, JsonObject state) {

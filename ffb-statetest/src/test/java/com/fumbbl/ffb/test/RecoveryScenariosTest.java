@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
@@ -97,9 +99,9 @@ class RecoveryScenariosTest {
 			assertTrue(!JsonValue.valueOf(movedPlayer).equals(offered.asObject().get("sourcePlayerId")), "A moved player cannot move again");
 		assertEquals(after.get("kickoff"), session.spectatorView().get("kickoff"));
 		assertEquals(after.get("kickoff"), view(session, "home".equals(role) ? "away" : "home").get("kickoff"));
-		SetupSession restored = new SetupSession(new TestServer().getServer(), document(session), session.recoveryArtifact());
+		SetupSession restored = CompactSessionFixture.restart(new TestServer().getServer(), document(session), session);
 		assertEquals(initial, view(restored, initial.getString("callerRole", null)));
-		JsonObject legacy = JsonObject.readFrom(session.recoveryArtifact()), payload = legacy.get("payload").asObject();
+		JsonObject legacy = JsonObject.readFrom(CompactSessionFixture.snapshot(session)), payload = legacy.get("payload").asObject();
 		for (String key : new String[] { "homeView", "awayView" }) {
 			JsonObject saved = payload.get(key).asObject(); saved.remove("kickoff");
 			for (JsonValue offered : saved.get("actions").asArray()) if ("kickoffMove".equals(offered.asObject().getString("kind", null)))
@@ -109,7 +111,7 @@ class RecoveryScenariosTest {
 		StringBuilder checksum = new StringBuilder();
 		for (byte value : hash) checksum.append(String.format("%02x", value & 0xff));
 		legacy.set("sha256", checksum.toString());
-		SetupSession upgraded = new SetupSession(new TestServer().getServer(), document(session), legacy.toString());
+		SetupSession upgraded = new CompactSessionFixture(new TestServer().getServer(), document(session), legacy.toString());
 		assertEquals(initial, view(upgraded, initial.getString("callerRole", null)), "Old kickoff checkpoint views remain recoverable");
 		assertTrue(!restored.apply(role, command).getBoolean("duplicate", false));
 		assertTrue(restored.apply(role, command).getBoolean("duplicate", false));
@@ -167,7 +169,7 @@ class RecoveryScenariosTest {
 		JsonObject request = request(snapshot, "place", "placement").add("playerId", player.get("id"))
 			.add("to", new JsonObject().add("x", "home".equals(role) ? 10 : 15).add("y", 4));
 		assertEquals("ACCEPTED", session.apply(role, request).getString("code", null));
-		SetupSession restored = new SetupSession(new TestServer().getServer(), document(session), session.recoveryArtifact());
+		SetupSession restored = CompactSessionFixture.restart(new TestServer().getServer(), document(session), session);
 		assertEquals(snapshot, view(restored, "home"));
 		assertTrue(!restored.apply(role, request).getBoolean("duplicate", false));
 		assertEquals(view(session, role), view(restored, role));
@@ -186,9 +188,9 @@ class RecoveryScenariosTest {
 		assertTrue(!active.equals(die.getString("actor", null)), "An uphill block leaves die selection to the defending team: " + game.getDialogParameter().toJsonValue());
 		SetupSession restored = restore(session);
 		assertEquals(session.apply(die.getString("actor", null), request), restored.apply(die.getString("actor", null), request));
-		String after = restored.recoveryArtifact();
+		String after = CompactSessionFixture.snapshot(restored);
 		assertTrue(restored.apply(die.getString("actor", null), request).getBoolean("duplicate", false));
-		assertEquals(after, restored.recoveryArtifact());
+		assertEquals(after, CompactSessionFixture.snapshot(restored));
 	}
 
 	@Test
@@ -224,7 +226,7 @@ class RecoveryScenariosTest {
 		JsonObject deciding = view(session, actor);
 		JsonObject waiting = view(session, "home".equals(actor) ? "away" : "home");
 		JsonObject spectator = session.spectatorView();
-		JsonObject replay = session.transcriptPage(deciding.getInt("revision", -1), 1)
+		JsonObject replay = CompactSessionFixture.transcriptPage(session, deciding.getInt("revision", -1), 1)
 			.get("records").asArray().get(0).asObject().get("state").asObject();
 		assertEquals(kind, deciding.getString("decisionKind", null));
 		assertEquals(actor, deciding.getString("actor", null));
@@ -268,8 +270,8 @@ class RecoveryScenariosTest {
 			assertEquals("ACCEPTED", session.apply(role, last).getString("code", null));
 		}
 		assertTrue(session.isComplete()); assertTrue(restoredAtHalftime);
-		String artifact = session.recoveryArtifact();
-		assertTrue(session.apply(role, last).getBoolean("duplicate", false)); assertEquals(artifact, session.recoveryArtifact());
+		String artifact = CompactSessionFixture.snapshot(session);
+		assertTrue(session.apply(role, last).getBoolean("duplicate", false)); assertEquals(artifact, CompactSessionFixture.snapshot(session));
 		return session;
 	}
 
@@ -303,24 +305,24 @@ class RecoveryScenariosTest {
 		assertEquals("REGULAR", view(session, "home").getString("turnMode", null));
 	}
 	private void assertRestoresAndRetries(SetupSession original, String role, JsonObject prior) throws Exception {
-		SetupSession restored = restore(original); String before = restored.recoveryArtifact();
-		assertTrue(restored.apply(role, prior).getBoolean("duplicate", false)); assertEquals(before, restored.recoveryArtifact());
+		SetupSession restored = restore(original); String before = CompactSessionFixture.snapshot(restored);
+		assertTrue(restored.apply(role, prior).getBoolean("duplicate", false)); assertEquals(before, CompactSessionFixture.snapshot(restored));
 	}
 	private SetupSession restore(SetupSession original) throws Exception {
 		java.nio.file.Path directory = java.nio.file.Paths.get("target", "r2-process-characterization");
 		java.nio.file.Files.createDirectories(directory);
 		java.nio.file.Path artifact = java.nio.file.Files.createTempFile(directory, "checkpoint-", ".json");
 		java.nio.file.Files.write(artifact, new JsonObject().add("document", new com.fumbbl.ffb.server.match.MatchJson().encode(document(original)))
-			.add("artifact", original.recoveryArtifact()).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			.add("artifact", CompactSessionFixture.snapshot(original)).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
 		String javaExecutable = java.nio.file.Paths.get(System.getProperty("java.home"), "bin", "java").toString();
 		Process process = new ProcessBuilder(javaExecutable, "-cp", System.getProperty("surefire.test.class.path"),
 			RecoveryProcessFixture.class.getName(), artifact.toAbsolutePath().toString()).redirectErrorStream(true).start();
 		assertTrue(process.waitFor(45, java.util.concurrent.TimeUnit.SECONDS), "Separate recovery JVM timed out");
 		String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
 		assertEquals(0, process.exitValue(), output);
-		SetupSession restored = new SetupSession(new TestServer().getServer(), document(original), original.recoveryArtifact());
+		SetupSession restored = CompactSessionFixture.restart(new TestServer().getServer(), document(original), original);
 		assertEquals(view(original, "home"), view(restored, "home")); assertEquals(view(original, "away"), view(restored, "away"));
-		assertEquals(original.recoveryArtifact(), restored.recoveryArtifact()); return restored;
+		assertEquals(CompactSessionFixture.snapshot(original), CompactSessionFixture.snapshot(restored)); return restored;
 	}
 	private SetupSession recoverable() throws Exception {
 		MatchDocument seed = document(new SetupSessionTest().session(11));
@@ -329,7 +331,7 @@ class RecoveryScenariosTest {
 		requests.put(seed.away.owner + "\njoin", new MatchDocument.Request("join|" + seed.matchId + "|1|" + seed.away.team.sourceTeamId + "|1"));
 		requests.put(seed.home.owner + "\nactivate", new MatchDocument.Request("activate|" + seed.matchId + "|2"));
 		MatchDocument document = new MatchDocument(seed.matchId, 3, seed.intendedOpponent, seed.lifecycle, seed.home, seed.away, requests);
-		return SetupSession.startRecoverable(new TestServer().getServer(), document, -9, false, false);
+		return new CompactSessionFixture(new TestServer().getServer(), document, -9, false, false);
 	}
 	private MatchDocument document(SetupSession session) throws Exception { Field field = SetupSession.class.getDeclaredField("document"); field.setAccessible(true); return (MatchDocument) field.get(session); }
 	private GameState engine(SetupSession session) { try { Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session); } catch (Exception failure) { throw new AssertionError(failure); } }

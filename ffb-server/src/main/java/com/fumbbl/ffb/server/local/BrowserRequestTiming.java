@@ -27,10 +27,10 @@ public final class BrowserRequestTiming {
 	}
 	/** Null outside a worker task. Nested helpers share the identical absolute budget. */
 	public Budget budget() { Request current = CURRENT.get(); return current == null ? null : current.budget; }
-	public enum Phase { SESSION_APPLY, CHECKPOINT, AUTHORIZATION, FIREBASE_LOOKUP, RECOVERY_SERIALIZE, CHECKPOINT_STORE, STORAGE_ENCODE, CHECKPOINT_SQL, PUBLICATION, RECOVERY_RESTORE, LOCAL_AUTHORIZATION, FIREBASE_REUSE, RECOVERY_CURSOR, RECOVERY_FINGERPRINT,
+	public enum Phase { SESSION_APPLY, CHECKPOINT, AUTHORIZATION, FIREBASE_LOOKUP, STORAGE_ENCODE, PUBLICATION, RECOVERY_RESTORE, LOCAL_AUTHORIZATION, FIREBASE_REUSE, RECOVERY_FINGERPRINT,
 		DB_CONNECT, DB_READ, DB_WRITE, DB_COMMIT, DB_ROLLBACK, STORAGE_DECODE, STORAGE_COMPRESSION, STORAGE_DECOMPRESSION, RESPONSE_SERIALIZE, LIVE_DELIVERY, COACH_OFFER, COMPUTER_NOTIFICATION }
 	public enum Value {
-		REVISION("revision"), HALF("half"), TURN("turn"), HISTORY_REQUESTS("historyRequests"), EVENTS("events"), NATIVE_COMMANDS("nativeCommands"), TRANSCRIPT_RECORDS("transcriptRecords"), JOURNAL_ENTRIES("journalEntries"), JOURNAL_BYTES("journalBytes"), CHECKPOINT_PATH("checkpointPath"), STORAGE_INPUT_BYTES("storageInputBytes"), STORAGE_OUTPUT_BYTES("storageOutputBytes"), STORAGE_READ_BYTES("storageReadBytes"), STORAGE_DECODED_BYTES("storageDecodedBytes"), RESPONSE_BYTES("responseBytes"),
+		REVISION("revision"), HALF("half"), TURN("turn"), SNAPSHOT_BYTES("snapshotBytes"), STORAGE_INPUT_BYTES("storageInputBytes"), STORAGE_OUTPUT_BYTES("storageOutputBytes"), STORAGE_READ_BYTES("storageReadBytes"), STORAGE_DECODED_BYTES("storageDecodedBytes"), RESPONSE_BYTES("responseBytes"),
 		PREDECESSOR_BYTES("predecessorBytes"), PREDECESSOR_DROPPED("predecessorDropped"), ACTION_KIND("actionKind"), RESPONSE_ACCEPTED("responseAccepted"), DUPLICATE("duplicate");
 		final String key; Value(String key) { this.key = key; }
 	}
@@ -88,13 +88,8 @@ public final class BrowserRequestTiming {
 					.add("localAuthorizationMs", millis(request.elapsed[Phase.LOCAL_AUTHORIZATION.ordinal()]))
 					.add("localAuthorizationChecks", request.entries[Phase.LOCAL_AUTHORIZATION.ordinal()])
 					.add("firebaseReuseHits", request.entries[Phase.FIREBASE_REUSE.ordinal()])
-					.add("recoverySerializeMs", millis(request.elapsed[Phase.RECOVERY_SERIALIZE.ordinal()]))
 					.add("recoveryRestoreMs", millis(request.elapsed[Phase.RECOVERY_RESTORE.ordinal()]))
-					.add("recoveryCursorMs", millis(request.elapsed[Phase.RECOVERY_CURSOR.ordinal()]))
-					.add("recoveryFingerprintMs", millis(request.elapsed[Phase.RECOVERY_FINGERPRINT.ordinal()]))
-					.add("checkpointStoreMs", millis(request.elapsed[Phase.CHECKPOINT_STORE.ordinal()]))
 					.add("storageEncodeMs", millis(request.elapsed[Phase.STORAGE_ENCODE.ordinal()]))
-					.add("checkpointSqlMs", millis(request.elapsed[Phase.CHECKPOINT_SQL.ordinal()]))
 					.add("liveDeliveryMs", millis(request.elapsed[Phase.LIVE_DELIVERY.ordinal()]))
 					.add("coachOfferMs", millis(request.elapsed[Phase.COACH_OFFER.ordinal()]))
 					.add("computerNotificationMs", millis(request.elapsed[Phase.COMPUTER_NOTIFICATION.ordinal()]))
@@ -179,8 +174,8 @@ public final class BrowserRequestTiming {
 				long now = current.nanos.getAsLong();
 				JsonObject durations = new JsonObject().add("queueWaitMs", boundedMillis(current.started - current.queued))
 					.add("handlingMs", boundedMillis(now - current.started));
-				Phase[] phases = { Phase.AUTHORIZATION, Phase.SESSION_APPLY, Phase.CHECKPOINT, Phase.RECOVERY_SERIALIZE, Phase.CHECKPOINT_SQL };
-				String[] keys = { "authorizationMs", "sessionApplyMs", "checkpointMs", "recoverySerializeMs", "checkpointSqlMs" };
+				Phase[] phases = { Phase.AUTHORIZATION, Phase.SESSION_APPLY, Phase.CHECKPOINT, Phase.DB_WRITE, Phase.DB_COMMIT };
+				String[] keys = { "authorizationMs", "sessionApplyMs", "checkpointMs", "dbWriteMs", "dbCommitMs" };
 				for (int index = 0; index < phases.length; index++) {
 					int phase = phases[index].ordinal();
 					long elapsed = current.elapsed[phase] + (current.depth[phase] > 0 ? now - current.began[phase] : 0);

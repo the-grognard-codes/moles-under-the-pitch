@@ -3,7 +3,6 @@ package com.fumbbl.ffb.server.match;
 import com.fumbbl.ffb.server.db.JdbcConnections;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
-import com.eclipsesource.json.JsonArray;
 import com.fumbbl.ffb.server.team.SavedTeamRepository;
 import com.fumbbl.ffb.server.team.SavedTeamService;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
@@ -37,40 +36,10 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class V2PreparationServiceTest {
-	@Test void legacyClassificationRuntimeFailureKeepsRegistrationAvailableAndRetriesLater() throws Exception {
-		String matchId = "00000000-0000-0000-0000-000000000021";
-		Connection connection = mock(Connection.class);
-		PreparedStatement snapshot = mock(PreparedStatement.class);
-		ResultSet rows = mock(ResultSet.class);
-		when(connection.prepareStatement(startsWith("SELECT p.match_id,computer.role"))).thenReturn(snapshot);
-		when(connection.prepareStatement(startsWith("SELECT p.match_id FROM compact_state")))
-			.thenThrow(new SQLException("Table absent on marker 11", "42S02", 1146));
-		when(snapshot.executeQuery()).thenReturn(rows);
-		when(rows.next()).thenReturn(true, false, true, false, true, false);
-		when(rows.getString(1)).thenReturn(matchId);
-		when(rows.getString(2)).thenReturn("away");
-		when(rows.getLong(4)).thenReturn(1L);
-		when(rows.wasNull()).thenReturn(true);
-		String documentQuery = "SELECT document_json FROM ffb_prepared_matches WHERE match_id=? AND document_version=3";
-		when(connection.prepareStatement(documentQuery)).thenThrow(new IllegalStateException("Injected classification failure"),
-			new MatchService.Failure("SNAPSHOT_UNSUPPORTED"));
-		Clock clock = mock(Clock.class);
-		when(clock.millis()).thenReturn(1_000L, 2_000L, 301_000L);
-		V2PreparationService service = new V2PreparationService(() -> connection, null, null, clock);
-
-		V2PreparationService.ComputerInventory available = new V2PreparationService.ComputerInventory(List.of(matchId), false);
-		assertEquals(available, service.activeComputerMatches());
-		assertEquals(available, service.activeComputerMatches());
-		verify(connection).prepareStatement(documentQuery);
-		assertEquals(available, service.activeComputerMatches());
-		verify(connection, times(2)).prepareStatement(documentQuery);
-	}
-
 	@Test void definiteAdmissionRefusalsStayDistinctFromCleanupUncertaintyForEveryPreparationEntry() {
 		String account = "00000000-0000-0000-0000-000000000001", match = "00000000-0000-0000-0000-000000000002";
 		for (SQLException failure : new SQLException[] {new JdbcConnections.NotStarted(), new JdbcConnections.CommitNotStarted(),
@@ -222,15 +191,11 @@ class V2PreparationServiceTest {
 		requests.put("home\ncreate_1", new MatchDocument.Request("create|" + home.sourceTeamId + "|1|away"));
 		requests.put("away\njoin_1", new MatchDocument.Request("join|" + matchId + "|1|" + away.sourceTeamId + "|1"));
 		requests.put("home\nactivate_1", new MatchDocument.Request("activate|" + matchId + "|2"));
-		CompletedMatch completion = new CompletedMatch(new JsonObject().add("formatVersion", 1)
-			.add("engineVersion", CompletedMatch.ENGINE_VERSION).add("ruleset", "BB2025")
-			.add("catalogVersion", RosterCatalog.VERSION).add("presetId", RosterCatalog.PRESET)
-			.add("presetVersion", RosterCatalog.VERSION).add("matchId", matchId).add("homeScore", 1)
-			.add("awayScore", 0).add("finalRevision", 0).add("events", new JsonArray().add(
-				new JsonObject().add("revision", 0).add("kind", "FULL_TIME").add("state", terminalState(matchId))))
-			.toString());
-		MatchDocument completed = new MatchDocument(matchId, 4, "away", MatchDocument.Lifecycle.COMPLETED,
-			new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away), requests, completion);
+		MatchDocument activated = new MatchDocument(matchId, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
+			new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away), requests, null);
+		JsonObject seal = new JsonObject().add("formatVersion", 4).add("matchId", matchId).add("finalRevision", 1)
+			.add("recordCount", 2).add("digest", "0".repeat(64)).add("completedAt", 1234).add("homeScore", 1).add("awayScore", 0);
+		MatchDocument completed = activated.completed(new CompletedMatch(seal, activated));
 		String rawDocument = new MatchJson().encode(completed).toString();
 		assertEquals("Gobbo “Wot Now?” Snotpick", new MatchJson().decode(rawDocument, 4).away.team.coachName);
 		JsonObject legacy = JsonObject.readFrom(rawDocument);
@@ -263,11 +228,7 @@ class V2PreparationServiceTest {
 		assertEquals(new V2PreparationService.ComputerInventory(List.of(), false), service.activeComputerMatches(),
 			"a completed match is no longer an active computer job");
 		assertEquals(1, documentReads.get(), "historical completed rows must be filtered before document decode");
-		verify(connection).prepareStatement(eq("SELECT p.match_id,computer.role,r.computer_work_until_epoch_ms,r.generation FROM ffb_prepared_matches p "
-			+ "JOIN ffb_v2_match_members computer ON computer.matchid=p.match_id AND computer.account_id=? "
-			+ "JOIN ffb_v2_match_members opponent ON opponent.matchid=p.match_id AND opponent.role<>computer.role "
-			+ "JOIN ffb_match_recovery r ON r.matchid=p.match_id "
-			+ "WHERE p.document_version=3 AND (r.computer_work_until_epoch_ms>? OR r.computer_work_until_epoch_ms IS NULL) ORDER BY p.match_id"));
+		verify(connection).prepareStatement(startsWith("SELECT p.match_id FROM compact_state"));
 	}
 
 	@Test void randomCoachKeepsStoredMembershipAndCloneIdentifiers() {
@@ -387,14 +348,7 @@ class V2PreparationServiceTest {
 		Map<String, Integer> resources = new LinkedHashMap<>(); for (String resource : catalog.getResources().keySet()) resources.put(resource, 0);
 		return new TeamDraft(RosterCatalog.VERSION, "BB2025", "human", RosterCatalog.PRESET, "player1", players, resources);
 	}
-	private JsonObject terminalState(String id) {
-		return new JsonObject().add("half", 2).add("drive", 1).add("homeScore", 1).add("awayScore", 0)
-			.add("homeTurn", 0).add("awayTurn", 0).add("actions", new JsonArray()).add("turn", 0)
-			.add("turnMode", "END_GAME").add("activePlayerId", JsonValue.NULL).add("ball", JsonValue.NULL)
-			.add("matchId", id).add("revision", 0).add("callerRole", "home").add("phase", "FULL_TIME")
-			.add("actor", "home").add("prompt", JsonValue.NULL).add("players", new JsonArray())
-			.add("weather", "NICE").add("homeRerolls", 0).add("awayRerolls", 0);
-	}
+
 	@Test
 	void namedFrozenMatchRoundTripsWithoutReadingSourceTeam() {
 		RosterCatalog catalog = new RosterCatalog(); TeamDraft draft = namedDraft(catalog);

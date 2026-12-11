@@ -46,7 +46,10 @@
                         <phase>process-test-classes</phase>
                         <goals><goal>test-jar</goal></goals>
                         <configuration>
-                            <includes><include>**/ContractDatabase.class</include></includes>
+                            <includes>
+                                <include>**/ContractDatabase.class</include>
+                                <include>**/CompactSessionFixture*.class</include>
+                            </includes>
                         </configuration>
                     </execution>
                 </executions>

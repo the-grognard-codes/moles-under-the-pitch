@@ -114,9 +114,9 @@ class OperatingEnvelopeTest {
 			if (!compact) {
 				fixture.advanceToTurn(); fixture.session.startSaveResumeRetention(System.currentTimeMillis());
 				Path seed = Path.of(System.getenv("ENVELOPE_SEED_FILE"));
-				if (!Files.exists(seed)) Files.writeString(seed, fixture.session.recoveryArtifact());
+				if (!Files.exists(seed)) Files.writeString(seed, CompactSessionFixture.snapshot(fixture.session));
 				String initial = Files.readString(seed);
-				JsonObject payload = JsonObject.readFrom(initial).get("payload").asObject();
+				JsonObject payload = JsonObject.readFrom(initial);
 				payloadText = payload.toString();
 				seedId = payload.getString("matchId", fixture.document.matchId);
 				report.add("seedSha256", java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(initial.getBytes(StandardCharsets.UTF_8))));

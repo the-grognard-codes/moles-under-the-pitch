@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.SetupSession;
@@ -67,7 +69,7 @@ final class BrowserActionEvidence {
     JsonObject snapshot(GameState state, String role) {
         SetupSession session = sessions.get(state);
         return new JsonObject().add("state", session.reply("inspect", "ACCEPTED", false, role).get("state"))
-            .add("records", session.transcriptPage(0, 8).get("records"));
+            .add("records", CompactSessionFixture.transcriptPage(session, 0, 8).get("records"));
     }
     void write() throws Exception {
         Files.createDirectories(Paths.get("target"));

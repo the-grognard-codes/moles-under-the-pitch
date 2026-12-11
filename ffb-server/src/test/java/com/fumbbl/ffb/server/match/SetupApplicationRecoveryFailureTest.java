@@ -62,7 +62,7 @@ class SetupApplicationRecoveryFailureTest {
 		when(matches.loadForSetup("home", id)).thenReturn(new MatchService.Result(engine.document, false));
 		SetupApplication application = new SetupApplication(engine.server, matches, recovery);
 		assertEquals("RECOVERY_CORRUPT", application.handle("home", loadRequest(id)).getString("code", null));
-		recovery.records.put(id, new RecoveryRepository.Record(id, 2, engine.session.recoveryArtifact()));
+		recovery.records.put(id, new RecoveryRepository.Record(id, 2, CompactSessionFixture.snapshot(engine.session)));
 		assertEquals("ACCEPTED", application.handle("home", loadRequest(id)).getString("code", null));
 		assertEquals("ACCEPTED", application.handle("home", loadRequest(id)).getString("code", null));
 		assertEquals(2, recovery.finds);

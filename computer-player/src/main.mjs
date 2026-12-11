@@ -196,19 +196,10 @@ function receive(raw) {
   if (message.code === 'MATCH_ABANDONED') { abandon(); return; }
   if (typeof message.code !== 'string' || typeof message.duplicate !== 'boolean'
     || (message.code === 'ACCEPTED' && !message.state)) throw Error('Invalid setup response');
-  // The stop notice can arrive ahead of the authoritative terminal publication.
-  if (message.requestId === null && message.code === 'MATCH_SIZE_LIMIT' && message.state === null) return;
   if (message.requestId === null && message.code !== 'ACCEPTED') throw Error('Invalid setup response');
   if (message.state && applyState(message.state)) {
     storageGeneration = message.storageGeneration ?? 0;
     seenRevision = state.revision;
-  }
-  if (message.state?.stopReason === 'MATCH_SIZE_LIMIT' && state?.phase === 'FULL_TIME' && state.stopReason === 'MATCH_SIZE_LIMIT') {
-    pending = null;
-    loadId = null;
-    sentAt = 0;
-    decide();
-    return;
   }
   if (message.requestId === pending?.requestId) {
     const old = pending;

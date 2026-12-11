@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.eclipsesource.json.JsonObject;
 import com.fumbbl.ffb.server.match.MatchDocument;
 import com.fumbbl.ffb.server.match.SetupSession;
@@ -18,7 +20,7 @@ class SpectatorProjectionTest {
 		Field field = SetupSession.class.getDeclaredField("document"); field.setAccessible(true);
 		MatchDocument document = (MatchDocument) field.get(fixture);
 		TestServer server = new TestServer();
-		SetupSession recoverable = SetupSession.startRecoverable(server.getServer(), document, -7, false, false);
+		SetupSession recoverable = new CompactSessionFixture(server.getServer(), document, -7, false, false);
 		JsonObject view = recoverable.spectatorView();
 		String json = view.toString();
 		assertEquals(recoverable.reply("read", "ACCEPTED", false, "home").get("state").asObject().set("callerRole", "spectator"), view);
@@ -27,7 +29,7 @@ class SpectatorProjectionTest {
 		assertFalse(json.contains("homeOwner"));
 		assertTrue(view.get("players").asArray().size() > 0);
 		assertEquals("spectator", view.getString("callerRole", null));
-		SetupSession restored = new SetupSession(server.getServer(), document, recoverable.recoveryArtifact());
+		SetupSession restored = CompactSessionFixture.restart(server.getServer(), document, recoverable);
 		assertEquals(view, restored.spectatorView());
 	}
 }

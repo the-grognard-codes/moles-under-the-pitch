@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonValue;
@@ -47,7 +49,7 @@ class SetupSessionTest {
 		FrozenTeam away = new FrozenTeam(UUID.randomUUID().toString(), 1, "away", orcDraft, orc.total, orc.skillPoints, catalog);
 		MatchDocument document = new MatchDocument(UUID.randomUUID().toString(), 3, "away", MatchDocument.Lifecycle.ACTIVATED,
 			new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away));
-		SetupSession session = new SetupSession(new TestServer().getServer(), document, -2);
+		SetupSession session = new CompactSessionFixture(new TestServer().getServer(), document, -2, false, false);
 		JsonObject initial = view(session);
 		assertEquals("coin", initial.get("prompt").asObject().getString("kind", null));
 		JsonObject awayView = session.reply("load", "ACCEPTED", false, "away").get("state").asObject();
@@ -765,7 +767,7 @@ class SetupSessionTest {
 		FrozenTeam away = new FrozenTeam(UUID.randomUUID().toString(), 1, "home", draft, evaluation.total, evaluation.skillPoints, catalog);
 		MatchDocument document = new MatchDocument(UUID.randomUUID().toString(), 3, "home", MatchDocument.Lifecycle.ACTIVATED,
 			new MatchDocument.Member("home", "away", home), new MatchDocument.Member("away", "home", away));
-		return route ? SetupSession.startRecoverable(new TestServer().getServer(), document, -2, false, false)
-			: new SetupSession(new TestServer().getServer(), document, -2);
+		return route ? new CompactSessionFixture(new TestServer().getServer(), document, -2, false, false)
+			: new CompactSessionFixture(new TestServer().getServer(), document, -2, false, false);
 	}
 }

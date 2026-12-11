@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.Weather;
@@ -141,7 +143,7 @@ class RerollChoicesTest {
 	}
 	private JsonArray reports(SetupSession session, int revision) {
 		JsonArray reports = new JsonArray();
-		JsonObject record = session.transcriptPage(revision, 1).get("records").asArray().get(0).asObject();
+		JsonObject record = CompactSessionFixture.transcriptPage(session, revision, 1).get("records").asArray().get(0).asObject();
 		for (JsonValue sync : record.get("native").asArray())
 			for (JsonValue report : sync.asObject().get("reportList").asObject().get("reports").asArray()) {
 				String id = report.asObject().getString("reportId", "");

@@ -206,7 +206,7 @@ class FoulBribeFlowTest {
             recover(legacy, false);
         }
         void recover(boolean legacy, boolean withoutTargets) throws Exception {
-            String artifact = session.recoveryArtifact();
+            String artifact = CompactSessionFixture.snapshot(session);
             if (legacy || withoutTargets) {
                 JsonObject envelope = JsonObject.readFrom(artifact), payload = envelope.get("payload").asObject();
                 if (withoutTargets) stripNewSendOffFields(payload.get("native"));
@@ -220,7 +220,7 @@ class FoulBribeFlowTest {
                     checksum.append(String.format("%02x", value & 255));
                 artifact = envelope.set("sha256", checksum.toString()).toString();
             }
-            session = new SetupSession(fixture.server, fixture.document, artifact);
+            session = new CompactSessionFixture(fixture.server, fixture.document, artifact);
             view = session.reply("load", "ACCEPTED", false, role).get("state").asObject();
         }
         void stripNewSendOffFields(JsonValue value) {

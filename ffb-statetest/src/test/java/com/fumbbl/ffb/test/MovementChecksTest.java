@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerState;
@@ -135,7 +137,7 @@ class MovementChecksTest {
         assertEquals("ACCEPTED", session.apply("home", request).getString("code", null));
         assertTrue(session.apply("home", request).getBoolean("duplicate", false));
         assertEquals(new FieldCoordinate(9, 7), state.getGame().getFieldModel().getPlayerCoordinate(state.getGame().getPlayerById("actor")));
-        assertTrue(session.transcriptPage(0, 8).toString().contains("pickUpRoll"));
+        assertTrue(CompactSessionFixture.transcriptPage(session, 0, 8).toString().contains("pickUpRoll"));
     }
 
     private JsonObject evidence(String name, SetupSession session, JsonObject route) {
@@ -177,7 +179,7 @@ class MovementChecksTest {
     }
     private SetupSession session(GameState state) throws Exception {
         SetupSession session = new SetupSessionTest().session(11, true);
-        state.initCommandNrGenerator(JsonObject.readFrom(session.recoveryArtifact()).get("payload").asObject().get("transcript").asObject().getInt("nativeCursor", 0));
+        state.initCommandNrGenerator(JsonObject.readFrom(CompactSessionFixture.snapshot(session)).getInt("lastCapturedCommand", 0));
         Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session, state);
         submit(session, action(session, "select"), "select");
         return session;

@@ -1,12 +1,11 @@
 package com.fumbbl.ffb.server.match;
 
-import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
 import java.util.Objects;
 
-/** Derived accounting updated by the recorder, rebuilt explicitly when history is restored. */
+/** Per-period decision count persisted in the match snapshot. */
 final class DecisionLimit {
     static final int MAX_DECISIONS = 1024;
     static final String ACTION = "ACTION";
@@ -21,15 +20,6 @@ final class DecisionLimit {
         // Every action entering a period, including the first history entry, belongs to its predecessor.
         else if (next != null && (ACTION.equals(kind) || SELECTION.equals(kind))) decisions++;
         recordedPeriod = next;
-    }
-
-    void restore(JsonArray events) {
-        recordedPeriod = null;
-        decisions = 0;
-        for (JsonValue value : events) {
-            JsonObject event = value.asObject();
-            recorded(event.getString("kind", ""), event.get("state").asObject());
-        }
     }
 
     JsonObject snapshot() {

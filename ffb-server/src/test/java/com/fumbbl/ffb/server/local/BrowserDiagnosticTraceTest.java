@@ -70,7 +70,7 @@ class BrowserDiagnosticTraceTest {
 		BrowserMatchDelivery.WriteObserver[] observer = new BrowserMatchDelivery.WriteObserver[1];
 		try (BrowserRequestTiming.Scope worker = timing.handling(timing.queued())) {
 			start();
-			timing.value(BrowserRequestTiming.Value.HISTORY_REQUESTS, 128);
+			timing.value(BrowserRequestTiming.Value.SNAPSHOT_BYTES, 128);
 			try (BrowserRequestTiming.Scope sql = timing.span(BrowserRequestTiming.Phase.DB_COMMIT)) { nanos.addAndGet(5_000_000); }
 			timing.reply(connection, response(), () -> observer[0] = timing.claimWriteObserver());
 			nanos.addAndGet(2_000_000);
@@ -84,6 +84,7 @@ class BrowserDiagnosticTraceTest {
 		assertEquals(7, trace.getDouble("handlingMs", -1));
 		assertEquals(17, trace.get("write").asObject().getDouble("completedMs", -1));
 		assertEquals(3, trace.get("write").asObject().getLong("queueMs", -1));
+		assertEquals(128, trace.get("values").asObject().getLong("snapshotBytes", -1));
 		assertEquals(500, trace.get("values").asObject().getLong("responseBytes", -1));
 		assertEquals(5, trace.get("totals").asObject().get("DB_COMMIT").asObject().getDouble("ms", -1));
 		assertTrue(trace.getString("correlation", "").matches("[a-f0-9]{32}"));

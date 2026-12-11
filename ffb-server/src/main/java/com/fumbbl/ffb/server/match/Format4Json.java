@@ -72,7 +72,6 @@ final class Format4Json {
             JsonObject accepted = decision.asObject();
             String operation = accepted.get("operation").asString();
             if (accepted.get("optionId") != null && !"choice".equals(operation)
-                || accepted.get("reason") != null && !"sizeLimit".equals(operation)
                 || (accepted.get("playerId") != null || accepted.get("to") != null) && !"place".equals(operation)
                 || accepted.get("playerIds") != null && !"action".equals(operation))
                 throw invalid("record.decision");

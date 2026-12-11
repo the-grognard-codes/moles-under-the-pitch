@@ -20,7 +20,6 @@
       "com.fumbbl.ffb.server.match.CompactCoachTranscriptTest",
       "com.fumbbl.ffb.server.match.CompactMatchSnapshotTest",
       "com.fumbbl.ffb.server.match.CompactMatchStoreTest",
-      "com.fumbbl.ffb.server.match.CompletedMatchTest",
       "com.fumbbl.ffb.server.match.ComputerCoachNativeDecisionTest",
       "com.fumbbl.ffb.server.match.ComputerPolicyStateTest",
       "com.fumbbl.ffb.server.match.FollowUpActionsTest",
@@ -32,7 +31,6 @@
       "com.fumbbl.ffb.server.match.KickoffBudgetLookupTest",
       "com.fumbbl.ffb.server.match.NativeRuleFlowTest",
       "com.fumbbl.ffb.server.match.PlayerActivationAllowanceTest",
-      "com.fumbbl.ffb.server.match.RecoveryArtifactJsonTest",
       "com.fumbbl.ffb.server.match.RecoveryJournalMariaDbTest",
       "com.fumbbl.ffb.server.match.RoutePlannerTest",
       "com.fumbbl.ffb.server.match.SetupApplicationRecoveryFailureTest",
@@ -83,10 +81,8 @@
       "com.fumbbl.ffb.server.match.PreviewCopyTest",
       "com.fumbbl.ffb.server.match.PreviewCopyWorkloadTest",
       "com.fumbbl.ffb.server.match.ReactiveDecisionAllowanceTest",
-      "com.fumbbl.ffb.server.match.RecoveryJournalTest",
       "com.fumbbl.ffb.server.match.RecoveryNativeJsonTest",
       "com.fumbbl.ffb.server.match.RerollChoiceProgressTest",
-      "com.fumbbl.ffb.server.match.SetupApplicationJournalTest",
       "com.fumbbl.ffb.server.match.SetupApplicationSkillUsePreferencesTest",
       "com.fumbbl.ffb.server.match.SetupPersistenceLoggingTest",
       "com.fumbbl.ffb.server.match.ThreatPresentationTest",
@@ -120,7 +116,6 @@
       "com.fumbbl.ffb.server.local.LocalServerMainTest",
       "com.fumbbl.ffb.server.local.NativeMarker6ServerMainTest",
       "com.fumbbl.ffb.server.match.ActionSourceTest",
-      "com.fumbbl.ffb.server.match.CompletedMatchMemoryTest",
       "com.fumbbl.ffb.server.match.ComputerPolicyRecoveryTest",
       "com.fumbbl.ffb.server.match.DecisionLimitTest",
       "com.fumbbl.ffb.server.match.DriveTrackerMatchTest",
@@ -134,7 +129,6 @@
       "com.fumbbl.ffb.server.match.OnTheBallMovementTest",
       "com.fumbbl.ffb.server.match.ReactiveSkillDecisionTest",
       "com.fumbbl.ffb.server.match.Roundup5NativeActionsTest",
-      "com.fumbbl.ffb.server.match.SessionRetentionMemoryTest",
       "com.fumbbl.ffb.server.match.SetupApplicationCheckpointTest",
       "com.fumbbl.ffb.server.match.SetupSessionConcessionTest",
       "com.fumbbl.ffb.server.match.SetupSessionMovementTest",
@@ -173,19 +167,15 @@
       "com.fumbbl.ffb.server.local.PublicationDeliveryTest",
       "com.fumbbl.ffb.server.match.BlockHighlightJsonTest",
       "com.fumbbl.ffb.server.match.BlockVisibilityTest",
-      "com.fumbbl.ffb.server.match.CaptureCheckpointWorkloadTest",
       "com.fumbbl.ffb.server.match.FirebaseSessionVerificationTest",
       "com.fumbbl.ffb.server.match.FirebaseV2PrincipalAuthenticatorTest",
       "com.fumbbl.ffb.server.match.FrozenTeamEngineConverterTest",
       "com.fumbbl.ffb.server.match.JdbcAuthorizationMariaDbTest",
-      "com.fumbbl.ffb.server.match.JdbcRecoveryRepositoryTest",
       "com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectoryTest",
       "com.fumbbl.ffb.server.match.JsonDigestTest",
       "com.fumbbl.ffb.server.match.LobbyBatchReadTest",
-      "com.fumbbl.ffb.server.match.MatchMemoryWorkloadTest",
       "com.fumbbl.ffb.server.match.MatchResultV2Test",
       "com.fumbbl.ffb.server.match.MatchServiceTest",
-      "com.fumbbl.ffb.server.match.MatchTranscriptTest",
       "com.fumbbl.ffb.server.match.MovementWaypointRegressionTest",
       "com.fumbbl.ffb.server.match.MultipleBlockActionsTest",
       "com.fumbbl.ffb.server.match.NegativeConditionMarkersTest",
@@ -231,19 +221,11 @@
     "com.fumbbl.ffb.server.match.JdbcLobbyReadMariaDbTest": {
       "maximumNonresidentPageHasFixedQueriesAndPreservesPublicContent": "org.opentest4j.TestAbortedException: Assumption failed: Explicit synthetic lobby database required"
     },
-    "com.fumbbl.ffb.server.match.MatchMemoryWorkloadTest": {
-      "longHistoryRestoresAndSerializesWithinTheDeploymentHeap": "Environment variable [MATCH_MEMORY_WORKLOAD] does not exist"
-    },
     "com.fumbbl.ffb.server.match.PreviewCopyWorkloadTest": {
       "measureCopyAtRevision50AndBeforeFullTime": "Environment variable [PREVIEW_COPY_WORKLOAD] does not exist"
     },
     "com.fumbbl.ffb.server.match.RecoveryJournalMariaDbTest": {
-      "savedComputerJobStaysOffTheInventoryAcrossRestartAndReturnsOnResume": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in empty recovery journal test database required",
-      "additiveMigrationCasCrashReconciliationAndCompactionPreserveNativeState": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in empty recovery journal test database required"
-    },
-    "com.fumbbl.ffb.server.match.SessionRetentionMemoryTest": {
-      "lateSessionFitsItsRetainedBudgetAndIsCollectableAfterCompletionAndIdleEviction": "Environment variable [SESSION_RETENTION_MEMORY_RUN] does not exist",
-      "measureNearLimitCheckpointAndResultWithOtherResidents": "Environment variable [SESSION_RETENTION_MEMORY_RUN] does not exist"
+      "membershipAcknowledgementsRemainAccountScoped": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in empty recovery journal test database required"
     },
     "com.fumbbl.ffb.server.match.V2PreparationJdbcTest": {
       "createsJoinsRetriesReleasesAndExpiresInvitationsOnIsolatedMarker6Target": "org.opentest4j.TestAbortedException: Assumption failed: Set isolated M6_TEST_JDBC_URL and M6_TEST_PASSWORD_FILE to run MariaDB acceptance"

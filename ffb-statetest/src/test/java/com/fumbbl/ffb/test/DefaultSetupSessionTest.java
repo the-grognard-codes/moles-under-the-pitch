@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import com.fumbbl.ffb.Weather;
@@ -17,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DefaultSetupSessionTest {
 	@Test void unavailablePlayersStayOffPitchAndAvailablePlayersKeepRosterOrder() throws Exception {
 		MatchDocument document = document(12); TestServer server = new TestServer();
-		SetupSession session = SetupSession.startRecoverable(server.getServer(), document, -3, true, false);
+		SetupSession session = new CompactSessionFixture(server.getServer(), document, -3, true, false);
 		choose(session);
 		com.fumbbl.ffb.model.Game game = engine(session).getGame();
 		for (com.fumbbl.ffb.model.Team team : new com.fumbbl.ffb.model.Team[] {game.getTeamHome(), game.getTeamAway()}) {
@@ -37,7 +39,7 @@ class DefaultSetupSessionTest {
 
 	@Test void defaultFormationReturnsForBothSidesAtHalftimeWithoutAutoConfirming() throws Exception {
 		MatchDocument document = document(12); TestServer server = new TestServer();
-		SetupSession session = SetupSession.startRecoverable(server.getServer(), document, -3, true, false);
+		SetupSession session = new CompactSessionFixture(server.getServer(), document, -3, true, false);
 		// Match construction rolls weather; heat exhausts players before the halftime formation.
 		engine(session).getGame().getFieldModel().setWeather(Weather.NICE);
 		choices(session); int setups = 0;
@@ -69,19 +71,19 @@ class DefaultSetupSessionTest {
 	@Test void bothSidesUseRoleTemplatesAndKeepTwelfthInReserve() throws Exception {
 		MatchDocument document = document(12);
 		TestServer server = new TestServer();
-		SetupSession session = SetupSession.startRecoverable(server.getServer(), document, -3, true, false);
+		SetupSession session = new CompactSessionFixture(server.getServer(), document, -3, true, false);
 		assertEquals(SetupSession.STAGED_RUNTIME, payload(session).getString("runtimeVersion", null));
 		choices(session);
 		for (int side = 0; side < 2; side++) {
 			assertLayout(session);
-			String before = session.recoveryArtifact();
-			session = new SetupSession(server.getServer(), document, before);
-			assertEquals(before, session.recoveryArtifact(), "Restore must not redeploy or consume dice");
+			String before = CompactSessionFixture.snapshot(session);
+			session = new CompactSessionFixture(server.getServer(), document, before, false, false);
+			assertEquals(before, CompactSessionFixture.snapshot(session), "Restore must not redeploy or consume dice");
 			JsonObject snapshot = view(session), confirm = request(snapshot, "confirm");
 			assertEquals("ACCEPTED", session.apply(snapshot.getString("actor", null), confirm).getString("code", null));
-			String after = session.recoveryArtifact();
+			String after = CompactSessionFixture.snapshot(session);
 			assertTrue(session.apply(snapshot.getString("actor", null), confirm).getBoolean("duplicate", false));
-			assertEquals(after, session.recoveryArtifact(), "Exact retry must not redeploy either side");
+			assertEquals(after, CompactSessionFixture.snapshot(session), "Exact retry must not redeploy either side");
 		}
 		assertEquals("READY_FOR_KICKOFF", view(session).getString("phase", null));
 		assertEquals(4, view(session).getInt("revision", -1), "Template belongs to the triggering authoritative mutation");
@@ -89,7 +91,7 @@ class DefaultSetupSessionTest {
 
 	@Test void unconfirmedRemovalIsDiscardedOnRecoveryAndTransitionRequestIsDeduplicated() throws Exception {
 		MatchDocument document = document(11); TestServer server = new TestServer();
-		SetupSession session = SetupSession.startRecoverable(server.getServer(), document, -3, true, false);
+		SetupSession session = new CompactSessionFixture(server.getServer(), document, -3, true, false);
 		choose(session);
 		JsonObject choiceView = view(session), choice = choice(choiceView);
 		String chooser = choiceView.getString("actor", null);
@@ -100,22 +102,22 @@ class DefaultSetupSessionTest {
 			.add("to", new JsonObject().add("x", "home".equals(actor) ? 5 : 20).add("y", 7)));
 		JsonObject remove = request(view(session), "place").add("playerId", player.get("id")).add("to", JsonValue.NULL);
 		session.apply(actor, remove);
-		String before = session.recoveryArtifact();
+		String before = CompactSessionFixture.snapshot(session);
 		view(session);
 		assertTrue(session.apply(chooser, choice).getBoolean("duplicate", false));
-		assertEquals(before, session.recoveryArtifact());
-		SetupSession restored = new SetupSession(server.getServer(), document, before);
-		assertEquals(before, restored.recoveryArtifact());
+		assertEquals(before, CompactSessionFixture.snapshot(session));
+		SetupSession restored = new CompactSessionFixture(server.getServer(), document, before, false, false);
+		assertEquals(before, CompactSessionFixture.snapshot(restored));
 		assertTrue(!player(view(restored), actor, 4).get("x").isNull());
 		assertEquals("ACCEPTED", restored.apply(actor, request(view(restored), "confirm")).getString("code", null));
 	}
 
 	@Test void currentCheckpointRetainsManualSetupAndItsExactFormat() throws Exception {
 		MatchDocument document = document(11); TestServer server = new TestServer();
-		SetupSession original = new SetupSession(server.getServer(), document, -3, true);
-		String before = original.recoveryArtifact();
-		SetupSession restored = new SetupSession(server.getServer(), document, before);
-		assertEquals(before, restored.recoveryArtifact());
+		SetupSession original = new CompactSessionFixture(server.getServer(), document, -3, false, false);
+		String before = CompactSessionFixture.snapshot(original);
+		SetupSession restored = new CompactSessionFixture(server.getServer(), document, before, false, false);
+		assertEquals(before, CompactSessionFixture.snapshot(restored));
 		choices(restored);
 		assertEquals(SetupSession.STAGED_RUNTIME, payload(restored).getString("runtimeVersion", null));
 		for (JsonValue player : view(restored).get("players").asArray()) assertTrue(player.asObject().get("x").isNull());
@@ -145,7 +147,7 @@ class DefaultSetupSessionTest {
 		Field field = SetupSession.class.getDeclaredField("document"); field.setAccessible(true);
 		return (MatchDocument) field.get(new SetupSessionTest().session(count));
 	}
-	private JsonObject payload(SetupSession session) { return JsonObject.readFrom(session.recoveryArtifact()).get("payload").asObject(); }
+	private JsonObject payload(SetupSession session) { return JsonObject.readFrom(CompactSessionFixture.snapshot(session)); }
 	private JsonObject view(SetupSession session) { return SetupSessionFixtureState.actingView(session); }
 	private JsonObject request(JsonObject view, String operation) { return new JsonObject().add("requestId", UUID.randomUUID().toString()).add("operation", operation).add("expectedRevision", view.get("revision")); }
 	private JsonObject choice(JsonObject view) { return request(view, "choice").add("promptId", view.get("prompt").asObject().get("id")).add("optionId", view.get("prompt").asObject().get("options").asArray().get(0)); }

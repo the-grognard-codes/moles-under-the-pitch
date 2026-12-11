@@ -21,9 +21,7 @@ import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.reflect.InvocationTargetException;
@@ -121,7 +119,7 @@ class CompactMatchStoreTest {
         assertTrue(ContractDatabase.provisioned() || URL.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/(mutp_compact_match|ffb_compact_match_test)"));
     }
 
-    @BeforeEach void setup(TestInfo test) throws Exception {
+    @BeforeEach void setup() throws Exception {
         try (Connection db = direct(); var sql = db.createStatement(); var rows = sql.executeQuery("SHOW TABLES")) {
             assertFalse(rows.next(), "An empty dedicated compact-match schema is required");
         }
@@ -129,13 +127,7 @@ class CompactMatchStoreTest {
         execute("CREATE TABLE ffb_local_schema (version INT PRIMARY KEY)");
         execute("INSERT INTO ffb_local_schema VALUES (11)");
         schemaResource("/local-schema/012-compact-match.sql");
-        if (test.getTags().contains("mixed-storage")) {
-            // Pre-cutover compact prototypes used the deadline index on a marker-12 fixture.
-            execute("ALTER TABLE compact_state ADD COLUMN playable_until BIGINT NOT NULL, ADD INDEX (playable_until)");
-        } else {
-            schemaResource("/local-schema/013-compact-playable-until.sql");
-        }
-        schemaResource("/local-schema/005-match-recovery.sql");
+        schemaResource("/local-schema/013-compact-playable-until.sql");
         initEngine();
         try (var ddl = getClass().getResourceAsStream("/local-schema/003-prepared-matches.sql")) {
             execute(new String(ddl.readAllBytes(), StandardCharsets.UTF_8));
@@ -164,7 +156,7 @@ class CompactMatchStoreTest {
     @AfterEach void cleanup() throws Exception {
         if (held.get() != null) held.getAndSet(null).close();
         if (fixture != null) fixture.close();
-        if (schema) execute("DROP TABLE IF EXISTS compact_chat, compact_receipt, compact_record, compact_state, ffb_prepared_matches, ffb_v2_match_members, ffb_recovery_summary, ffb_match_recovery_journal, ffb_match_recovery, ffb_local_schema");
+        if (schema) execute("DROP TABLE IF EXISTS compact_chat, compact_receipt, compact_record, compact_state, ffb_prepared_matches, ffb_v2_match_members, ffb_local_schema");
     }
 
     private SetupApplication worker() {
@@ -190,11 +182,9 @@ class CompactMatchStoreTest {
     @Test void liveWorkerRefusesLegacyAndUnknownStorageOnColdReads() throws Exception {
         String legacy = "00000000-0000-0000-0000-000000000024";
         var base = fixture.document;
-        var terminal = new MatchDocument(legacy, 3, "away", MatchDocument.Lifecycle.ACTIVATED, base.home, base.away)
-            .completed(new CompletedMatch("{\"formatVersion\":3}"));
-        when(matches.load("home", legacy)).thenReturn(new MatchService.Result(terminal, false));
-        when(matches.loadForSetup("home", legacy)).thenReturn(new MatchService.Result(terminal, false));
-        execute("INSERT INTO ffb_match_recovery VALUES ('" + legacy + "',1,'{}')");
+        var published = new MatchDocument(legacy, 3, "away", MatchDocument.Lifecycle.ACTIVATED, base.home, base.away);
+        when(matches.load("home", legacy)).thenReturn(new MatchService.Result(published, false));
+        when(matches.loadForSetup("home", legacy)).thenReturn(new MatchService.Result(published, false));
         var app = liveWorker();
         assertEquals("RECOVERY_UNSUPPORTED", app.handle("home", request("load", "load").set("matchId", legacy)).getString("code", null));
         assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class, () -> app.matchRecordPage(legacy, 0, 1)).code);
@@ -219,19 +209,6 @@ class CompactMatchStoreTest {
             .add("requestId", "activate").add("matchId", legacy).add("expectedRevision", 2);
         assertEquals("RECOVERY_UNSUPPORTED", app.activate("home", activate.toString()).getString("code", null));
         assertFalse(store.contains(legacy));
-    }
-
-    @Test void liveActivationRefusesALegacySeedBeforePublishing() throws Exception {
-        String fresh = "10000000-0000-0000-0000-000000000023";
-        execute("INSERT INTO ffb_match_recovery VALUES ('" + fresh + "',1,'{}')");
-        var app = liveWorker();
-        var base = fixture.document;
-        var pending = new MatchDocument(fresh, 2, "away", MatchDocument.Lifecycle.AWAITING_SETUP, base.home, base.away);
-        when(matches.load("home", fresh)).thenReturn(new MatchService.Result(pending, false));
-        var activate = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
-            .add("requestId", "activate").add("matchId", fresh).add("expectedRevision", 2);
-        assertEquals("RECOVERY_UNSUPPORTED", app.activate("home", activate.toString()).getString("code", null));
-        assertFalse(store.contains(fresh));
     }
 
     @Test void activationStagesTheFormatAndSeedBeforePublishingThePreparedMatch() throws Exception {
@@ -389,7 +366,9 @@ class CompactMatchStoreTest {
             assertEquals("ACCEPTED", reply.getString("code", null), reply::toString);
             assertEquals(++generation, reply.get("status").asObject().getLong("generation", 0));
             assertEquals(0, reply.getInt("acceptedRevision", -1));
-            assertEquals(generation, app.handle(role, req).get("status").asObject().getLong("generation", 0));
+            var retry = worker().handle(role, req);
+            assertTrue(retry.getBoolean("duplicate", false));
+            assertEquals(generation, retry.get("status").asObject().getLong("generation", 0));
             assertEquals(generation, worker().handle(role, request("load", "load")).get("status").asObject().getLong("generation", 0));
         }
         assertEquals(5, store.load(id, null, null).generation());
@@ -414,7 +393,7 @@ class CompactMatchStoreTest {
                     if (suspended) state.suspendedAt = start;
                     long reaction = proposal ? -1 : due;
                     if (proposal) {
-                        var saved = state.json().set("proposal", new JsonObject().add("id", id).add("revision", 0)
+                        var saved = state.summaryJson().set("proposal", new JsonObject().add("id", id).add("revision", 0)
                             .add("intent", suspended ? "RESUME" : "SAVE").add("proposer", "home")
                             .add("createdAt", due - SetupSession.SaveResumeState.PROPOSAL_MILLIS).add("expiresAt", due));
                         state = new SetupSession.SaveResumeState(saved);
@@ -432,93 +411,28 @@ class CompactMatchStoreTest {
         }
     }
 
-    private JdbcRecoveryRepository provisionLegacyRecovery() throws Exception {
-        schemaResource("/local-schema/009-recovery-journal.sql");
-        schemaResource("/local-schema/010-computer-job-availability.sql");
-        schemaResource("/compact-match/legacy-summary.sql");
-        return new JdbcRecoveryRepository(this::connection, true, true);
-    }
-
-    @Tag("mixed-storage")
-    @Test void mixedWorkerKeepsChatInEachMatchStorage() throws Exception {
-        var recovery = provisionLegacyRecovery();
-        String oldId = "00000000-0000-0000-0000-000000000023";
-        try (var legacy = new BogrukEngineFixture("Human", "Orc", 43, oldId)) {
-            var document = new MatchService.Result(legacy.document, false);
-            when(matches.load("home", oldId)).thenReturn(document);
-            assertTrue(recovery.save(new RecoveryRepository.Record(oldId, 1, legacy.session.recoveryArtifact(), legacy.session), 0));
-            var app = SetupApplication.compactForTests(fixture.server, matches, Clock.systemUTC(), store, recovery);
-            app.sendChat(oldId, COACH, "home", "chat", "Legacy");
-            app.sendChat(id, COACH, "home", "chat", "Compact");
-
-            var cold = SetupApplication.compactForTests(fixture.server, matches, Clock.systemUTC(), store, recovery);
-            for (String match : List.of(oldId, id)) {
-                var message = cold.chatPage(match, 0, 1).get("messages").asArray().get(0).asObject();
-                assertEquals(match.equals(oldId) ? "Legacy" : "Compact", message.getString("text", null));
-            }
-            assertNull(cold.spectatorView(oldId).get("chatWatermark"));
-            assertEquals(1, cold.spectatorView(id).getInt("chatWatermark", -1));
-        }
-    }
-
-    @Tag("mixed-storage")
-    @Test void mixedColdLobbyAndComputerProbesReadOnlyCommittedSummaries() throws Exception {
-        var recovery = provisionLegacyRecovery();
-        String oldId = "00000000-0000-0000-0000-000000000023";
+    @Test void coldProbesAndLobbyReadsUseCommittedSummaries() throws Exception {
         long now = System.currentTimeMillis();
-        try (var legacy = new BogrukEngineFixture("Human", "Orc", 43, oldId)) {
-            var app = SetupApplication.compactForTests(fixture.server, matches, Clock.fixed(Instant.ofEpochMilli(now), ZoneOffset.UTC), store, recovery);
-            when(matches.loadForSetup(anyString(), org.mockito.ArgumentMatchers.eq(oldId))).thenReturn(new MatchService.Result(legacy.document, false));
-            long generation = 1;
-            for (var game : List.of(fixture, legacy)) {
-                var session = game.session;
-                boolean compact = game == fixture;
-                if (!compact) assertTrue(recovery.save(new RecoveryRepository.Record(oldId, 1, session.recoveryArtifact(), session), 0));
-                long current = advanceToHumanDecision(game, now, recovery);
-                session.startSaveResumeRetention(now);
-                if (compact) {
-                    assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, current, session, null, () -> {}));
-                    generation = current + 1;
-                    execute("UPDATE compact_state SET snapshot='unreadable'");
-                } else {
-                    assertTrue(recovery.append(new RecoveryRepository.Record(oldId, current + 1, "unreadable", session), current));
-                    execute("UPDATE ffb_match_recovery SET artifact_json='unreadable'");
-                }
-                var probe = request("parked", "load").set("matchId", game.document.matchId)
-                    .add("seenRevision", session.revision()).add("seenGeneration", current + 1);
-                assertEquals("UNCHANGED", app.handleComputerWithOutcome("away", probe).response().getString("code", null));
-                if (!compact) {
-                    probe.set("seenGeneration", current);
-                    assertEquals("RECOVERY_CORRUPT", app.handleComputerWithOutcome("away", probe).response().getString("code", null));
-                }
-            }
-            var ids = List.of(id, oldId);
-            var docs = Map.of(id, fixture.document, oldId, legacy.document);
-            long deadline = now + SetupSession.SaveResumeState.COMPUTER_RETENTION_MILLIS;
-            for (long time : new long[]{deadline - 1, deadline, deadline + 1}) {
-                var page = app.currentMatchStates(ids, docs, time, new LobbyReadBudget());
-                assertEquals(2, page.size());
-                for (String key : ids) {
-                    assertEquals(time >= deadline, page.get(key).getBoolean("expired", false));
-                    if (time < deadline) assertEquals(deadline, page.get(key).getLong("resumeUntil", -1));
-                }
-            }
-            for (String table : List.of("ffb_recovery_summary", "compact_state")) {
-                try (var db = direct(); var query = db.createStatement(); var row = query.executeQuery("SELECT playable_until FROM " + table)) {
-                    assertTrue(row.next());
-                    assertEquals(deadline, row.getLong(1));
-                }
-            }
-            assertEquals(0, app.lifecycleMetrics().getInt("residentSessions", -1));
-            var stale = request("stale", "load").add("seenRevision", fixture.session.revision()).add("seenGeneration", generation - 1);
-            assertEquals("RECOVERY_CORRUPT", app.handleComputerWithOutcome("away", stale).response().getString("code", null));
-            var late = SetupApplication.compactForTests(fixture.server, matches, Clock.fixed(Instant.ofEpochMilli(deadline), ZoneOffset.UTC), store);
-            stale.set("seenGeneration", generation);
-            assertEquals("RECOVERY_CORRUPT", late.handleComputerWithOutcome("away", stale).response().getString("code", null));
+        var app = worker(Clock.fixed(Instant.ofEpochMilli(now), ZoneOffset.UTC));
+        var session = fixture.session;
+        long current = advanceToHumanDecision(fixture, now);
+        session.startSaveResumeRetention(now);
+        assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, current, session, null, () -> {}));
+        execute("UPDATE compact_state SET snapshot='unreadable'");
+        var probe = request("parked", "load").add("seenRevision", session.revision()).add("seenGeneration", current + 1);
+        assertEquals("UNCHANGED", app.handleComputerWithOutcome("away", probe).response().getString("code", null));
+        long deadline = now + SetupSession.SaveResumeState.COMPUTER_RETENTION_MILLIS;
+        for (long time : new long[] {deadline - 1, deadline, deadline + 1}) {
+            var page = app.currentMatchStates(List.of(id), Map.of(id, fixture.document), time, new LobbyReadBudget());
+            assertEquals(time >= deadline, page.get(id).getBoolean("expired", false));
+            if (time < deadline) assertEquals(deadline, page.get(id).getLong("resumeUntil", -1));
         }
+        assertEquals(0, app.lifecycleMetrics().getInt("residentSessions", -1));
+        probe.set("seenGeneration", current);
+        assertEquals("RECOVERY_CORRUPT", app.handleComputerWithOutcome("away", probe).response().getString("code", null));
     }
 
-    private long advanceToHumanDecision(BogrukEngineFixture game, long now, JdbcRecoveryRepository recovery) throws Exception {
+    private long advanceToHumanDecision(BogrukEngineFixture game, long now) throws Exception {
         var session = game.session;
         long current = 1;
         while (!"home".equals(session.rowSummary().actor())) {
@@ -527,8 +441,7 @@ class CompactMatchStoreTest {
             var decision = game.recordedDecision(view, "decision" + current, (int)current);
             assertEquals("ACCEPTED", session.apply("away", decision).getString("code", null));
             session.recordPlayerActivity("away", now);
-            if (session.usesCompactStorage()) assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, current, session, null, () -> {}));
-            else assertTrue(recovery.save(new RecoveryRepository.Record(game.document.matchId, current + 1, session.recoveryArtifact(), session), current));
+            assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, current, session, null, () -> {}));
             current++;
         }
         return current;
@@ -538,9 +451,9 @@ class CompactMatchStoreTest {
         execute("CREATE TABLE ffb_v2_match_members(matchid VARCHAR(36), role VARCHAR(5), account_id VARCHAR(128))");
         String computer = new ComputerOpponentService(null).memberId();
         execute("INSERT INTO ffb_v2_match_members VALUES ('" + id + "','away','" + computer + "'),('" + id + "','home','human')");
-        var inventory = V2PreparationService.forLiveMatches(this::connection, null, null, Clock.systemUTC(), new ComputerOpponentService(null));
+        var inventory = new V2PreparationService(this::connection, null, null, Clock.systemUTC(), new ComputerOpponentService(null));
         var app = worker();
-        long generation = advanceToHumanDecision(fixture, System.currentTimeMillis(), null);
+        long generation = advanceToHumanDecision(fixture, System.currentTimeMillis());
         int revision = fixture.session.revision();
         var probe = request("parked", "load").add("seenRevision", revision).add("seenGeneration", generation);
         assertEquals("UNCHANGED", worker().handleComputerWithOutcome("away", probe).response().getString("code", null));
@@ -1297,7 +1210,7 @@ class CompactMatchStoreTest {
         execute("DELETE FROM compact_record WHERE revision=0");
         assertEquals(40, store.load(id, null, null).revision());
         execute("DELETE FROM compact_record WHERE revision=30");
-        assertThrows(RecoveryRepository.CorruptRecord.class, () -> store.load(id, null, null));
+        assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class, () -> store.load(id, null, null)).code);
     }
 
     @Test void measuresDecisionWriteAndNativeRestoreEarlyAndLate() throws Exception {
@@ -1678,7 +1591,7 @@ class CompactMatchStoreTest {
             sql.execute("CREATE TEMPORARY TABLE prior_document AS SELECT * FROM ffb_prepared_matches");
             for (int sample = -20; sample < times.length; sample++) {
                 var app = SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
-                var protocol = new StateSyncFullTimeTest.Protocol(app, service, id);
+                var protocol = new FullTimeProtocolFixture(app, service, id);
                 protocol.authenticate(transport);
                 assertEquals("ACCEPTED", protocol.load(transport, "home", "warm-home").getString("code", null));
                 assertEquals("ACCEPTED", protocol.load(transport, "away", "warm-away").getString("code", null));
@@ -1731,19 +1644,19 @@ class CompactMatchStoreTest {
 
     @Test void independentlyChangedGenerationOrSnapshotFailsChecksumValidation() throws Exception {
         execute("UPDATE compact_state SET generation=generation+1");
-        assertThrows(RecoveryRepository.CorruptRecord.class, () -> store.load(id, null, null));
+        assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class, () -> store.load(id, null, null)).code);
         execute("UPDATE compact_state SET generation=generation-1, snapshot=CONCAT(snapshot, ' ')");
-        assertThrows(RecoveryRepository.CorruptRecord.class, () -> store.load(id, null, null));
+        assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class, () -> store.load(id, null, null)).code);
     }
 
     @Test void missingFinalRecordWithAnIntactPrefixRejectsRestore() throws Exception {
         assertTrue(worker().handleWithOutcome("home", request("last", "concede")).publish());
         execute("DELETE FROM compact_record WHERE revision=1");
-        assertThrows(RecoveryRepository.CorruptRecord.class, () -> store.load(id, null, null));
+        assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class, () -> store.load(id, null, null)).code);
     }
 
     @Test void missingTailRejectsRestore() throws Exception {
         execute("DELETE FROM compact_record");
-        assertThrows(RecoveryRepository.CorruptRecord.class, () -> store.load(id, null, null));
+        assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class, () -> store.load(id, null, null)).code);
     }
 }

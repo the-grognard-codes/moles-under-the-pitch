@@ -103,7 +103,7 @@ final class BogrukEngineFixture implements AutoCloseable {
 		when(server.getCommunication()).thenReturn(communication);
 		dice = new Random(seed);
 		session = mode == Mode.FORMAT4 ? SetupSession.startCompact(server, document, -2, true, true)
-			: SetupSession.startRecoverable(server, document, -2, true, true);
+			: new CompactSessionFixture(server, document, -2, true, true);
 		session.recordPlayerActivity("home", System.currentTimeMillis());
 		if (mode.realCommunication()) seedRecoveryDice(seed);
 		else pinDice();
@@ -121,7 +121,7 @@ final class BogrukEngineFixture implements AutoCloseable {
 	}
 
 	void restore() throws Exception {
-		session = new SetupSession(server, document, session.recoveryArtifact());
+		session = CompactSessionFixture.restart(server, document, session);
 		pinDice();
 	}
 

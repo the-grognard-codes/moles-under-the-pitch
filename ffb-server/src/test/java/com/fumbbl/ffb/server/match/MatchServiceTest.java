@@ -23,15 +23,11 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.StreamSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -278,361 +274,27 @@ class MatchServiceTest {
 		assertEquals(3, matches.rows.get(id).documentVersion);
 	}
 
-	@Test
-	void completionPersistsAtomicallyAndExactRetryIsIdempotent() throws Exception {
+	@Test void completedPreparationChecksItsSealAndKeepsItPrivate() throws Exception {
 		String id = matchId(accepted("home", create(homeTeam, "away")));
-		accepted("away", join(id, awayTeam)); accepted("home", activate(id));
-		CompletedMatch completed = completed(id, 2, 1);
-		service.complete("home", id, completed);
-		assertEquals(4, matches.rows.get(id).documentVersion);
-		assertEquals(completed, service.load("away", id).document.completion);
-		service.complete("away", id, new CompletedMatch(completed.json()));
-		assertEquals("COMPLETION_CONFLICT", assertThrows(MatchService.Failure.class, () -> service.complete("home", id, completed(id, 3, 1))).code);
-		assertEquals(null, json.publicDocument(service.load("home", id).document).get("completion"));
-	}
-
-	@Test
-	void completionTextEncodingMatchesTheExistingFormatAndStillRejectsTamperedReplay() throws Exception {
-		String id = matchId(accepted("home", create(homeTeam, "away")));
-		accepted("away", join(id, awayTeam)); accepted("home", activate(id));
+		accepted("away", join(id, awayTeam));
+		accepted("home", activate(id));
 		MatchDocument activated = service.load("home", id).document;
-		MatchDocument terminal = activated.completed(completed(id, 2, 1));
-		assertEquals(json.encode(terminal).toString(), json.encodeText(terminal));
-		assertEquals(terminal.completion, json.decodeAuthorized("home", json.encodeText(terminal), 4).completion);
-		JsonObject corrupted = json.encode(terminal);
-		corrupted.get("completion").asObject().get("events").asArray().get(0).asObject().set("kind", "TURN");
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-			() -> json.decodeAuthorized("home", corrupted.toString(), 4)).code);
-		assertEquals("NOT_FOUND", assertThrows(MatchService.Failure.class,
-			() -> json.decodeAuthorized("stranger", corrupted.toString(), 4)).code);
-		corrupted.get("completion").asObject().get("events").asArray().get(0).asObject().set("kind", "START");
-		corrupted.set("documentVersion", 3);
-		assertEquals("SNAPSHOT_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-			() -> json.decodeAuthorized("home", corrupted.toString(), 4)).code);
-	}
-
-	/** Used by the fixed-heap child process so the live history remains resident during persistence. */
-	void completeRetainedHistory() throws Exception {
-		BogrukEngineFixture fixture = new BogrukEngineFixture("human", "orc", 42);
-		String id = fixture.document.matchId;
-		matches.rows.put(id, new MatchRepository.Record(id, 3, json.encode(fixture.document).toString()));
-		CompletedMatch completed = persistRetainedHistory(fixture.document);
-		assertEquals(completed, service.load("away", id).document.completion);
-		service.complete("away", id, completed);
-		assertEquals(4, matches.rows.get(id).documentVersion);
-		MatchDocument restored = service.load("home", id).document;
-		assertTrue(restored.completion.validatedFor(json.completionScope(restored)));
-		assertEquals(42, restored.computer.seed);
-	}
-
-	private CompletedMatch persistRetainedHistory(MatchDocument document) throws Exception {
-		String id = document.matchId;
-		int count = 3500;
-		JsonArray events = new JsonArray();
-		MatchTranscript transcript = new MatchTranscript();
-		for (int revision = 0; revision < count; revision++) {
-			JsonObject state = state(id, revision, 0, 2).set("phase", revision == count - 1 ? "FULL_TIME" : "PLAY");
-			JsonArray players = state.get("players").asArray();
-			for (int player = 0; player < 22; player++) {
-				players.add(new JsonObject().add("id", "player-" + player).add("name", "Recorded player " + player)
-					.add("slot", player % 11 + 1).add("role", player < 11 ? "home" : "away").add("state", "standing")
-					.add("x", (revision + player) % 26).add("y", player % 15));
-			}
-			String kind = revision == 0 ? "START" : revision == count - 1 ? "FULL_TIME" : "ACTION";
-			events.add(new JsonObject().add("revision", revision).add("kind", kind).add("state", state));
-			transcript.append(revision, kind, revision == 0 ? "system" : "home", revision,
-				revision == 0 ? JsonValue.NULL : new JsonObject().add("kind", "move"), new JsonArray(), state, 0);
+		JsonObject seal = new JsonObject().add("formatVersion", 4).add("matchId", id).add("finalRevision", 50_000)
+			.add("recordCount", 50_001).add("digest", "a".repeat(64)).add("completedAt", 1234).add("homeScore", 2).add("awayScore", 1);
+		MatchDocument terminal = activated.completed(new CompletedMatch(seal, activated));
+		String text = json.storageText(terminal);
+		assertEquals(json.encode(terminal).toString(), text);
+		for (String role : List.of("home", "away"))
+			assertEquals(seal.toString(), json.decodeAuthorized(role, text, 4).completion.json());
+		assertEquals(null, json.publicDocument(terminal).get("completion"));
+		assertEquals("NOT_FOUND", assertThrows(MatchService.Failure.class, () -> json.decodeAuthorized("foreign", text, 4)).code);
+		for (JsonObject invalid : List.of(new JsonObject(seal).set("recordCount", 2),
+			new JsonObject(seal).set("digest", "invalid"), new JsonObject(seal).set("matchId", UUID.randomUUID().toString()),
+			new JsonObject(seal).set("awayScore", -1), new JsonObject(seal).add("events", new JsonArray()))) {
+			assertThrows(MatchService.Failure.class, () -> new CompletedMatch(invalid, activated));
 		}
-		JsonObject artifact = new JsonObject().add("formatVersion", 2).add("engineVersion", CompletedMatch.ENGINE_VERSION).add("ruleset", "BB2025")
-			.add("catalogVersion", RosterCatalog.VERSION).add("presetId", RosterCatalog.PRESET).add("presetVersion", RosterCatalog.VERSION)
-			.add("matchId", id).add("homeScore", 0).add("awayScore", 2).add("finalRevision", count - 1).add("events", events).add("transcript", transcript.json());
-		CompletedMatch completed = new CompletedMatch(artifact, document);
-		assertTrue(completed.json().length() > 15 * 1024 * 1024);
-		service.complete("home", id, completed);
-		assertEquals(count, events.size());
-		assertEquals(count, transcript.size());
-		return completed;
-	}
-
-	@Test void completionValidationIsBoundToFrozenPreparationAndRejectsDuplicateFields() throws Exception {
-		String id = matchId(accepted("home", create(homeTeam, "away")));
-		accepted("away", join(id, awayTeam)); accepted("home", activate(id));
-		MatchDocument document = service.load("home", id).document;
-		JsonObject artifact = JsonObject.readFrom(completed(id, 2, 1).json());
-		CompletedMatch completed = new CompletedMatch(artifact, document);
-		assertTrue(completed.validatedFor(json.completionScope(document)));
-		assertFalse(completed.validatedFor(json.completionScope(document.withComputer(new ComputerCoach(ComputerOpponentService.BOGRUK_ID, "bogruk-v1", 42)))));
-		MatchDocument changed = new MatchDocument(id, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
-			new MatchDocument.Member("home", "home", document.home.team.copyForMatch(document.home.team.sourceTeamId, "home", "Changed")), document.away, document.requests);
-		assertFalse(completed.validatedFor(json.completionScope(changed)));
-		artifact.get("events").asArray().get(0).asObject().get("state").asObject().add("weather", "NICE");
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class, () -> new CompletedMatch(artifact, document)).code);
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-			() -> service.complete("home", id, new CompletedMatch(artifact.toString()))).code);
-		assertEquals(3, matches.rows.get(id).documentVersion);
-	}
-
-	@Test void completionEmbeddingRetainsThePersistedDepthLimit() throws Exception {
-		String id = matchId(accepted("home", create(homeTeam, "away")));
-		accepted("away", join(id, awayTeam)); accepted("home", activate(id));
-		MatchDocument document = service.load("home", id).document;
-		for (int depth : new int[] { 10, 11 }) {
-			JsonObject artifact = JsonObject.readFrom(completed(id, 0, 2).json()).set("formatVersion", 2).set("finalRevision", 1);
-			JsonObject start = state(id, 0, 0, 2).set("phase", "PLAY"), end = state(id, 1, 0, 2);
-			artifact.set("events", new JsonArray().add(new JsonObject().add("revision", 0).add("kind", "START").add("state", start))
-				.add(new JsonObject().add("revision", 1).add("kind", "FULL_TIME").add("state", end)));
-			JsonValue nested = JsonValue.NULL;
-			for (int index = 0; index < depth; index++) nested = new JsonArray().add(nested);
-			MatchTranscript transcript = new MatchTranscript();
-			transcript.append(0, "START", "system", 0, JsonValue.NULL, new JsonArray(), start, 0);
-			transcript.append(1, "FULL_TIME", "home", 1, new JsonObject().add("nested", nested), new JsonArray(), end, 0);
-			artifact.add("transcript", transcript.json());
-			MatchDocument terminal = document.completed(new CompletedMatch(artifact, document));
-			if (depth == 10) assertEquals(terminal.completion, json.decode(json.storageText(terminal), 4).completion);
-			else assertEquals("SNAPSHOT_UNSUPPORTED", assertThrows(MatchService.Failure.class, () -> json.storageText(terminal)).code);
-		}
-	}
-
-	@Test
-	void completionRequiresAValidTerminalReplay() throws Exception {
-		String id = matchId(accepted("home", create(homeTeam, "away")));
-		assertEquals("MATCH_NOT_ACTIVE", assertThrows(MatchService.Failure.class, () -> service.complete("home", id, completed(id, 0, 0))).code);
-		accepted("away", join(id, awayTeam)); accepted("home", activate(id));
-		JsonObject invalid = JsonObject.readFrom(completed(id, 0, 0).json()); invalid.get("events").asArray().get(0).asObject().set("kind", "TURN");
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class, () -> service.complete("home", id, new CompletedMatch(invalid.toString()))).code);
-	}
-	@Test
-	void versionFourReplayAcceptsPublicMatchFactsAndRejectsTampering() throws Exception {
-		String id = matchId(accepted("home", create(homeTeam, "away")));
-		accepted("away", join(id, awayTeam)); accepted("home", activate(id));
-		MatchDocument document = service.load("home", id).document;
-		JsonObject artifact = JsonObject.readFrom(completed(id, 0, 0).json());
-		JsonObject state = artifact.get("events").asArray().get(0).asObject().get("state").asObject();
-		state.add("projectionVersion", 4).add("homeTeamName", "Home").add("awayTeamName", "Away")
-			.add("homeResources", new JsonObject().add("apothecaries", 0).add("assistantCoaches", 0).add("cheerleaders", 0))
-			.add("awayResources", new JsonObject().add("apothecaries", 0).add("assistantCoaches", 0).add("cheerleaders", 0));
-		json.validateCompletion(new CompletedMatch(artifact.toString()), document);
-		state.get("homeResources").asObject().add("bribes", 2);
-		state.get("awayResources").asObject().add("bribes", 1);
-		json.validateCompletion(new CompletedMatch(artifact.toString()), document);
-		state.get("homeResources").asObject().set("bribes", -1);
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-			() -> json.validateCompletion(new CompletedMatch(artifact.toString()), document)).code);
-		state.get("homeResources").asObject().set("bribes", 2);
-		state.add("homeTeamArt", new MatchTeamArt().project(document.home.team))
-            .add("awayTeamArt", new MatchTeamArt().project(document.away.team));
-        json.validateCompletion(new CompletedMatch(artifact.toString()), document);
-        state.get("homeTeamArt").asObject().set("league", "Badlands Brawl");
-        assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-            () -> json.validateCompletion(new CompletedMatch(artifact.toString()), document)).code);
-        state.set("homeTeamArt", new MatchTeamArt().project(document.home.team));
-        state.remove("awayTeamArt");
-        assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-            () -> json.validateCompletion(new CompletedMatch(artifact.toString()), document)).code);
-        state.add("awayTeamArt", new MatchTeamArt().project(document.away.team));
-        state.set("homeTeamName", "Imposter");
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-			() -> json.validateCompletion(new CompletedMatch(artifact.toString()), document)).code);
-		state.set("homeTeamName", "Home").get("homeResources").asObject().add("privateGold", 1);
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-			() -> json.validateCompletion(new CompletedMatch(artifact.toString()), document)).code);
-	}
-	@Test
-	void versionFourReplayAcceptsBoundedOptionalPlayerDetailsOnly() throws Exception {
-		String id = matchId(accepted("home", create(homeTeam, "away")));
-		accepted("away", join(id, awayTeam)); accepted("home", activate(id));
-		MatchDocument document = service.load("home", id).document;
-		JsonObject artifact = JsonObject.readFrom(completed(id, 0, 0).json());
-		JsonObject state = artifact.get("events").asArray().get(0).asObject().get("state").asObject();
-		state.add("projectionVersion", 4).add("homeTeamName", "Home").add("awayTeamName", "Away")
-			.add("homeResources", new JsonObject().add("apothecaries", 0).add("assistantCoaches", 0).add("cheerleaders", 0))
-			.add("awayResources", new JsonObject().add("apothecaries", 0).add("assistantCoaches", 0).add("cheerleaders", 0));
-		JsonObject player = JsonObject.readFrom("{\"id\":\"home1\",\"name\":\"Player\",\"slot\":1,\"art\":null,\"role\":\"home\",\"state\":\"is standing\",\"x\":7,\"y\":7,\"number\":1,\"position\":\"Lineman\",\"ma\":6,\"st\":3,\"ag\":3,\"pa\":5,\"av\":8,\"skills\":[],\"offPitch\":\"pitch\"}");
-		state.get("players").asArray().add(player);
-		json.validateCompletion(new CompletedMatch(artifact.toString()), document);
-		state.set("ball", new JsonObject().add("x", 7).add("y", 7));
-		JsonObject ballState = new JsonObject().add("version", 1).add("carrierPlayerId", "home1").add("inPlay", true).add("moving", false);
-		state.add("ballState", ballState);
-		json.validateCompletion(new CompletedMatch(artifact.toString()), document);
-		for (String flag : new String[] { "inPlay", "moving" }) {
-			ballState.set(flag, "moving".equals(flag));
-			assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-				() -> json.validateCompletion(new CompletedMatch(artifact.toString()), document)).code);
-			ballState.set(flag, "inPlay".equals(flag));
-		}
-		ballState.set("carrierPlayerId", "missing");
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-			() -> json.validateCompletion(new CompletedMatch(artifact.toString()), document)).code);
-		ballState.set("carrierPlayerId", "home1");
-		player.add("status", "Standing");
-		json.validateCompletion(new CompletedMatch(artifact.toString()), document);
-		player.add("positionRace", "Human").add("positionRole", "Lineman");
-		json.validateCompletion(new CompletedMatch(artifact.toString()), document);
-		player.remove("positionRole");
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-			() -> json.validateCompletion(new CompletedMatch(artifact.toString()), document)).code);
-		player.add("positionRole", "Lineman").set("status", "");
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-			() -> json.validateCompletion(new CompletedMatch(artifact.toString()), document)).code);
-		player.set("status", "Standing").add("privateGold", 1);
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-			() -> json.validateCompletion(new CompletedMatch(artifact.toString()), document)).code);
-		player.remove("privateGold"); state.add("clock", new JsonObject());
-		assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-			() -> json.validateCompletion(new CompletedMatch(artifact.toString()), document)).code);
-	}
-
-	@Test
-	void resultEndpointLimitsReadsToMembersAndReturnsOnlyRequestedReplayEvent() throws Exception {
-		String id = matchId(accepted("home", create(homeTeam, "away")));
-		MatchResultJson endpoint = new MatchResultJson();
-		JsonObject load = new JsonObject().add("version", 1).add("type", "matchResult").add("requestId", "result").add("operation", "load").add("matchId", id);
-		assertEquals("NOT_COMPLETED", endpoint.handle(service, "home", load).getString("code", null));
-		accepted("away", join(id, awayTeam)); accepted("home", activate(id)); service.complete("home", id, completed(id, 1, 0));
-		JsonObject result = endpoint.handle(service, "away", load);
-		assertEquals("ACCEPTED", result.getString("code", null)); assertEquals(1, result.get("result").asObject().getInt("eventCount", -1)); assertTrue(result.get("event").isNull());
-		JsonObject replay = JsonObject.readFrom(load.toString()).set("operation", "replay").add("index", 0);
-		assertEquals("FULL_TIME", endpoint.handle(service, "home", replay).get("event").asObject().getString("kind", null));
-		assertEquals("INVALID_REQUEST", endpoint.handle(service, "home", JsonObject.readFrom(replay.toString()).add("extra", true)).getString("code", null));
-		assertEquals("INVALID_REQUEST", endpoint.handle(service, "home", replay.set("index", 1)).getString("code", null));
-		assertEquals("AUTHENTICATION_REQUIRED", endpoint.handle(service, null, load).getString("code", null));
-		assertEquals("AUTHENTICATION_REQUIRED", endpoint.handle(service, "intruder", load).getString("code", null));
-	}
-
-	@Test
-	void completedHistoryPreservesResultReplayLogAndChatRepliesAcrossArtifactFormats() throws Exception {
-		int finalRevision = 6;
-		for (int format = 1; format <= 3; format++) {
-			String id = matchId(accepted("home", create(homeTeam, "away").set("requestId", "history-" + format)));
-			accepted("away", join(id, awayTeam));
-			accepted("home", activate(id));
-			JsonObject artifact = JsonObject.readFrom(completed(id, 2, 1).json()).set("formatVersion", format).set("finalRevision", finalRevision);
-			JsonArray events = new JsonArray();
-			MatchTranscript transcript = new MatchTranscript();
-			for (int revision = 0; revision <= finalRevision; revision++) {
-				boolean terminal = revision == finalRevision;
-				String kind = revision == 0 ? "START" : terminal ? "FULL_TIME" : "ACTION";
-				String actor = switch (revision) {
-					case 0, 6 -> "system";
-					case 3, 5 -> "away";
-					default -> "home";
-				};
-				JsonObject board = state(id, revision, 2, 1);
-				if (revision > 0 && !terminal) {
-					board.set("phase", "PLAY").set("half", revision < 4 ? 1 : 2).set("actor", actor);
-					board.set("homeTurn", "home".equals(actor) ? 1 : 2).set("awayTurn", 1);
-				}
-				JsonValue decision = revision == 0 ? JsonValue.NULL : terminal
-					? new JsonObject().add("operation", "sizeLimit").add("reason", MatchStopReason.MATCH_SIZE_LIMIT.name())
-					: new JsonObject().add("operation", "move");
-				events.add(new JsonObject().add("revision", revision).add("kind", kind).add("state", board));
-				transcript.append(revision, kind, actor, 100 + revision, decision, new JsonArray(), board, 0);
-			}
-			artifact.set("events", events);
-			if (format >= 2) artifact.add("transcript", transcript.json());
-			MatchChat chat = new MatchChat();
-			chat.append(id, "spectator", "message", "Good game", finalRevision, 107);
-			if (format == 3) artifact.add("chat", chat.json());
-			CompletedMatch completion = new CompletedMatch(artifact);
-			service.complete("home", id, completion);
-			MatchRepository.Record stored = matches.rows.get(id);
-
-			JsonObject metadata = JsonObject.readFrom(completion.json());
-			JsonArray storedEvents = metadata.get("events").asArray();
-			metadata.remove("events");
-			metadata.remove("transcript");
-			metadata.remove("chat");
-			metadata.add("eventCount", finalRevision + 1);
-			MatchResultJson endpoint = new MatchResultJson();
-			JsonObject request = new JsonObject().add("version", 1).add("type", "matchResult").add("requestId", "history")
-				.add("matchId", id).add("operation", "load");
-			JsonObject result = endpoint.handle(service, "away", request);
-			assertEquals("ACCEPTED", result.getString("code", null));
-			assertEquals(metadata, result.get("result"));
-			assertEquals(JsonValue.NULL, result.get("event"));
-			JsonObject navigation = endpoint.handle(service, "home", new JsonObject(request).add("includeHistory", true));
-			assertEquals(metadata, navigation.get("result"));
-			if (format == 1) assertNull(navigation.get("history"));
-			else {
-				JsonObject index = navigation.get("history").asObject();
-				assertEquals(3, index.size());
-				assertEquals(List.of(1, 3, 4, 5), StreamSupport.stream(index.get("turns").asArray().spliterator(), false)
-					.map(value -> value.asObject().getInt("revision", -1)).toList());
-			}
-			request.set("operation", "replay").add("index", 0);
-			PublicMatchView projection = new PublicMatchView();
-			for (int index = 0; index <= finalRevision; index++) {
-				JsonObject replay = endpoint.handle(service, "home", request.set("index", index));
-				assertEquals(metadata, replay.get("result"));
-				JsonObject storedEvent = storedEvents.get(index).asObject();
-				JsonObject event = replay.get("event").asObject();
-				assertEquals(index, event.getInt("revision", -1));
-				assertEquals(storedEvent.get("kind"), event.get("kind"));
-				assertEquals(projection.recorded(storedEvent.get("state").asObject(), "home"), event.get("state"));
-			}
-
-			MatchHistory history = service.resultHistory("away", id);
-			JsonObject expectedFinal = storedEvents.get(finalRevision).asObject().get("state").asObject();
-			assertEquals(expectedFinal, history.finalState());
-			history.finalState().get("players").asArray().add(new JsonObject());
-			assertEquals(expectedFinal, history.finalState());
-			assertEquals(new MatchHistory.Keyframe(1, storedEvents.get(1).asObject().get("state").asObject()),
-				history.keyframeAtOrBefore(1));
-			assertThrows(IllegalArgumentException.class, () -> history.keyframeAtOrBefore(finalRevision + 1));
-			assertEquals(format == 1 ? OptionalLong.empty() : OptionalLong.of(106), history.completedAt());
-			assertEquals(format == 1 ? List.of() : List.of(
-				new MatchHistory.TurnIndexEntry(1, new MatchHistory.Turn(1, "home", 1)),
-				new MatchHistory.TurnIndexEntry(3, new MatchHistory.Turn(1, "away", 1)),
-				new MatchHistory.TurnIndexEntry(4, new MatchHistory.Turn(2, "home", 1)),
-				new MatchHistory.TurnIndexEntry(5, new MatchHistory.Turn(2, "away", 1))), history.turnIndex());
-
-			SetupApplication setup = new SetupApplication(null, service);
-			JsonObject load = new JsonObject().add("version", 1).add("type", "setup").add("requestId", "final-state")
-				.add("operation", "load").add("matchId", id);
-			JsonObject completedReply = setup.handle("away", load);
-			assertEquals("ACCEPTED", completedReply.getString("code", null));
-			JsonObject completedView = completedReply.get("state").asObject();
-			assertEquals("away", completedView.getString("callerRole", null));
-			assertEquals(format == 1 ? null : MatchStopReason.MATCH_SIZE_LIMIT.name(), completedView.getString("stopReason", null));
-			if (format == 1) {
-				assertEquals("REPLAY_UNSUPPORTED", assertThrows(MatchService.Failure.class, () -> setup.transcriptPage(id, 0, 1)).code);
-			} else {
-				MatchTranscript storedTranscript = new MatchTranscript(JsonObject.readFrom(completion.json()).get("transcript").asObject());
-				assertEquals(storedTranscript.page(1, 2), setup.transcriptPage(id, 1, 2));
-				assertEquals(storedTranscript.page(finalRevision + 1, 1), setup.transcriptPage(id, finalRevision + 1, 1));
-				assertThrows(IllegalArgumentException.class, () -> history.recordPage(0, 9));
-			}
-			if (format == 3) {
-				MatchChat storedChat = new MatchChat(JsonObject.readFrom(completion.json()).get("chat").asObject());
-				assertEquals(storedChat.page(0, 1), setup.chatPage(id, 0, 1));
-				assertTrue(setup.sendChat(id, id, "spectator", "message", "Good game").duplicate);
-				assertEquals("REQUEST_ID_REUSED",
-					assertThrows(MatchService.Failure.class, () -> setup.sendChat(id, id, "spectator", "message", "Changed")).code);
-				assertEquals("MATCH_COMPLETED",
-					assertThrows(MatchService.Failure.class, () -> setup.sendChat(id, id, "spectator", "missing", "Good game")).code);
-			} else {
-				assertEquals("CHAT_UNAVAILABLE", assertThrows(MatchService.Failure.class, () -> setup.chatPage(id, 0, 1)).code);
-			}
-			assertEquals(stored.json, matches.rows.get(id).json);
-
-			// Even a replay of revision zero validates both copies of the terminal board.
-			JsonObject corrupt = json.encode(service.load("home", id).document);
-			JsonObject terminal = corrupt.get("completion").asObject().get("events").asArray().get(finalRevision).asObject()
-				.get("state").asObject();
-			terminal.set(format == 1 ? "homeScore" : "drive", 3);
-			matches.rows.put(id, new MatchRepository.Record(id, 4, corrupt.toString()));
-			assertEquals("REPLAY_UNSUPPORTED", endpoint.handle(service, "home", request.set("index", 0)).getString("code", null));
-		}
-	}
-
-	@Test
-	void unknownCompletionCommitReconcilesWithoutASecondTransition() throws Exception {
-		String id = matchId(accepted("home", create(homeTeam, "away")));
-		accepted("away", join(id, awayTeam)); accepted("home", activate(id));
-		CompletedMatch completed = completed(id, 0, 0); matches.unknown = true;
-		assertThrows(MatchService.OutcomeUnknown.class, () -> service.complete("home", id, completed));
-		matches.unknown = false; service.complete("away", id, completed);
-		assertEquals(4, matches.rows.get(id).documentVersion); assertEquals(completed, service.load("home", id).document.completion);
+		assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
+			() -> new CompletedMatch(new JsonObject(seal).set("formatVersion", 3), activated)).code);
 	}
 
 	@Test
@@ -710,14 +372,6 @@ class MatchServiceTest {
 	private JsonObject activate(String id) { return header("activate").add("matchId", id).add("expectedRevision", 2); }
 	private JsonObject load(String id) { return header("load").add("matchId", id); }
 	private JsonObject header(String operation) { return new JsonObject().add("version", 1).add("type", "preparedMatch").add("requestId", UUID.randomUUID().toString()).add("operation", operation); }
-	private CompletedMatch completed(String id, int home, int away) {
-		JsonObject state = state(id, 0, home, away);
-		JsonObject event = new JsonObject().add("revision", 0).add("kind", "FULL_TIME").add("state", state);
-		return new CompletedMatch(new JsonObject().add("formatVersion", 1).add("engineVersion", CompletedMatch.ENGINE_VERSION).add("ruleset", "BB2025")
-			.add("catalogVersion", RosterCatalog.VERSION).add("presetId", RosterCatalog.PRESET).add("presetVersion", RosterCatalog.VERSION)
-			.add("matchId", id).add("homeScore", home).add("awayScore", away).add("finalRevision", 0).add("events", new com.eclipsesource.json.JsonArray().add(event)).toString());
-	}
-	private JsonObject state(String id, int revision, int home, int away) { return new JsonObject().add("half", 2).add("drive", 1).add("homeScore", home).add("awayScore", away).add("homeTurn", 0).add("awayTurn", 0).add("actions", new com.eclipsesource.json.JsonArray()).add("turn", 0).add("turnMode", "END_GAME").add("activePlayerId", com.eclipsesource.json.JsonValue.NULL).add("ball", com.eclipsesource.json.JsonValue.NULL).add("matchId", id).add("revision", revision).add("callerRole", "home").add("phase", "FULL_TIME").add("actor", "home").add("prompt", com.eclipsesource.json.JsonValue.NULL).add("players", new com.eclipsesource.json.JsonArray()).add("weather", "NICE").add("homeRerolls", 0).add("awayRerolls", 0); }
 	private TeamDraft draft(int rerolls) {
 		List<TeamDraft.Player> players = new ArrayList<>();
 		for (int slot = 1; slot <= 11; slot++) players.add(new TeamDraft.Player("p" + slot, slot, "lineman", Collections.emptyList()));

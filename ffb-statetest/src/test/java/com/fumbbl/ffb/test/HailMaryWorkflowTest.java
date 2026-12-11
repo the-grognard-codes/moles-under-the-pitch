@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.Weather;
@@ -141,7 +143,7 @@ class HailMaryWorkflowTest {
         submit(original, "home", "declareHailMaryPass");
         submit(original, "home", "move-11-7");
         Field document = SetupSession.class.getDeclaredField("document"); document.setAccessible(true);
-        SetupSession restored = new SetupSession(new TestServer().getServer(), (MatchDocument) document.get(original), original.recoveryArtifact());
+        SetupSession restored = CompactSessionFixture.restart(new TestServer().getServer(), (MatchDocument) document.get(original), original);
         assertEquals(view(original, "home"), view(restored, "home"));
         assertEquals(original.spectatorView(), restored.spectatorView());
         submit(restored, "home", "normalPassMode");

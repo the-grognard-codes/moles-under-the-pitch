@@ -1,5 +1,15 @@
 # Durable recovery and computer job availability
 
+The dev-local shared stack runs marker 13 and stores matches in format 4.
+The private snapshot is limited to 64 MiB, each record and keyframe to
+8 MiB, and the resident catch-up tail to 32 records and 64 KiB per match.
+The resident cache admits up to 32 matches subject to heap capacity.
+For rollback, restore the pre-clear database with its matching build.
+The marker 9–12 instructions below document earlier upgrade steps.
+[Live cutover report](../specs/match-state-sync-11b-outcome.md)
+
+## Historical marker 9 and 10 upgrades
+
 Schema marker **9** adds compact
 recovery records to the marker-8 account preferences schema. Runtime startup
 verifies the storage contract without running migrations. The journal stores
@@ -142,7 +152,7 @@ The scope follows the [reader and writer ownership list](https://github.com/the-
 | `tools/dev-local-clear-games.mjs` | Current. Dry run by default. Apply deletes child records before parent rows in one transaction on the isolated review database. Memberships and expiry acknowledgements, accounts, teams, preferences and historical settings survive. |
 | `tools/review-current-matches-index.mjs` | Current. Checks the visibility index at markers 11 through 13. |
 | `CompactMatchStore` and `CompactMatchChat` | The marker-13 runtime reads and writes the compact state, history, receipts and chat. |
-| `JdbcRecoveryRepository` and `JdbcSavedTeamRepository` | Current. The saved-team writer accepts marker 13. Initial legacy checkpoints require marker 5 through 12. The marker-13 runtime uses the compact match writer. |
+| `JdbcSavedTeamRepository` | The saved-team writer accepts marker 13. |
 | `tools/obsolete-saved-team-cleanup.mjs`, its cloud/host wrappers and `JdbcObsoleteSavedTeamStore` | Archived marker-7 cleanup. |
 | `tools/r5-backup.mjs`, `r5-backup-lib.mjs`, `r5-restore.mjs`, `r5-restore-lib.mjs`, `r5-parity.mjs` | Archived R5 contract, pinned to marker 6. |
 | `tools/m6-provision-copy.mjs`, `deployment/game-service/proxy/export-empty-marker6.mjs`, `provision-dev-database.py` | Archived marker-6 provisioning. |
@@ -184,11 +194,9 @@ mutp-ci persistence-contracts
    partial copy alone. Restore to a fresh database, check dump parity and retry
    the complete migration.
 3. Add compact rows and a post-backup settings write. Back up marker 12, restore
-   it to the empty service database and compare the entire dump. Read the legacy
-   artifact and the compact binary record. In the contract run, check `mixedWorkerKeepsChatInEachMatchStorage`
-   and `mixedColdLobbyAndComputerProbesReadOnlyCommittedSummaries` for application
-   routing, and `completedPreparationAgreesWithTheFinalRecordAndRejectsAChangedSeal`
-   for the result reader. These cases use the test-only compact writer.
+   it to the empty service database and compare the entire dump. Verify the binary record and the pre-cutover artifact in the restored dump.
+   The marker-13 contract suite checks bounded lobby and computer reads,
+   chat after reconnect, and the result seal against the final record.
 4. On the restored marker-12 copy, check the review tool's inventory, external
    references and triggers. Run its game-only delete transaction. Verify every
    selected table is empty and compare ordered dumps of every retained table

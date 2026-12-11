@@ -7,12 +7,8 @@ import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.HashSet;
 
-/** Participant-only result, turn index and legacy single-event reads. */
+/** Participant-only format-4 result and turn index. */
 public final class MatchResultJson {
-    public JsonObject handle(MatchService matches, String owner, JsonObject request) {
-        return handle(matches, null, owner, request);
-    }
-
     public JsonObject handle(MatchService matches, SetupApplication setup, String owner, JsonObject request) {
         String id = request.getString("requestId", null);
         try {
@@ -30,32 +26,11 @@ public final class MatchResultJson {
                 || (includeHistory && !request.get("includeHistory").equals(JsonValue.TRUE))
                 || (!replay && !"load".equals(request.getString("operation", null)))) throw new IllegalArgumentException();
             String matchId = request.get("matchId").asString();
-            if (setup != null && (!replay || setup.compactOnly())) {
-                JsonObject compact = setup.compactResult(owner, matchId);
-                if (compact != null) {
-                    if (replay) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
-                    JsonObject reply = response(id, "ACCEPTED", compact.get("result"), JsonValue.NULL);
-                    return includeHistory ? reply.add("history", compact.get("history")) : reply;
-                }
-            }
-            MatchHistory history = matches.resultHistory(owner, matchId);
-            JsonValue event = JsonValue.NULL;
-            if (replay) {
-                JsonObject entry = history.replayEvent(request.get("index").asInt());
-                event = new PublicMatchFields().scalars(entry, "revision", "kind")
-                    .add("state", new PublicMatchView().recorded(entry.get("state").asObject(), "home"));
-            }
-            JsonObject metadata = history.resultMetadata();
-            JsonObject result = response(id, "ACCEPTED", metadata, event);
-            if (includeHistory && metadata.getInt("formatVersion", 1) >= 2) {
-                MatchTurnIndex turns = new MatchTurnIndex();
-                history.turnIndex().forEach(turns::add);
-                JsonObject start = history.keyframeAtOrBefore(0).state();
-                result.add("history", new JsonObject().add("turns", turns.json())
-                    .add("homeName", start.getString("homeTeamName", ""))
-                    .add("awayName", start.getString("awayTeamName", "")));
-            }
-            return result;
+            JsonObject compact = setup.compactResult(owner, matchId);
+            if (compact == null) throw new MatchService.Failure("NOT_COMPLETED");
+            if (replay) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
+            JsonObject reply = response(id, "ACCEPTED", compact.get("result"), JsonValue.NULL);
+            return includeHistory ? reply.add("history", compact.get("history")) : reply;
         } catch (MatchService.Failure failure) { return response(id, failure.code, JsonValue.NULL, JsonValue.NULL); }
         catch (SQLException failure) {
             new MatchPersistenceLog().rejected("result-load", request.getString("matchId", null), id, failure);

@@ -14,12 +14,12 @@ import java.sql.SQLException;
 /** Immutable records indexed by (match_id, revision), read up to the boundary captured on open. */
 final class CompactMatchHistory implements MatchRecordHistory {
     private static final int PAGE_BYTES = 512 * 1024;
-    private final JdbcRecoveryRepository.Connections connections;
+    private final JdbcMatchRepository.Connections connections;
     private final String matchId;
     private final int total;
     private final Format4Json codec = new Format4Json();
 
-    CompactMatchHistory(JdbcRecoveryRepository.Connections connections, String matchId, int total) {
+    CompactMatchHistory(JdbcMatchRepository.Connections connections, String matchId, int total) {
         this.connections = connections;
         this.matchId = matchId;
         this.total = total;

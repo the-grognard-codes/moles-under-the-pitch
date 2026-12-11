@@ -79,16 +79,16 @@ class SetupSessionPlacementTest {
 		}
 		assertTrue(UtilServerInducementUse.useInducement(nativeState, game.getTeamHome(), type, 1));
 		assertEquals(2, fixture.session.spectatorView().get("homeResources").asObject().getInt("bribes", -1));
-		SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+		SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
 		assertEquals(2, restored.spectatorView().get("homeResources").asObject().getInt("bribes", -1));
 		assertEquals(2, restored.spectatorView().get("awayResources").asObject().getInt("bribes", -1));
-		JsonObject legacy = JsonObject.readFrom(fixture.session.recoveryArtifact());
+		JsonObject legacy = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
 		removeField(legacy.get("payload"), "bribes");
 		StringBuilder checksum = new StringBuilder();
 		for (byte value : java.security.MessageDigest.getInstance("SHA-256").digest(legacy.get("payload").toString()
 			.getBytes(java.nio.charset.StandardCharsets.UTF_8))) checksum.append(String.format("%02x", value & 255));
 		legacy.set("sha256", checksum.toString());
-		SetupSession oldCheckpoint = new SetupSession(fixture.server, fixture.document, legacy.toString());
+		SetupSession oldCheckpoint = new CompactSessionFixture(fixture.server, fixture.document, legacy.toString());
 		assertEquals(2, oldCheckpoint.spectatorView().get("homeResources").asObject().getInt("bribes", -1));
 		assertEquals(2, oldCheckpoint.spectatorView().get("awayResources").asObject().getInt("bribes", -1));
 	}
@@ -104,15 +104,15 @@ class SetupSessionPlacementTest {
         assertEquals(receiving, first.getString("receivingRole", null));
         assertEquals(first, fixture.session.spectatorView().get("driveTracker"));
 
-        SetupSession recovered = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        SetupSession recovered = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
         assertEquals(first, recovered.spectatorView().get("driveTracker"));
-        JsonObject legacy = JsonObject.readFrom(fixture.session.recoveryArtifact());
+        JsonObject legacy = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
         removeField(legacy.get("payload"), "driveTracker");
         StringBuilder checksum = new StringBuilder();
         for (byte value : java.security.MessageDigest.getInstance("SHA-256").digest(legacy.get("payload").toString()
             .getBytes(java.nio.charset.StandardCharsets.UTF_8))) checksum.append(String.format("%02x", value & 255));
         legacy.set("sha256", checksum.toString());
-        assertEquals(first, new SetupSession(fixture.server, fixture.document, legacy.toString())
+        assertEquals(first, new CompactSessionFixture(fixture.server, fixture.document, legacy.toString())
             .spectatorView().get("driveTracker"));
 
         JsonObject receivingSetup = fixture.session.apply(kicking.getString("actor", null),
@@ -139,13 +139,13 @@ class SetupSessionPlacementTest {
         JsonObject view = fixture.setup();
         assertEquals("Old World Classic", view.get("homeTeamArt").asObject().getString("league", null));
         assertEquals("human", view.get("awayTeamArt").asObject().getString("rosterId", null));
-        JsonObject legacy = JsonObject.readFrom(fixture.session.recoveryArtifact());
+        JsonObject legacy = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
         removeTeamArt(legacy);
         StringBuilder checksum = new StringBuilder();
         for (byte value : java.security.MessageDigest.getInstance("SHA-256").digest(legacy.get("payload").toString()
             .getBytes(java.nio.charset.StandardCharsets.UTF_8))) checksum.append(String.format("%02x", value & 255));
         legacy.set("sha256", checksum.toString());
-        SetupSession restored = new SetupSession(fixture.server, fixture.document, legacy.toString());
+        SetupSession restored = new CompactSessionFixture(fixture.server, fixture.document, legacy.toString());
         JsonObject restoredView = restored.reply("load", "ACCEPTED", false, "away").get("state").asObject();
         assertEquals(view.get("homeTeamArt"), restoredView.get("homeTeamArt"));
         assertEquals(view.get("awayTeamArt"), restoredView.get("awayTeamArt"));
@@ -165,7 +165,7 @@ class SetupSessionPlacementTest {
             assertEquals(awayRoster, expectedAway.getString("rosterId", null));
             assertEquals("human".equals(awayRoster) ? "Old World Classic" : "Badlands Brawl", expectedAway.getString("league", null));
             fixture.setup();
-            SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+            SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
             for (String role : new String[] { "home", "away", "spectator" }) {
                 JsonObject state = restored.reply("restored-" + role, "ACCEPTED", false, role).get("state").asObject();
                 assertEquals(expectedHome, state.get("homeTeamArt"));
@@ -202,7 +202,7 @@ class SetupSessionPlacementTest {
         assertEquals(originalY, fixture.player(state, second.getString("id", null)).getInt("y", -1));
         assertEquals(before.getInt("revision", -1), state.getInt("revision", -1));
         assertTrue(fixture.session.apply(actor, request).getBoolean("duplicate", false));
-        SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
         assertEquals(false, restored.apply(actor, request).getBoolean("duplicate", false));
 
         JsonObject third = fixture.pitchPlayer(state, actor, 2);
@@ -237,7 +237,7 @@ class SetupSessionPlacementTest {
         JsonObject retry = fixture.session.apply(actor, confirm);
         assertTrue(!retry.getBoolean("duplicate", false));
         assertEquals(errors, retry.get("setupErrors"));
-        SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
         JsonObject recoveredRetry = restored.apply(actor, confirm);
         assertEquals("ACCEPTED", recoveredRetry.getString("code", null));
     }
@@ -283,15 +283,15 @@ class SetupSessionPlacementTest {
             assertEquals("movement", view.get("kickoff").asObject().getString("stage", null));
             assertEquals(2, view.get("kickoff").asObject().getInt("selected", -1));
             assertTrue(fixture.session.apply(actor, request).getBoolean("duplicate", false));
-            SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+            SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
             assertEquals(view, restored.reply("load", "ACCEPTED", false, actor).get("state"));
-            JsonObject legacy = JsonObject.readFrom(fixture.session.recoveryArtifact());
+            JsonObject legacy = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
             removeField(legacy.get("payload"), "participantIds");
             StringBuilder checksum = new StringBuilder();
             for (byte value : java.security.MessageDigest.getInstance("SHA-256").digest(legacy.get("payload").toString()
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8))) checksum.append(String.format("%02x", value & 255));
             legacy.set("sha256", checksum.toString());
-            assertEquals(view, new SetupSession(fixture.server, fixture.document, legacy.toString())
+            assertEquals(view, new CompactSessionFixture(fixture.server, fixture.document, legacy.toString())
                 .reply("load", "ACCEPTED", false, actor).get("state"));
             for (JsonValue item : view.get("actions").asArray()) {
                 JsonObject action = item.asObject();
@@ -314,7 +314,7 @@ class SetupSessionPlacementTest {
                 assertEquals(1, moved.get("kickoff").asObject().getInt("completed", -1));
                 for (JsonValue item : moved.get("actions").asArray())
                     assertTrue(!Json.value(first).equals(item.asObject().get("sourcePlayerId")), "A moved player cannot move twice");
-                SetupSession afterMove = new SetupSession(fixture.server, fixture.document, restored.recoveryArtifact());
+                SetupSession afterMove = CompactSessionFixture.restart(fixture.server, fixture.document, restored);
                 assertEquals(view, afterMove.reply("load", "ACCEPTED", false, actor).get("state"));
             }
         }
@@ -330,12 +330,12 @@ class SetupSessionPlacementTest {
         JsonObject second = fixture.pitchPlayer(base, actor, 1);
         String player = first.getString("id", null);
         JsonObject swap = fixture.place("swap", base, player, second.getInt("x", -1), second.getInt("y", -1));
-        String checkpoint = fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(fixture.session);
         fixture.session.apply(actor, swap);
 
         JsonObject choice = fixture.request("choice", "unrelated", base).add("promptId", "prematch").add("optionId", "heads");
         assertEquals("INVALID_OPTION", fixture.failure(actor, choice));
-        assertEquals(checkpoint, fixture.session.recoveryArtifact());
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
         assertTrue(fixture.session.apply(actor, swap).getBoolean("duplicate", false));
         JsonObject live = fixture.session.spectatorView();
         assertEquals(1, live.getInt("stageSeq", 0));
@@ -366,7 +366,7 @@ class SetupSessionPlacementTest {
         JsonObject first = fixture.pitchPlayer(base, actor, 0);
         JsonObject second = fixture.pitchPlayer(base, actor, 1);
         String playerId = first.getString("id", null);
-        String checkpoint = fixture.session.recoveryArtifact();
+        String checkpoint = CompactSessionFixture.snapshot(fixture.session);
         int[] cursors = fixture.session.recoveryJournalCounts();
         JsonObject lastRequest = null;
         for (int index = 1; index <= SetupStaging.SETUP_ADJUSTMENT_LIMIT; index++) {
@@ -380,7 +380,7 @@ class SetupSessionPlacementTest {
             assertEquals(target.get("y"), fixture.player(fixture.session.reply("reconnect", "ACCEPTED", false, opponent)
                 .get("state").asObject(), playerId).get("y"));
             if (index == 1) {
-                SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+                SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
                 assertEquals(base.get("players"), restored.spectatorView().get("players"));
                 assertTrue(!restored.apply(actor, lastRequest).getBoolean("duplicate", true));
             }
@@ -390,7 +390,7 @@ class SetupSessionPlacementTest {
             assertEquals("INVALID_OPTION", fixture.failure(actor,
                 fixture.place("over-limit-" + index, base, playerId, second.getInt("x", -1), second.getInt("y", -1))));
         assertTrue(fixture.session.spectatorView().getBoolean("setupAdjustmentsExhausted", false));
-        assertEquals(checkpoint, fixture.session.recoveryArtifact());
+        assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
         org.junit.jupiter.api.Assertions.assertArrayEquals(cursors, fixture.session.recoveryJournalCounts());
 
         JsonObject confirmed = fixture.session.apply(actor, fixture.request("confirm", "confirm-staged", base)).get("state").asObject();
@@ -399,11 +399,10 @@ class SetupSessionPlacementTest {
         assertEquals(cursors[0] + 1, after[0]);
         assertEquals(cursors[1] + 1, after[1]);
         assertEquals(cursors[3] + 1, after[3]);
-        assertEquals(confirmed.get("players"), new SetupSession(fixture.server, fixture.document,
-            fixture.session.recoveryArtifact()).spectatorView().get("players"));
+        assertEquals(confirmed.get("players"), CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session).spectatorView().get("players"));
         System.out.printf("STAGED_SETUP_CHECKPOINT_BYTES before=%d after=%d accepted=%d attempted=1000%n",
             checkpoint.getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
-            fixture.session.recoveryArtifact().getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
+            CompactSessionFixture.snapshot(fixture.session).getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
             SetupStaging.SETUP_ADJUSTMENT_LIMIT);
     }
 
@@ -463,7 +462,7 @@ class SetupSessionPlacementTest {
             JsonObject choice = fixture.action(base, "event-pick:");
             String player = choice.get("target").asObject().getString("playerId", null);
             JsonArray selectedIds = new JsonArray().add(player);
-            String checkpoint = fixture.session.recoveryArtifact();
+            String checkpoint = CompactSessionFixture.snapshot(fixture.session);
 
             JsonObject selected = fixture.submit(base, "select", choice);
             JsonObject frame = fixture.session.stagedPlacement();
@@ -479,8 +478,8 @@ class SetupSessionPlacementTest {
             fixture.submit(selected, "deselect", fixture.action(selected, "event-pick:" + player));
             assertEquals(2, fixture.session.stagedPlacement().getInt("stageSeq", -1));
             assertEquals(new JsonArray(), fixture.session.stagedPlacement().get("selectedPlayerIds"));
-            assertEquals(checkpoint, fixture.session.recoveryArtifact());
-            SetupSession restored = new SetupSession(fixture.server, fixture.document, checkpoint);
+            assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
+            SetupSession restored = new CompactSessionFixture(fixture.server, fixture.document, checkpoint);
             assertEquals(base.get("kickoff"), restored.spectatorView().get("kickoff"));
         }
     }
@@ -493,16 +492,16 @@ class SetupSessionPlacementTest {
         JsonObject eligible = fixture.action(selection, "event-pick:");
         String playerId = eligible.get("target").asObject().getString("playerId", null);
 
-        String beforeSelection = fixture.session.recoveryArtifact();
+        String beforeSelection = CompactSessionFixture.snapshot(fixture.session);
         JsonObject selected = fixture.submit(selection, "pick", eligible);
         assertEquals(selection.get("revision"), selected.get("revision"));
         assertEquals(1, selected.getInt("stageSeq", -1));
         assertEquals(1, selected.get("kickoff").asObject().getInt("selected", -1));
-        assertEquals(beforeSelection, fixture.session.recoveryArtifact());
+        assertEquals(beforeSelection, CompactSessionFixture.snapshot(fixture.session));
 
         JsonObject base = fixture.submit(selected, "confirm-selection", fixture.action(selected, "event-confirm"));
         assertEquals(selection.getInt("revision", -1) + 1, base.getInt("revision", -1));
-        String beforeMoves = fixture.session.recoveryArtifact();
+        String beforeMoves = CompactSessionFixture.snapshot(fixture.session);
         JsonObject initial = fixture.player(base, playerId);
         int x = initial.getInt("x", -1);
         List<Integer> openRows = new ArrayList<>();
@@ -541,7 +540,7 @@ class SetupSessionPlacementTest {
         assertEquals(initial.get("y"), fixture.player(live, playerId).get("y"));
         assertEquals("INVALID_OPTION", fixture.failure(actor,
             fixture.request("action", "over-50", live).add("actionId", illegal.get("id"))));
-        assertEquals(beforeMoves, fixture.session.recoveryArtifact());
+        assertEquals(beforeMoves, CompactSessionFixture.snapshot(fixture.session));
         int[] before = fixture.session.recoveryJournalCounts();
         JsonObject confirmed = fixture.submit(live, "confirm-placements", fixture.action(live, "confirm-solid-defence"));
         assertEquals(base.getInt("revision", -1) + 1, confirmed.getInt("revision", -1));
@@ -559,7 +558,7 @@ class SetupSessionPlacementTest {
                 base = fixture.submit(base, "pick", fixture.action(base, "event-pick:"));
                 base = fixture.submit(base, "confirm-choice", fixture.action(base, "event-confirm"));
             }
-            String artifact = fixture.session.recoveryArtifact();
+            String artifact = CompactSessionFixture.snapshot(fixture.session);
             JsonObject move = fixture.action(base, "event-");
             String player = move.getString("sourcePlayerId", null);
             JsonObject live = fixture.submit(base, "kickoff-move", move);
@@ -568,7 +567,7 @@ class SetupSessionPlacementTest {
             assertEquals(1, live.getInt("stageSeq", -1));
             assertEquals(move.get("target").asObject().get("x"), fixture.player(live, player).get("x"));
             assertEquals(move.get("target").asObject().get("y"), fixture.player(live, player).get("y"));
-            assertEquals(artifact, fixture.session.recoveryArtifact());
+            assertEquals(artifact, CompactSessionFixture.snapshot(fixture.session));
             assertEquals(null, fixture.actionOrNull(live, "event-"));
             JsonObject confirmed = fixture.submit(live, "end-event", fixture.action(live, "end-event"));
             assertEquals(base.getInt("revision", -1) + 1, confirmed.getInt("revision", -1));
@@ -580,12 +579,12 @@ class SetupSessionPlacementTest {
     @Test void currentRuntimeRejectsRetiredPlacementCheckpoints() {
         Fixture fixture = new Fixture();
         fixture.setup();
-        JsonObject envelope = JsonObject.readFrom(fixture.session.recoveryArtifact());
+        JsonObject envelope = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
         JsonObject payload = envelope.get("payload").asObject();
         payload.set("recoveryVersion", 6).set("runtimeVersion", SetupSession.CHAT_RUNTIME);
         envelope.set("sha256", new JsonDigest().sha256(payload));
         MatchService.Failure failure = org.junit.jupiter.api.Assertions.assertThrows(MatchService.Failure.class,
-            () -> new SetupSession(fixture.server, fixture.document, envelope.toString()));
+            () -> new CompactSessionFixture(fixture.server, fixture.document, envelope.toString()));
         assertEquals("RECOVERY_UNSUPPORTED", failure.code);
     }
 
@@ -616,7 +615,7 @@ class SetupSessionPlacementTest {
             when(server.getFactory(any())).thenAnswer(invocation -> factories.get(invocation.getArgument(0)));
             when(server.getDebugLog()).thenReturn(mock(DebugLog.class));
             when(server.getCommunication()).thenReturn(mock(ServerCommunication.class));
-            session = SetupSession.startRecoverable(server, document, -2, true, true);
+            session = new CompactSessionFixture(server, document, -2, true, true);
         }
 
         private FrozenTeam frozen(String id, String role, String roster, int playerCount) {

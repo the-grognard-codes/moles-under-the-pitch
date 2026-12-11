@@ -32,7 +32,7 @@ class JumpPlanningTest {
 	@Test void firstSquareAndMixedJumpPlansAreReadOnlyAndChargeTwoMovement() throws Exception {
 		Fixture fixture = new Fixture();
 		fixture.place(fixture.opponent, 8, 7, PlayerState.PRONE);
-		String before = fixture.session.recoveryArtifact();
+		String before = CompactSessionFixture.snapshot(fixture.session);
 		JsonObject initial = fixture.plan(new JsonArray());
 		assertTrue(initial.get("jumpOptions").asArray().values().stream().anyMatch(value -> value.asObject().getInt("x", 0) == 9));
 		JsonObject plan = fixture.plan(new JsonArray().add(point(9, 7).add("jump", true)).add(point(10, 7)));
@@ -41,7 +41,7 @@ class JumpPlanningTest {
 		assertEquals(2, route.get("steps").asArray().size());
 		assertTrue(route.get("steps").asArray().get(0).asObject().get("checks").toString().contains("Jump"));
 		assertEquals(fixture.player.getMovementWithModifiers() - 1, plan.get("range").asObject().getInt("remaining", -1));
-		assertEquals(before, fixture.session.recoveryArtifact());
+		assertEquals(before, CompactSessionFixture.snapshot(fixture.session));
 		assertEquals(3, fixture.plan(new JsonArray().add(point(7, 8))).get("route").asObject().getInt("routeVersion", 0));
 	}
 
@@ -66,9 +66,9 @@ class JumpPlanningTest {
 
 	@Test void invalidJumpAndExhaustedMovementAreRejectedWithoutMutation() throws Exception {
 		Fixture fixture = new Fixture();
-		String before = fixture.session.recoveryArtifact();
+		String before = CompactSessionFixture.snapshot(fixture.session);
 		assertThrows(MatchService.Failure.class, () -> fixture.plan(new JsonArray().add(point(9, 7).add("jump", true))));
-		assertEquals(before, fixture.session.recoveryArtifact());
+		assertEquals(before, CompactSessionFixture.snapshot(fixture.session));
 		fixture.skill(fixture.player, "Leap");
 		assertThrows(MatchService.Failure.class, () -> fixture.plan(new JsonArray().add(point(8, 7).add("jump", true))));
 		fixture.place(fixture.opponent, 9, 7, PlayerState.STANDING);
@@ -90,7 +90,7 @@ class JumpPlanningTest {
 		assertEquals(new FieldCoordinate(10, 7), fixture.game.getFieldModel().getPlayerCoordinate(fixture.player));
 		assertEquals(3, fixture.game.getActingPlayer().getCurrentMove());
 		assertFalse(fixture.session.spectatorView().names().contains("pendingRoute"));
-		SetupSession restored = new SetupSession(fixture.base.server, fixture.base.document, fixture.session.recoveryArtifact());
+		SetupSession restored = CompactSessionFixture.restart(fixture.base.server, fixture.base.document, fixture.session);
 		assertEquals(fixture.view().get("activePlayerId"), restored.reply("load", "ACCEPTED", false, fixture.role).get("state").asObject().get("activePlayerId"));
 	}
 
@@ -101,9 +101,9 @@ class JumpPlanningTest {
 		JsonObject plan = fixture.plan(new JsonArray().add(point(9, 7).add("jump", true)).add(point(10, 7)));
 		fixture.session.apply(fixture.role, fixture.base.request("movement", "interrupted-jump", fixture.view())
 			.add("playerId", fixture.player.getId()).add("kind", "move").add("targetPlayerId", JsonValue.NULL).add("waypoints", plan.get("waypoints")));
-		String checkpoint = fixture.session.recoveryArtifact();
+		String checkpoint = CompactSessionFixture.snapshot(fixture.session);
 		assertTrue(checkpoint.contains("\"jump\":true"));
-		SetupSession restored = new SetupSession(fixture.base.server, fixture.base.document, checkpoint);
+		SetupSession restored = new CompactSessionFixture(fixture.base.server, fixture.base.document, checkpoint);
 		fixture.dice(restored, 6);
 		JsonObject ready = restored.reply("load", "ACCEPTED", false, fixture.role).get("state").asObject();
 		JsonObject reroll = ready.get("actions").asArray().values().stream().map(JsonValue::asObject)

@@ -159,7 +159,7 @@ class MatchAnnouncementPresentationTest {
         assertEquals(scoringRole, touchdown.getString("team", null));
         assertEquals(scoringTurn, touchdown.getInt("turn", -1));
 
-        SetupSession resumed = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        SetupSession resumed = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
         JsonObject recipient = resumed.reply("load", "ACCEPTED", false, scoringRole).get("state").asObject();
         assertEquals(paused.get("revision"), recipient.get("revision"));
         JsonObject request = fixture.request("action", "resolve-star", recipient).add("actionId",
@@ -184,9 +184,9 @@ class MatchAnnouncementPresentationTest {
             assertEquals(0L, bank.get(scorerHome ? "homeUsedMs" : "awayUsedMs").asLong());
         }
 
-        JsonObject recordCount = resumed.transcriptPage(0, 1);
+        JsonObject recordCount = CompactSessionFixture.transcriptPage(resumed, 0, 1);
         assertTrue(resumed.apply(scoringRole, request).getBoolean("duplicate", false));
-        assertEquals(recordCount.get("total"), resumed.transcriptPage(0, 1).get("total"));
+        assertEquals(recordCount.get("total"), CompactSessionFixture.transcriptPage(resumed, 0, 1).get("total"));
         assertStarReRolls(continued, scorerHome, STARTING_TEAM_RE_ROLLS, useSkill ? 1 : 0);
         assertEquals(1, continued.getGameResult().getPlayerResult(restoredScorer).getTouchdowns());
         assertEquals(scorerHome ? 1 : 0, continued.getGameResult().getTeamResultHome().getScore());
@@ -213,7 +213,7 @@ class MatchAnnouncementPresentationTest {
         assertEquals(1, continued.getInt(scoreKey, -1));
         assertEquals(offered.getInt("drive", -1) + 1, continued.getInt("drive", -1));
         assertTrue(resumed.apply(role, request).getBoolean("duplicate", false));
-        assertEquals(continued.getInt("revision", -1) + 1, resumed.transcriptPage(0, 1).getInt("total", -1));
+        assertEquals(continued.getInt("revision", -1) + 1, CompactSessionFixture.transcriptPage(resumed, 0, 1).getInt("total", -1));
         assertEquals(1, game.getGameResult().getPlayerResult(game.getPlayerById(scorerId)).getTouchdowns());
         assertEquals(1, countEvents(resumed, "touchdown"));
     }
@@ -221,7 +221,7 @@ class MatchAnnouncementPresentationTest {
     @Test void concessionDuringFirstHalfCleanupSkipsStraightToFullTime() throws Exception {
         SetupSessionMovementTest.Fixture fixture = fixture();
         JsonObject paused = pauseAtFirstHalfStarOfTheShow(fixture);
-        SetupSession resumed = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        SetupSession resumed = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
         String role = paused.getString("actor", null);
 
         JsonObject reply = resumed.apply(role, fixture.request("concede", "concede-during-first-half-cleanup", paused));
@@ -251,7 +251,7 @@ class MatchAnnouncementPresentationTest {
             .get("events").asArray().add(halftime);
         String artifact = new RecoveryArtifactJson().encodeCheckpoint(payload).envelope();
 
-        SetupSession resumed = new SetupSession(fixture.server, fixture.document, artifact);
+        SetupSession resumed = new CompactSessionFixture(fixture.server, fixture.document, artifact);
         assertEquals(1, countEvents(resumed, "halfTime"));
         String role = paused.getString("actor", null);
         JsonObject offer = resumed.reply("load", "ACCEPTED", false, role).get("state").asObject();
@@ -332,7 +332,7 @@ class MatchAnnouncementPresentationTest {
         assertEquals(-1, announcementIndex(scoringOutcomes, "halfTime"));
         assertEquals(ready.get("drive"), scored.get("drive"));
 
-        SetupSession starSession = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        SetupSession starSession = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
         JsonObject star = starSession.reply("load", "ACCEPTED", false, role).get("state").asObject();
         JsonObject accept = starAcceptanceRequest(fixture, star);
         JsonObject sendOff = starSession.apply(role, accept).get("state").asObject();
@@ -341,7 +341,7 @@ class MatchAnnouncementPresentationTest {
         assertEquals(ready.getInt("drive", -1) + 1, sendOff.getInt("drive", -1));
         assertStarReRolls(state(starSession).getGame(), scorerHome, 0);
 
-        SetupSession sendOffSession = new SetupSession(fixture.server, fixture.document, starSession.recoveryArtifact());
+        SetupSession sendOffSession = CompactSessionFixture.restart(fixture.server, fixture.document, starSession);
         JsonObject setup = retryStarThenDeclineSendOff(fixture, sendOffSession, role, accept);
         assertEquals(lastTurn ? 2 : 1, setup.getInt("half", -1));
         if (lastTurn) assertHalftimeAtSetup(sendOffSession, setup);
@@ -404,7 +404,7 @@ class MatchAnnouncementPresentationTest {
             assertNotNull(resource, resourceName);
             try (GZIPInputStream compressed = new GZIPInputStream(resource)) {
                 String checkpoint = new String(compressed.readAllBytes(), StandardCharsets.UTF_8);
-                return new SetupSession(fixture.server, fixture.document, checkpoint);
+                return new CompactSessionFixture(fixture.server, fixture.document, checkpoint);
             }
         }
     }
@@ -424,7 +424,7 @@ class MatchAnnouncementPresentationTest {
         assertEquals("SETUP", setup.getString("phase", null));
         assertTrue(sendOffSession.apply(role, decline).getBoolean("duplicate", false));
         assertTrue(sendOffSession.apply(role, accept).getBoolean("duplicate", false));
-        assertEquals(setup.getInt("revision", -1) + 1, sendOffSession.transcriptPage(0, 1).getInt("total", -1));
+        assertEquals(setup.getInt("revision", -1) + 1, CompactSessionFixture.transcriptPage(sendOffSession, 0, 1).getInt("total", -1));
         return setup;
     }
 
@@ -559,7 +559,7 @@ class MatchAnnouncementPresentationTest {
         JsonObject current = openFirstSecretWeaponBribe(fixture, ready, ending);
         int initialDrive = ready.getInt("drive", -1);
         assertEquals(initialDrive + (ending.isTouchdown() ? 1 : 0), current.getInt("drive", -1));
-        SetupSession resumed = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        SetupSession resumed = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
         String role = current.getString("actor", null);
         JsonObject bribe = resumed.reply("load", "ACCEPTED", false, role).get("state").asObject();
         JsonObject argue = resumed.apply(role, fixture.request("action", "decline-first-bribe", bribe)
@@ -574,10 +574,10 @@ class MatchAnnouncementPresentationTest {
         assertHalftimeAtSetup(resumed, setup);
         assertEquals(initialDrive + 1, setup.getInt("drive", -1));
 
-        SetupSession afterAcceptance = new SetupSession(fixture.server, fixture.document, resumed.recoveryArtifact());
+        SetupSession afterAcceptance = CompactSessionFixture.restart(fixture.server, fixture.document, resumed);
         assertTrue(afterAcceptance.apply(role, request).getBoolean("duplicate", false));
         assertEquals(setup.get("drive"), afterAcceptance.reply("load", "ACCEPTED", false, role).get("state").asObject().get("drive"));
-        assertEquals(setup.getInt("revision", -1) + 1, afterAcceptance.transcriptPage(0, 1).getInt("total", -1));
+        assertEquals(setup.getInt("revision", -1) + 1, CompactSessionFixture.transcriptPage(afterAcceptance, 0, 1).getInt("total", -1));
         assertEquals(1, countEvents(afterAcceptance, "halfTime"));
     }
 
@@ -620,18 +620,18 @@ class MatchAnnouncementPresentationTest {
         assertEquals("turnStart", initial.getLast().getString("kind", null));
         Game game = state(fixture.session).getGame();
         assertEquals(game.getTurnData().getTurnNr(), initial.getLast().getInt("turn", -1));
-        SetupSession recovered = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        SetupSession recovered = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
         int from = ready.getInt("revision", -1) + 1;
         JsonObject request = fixture.request("action", "finish-turn", ready).add("actionId", action(ready, "endTurn").get("id"));
         JsonObject after = recovered.apply(ready.getString("actor", null), request).get("state").asObject();
-        List<JsonObject> events = events(recovered.transcriptPage(from, 1).get("records").asArray().get(0).asObject().get("native").asArray());
+        List<JsonObject> events = events(CompactSessionFixture.transcriptPage(recovered, from, 1).get("records").asArray().get(0).asObject().get("native").asArray());
         assertEquals(1, events.size(), events.toString());
         assertEquals("turnStart", events.getFirst().getString("kind", null));
         Game actual = state(recovered).getGame();
         assertEquals(actual.isHomePlaying() ? "home" : "away", events.getFirst().getString("team", null));
         assertEquals(actual.getTurnData().getTurnNr(), events.getFirst().getInt("turn", -1));
         assertTrue(recovered.apply(ready.getString("actor", null), request).getBoolean("duplicate", false));
-        assertEquals(after.getInt("revision", -1) + 1, recovered.transcriptPage(0, 1).getInt("total", -1));
+        assertEquals(after.getInt("revision", -1) + 1, CompactSessionFixture.transcriptPage(recovered, 0, 1).getInt("total", -1));
     }
 
     @Test void ownAndOffTurnScoresTakePrecedenceAndPrecedeNewSetup() throws Exception {
@@ -651,7 +651,7 @@ class MatchAnnouncementPresentationTest {
             int revision = ready.getInt("revision", -1);
             fixture.session.apply(ready.getString("actor", null), fixture.request("action", "score", ready)
                 .add("actionId", action(ready, "endTurn").get("id")));
-            JsonArray outcomes = fixture.session.transcriptPage(revision + 1, 1).get("records").asArray().get(0).asObject().get("native").asArray();
+            JsonArray outcomes = CompactSessionFixture.transcriptPage(fixture.session, revision + 1, 1).get("records").asArray().get(0).asObject().get("native").asArray();
             List<JsonObject> events = events(outcomes);
             assertEquals(1, events.size(), outcomes.toString());
             assertEquals("touchdown", events.getFirst().getString("kind", null));
@@ -773,7 +773,7 @@ class MatchAnnouncementPresentationTest {
                 .add("waypoints", new JsonArray().add(new JsonObject().add("x", 8).add("y", 7))))
                 .get("state").asObject();
             assertTrue(allEvents(fixture.session).stream().noneMatch(e -> "turnover".equals(e.getString("kind", null))));
-            SetupSession recovered = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+            SetupSession recovered = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
             JsonObject choice = null;
             for (JsonValue value : paused.get("actions").asArray()) {
                 JsonObject offered = value.asObject();
@@ -961,7 +961,7 @@ class MatchAnnouncementPresentationTest {
         announcements.remove("lastWeather").remove("pendingKickoff").remove("deferredWeather");
         String artifact = new RecoveryArtifactJson().encodeCheckpoint(payload).envelope();
 
-        SetupSession restored = new SetupSession(fixture.server, fixture.document, artifact);
+        SetupSession restored = new CompactSessionFixture(fixture.server, fixture.document, artifact);
         assertEquals(fixture.session.revision(), restored.revision());
         JsonObject currentAnnouncements = restored.orderedRecoveryPayload().get("matchAnnouncements").asObject();
         assertEquals(lastTurn, currentAnnouncements.get("lastTurn"));
@@ -1079,7 +1079,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     private JsonArray nativeOutcomes(SetupSession session, int revision) {
-        return session.transcriptPage(revision, 1).get("records").asArray().get(0).asObject().get("native").asArray();
+        return CompactSessionFixture.transcriptPage(session, revision, 1).get("records").asArray().get(0).asObject().get("native").asArray();
     }
 
     private int announcementIndex(JsonArray outcomes, String kind) {
@@ -1192,7 +1192,7 @@ class MatchAnnouncementPresentationTest {
     private List<JsonObject> allEvents(SetupSession session) {
         List<JsonObject> result = new ArrayList<>();
         for (int from = 0; ; ) {
-            JsonObject page = session.transcriptPage(from, 8);
+            JsonObject page = CompactSessionFixture.transcriptPage(session, from, 8);
             for (JsonValue record : page.get("records").asArray()) result.addAll(events(record.asObject().get("native").asArray()));
             from = page.getInt("next", -1);
             if (from == page.getInt("total", -2)) return result;

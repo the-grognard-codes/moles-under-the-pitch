@@ -51,7 +51,7 @@ class JdbcRecoveryBudgetMariaDbTest {
 		for (JdbcFaultProxy.Fault fault : new JdbcFaultProxy.Fault[] {JdbcFaultProxy.Fault.COMMIT_COMMITTED, JdbcFaultProxy.Fault.COMMIT_UNCOMMITTED}) {
 			SetupSessionMovementTest.Fixture engine = new SetupSessionMovementTest.Fixture(0, true);
 			engine.advanceToTurn(); engine.session.startSaveResumeRetention(System.currentTimeMillis());
-			String id = engine.document.matchId, initial = engine.session.recoveryArtifact();
+			String id = engine.document.matchId, initial = CompactSessionFixture.snapshot(engine.session);
 			try (JdbcRequestConnections healthy = bounded(port)) {
 				JdbcRecoveryRepository repository = new JdbcRecoveryRepository(healthy::open, true);
 				assertTrue(requests.within(() -> repository.save(new RecoveryRepository.Record(id, 1, initial), 0)));
@@ -71,14 +71,14 @@ class JdbcRecoveryBudgetMariaDbTest {
 				RecoveryRepository.Record durable = requests.within(() -> repository.find(id));
 				boolean committed = fault == JdbcFaultProxy.Fault.COMMIT_COMMITTED;
 				assertEquals(committed ? 2 : 1, durable.generation);
-				SetupSession restored = new SetupSession(engine.server, engine.document, durable.json);
-				assertEquals(durable.json, restored.recoveryArtifact());
-				String prior = restored.recoveryArtifact();
+				SetupSession restored = new CompactSessionFixture(engine.server, engine.document, durable.json);
+				assertEquals(durable.json, CompactSessionFixture.snapshot(restored));
+				String prior = CompactSessionFixture.snapshot(restored);
 				JsonObject retry = restored.apply(owner, firstRequest);
 				assertEquals("ACCEPTED", retry.getString("code", null));
 				assertEquals(committed, retry.getBoolean("duplicate", false));
 				if (committed) {
-					assertEquals(prior, restored.recoveryArtifact(), "An accepted command is not reexecuted");
+					assertEquals(prior, CompactSessionFixture.snapshot(restored), "An accepted command is not reexecuted");
 					assertFalse(requests.within(() -> repository.append(attempted, 1)));
 				} else {
 					RecoveryJournal.Change accepted = journal.change(restored, journal.cursor(durable), 1);
@@ -93,7 +93,7 @@ class JdbcRecoveryBudgetMariaDbTest {
 				RecoveryJournal.Change next = journal.change(restored, journal.cursor(accepted), 2);
 				assertTrue(requests.within(() -> repository.append(new RecoveryRepository.Record(id, 3, next.json), 2)));
 				assertEquals(2, journalCount());
-				assertEquals(restored.recoveryArtifact(), requests.within(() -> repository.find(id)).json);
+				assertEquals(CompactSessionFixture.snapshot(restored), requests.within(() -> repository.find(id)).json);
 			}
 			try (Connection connection = direct(); Statement sql = connection.createStatement()) { sql.executeUpdate("DELETE FROM ffb_match_recovery"); }
 		}

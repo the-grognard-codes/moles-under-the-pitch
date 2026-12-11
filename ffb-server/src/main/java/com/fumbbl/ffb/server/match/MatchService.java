@@ -119,54 +119,7 @@ public final class MatchService {
 	}
 
 	public Result loadForSetup(String owner, String matchId) throws SQLException {
-		identity(owner); selection(matchId, 1);
-		return new Result(required(owner, matchId, true), false);
-	}
-
-	/** Atomically persists the terminal replay artifact after the one activation transition. */
-	public void complete(String owner, String matchId, CompletedMatch completed) throws SQLException {
-		identity(owner); selection(matchId, 1);
-		if (completed == null) throw new Failure("INVALID_REQUEST");
-		completeLoaded(owner, required(owner, matchId), completed);
-	}
-
-	/** Complete the preparation already authorized in this worker request; the CAS guards concurrent changes. */
-	void completeLoaded(String owner, MatchDocument document, CompletedMatch completed) throws SQLException {
-		String matchId = document.matchId;
-		if (document.lifecycle == MatchDocument.Lifecycle.COMPLETED) {
-			if (completed.equals(document.completion)) return;
-			throw new Failure("COMPLETION_CONFLICT");
-		}
-		if (document.lifecycle != MatchDocument.Lifecycle.ACTIVATED || document.documentVersion != 3) throw new Failure("MATCH_NOT_ACTIVE");
-		json.validateCompletion(completed, document);
-		MatchDocument terminal = document.completed(completed);
-		try {
-			if (!matches.replace(record(terminal), 3)) {
-				MatchDocument after = required(owner, matchId);
-				if (after.lifecycle == MatchDocument.Lifecycle.COMPLETED && completed.equals(after.completion)) return;
-				throw new Failure("COMPLETION_CONFLICT");
-			}
-		} catch (MatchRepository.OutcomeUnknown failure) { throw new OutcomeUnknown(matchId); }
-	}
-
-	/**
-	 * Opens a participant's completed history after the preparation and full artifact validate.
-	 * @throws Failure if authorization, identity, match ID or stored data is invalid, or the match is unfinished
-	 * @throws SQLException if persistence is unavailable
-	 */
-	public MatchHistory resultHistory(String owner, String matchId) throws SQLException {
-		identity(owner); selection(matchId, 1);
-		return openHistory(required(owner, matchId));
-	}
-
-	/**
-	 * Opens history for a prepared match the caller already authorized and loaded.
-	 * @throws Failure with NOT_COMPLETED if unfinished or REPLAY_UNSUPPORTED if deferred validation rejects the artifact
-	 * @throws SQLException if the history store cannot be opened
-	 */
-	public MatchHistory openHistory(MatchDocument document) throws SQLException {
-		if (document.lifecycle != MatchDocument.Lifecycle.COMPLETED || document.completion == null) throw new Failure("NOT_COMPLETED");
-		return new ArtifactMatchHistory(document.completion);
+		return load(owner, matchId);
 	}
 
 	private Result repeated(MatchDocument document, String owner, String requestId, String fingerprint) {
@@ -188,13 +141,9 @@ public final class MatchService {
 	}
 
 	private MatchDocument required(String owner, String id) throws SQLException {
-		return required(owner, id, false);
-	}
-
-	private MatchDocument required(String owner, String id, boolean deferCompletionValidation) throws SQLException {
 		MatchRepository.Record record = matches.find(id);
 		if (record == null) throw new Failure("NOT_FOUND");
-		MatchDocument document = json.decodeAuthorized(owner, record.json, record.documentVersion, deferCompletionValidation);
+		MatchDocument document = json.decodeAuthorized(owner, record.json, record.documentVersion);
 		if (!id.equals(document.matchId) || !id.equals(record.matchId)) throw new Failure("SNAPSHOT_UNSUPPORTED");
 		return document;
 	}

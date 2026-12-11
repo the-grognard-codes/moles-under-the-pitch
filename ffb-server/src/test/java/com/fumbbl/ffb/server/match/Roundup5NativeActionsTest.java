@@ -50,7 +50,7 @@ class Roundup5NativeActionsTest {
         scenario.game.getTurnData().setReRolls(1); scenario.blockRoll("push");
         JsonObject view = scenario.view(); view = scenario.apply(view, action(view, "jumpUpBlock"));
         assertEquals(StepId.JUMP_UP, scenario.state.getCurrentStep().getId());
-        SetupSession restored = new SetupSession(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session.recoveryArtifact());
+        SetupSession restored = CompactSessionFixture.restart(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session);
         java.util.concurrent.atomic.AtomicInteger recoveredRolls = new java.util.concurrent.atomic.AtomicInteger();
         state(restored).getDiceRoller().setRecoveryRoll(sides -> recoveredRolls.getAndIncrement() == 0 ? 1 : 6);
         JsonObject reroll = view.get("actions").asArray().values().stream().map(JsonValue::asObject)
@@ -75,7 +75,7 @@ class Roundup5NativeActionsTest {
         scenario.game.setHomePlaying(!scenario.game.isHomePlaying()); scenario.game.setTurnMode(TurnMode.KICKOFF);
         scenario.state.pushCurrentStepOnStack(); scenario.state.getStepStack().push(new StepKickoffReturn(scenario.state)); scenario.state.startNextStep();
         scenario.fixture.session.expireReactiveDecision(System.currentTimeMillis()); JsonObject view = scenario.view();
-        SetupSession restored = new SetupSession(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session.recoveryArtifact());
+        SetupSession restored = CompactSessionFixture.restart(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session);
         JsonObject finish = action(view, "reactionEnd");
         assertEquals("WRONG_ACTOR", org.junit.jupiter.api.Assertions.assertThrows(MatchService.Failure.class,
             () -> restored.apply("home".equals(scenario.role) ? "away" : "home", scenario.fixture.request("action", "wrong-reaction-owner", view)

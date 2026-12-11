@@ -18,7 +18,7 @@ final class LobbyReadBatch {
 			try {
 				T record = finder.find(id);
 				if (record != null) { budget.admit(json.apply(record)); result.put(id, record); }
-			} catch (LobbyReadBudget.InvalidRecord | RecoveryRepository.CorruptRecord unavailable) {
+			} catch (LobbyReadBudget.InvalidRecord unavailable) {
 				// A corrupt/oversized entry is unavailable; page budget and storage failures propagate.
 			}
 		}

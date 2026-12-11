@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.server.GameState;
@@ -94,7 +96,7 @@ class BallPresentationTest {
 		Files.write(Paths.get("target", "ball-route-presentation.json"), journeys.toString().getBytes(StandardCharsets.UTF_8));
 	}
 	private JsonObject snapshot(SetupSession session, boolean home) {
-		return new JsonObject().add("state", view(session, home)).add("records", session.transcriptPage(0, 8).get("records"));
+		return new JsonObject().add("state", view(session, home)).add("records", CompactSessionFixture.transcriptPage(session, 0, 8).get("records"));
 	}
 
 	private CoreTurnActions.Action action(GameState state, String id) {
@@ -106,7 +108,7 @@ class BallPresentationTest {
 		SetupSession session = new SetupSessionTest().session(11, true);
 		// Injected engines must continue the seed transcript's command cursor,
 		// just as durable recovery does, so its first movement is captured.
-		int cursor = JsonObject.readFrom(session.recoveryArtifact()).get("payload").asObject().get("transcript").asObject().getInt("nativeCursor", 0);
+		int cursor = JsonObject.readFrom(CompactSessionFixture.snapshot(session)).getInt("lastCapturedCommand", 0);
 		state.initCommandNrGenerator(cursor);
 		Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session, state); return session;
 	}

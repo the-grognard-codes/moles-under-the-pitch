@@ -61,10 +61,10 @@ class BlockVisibilityTest {
             JsonObject ready = scenario.view();
             assertFalse(ready.names().contains("blockContext"));
             assertFalse(scenario.fixture.session.spectatorView().names().contains("blockPreview"));
-            String before = scenario.fixture.session.recoveryArtifact();
+            String before = CompactSessionFixture.snapshot(scenario.fixture.session);
             JsonObject plan = blitz ? scenario.fixture.session.movementPreview(scenario.role, ready.getInt("revision", -1),
                 scenario.attacker.getId(), "blitz", scenario.defender.getId(), new JsonArray().add(new JsonObject().add("x", 7).add("y", 7))) : null;
-            assertEquals(before, scenario.fixture.session.recoveryArtifact(), "Preview cannot mutate state");
+            assertEquals(before, CompactSessionFixture.snapshot(scenario.fixture.session), "Preview cannot mutate state");
             if (plan != null) assertEquals(7, plan.get("blockHighlight").asObject().get("from").asObject().getInt("x", -1));
             scenario.forcePushes();
             JsonObject rolled;
@@ -83,7 +83,7 @@ class BlockVisibilityTest {
             assertEquals(uphill ? 0 : 1, block.get("offensiveAssists").asArray().size());
             assertEquals(uphill ? 2 : 0, block.get("defensiveAssists").asArray().size());
             assertEquals(context, scenario.fixture.session.spectatorView().get("blockContext"));
-            SetupSession recovered = new SetupSession(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session.recoveryArtifact());
+            SetupSession recovered = CompactSessionFixture.restart(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session);
             assertEquals(context, recovered.reply("load", "ACCEPTED", false, scenario.role).get("state").asObject().get("blockContext"));
             JsonObject resolved = rolled;
             for (int index = 0; index < 12 && resolved.names().contains("blockContext"); index++) {
@@ -102,7 +102,7 @@ class BlockVisibilityTest {
             JsonArray records = new JsonArray();
             int cursor = 0;
             do {
-                JsonObject page = recovered.transcriptPage(cursor, 8);
+                JsonObject page = CompactSessionFixture.transcriptPage(recovered, cursor, 8);
                 page.get("records").asArray().forEach(records::add);
                 cursor = page.getInt("next", -1);
                 if (cursor == page.getInt("total", -1)) break;
@@ -182,10 +182,10 @@ class BlockVisibilityTest {
             .add("actionId", option.get("actionId"))).get("state").asObject();
         JsonObject context = rolled.get("blockContext").asObject();
         assertEquals(2, context.get("blocks").asArray().size(), rolled.toString());
-        JsonObject checkpoint = JsonObject.readFrom(scenario.fixture.session.recoveryArtifact()).get("payload").asObject().get("blockPresentation").asObject();
+        JsonObject checkpoint = JsonObject.readFrom(CompactSessionFixture.snapshot(scenario.fixture.session)).get("blockPresentation").asObject();
         assertEquals(2, checkpoint.get("rolled").asArray().size(), "Both initial native rolls freeze before a response");
         JsonObject initialRoll = JsonObject.readFrom(rolled.toString());
-        SetupSession restored = new SetupSession(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session.recoveryArtifact());
+        SetupSession restored = CompactSessionFixture.restart(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session);
         assertEquals(context, restored.reply("load", "ACCEPTED", false, scenario.role).get("state").asObject().get("blockContext"));
         for (int index = 0; index < 14 && rolled.names().contains("blockContext"); index++) {
             JsonObject choice = resolutionChoice(rolled);
@@ -198,7 +198,7 @@ class BlockVisibilityTest {
         if (output != null) {
             JsonArray records = new JsonArray(); int cursor = 0;
             do {
-                JsonObject page = restored.transcriptPage(cursor, 8); page.get("records").asArray().forEach(records::add);
+                JsonObject page = CompactSessionFixture.transcriptPage(restored, cursor, 8); page.get("records").asArray().forEach(records::add);
                 cursor = page.getInt("next", -1); if (cursor == page.getInt("total", -1)) break;
             } while (true);
             Files.write(Paths.get(output.replace(".json", "-multiple.json")), new JsonObject().add("ready", declared)
@@ -250,7 +250,7 @@ class BlockVisibilityTest {
 
     private void assertPublicMultipleBlockPools(Scenario scenario, JsonObject rolled, String firstChooser, String secondChooser) {
         SetupSession session = scenario.fixture.session;
-        JsonObject record = session.transcriptPage(rolled.getInt("revision", -1), 1).get("records").asArray().get(0).asObject();
+        JsonObject record = CompactSessionFixture.transcriptPage(session, rolled.getInt("revision", -1), 1).get("records").asArray().get(0).asObject();
         JsonObject replay = record.get("state").asObject();
         CanonicalJson canonical = new CanonicalJson();
         List<JsonObject> observers = new ArrayList<>(List.of(replay, session.spectatorView()));
@@ -379,7 +379,7 @@ class BlockVisibilityTest {
         assertTrue(paused.get("actions").asArray().values().stream().anyMatch(value -> "reroll".equals(value.asObject().getString("kind", ""))), paused.toString());
         JsonObject context = paused.get("blockContext").asObject();
         assertEquals(plan.get("blockHighlight"), context.get("blocks").asArray().get(0));
-        SetupSession restored = new SetupSession(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session.recoveryArtifact());
+        SetupSession restored = CompactSessionFixture.restart(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session);
         assertEquals(context, restored.reply("load", "ACCEPTED", false, scenario.role).get("state").asObject().get("blockContext"));
     }
 
@@ -407,8 +407,7 @@ class BlockVisibilityTest {
 
             // A paused decision and its rolled assists survive recovery even if account policy changes.
             scenario.place(scenario.own[1], 20, 8);
-            SetupSession restored = new SetupSession(scenario.fixture.server, scenario.fixture.document,
-                scenario.fixture.session.recoveryArtifact());
+            SetupSession restored = CompactSessionFixture.restart(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session);
             restored.configureSkillUsePreferences(SkillUsePreferences.defaults(), SkillUsePreferences.defaults());
             JsonObject pending = SetupSessionMovementTest.Fixture.actingView(restored, paused);
             assertEquals(context, pending.get("blockContext"));

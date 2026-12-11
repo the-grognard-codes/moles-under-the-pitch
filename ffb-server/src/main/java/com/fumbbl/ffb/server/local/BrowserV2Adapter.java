@@ -110,7 +110,6 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			else dispatcher.changed(id, state, publication.saveResumeChanged());
 			publisher.publish(id, null, state);
 		});
-		setup.drainStoppedMatches().forEach((id, code) -> publisher.publishStopped(id, null, code));
 	}
 
 	@Override public synchronized void receive(BrowserConnection connection, String text) {
@@ -392,8 +391,6 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					player = false;
 					spectatorTranscript(connection, principal, id);
 				}
-				if (!compact && revision > 8193 && !(publisher.usesLiveTranscript(connection) && setup.usesCompactStorage(id)))
-					throw new IllegalArgumentException();
 				JsonObject page;
 				if (seek) page = setup.seekMatchRecords(id, revision, limit);
 				else if (compact) page = setup.matchRecordPage(id, revision, limit);
@@ -831,7 +828,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		if (completedAt == null) {
 			completedAt = clock.millis();
 			var compactTime = setup.compactCompletedAt(document);
-			completedAt = compactTime.isPresent() ? compactTime.getAsLong() : matches.openHistory(document).completedAt().orElse(completedAt);
+			completedAt = compactTime.isPresent() ? compactTime.getAsLong() : completedAt;
 			preparationCompletedAt.put(connection, completedAt);
 		}
 		if (clock.millis() - completedAt < 15 * 60 * 1000L) return false;

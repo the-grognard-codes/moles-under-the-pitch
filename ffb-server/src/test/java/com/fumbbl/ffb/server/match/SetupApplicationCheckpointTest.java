@@ -753,7 +753,7 @@ class SetupApplicationCheckpointTest {
 			when(reaction.reactiveDecisionDue(NOW)).thenReturn(true);
 			when(reaction.expireReactiveDecision(NOW)).thenReturn(true);
 			when(reaction.checkpointOwner()).thenReturn("home");
-			when(reaction.recoveryArtifact()).thenReturn("timed-expiry");
+			when(CompactSessionFixture.snapshot(reaction)).thenReturn("timed-expiry");
 			when(reaction.reply(anyString(), anyString(), anyBoolean(), anyString())).thenReturn(reply(false));
 			when(reaction.decorateSaveResume(any(JsonObject.class))).thenAnswer(call -> call.getArgument(0));
 			MatchDocument timedDocument = new MatchDocument(timed, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
@@ -1004,7 +1004,7 @@ class SetupApplicationCheckpointTest {
 					when(session.recoveryBytes()).thenAnswer(call -> (long) artifact.get().length());
 					doAnswer(call -> { artifact.set(artifact.get() + ":terminal"); return null; }).when(session).endForSizeLimit(anyLong());
 				} else when(session.isComplete()).thenAnswer(call -> restoringTerminal);
-				when(session.recoveryArtifact()).thenAnswer(call -> artifact.get());
+				when(CompactSessionFixture.snapshot(session)).thenAnswer(call -> artifact.get());
 				when(session.reply(anyString(), anyString(), anyBoolean(), anyString())).thenAnswer(call -> {
 					JsonObject response = reply(false).set("code", (String) call.getArgument(1));
 					if (session.isComplete()) response.get("state").asObject().add("phase", "FULL_TIME");

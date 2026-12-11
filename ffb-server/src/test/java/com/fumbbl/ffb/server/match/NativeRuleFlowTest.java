@@ -71,14 +71,14 @@ class NativeRuleFlowTest {
             JsonObject view = fixture.session.reply("load", "ACCEPTED", false, role).get("state").asObject();
             JsonObject square = action(view, "hitAndRun");
             assertNotNull(square, "Hit and Run must offer a selectable destination: " + view.get("actions"));
-            JsonObject legacy = JsonObject.readFrom(fixture.session.recoveryArtifact());
+            JsonObject legacy = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
             for (String seat : new String[] { "homeView", "awayView" })
                 legacy.get("payload").asObject().get(seat).asObject().set("actions", new JsonArray());
             StringBuilder checksum = new StringBuilder();
             for (byte value : MessageDigest.getInstance("SHA-256").digest(legacy.get("payload").toString().getBytes(StandardCharsets.UTF_8)))
                 checksum.append(String.format("%02x", value & 255));
             legacy.set("sha256", checksum.toString());
-            SetupSession restored = new SetupSession(fixture.server, fixture.document, legacy.toString());
+            SetupSession restored = new CompactSessionFixture(fixture.server, fixture.document, legacy.toString());
             JsonObject resumed = restored.reply("load", "ACCEPTED", false, role).get("state").asObject();
             assertNotNull(action(resumed, "hitAndRun"));
             JsonObject declined = restored.apply(role, fixture.request("action", "decline-hit-run", resumed)
@@ -115,7 +115,7 @@ class NativeRuleFlowTest {
             assertFalse(JsonValue.valueOf(oldStun.getId()).equals(value.asObject().get("sourcePlayerId")));
         place(game, newStun, 6, 8, PlayerState.STUNNED);
         view = fixture.session.reply("load", "ACCEPTED", false, view.getString("actor", null)).get("state").asObject();
-        SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
         JsonObject restoredView = restored.reply("load", "ACCEPTED", false, view.getString("actor", null)).get("state").asObject();
         JsonObject end = action(restoredView, "endTurn");
         JsonObject after = restored.apply(restoredView.getString("actor", null), fixture.request("action", "own-end", restoredView)

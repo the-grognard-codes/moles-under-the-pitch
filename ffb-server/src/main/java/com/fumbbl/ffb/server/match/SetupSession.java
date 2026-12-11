@@ -76,28 +76,17 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 /** One authoritative engine lifetime, initialized once or restored from a versioned private checkpoint. */
-public final class SetupSession {
+public class SetupSession {
 	private static final BrowserRequestTiming TIMING = new BrowserRequestTiming();
-	private static final int MAX_MATCH_ARTIFACT_BYTES = CompletedMatch.MAX_BYTES;
-	private static final int MATCH_ARTIFACT_RESERVE_BYTES = 1024 * 1024;
-	public static final String LEGACY_RUNTIME = "ffb-3.4.0-bb2025-r2.2";
-	public static final String DEFAULT_SETUP_RUNTIME = "ffb-3.4.0-bb2025-r2.3";
-	/** A separate checkpoint contract; r2.2/r2.3 lifetimes are deliberately not upgraded in place. */
-	public static final String SAVE_RESUME_RUNTIME = "ffb-3.4.0-bb2025-r4.1";
-	public static final String TRANSCRIPT_RUNTIME = "ffb-3.4.0-bb2025-r5.1";
-	public static final String ROUTE_RUNTIME = "ffb-3.4.0-bb2025-r5.2";
-	public static final String CHAT_RUNTIME = "ffb-3.4.0-bb2025-r5.3";
-	public static final String STAGED_RUNTIME = "ffb-3.4.0-bb2025-r5.4";
-	public static final int STAGED_RECOVERY_VERSION = 7;
 	private static final int COMPACT_SNAPSHOT_VERSION = 3;
 	private static final int COMPACT_SNAPSHOT_DEPTH = 96;
 	private final SetupStaging staging;
-	private final boolean compact;
+
 	private int lastCapturedCommand;
 	private int capturedCommandCount;
 	private CompactMatchWrite.Capture compactCapture;
-	private final Format4Records format4;
-	private final MatchPhases phases;
+	private final Format4Records format4 = new Format4Records();
+	private final MatchPhases phases = new MatchPhases();
 	private Format4Records.Baseline pendingFormat4;
 	private Format4Records.Baseline committedFormat4;
 	private boolean compactRecordFitsLive;
@@ -110,11 +99,9 @@ public final class SetupSession {
 	private boolean released;
 	private boolean defaultSetup;
 	private boolean saveResume;
-	private boolean transcriptV2;
-	private boolean routeV2;
-	private boolean chatV1;
-	private MatchTranscript transcript;
-	private MatchChat chat;
+
+
+
 	private PendingRoute pendingRoute;
 	private PendingActivation pendingActivation;
 	private boolean activationSequencing = true;
@@ -125,22 +112,14 @@ public final class SetupSession {
 		state.getOptionalSkillUse().configure(home, away);
 	}
 	private final String matchId;
-	private final Map<String, Record> history = new LinkedHashMap<>();
 	private final Set<String> kickoffSelection = new LinkedHashSet<>();
 	private JsonObject confirmedKickoff;
 	private int revision;
 	private int drive = 1;
-	private int replayBytes;
-	private long escapedReplayBytes;
-	private long frozenReplayBytes;
-	private int measuredHistory;
-	private long historyBytes;
-	private final List<String> events = new ArrayList<>();
 	private final DecisionLimit decisionLimit = new DecisionLimit();
 	private final MatchDocument document;
 	private final MatchDocument.Member computerMember;
 	private boolean failed;
-	private boolean endedForSizeLimit;
 	private RecoveryDice recoveryDice;
 	private SaveResumeState saveResumeState;
 	private ComputerPolicyState computerPolicy;
@@ -155,58 +134,10 @@ public final class SetupSession {
 	private static final long TURN_ALLOWANCE_MS = 120_000L;
 	private static final long RESERVE_ALLOWANCE_MS = 600_000L;
 
-	public SetupSession(FantasyFootballServer server, MatchDocument document, long engineId) {
-		this(server, document, engineId, false);
-	}
-
-	public SetupSession(FantasyFootballServer server, MatchDocument document, long engineId, boolean recoverable) {
-		this(server, document, engineId, recoverable, false);
-	}
-
-	/** New v2 lifetimes opt in; the checkpoint runtime version retains the choice on restore. */
-	public SetupSession(FantasyFootballServer server, MatchDocument document, long engineId, boolean recoverable, boolean defaultSetup) {
-		this(server, document, engineId, recoverable, defaultSetup, false);
-	}
-
-	/** Opens a current recovery lifetime with the requested setup and save/resume options. */
-	public SetupSession(FantasyFootballServer server, MatchDocument document, long engineId, boolean recoverable, boolean defaultSetup, boolean saveResume) {
-		this(server, document, engineId, recoverable, defaultSetup, saveResume, false);
-	}
-
-	/** Compatibility overload. Every recoverable lifetime uses the current checkpoint features. */
-	public SetupSession(FantasyFootballServer server, MatchDocument document, long engineId, boolean recoverable, boolean defaultSetup, boolean saveResume, boolean transcriptV2) {
-		this(server, document, engineId, recoverable, defaultSetup, saveResume, transcriptV2, false);
-	}
-
-	/** Compatibility overload for callers that selected route support explicitly. */
-	public SetupSession(FantasyFootballServer server, MatchDocument document, long engineId, boolean recoverable, boolean defaultSetup, boolean saveResume, boolean transcriptV2, boolean routeV2) {
-		this(server, document, engineId, recoverable, defaultSetup, saveResume, transcriptV2, routeV2, false);
-	}
-
-	/** Compatibility overload for callers that selected chat support explicitly. */
-	public SetupSession(FantasyFootballServer server, MatchDocument document, long engineId, boolean recoverable, boolean defaultSetup, boolean saveResume, boolean transcriptV2, boolean routeV2, boolean chatV1) {
-		this(server, document, engineId, recoverable, defaultSetup, saveResume, transcriptV2, routeV2, chatV1, false);
-	}
-
-	private SetupSession(FantasyFootballServer server, MatchDocument document, long engineId, boolean recoverable,
-		boolean defaultSetup, boolean saveResume, boolean transcriptV2, boolean routeV2, boolean chatV1, boolean compact) {
-		this.compact = compact;
-		format4 = compact ? new Format4Records() : null;
-		phases = compact ? new MatchPhases() : null;
-		if (defaultSetup && !recoverable) throw new IllegalArgumentException("Default setup requires a versioned recovery lifetime");
-		if (saveResume && !recoverable) throw new IllegalArgumentException("Save/resume requires a versioned recovery lifetime");
-		if (transcriptV2 && !recoverable) throw new IllegalArgumentException("Transcript requires a versioned recovery lifetime");
-		if (routeV2 && !transcriptV2) throw new IllegalArgumentException("Routes require the transcript checkpoint runtime");
-		if (chatV1 && !routeV2) throw new IllegalArgumentException("Chat requires the route checkpoint runtime");
+	SetupSession(FantasyFootballServer server, MatchDocument document, long engineId,
+		boolean defaultSetup, boolean saveResume) {
 		this.defaultSetup = defaultSetup;
 		this.saveResume = saveResume;
-		this.transcriptV2 = recoverable;
-		this.routeV2 = recoverable;
-		this.chatV1 = recoverable;
-		if (recoverable && !compact) {
-			transcript = new MatchTranscript();
-			chat = new MatchChat();
-		}
 		if (saveResume) saveResumeState = new SaveResumeState(0L);
 		this.document = document;
 		computerMember = new ComputerOpponentService(null).member(document);
@@ -216,11 +147,9 @@ public final class SetupSession {
 			computerPolicy = new ComputerPolicyState(computerMember.role);
 		}
 		state = newGameState(server);
-		staging = recoverable ? new SetupStaging(state, document, this::mechanic) : null;
-		if (recoverable) {
-			recoveryDice = new RecoveryDice();
-			state.getDiceRoller().setRecoveryRoll(recoveryDice::roll);
-		}
+		staging = new SetupStaging(state, document, this::mechanic);
+		recoveryDice = new RecoveryDice();
+		state.getDiceRoller().setRecoveryRoll(recoveryDice::roll);
 		Game game = state.getGame();
 		game.setId(engineId);
 		game.getOptions().addOption(new GameOptionString(GameOptionId.RULESVERSION).setValue("BB2025"));
@@ -251,38 +180,32 @@ public final class SetupSession {
 		recordEvent("START", "system", JsonValue.NULL);
 	}
 
-	public static SetupSession startRecoverable(FantasyFootballServer server, MatchDocument document, long engineId,
-		boolean defaultSetup, boolean saveResume) {
-		return new SetupSession(server, document, engineId, true, defaultSetup, saveResume);
-	}
-
-	/** Entry point for isolated compact storage tests. The live application still uses recoverable checkpoints. */
+	/** Start the engine at the format-4 revision-zero boundary. */
 	static SetupSession startCompact(FantasyFootballServer server, MatchDocument document, long engineId,
 		boolean defaultSetup, boolean saveResume) {
-		return new SetupSession(server, document, engineId, true, defaultSetup, saveResume, true, true, true, true);
+		return new SetupSession(server, document, engineId, defaultSetup, saveResume);
 	}
 
 	private GameState newGameState(FantasyFootballServer server) {
 		return new GameState(server) {
-			@Override public boolean consumesDeclaredActions() { return SetupSession.this.routeV2; }
-			@Override public boolean usesCompactSnapshot() { return compact; }
+			@Override public boolean consumesDeclaredActions() { return true; }
+			@Override public boolean usesCompactSnapshot() { return true; }
 			@Override public void observeModelSync(ServerCommandModelSync sync) {
 				blockPresentation.observe(this, sync);
 				announcements.observe(sync);
-				if (compact) phases.sync(sync.getCommandNr());
+				phases.sync(sync.getCommandNr());
 			}
 			@Override public void observeEndTurnParameter(StepId source, boolean endTurn) { announcements.cause(getGame(), source, endTurn); }
 			@Override public void observeTurnoverReason(String reason) { announcements.reason(getGame(), reason); }
 			@Override public void observeTurnEnd(Player<?> scorer, boolean lastTurnOfHalf) {
 				String boundary = announcements.end(getGame(), scorer, lastTurnOfHalf);
-				if (compact && (scorer != null || getGame().getTurnMode() == TurnMode.REGULAR)) {
+				if ((scorer != null || getGame().getTurnMode() == TurnMode.REGULAR)) {
 					phases.enter("turnCleanup", getGame());
 					if (boundary != null) phases.marker(boundary);
 				}
 				announcements.flush(this);
 			}
 			@Override public void observeStepStart(StepId step) {
-				if (!compact) return;
 				switch (step) {
 					case INIT_START_GAME -> phases.enter("prelude", getGame());
 					case COIN_CHOICE, INIT_KICKOFF -> phases.enter("driveStart", getGame());
@@ -291,35 +214,26 @@ public final class SetupSession {
 					default -> { } // Nested steps and decisions inherit their caller's phase.
 				}
 			}
-			@Override public void observeDriveEnd() { if (compact) phases.enter("driveEnd", getGame()); }
-			@Override public void observeTurnStarting() { if (compact) phases.enter("turnStart", getGame()); }
+			@Override public void observeDriveEnd() { phases.enter("driveEnd", getGame()); }
+			@Override public void observeTurnStarting() { phases.enter("turnStart", getGame()); }
 			@Override public void observeHalfEnd() {
-				if (compact) phases.halfEnd();
+				phases.halfEnd();
 				announcements.halfEnd();
 			}
 			@Override public void observePlayableTurn() {
 				announcements.playable(getGame());
-				if (compact && getGame().getTurnMode() == TurnMode.REGULAR && getGame().getFinished() == null
+				if (getGame().getTurnMode() == TurnMode.REGULAR && getGame().getFinished() == null
 					&& phases.enter("turnPlay", getGame())) phases.marker("turnStart");
 				announcements.flush(this);
 			}
 			@Override public void observeKickoffResult(KickoffResult result) { announcements.kickoff(getGame(), result); }
 			@Override protected void observeWeather() { announcements.weather(getGame()); }
 			@Override public void observeMatchFinished() {
-				if (compact) phases.enter("matchEnd", getGame());
+				phases.enter("matchEnd", getGame());
 				announcements.finished(getGame());
 				announcements.flush(this);
 			}
 		};
-	}
-
-	/** Recovery uses native deserialization only: never start a sequence or execute a command. */
-	public SetupSession(FantasyFootballServer server, MatchDocument document, String artifact) {
-		this(server, document, new RecoveryCheckpoint().validate(artifact));
-	}
-
-	SetupSession(FantasyFootballServer server, MatchDocument document, RecoveryCheckpoint.Validated checkpoint) {
-		this(server, document, new JsonObject(checkpoint.payload()), false);
 	}
 
 	static boolean supportsCompactSnapshot(JsonObject snapshot) {
@@ -330,11 +244,11 @@ public final class SetupSession {
 	/** @throws IllegalArgumentException if the snapshot cannot be decoded or restored. */
 	static SetupSession restoreCompactSnapshot(FantasyFootballServer server, String snapshot) {
 		try {
-			JsonObject payload = new MatchJson().parse(snapshot, MAX_MATCH_ARTIFACT_BYTES, COMPACT_SNAPSHOT_DEPTH);
+			JsonObject payload = new MatchJson().parse(snapshot, CompactMatchWrite.SNAPSHOT_LIMIT, COMPACT_SNAPSHOT_DEPTH);
 			if (!supportsCompactSnapshot(payload))
 				throw new IllegalArgumentException("Unsupported compact snapshot version");
 			MatchDocument document = new MatchJson().readFrozenMatch(payload.get("matchId").asString(), payload.get("frozen").asObject());
-			return new SetupSession(server, document, payload, true);
+			return new SetupSession(server, document, payload);
 		} catch (RuntimeException invalid) {
 			throw new IllegalArgumentException("Invalid compact match snapshot", invalid);
 		}
@@ -347,46 +261,39 @@ public final class SetupSession {
 		return value;
 	}
 
-	private SetupSession(FantasyFootballServer server, MatchDocument document, JsonObject payload, boolean compact) {
-		this.compact = compact;
-		format4 = compact ? new Format4Records() : null;
-		phases = compact ? new MatchPhases() : null;
+	SetupSession(FantasyFootballServer server, MatchDocument document, JsonObject payload) {
 		this.document = document;
 		computerMember = new ComputerOpponentService(null).member(document);
 		matchId = document.matchId;
 		state = newGameState(server);
-		try {
-			JsonValue savedAnnouncements = payload.get("matchAnnouncements");
-			if (savedAnnouncements != null) payload.remove("matchAnnouncements");
-			JsonValue savedBlockPresentation = payload.get("blockPresentation");
-			if (savedBlockPresentation != null) payload.remove("blockPresentation");
-			JsonValue savedComputer = payload.get("computerMemory");
-			if (savedComputer != null) {
-				if (document.computer == null || computerMember == null) throw new IllegalArgumentException("Unexpected computer memory");
-				computerPolicy = new ComputerPolicyState(computerMember.role, savedComputer.asObject());
-				payload.remove("computerMemory");
-			} else if (document.computer != null) throw new IllegalArgumentException("Missing computer memory");
-			JsonValue savedReaction = payload.get("reactiveDecision");
-			if (savedReaction != null) payload.remove("reactiveDecision");
-			JsonValue reactionVersion = payload.get("reactionVersion");
-			if (reactionVersion != null) {
-				if (reactionVersion.asInt() != 1) throw new IllegalArgumentException("Unsupported reaction version");
-				payload.remove("reactionVersion");
-			}
-			staging = new SetupStaging(state, document, this::mechanic);
-			defaultSetup = payload.getBoolean("defaultSetupEnabled", true);
-			payload.remove("defaultSetupEnabled");
-			saveResume = payload.getBoolean("saveResumeEnabled", false);
-			transcriptV2 = true;
-			routeV2 = true;
-			chatV1 = true;
-			JsonValue activationVersion = payload.get("activationVersion");
-			if (activationVersion != null) {
-				if (activationVersion.asInt() != 1) throw new IllegalArgumentException("Unsupported activation version");
-				payload.remove("activationVersion");
-			}
-			JsonValue savedActivation = payload.get("pendingActivation");
-			if (savedActivation != null) payload.remove("pendingActivation");
+		JsonValue savedAnnouncements = payload.get("matchAnnouncements");
+		if (savedAnnouncements != null) payload.remove("matchAnnouncements");
+		JsonValue savedBlockPresentation = payload.get("blockPresentation");
+		if (savedBlockPresentation != null) payload.remove("blockPresentation");
+		JsonValue savedComputer = payload.get("computerMemory");
+		if (savedComputer != null) {
+			if (document.computer == null || computerMember == null) throw new IllegalArgumentException("Unexpected computer memory");
+			computerPolicy = new ComputerPolicyState(computerMember.role, savedComputer.asObject());
+			payload.remove("computerMemory");
+		} else if (document.computer != null) throw new IllegalArgumentException("Missing computer memory");
+		JsonValue savedReaction = payload.get("reactiveDecision");
+		if (savedReaction != null) payload.remove("reactiveDecision");
+		JsonValue reactionVersion = payload.get("reactionVersion");
+		if (reactionVersion != null) {
+			if (reactionVersion.asInt() != 1) throw new IllegalArgumentException("Unsupported reaction version");
+			payload.remove("reactionVersion");
+		}
+		staging = new SetupStaging(state, document, this::mechanic);
+		defaultSetup = payload.getBoolean("defaultSetupEnabled", true);
+		payload.remove("defaultSetupEnabled");
+		saveResume = payload.getBoolean("saveResumeEnabled", false);
+		JsonValue activationVersion = payload.get("activationVersion");
+		if (activationVersion != null) {
+			if (activationVersion.asInt() != 1) throw new IllegalArgumentException("Unsupported activation version");
+			payload.remove("activationVersion");
+		}
+		JsonValue savedActivation = payload.get("pendingActivation");
+		if (savedActivation != null) payload.remove("pendingActivation");
             JsonValue savedKickoff = payload.get("confirmedKickoff");
             if (savedKickoff != null) {
                 confirmedKickoff = savedKickoff.asObject();
@@ -399,186 +306,119 @@ public final class SetupSession {
                     if (!ids.add(id.asString())) throw new IllegalArgumentException("Duplicate kickoff participant");
                 payload.remove("confirmedKickoff");
             }
-			JsonValue savedMovement = null, savedSkillPolicy = null, savedDrive = null, savedDecisionLimit = null;
-			if (compact) {
-				payload.remove("snapshotVersion").remove("engineVersion");
-				lastCapturedCommand = takeSnapshotField(payload, "lastCapturedCommand").asInt();
-				compactHistory = new CompactMatchWrite.History(takeSnapshotField(payload, "historyBoundary").asObject());
-				committedFormat4 = format4.restoreBaseline(takeSnapshotField(payload, "recordedView").asObject(),
-					matchId, payload.getInt("revision", -2), takeSnapshotField(payload, "lastRecordTime"));
-				phases.restore(committedFormat4.view().get("phaseCursor").asObject());
-				savedMovement = takeSnapshotField(payload, "unfinishedMovement");
-				savedSkillPolicy = takeSnapshotField(payload, "skillPolicy");
-				savedDrive = takeSnapshotField(payload, "driveTracker");
-				savedDecisionLimit = takeSnapshotField(payload, "decisionLimit");
-				if (payload.get("native").asObject().get("gameLog") != null || savedAnnouncements == null
-					|| savedBlockPresentation == null || reactionVersion == null || activationVersion == null)
-					throw new IllegalArgumentException("Invalid compact continuation");
-			}
-			String[] base = compact
-				? new String[] { "matchId", "frozen", "revision", "drive", "failed", "native", "dice", "testRolls",
-					"turnTimeStarted", "lastCommandNr", "kickoffSelection", "saveResumeEnabled", "saveResume", "pendingRoute", "clock" }
-				: new String[] { "recoveryVersion", "runtimeVersion", "engineVersion", "replayVersion", "matchId", "frozen",
-				"revision", "drive", "failed", "native", "dice", "testRolls", "turnTimeStarted", "lastCommandNr", "history",
-				"kickoffSelection", "eventsJson", "pendingTerminal", "homeView", "awayView", "saveResumeEnabled", "transcript",
-				"saveResume", "pendingRoute", "chat" };
-			if (compact || payload.get("clock") == null) exactRecovery(payload, base);
-			else {
-				String[] withClock = java.util.Arrays.copyOf(base, base.length + 1);
-				withClock[base.length] = "clock";
-				exactRecovery(payload, withClock);
-			}
-			if (!saveResume && !payload.get("saveResume").isNull())
-				throw new IllegalArgumentException("Unexpected save/resume state");
-			if (!matchId.equals(payload.getString("matchId", null)) || !ordered(frozen()).equals(compact ? ordered(payload.get("frozen")) : payload.get("frozen")))
-				throw new IllegalArgumentException("Recovery frozen inputs differ");
-			revision = payload.get("revision").asInt();
-			drive = payload.get("drive").asInt();
-			failed = payload.get("failed").asBoolean();
-			if (revision < 0 || drive < 1 || compact && failed)
-				throw new IllegalArgumentException("Invalid recovery counters or status");
-			recoveryDice = new RecoveryDice(payload.get("dice").asObject());
-			state.getDiceRoller().setRecoveryRoll(recoveryDice::roll);
-			// Existing checkpoints may retain either iteration order for native sets.
-			JsonObject nativeSnapshot = new RecoveryNativeJson().normalize(payload.get("native").asObject());
-			state.initFrom(server.getFactorySource(), nativeSnapshot);
-			if (compact) state.restoreContinuation(nativeSnapshot.get("continuation").asObject());
-			if (savedBlockPresentation != null) blockPresentation.restore(savedBlockPresentation.asObject(), state.getGame());
-			if (savedAnnouncements != null) announcements.restore(savedAnnouncements.asObject());
-			if (savedReaction != null && !savedReaction.isNull()) {
-				if (compact) reactiveDecision.restoreSnapshot(savedReaction.asObject(), state);
-				else reactiveDecision.restore(savedReaction.asObject());
-			}
-			UtilSkillBehaviours.registerBehaviours(state.getGame(), server.getDebugLog());
-			state.setTurnTimeStarted(payload.get("turnTimeStarted").asLong());
-			if (payload.get("clock") != null) {
-				JsonObject clock = payload.get("clock").asObject();
-				exactRecovery(clock, "homeUsedMs", "awayUsedMs");
-				homeReserveUsedMs = clock.get("homeUsedMs").asLong();
-				awayReserveUsedMs = clock.get("awayUsedMs").asLong();
-				if (homeReserveUsedMs < 0 || awayReserveUsedMs < 0 || homeReserveUsedMs > RESERVE_ALLOWANCE_MS
-					|| awayReserveUsedMs > RESERVE_ALLOWANCE_MS) throw new IllegalArgumentException("Invalid clock bank");
-			}
-			long lastCommand = payload.get("lastCommandNr").asLong();
-			if (compact && (lastCommand < lastCapturedCommand || lastCommand > Integer.MAX_VALUE
-				|| lastCapturedCommand < 0 || compactHistory.recordCount() != revision + 1))
-				throw new IllegalArgumentException("Invalid compact command or record boundary");
-			state.initCommandNrGenerator(lastCommand);
-			for (JsonObject.Member queue : payload.get("testRolls").asObject()) {
-				java.util.ArrayList<com.fumbbl.ffb.DiceCategory> rolls = new java.util.ArrayList<>();
-				for (JsonValue roll : queue.getValue().asArray()) {
-					com.fumbbl.ffb.DiceCategory category = new com.fumbbl.ffb.DiceCategory();
-					category.parseCommand(Integer.toString(roll.asInt()), state.getGame(), state.getGame().getTeamHome());
-					rolls.add(category);
-				}
-				state.getDiceRoller().getTestRolls().put(queue.getName(), rolls);
-			}
-			for (JsonValue selection : payload.get("kickoffSelection").asArray()) kickoffSelection.add(selection.asString());
-			if (saveResume) saveResumeState = new SaveResumeState(payload.get("saveResume").asObject());
-			if (compact) {
-				decisionLimit.restoreSnapshot(savedDecisionLimit.asObject());
-				DriveTrackerPresentation.Summary summary = new DriveTrackerPresentation.Summary(savedDrive.asObject());
-				if (summary.drive() != drive) throw new IllegalArgumentException("Invalid compact drive");
-				driveTracker.restoreSummary(summary);
-				state.getOptionalSkillUse().restore(savedSkillPolicy);
-				if (!savedMovement.isNull()) {
-					unfinishedMovement = savedMovement.asObject();
-					if (unfinishedMovement.get("complete").asBoolean()
-						|| state.getGame().getPlayerById(unfinishedMovement.get("playerId").asString()) == null)
-						throw new IllegalArgumentException("Invalid unfinished movement");
-				}
-			} else restoreLegacyHistory(payload);
-			if (!payload.get("pendingRoute").isNull())
-				pendingRoute = new PendingRoute(payload.get("pendingRoute").asObject());
-			if (savedActivation != null) pendingActivation = new PendingActivation(savedActivation.asObject(), state.getGame());
-			// Older checkpoints could retain a route when its last native command ended the match.
-			// A terminal engine has no continuation, even when that stored route is well-formed.
-			clearTerminalContinuations();
-			if (pendingRoute != null) {
-				Player<?> active = pendingActivation == null ? state.getGame().getActingPlayer().getPlayer()
-					: state.getGame().getPlayerById(pendingActivation.command.getPlayerId());
-				if (pendingRoute.declaredRevision >= revision || active == null
-					|| !pendingRoute.playerId.equals(active.getId())
-					|| !pendingRoute.expectedPosition().equals(state.getGame().getFieldModel().getPlayerCoordinate(active)))
-					throw new IllegalArgumentException("Pending route does not match native state");
-			}
-			assertSupported();
-			if (compact) {
-				if (!ordered(compactNative()).equals(payload.get("native")))
-					throw new IllegalArgumentException("Compact native state did not round-trip");
-				return;
-			}
-			if (!ordered(recoveryNative()).equals(payload.get("native"))) throw new IllegalArgumentException("Native state did not round-trip");
-			state.getGameLog().restoreRecoveryJson(payload.get("native").asObject().get("gameLog").asObject());
-			// Validate old checkpoints using their original action projection before offering the new flow.
-			activationSequencing = activationVersion != null;
-			reactiveSequencing = reactionVersion != null;
-			if (!matchesRecoveredView(payload.get("homeView").asObject(), "home")
-				|| !matchesRecoveredView(payload.get("awayView").asObject(), "away"))
-				throw new IllegalArgumentException("Recovered decision differs");
-			activationSequencing = true;
-			reactiveSequencing = true;
-			refreshReaction(System.currentTimeMillis());
-		} catch (MatchService.Failure failure) { throw failure; }
-		catch (RuntimeException invalid) {
-			if (compact) throw invalid;
-			throw new MatchService.Failure("RECOVERY_CORRUPT");
+		payload.remove("snapshotVersion").remove("engineVersion");
+		lastCapturedCommand = takeSnapshotField(payload, "lastCapturedCommand").asInt();
+		compactHistory = new CompactMatchWrite.History(takeSnapshotField(payload, "historyBoundary").asObject());
+		committedFormat4 = format4.restoreBaseline(takeSnapshotField(payload, "recordedView").asObject(),
+			matchId, payload.getInt("revision", -2), takeSnapshotField(payload, "lastRecordTime"));
+		phases.restore(committedFormat4.view().get("phaseCursor").asObject());
+		JsonValue savedMovement = takeSnapshotField(payload, "unfinishedMovement");
+		JsonValue savedSkillPolicy = takeSnapshotField(payload, "skillPolicy");
+		JsonValue savedDrive = takeSnapshotField(payload, "driveTracker");
+		JsonValue savedDecisionLimit = takeSnapshotField(payload, "decisionLimit");
+		if (payload.get("native").asObject().get("gameLog") != null || savedAnnouncements == null
+			|| savedBlockPresentation == null || reactionVersion == null || activationVersion == null)
+			throw new IllegalArgumentException("Invalid compact continuation");
+		exactRecovery(payload, "matchId", "frozen", "revision", "drive", "failed", "native", "dice", "testRolls",
+			"turnTimeStarted", "lastCommandNr", "kickoffSelection", "saveResumeEnabled", "saveResume", "pendingRoute", "clock");
+		if (!saveResume && !payload.get("saveResume").isNull())
+			throw new IllegalArgumentException("Unexpected save/resume state");
+		if (!matchId.equals(payload.getString("matchId", null)) || !ordered(frozen()).equals(ordered(payload.get("frozen"))))
+			throw new IllegalArgumentException("Recovery frozen inputs differ");
+		revision = payload.get("revision").asInt();
+		drive = payload.get("drive").asInt();
+		failed = payload.get("failed").asBoolean();
+		if (revision < 0 || drive < 1 || failed)
+			throw new IllegalArgumentException("Invalid recovery counters or status");
+		recoveryDice = new RecoveryDice(payload.get("dice").asObject());
+		state.getDiceRoller().setRecoveryRoll(recoveryDice::roll);
+		// Existing checkpoints may retain either iteration order for native sets.
+		JsonObject nativeSnapshot = new RecoveryNativeJson().normalize(payload.get("native").asObject());
+		state.initFrom(server.getFactorySource(), nativeSnapshot);
+		state.restoreContinuation(nativeSnapshot.get("continuation").asObject());
+		if (savedBlockPresentation != null) blockPresentation.restore(savedBlockPresentation.asObject(), state.getGame());
+		if (savedAnnouncements != null) announcements.restore(savedAnnouncements.asObject());
+		if (savedReaction != null && !savedReaction.isNull()) {
+			reactiveDecision.restoreSnapshot(savedReaction.asObject(), state);
 		}
+		UtilSkillBehaviours.registerBehaviours(state.getGame(), server.getDebugLog());
+		state.setTurnTimeStarted(payload.get("turnTimeStarted").asLong());
+		if (payload.get("clock") != null) {
+			JsonObject clock = payload.get("clock").asObject();
+			exactRecovery(clock, "homeUsedMs", "awayUsedMs");
+			homeReserveUsedMs = clock.get("homeUsedMs").asLong();
+			awayReserveUsedMs = clock.get("awayUsedMs").asLong();
+			if (homeReserveUsedMs < 0 || awayReserveUsedMs < 0 || homeReserveUsedMs > RESERVE_ALLOWANCE_MS
+				|| awayReserveUsedMs > RESERVE_ALLOWANCE_MS) throw new IllegalArgumentException("Invalid clock bank");
+		}
+		long lastCommand = payload.get("lastCommandNr").asLong();
+		if (lastCommand < lastCapturedCommand || lastCommand > Integer.MAX_VALUE
+			|| lastCapturedCommand < 0 || compactHistory.recordCount() != revision + 1)
+			throw new IllegalArgumentException("Invalid compact command or record boundary");
+		state.initCommandNrGenerator(lastCommand);
+		for (JsonObject.Member queue : payload.get("testRolls").asObject()) {
+			java.util.ArrayList<com.fumbbl.ffb.DiceCategory> rolls = new java.util.ArrayList<>();
+			for (JsonValue roll : queue.getValue().asArray()) {
+				com.fumbbl.ffb.DiceCategory category = new com.fumbbl.ffb.DiceCategory();
+				category.parseCommand(Integer.toString(roll.asInt()), state.getGame(), state.getGame().getTeamHome());
+				rolls.add(category);
+			}
+			state.getDiceRoller().getTestRolls().put(queue.getName(), rolls);
+		}
+		for (JsonValue selection : payload.get("kickoffSelection").asArray()) kickoffSelection.add(selection.asString());
+		if (saveResume) saveResumeState = new SaveResumeState(payload.get("saveResume").asObject());
+		decisionLimit.restoreSnapshot(savedDecisionLimit.asObject());
+		DriveTrackerPresentation.Summary summary = new DriveTrackerPresentation.Summary(savedDrive.asObject());
+		if (summary.drive() != drive) throw new IllegalArgumentException("Invalid compact drive");
+		driveTracker.restoreSummary(summary);
+		state.getOptionalSkillUse().restore(savedSkillPolicy);
+		if (!savedMovement.isNull()) {
+			unfinishedMovement = savedMovement.asObject();
+			if (unfinishedMovement.get("complete").asBoolean()
+				|| state.getGame().getPlayerById(unfinishedMovement.get("playerId").asString()) == null)
+				throw new IllegalArgumentException("Invalid unfinished movement");
+		}
+		if (!payload.get("pendingRoute").isNull())
+			pendingRoute = new PendingRoute(payload.get("pendingRoute").asObject());
+		if (savedActivation != null) pendingActivation = new PendingActivation(savedActivation.asObject(), state.getGame());
+		// Older checkpoints could retain a route when its last native command ended the match.
+		// A terminal engine has no continuation, even when that stored route is well-formed.
+		clearTerminalContinuations();
+		if (pendingRoute != null) {
+			Player<?> active = pendingActivation == null ? state.getGame().getActingPlayer().getPlayer()
+				: state.getGame().getPlayerById(pendingActivation.command.getPlayerId());
+			if (pendingRoute.declaredRevision >= revision || active == null
+				|| !pendingRoute.playerId.equals(active.getId())
+				|| !pendingRoute.expectedPosition().equals(state.getGame().getFieldModel().getPlayerCoordinate(active)))
+				throw new IllegalArgumentException("Pending route does not match native state");
+		}
+		assertSupported();
+		if (!ordered(compactNative()).equals(payload.get("native")))
+			throw new IllegalArgumentException("Compact native state did not round-trip");
 	}
 
-	private void restoreLegacyHistory(JsonObject payload) {
-		for (JsonValue item : payload.get("history").asArray()) {
-			JsonObject entry = item.asObject();
-			if (entry.get("setupErrors") == null) exactRecovery(entry, "key", "fingerprint", "code");
-			else exactRecovery(entry, "key", "fingerprint", "code", "setupErrors");
-			if (!(entry.get("key").asString().matches("(home|away)\\n[A-Za-z0-9_-]{1,100}")
-				|| entry.get("key").asString().matches("system\\nserver-size-limit-[0-9]+-[0-9]+")
-					&& entry.getString("fingerprint", "").equals(canonical(new JsonObject().add("operation", "sizeLimit").add("reason", MatchStopReason.MATCH_SIZE_LIMIT.name()))))
-				|| !("ACCEPTED".equals(entry.getString("code", null)) || "ILLEGAL_SETUP".equals(entry.getString("code", null))))
-				throw new IllegalArgumentException("Invalid recovery request history");
-			JsonArray setupErrors = entry.get("setupErrors") == null ? null : entry.get("setupErrors").asArray();
-			if (setupErrors != null && (!"ILLEGAL_SETUP".equals(entry.getString("code", null)) || setupErrors.size() > 16))
-				throw new IllegalArgumentException("Invalid setup diagnostics");
-			if (setupErrors != null) for (JsonValue error : setupErrors) if (!error.isString() || error.asString().length() > 500)
-				throw new IllegalArgumentException("Invalid setup diagnostic");
-			if (history.put(entry.get("key").asString(), new Record(entry.get("fingerprint").asString(), entry.get("code").asString(), setupErrors)) != null)
-				throw new IllegalArgumentException("Duplicate recovery history");
-		}
-		endedForSizeLimit = isComplete() && history.values().stream().anyMatch(record -> record.fingerprint.equals(
-			canonical(new JsonObject().add("operation", "sizeLimit").add("reason", MatchStopReason.MATCH_SIZE_LIMIT.name()))));
-		if (history.size() > 8192) throw new IllegalArgumentException("Recovery history limit");
-		JsonArray replayEvents = JsonArray.readFrom(payload.get("eventsJson").asString());
-		for (JsonValue event : replayEvents) freezeEvent(event);
-		restoreDecisionLimit(replayEvents);
-		if (replayBytes > MAX_MATCH_ARTIFACT_BYTES || events.size() != revision + 1
-			|| payload.get("pendingTerminal").asBoolean() != isComplete()) throw new IllegalArgumentException("Recovery event boundary");
-		JsonObject savedTranscript = payload.get("transcript").asObject();
-		transcript = new MatchTranscript(savedTranscript);
-		if (transcript.size() != revision + 1 || transcript.nativeCursor() > state.getLastCommandNr())
-			throw new IllegalArgumentException("Transcript checkpoint boundary");
-		new DriveTrackerTranscriptRestore().restore(driveTracker, savedTranscript.get("records").asArray());
-		chat = new MatchChat(payload.get("chat").asObject());
-		if (artifactBytes() > MAX_MATCH_ARTIFACT_BYTES - MATCH_ARTIFACT_RESERVE_BYTES)
-			throw new IllegalArgumentException("Recovery match artifact limit");
+	int revision() {
+		requireAvailable();
+		return revision;
 	}
 
 	CompactMatchWrite.Capture compactCapture() {
-		requireCompactSession();
+		requireAvailable();
 		return compactCapture;
 	}
 
 	CompactMatchWrite.History compactHistory() {
-		requireCompactSession();
+		requireAvailable();
 		return compactHistory;
 	}
 
 	void restoreCompactTurns(List<MatchHistory.TurnIndexEntry> turns) {
-		requireCompactSession();
+		requireAvailable();
 		turns.forEach(compactTurns::add);
 	}
 
 	JsonArray compactTurnSummary() {
-		requireCompactSession();
+		requireAvailable();
 		return compactTurns.jsonWith(compactCapture == null ? null : compactCapture.turn());
 	}
 
@@ -589,7 +429,7 @@ public final class SetupSession {
 	 */
 	CompactMatchWrite.Result writeCompactSnapshot(CompactMatchWrite.History boundary,
 		Function<CompactMatchWrite, CompactMatchWrite.Result> write, Runnable release) {
-		requireCompactSession();
+		requireAvailable();
 		Objects.requireNonNull(release);
 		if (compactWriting) throw new IllegalStateException("Compact snapshot write already in progress");
 		compactWriting = true;
@@ -628,17 +468,13 @@ public final class SetupSession {
 		release.run();
 	}
 
-	private void requireCompactSession() {
-		requireAvailable();
-		if (!compact) throw new IllegalStateException("Compact session unavailable");
-	}
 
 	private void requireAvailable() {
 		if (released) throw new IllegalStateException("Compact session unavailable");
 	}
 
 	private void requireCommittedCompactState() {
-		if (compact && (released || compactWriting || compactCapture != null))
+		if (released || compactWriting || compactCapture != null)
 			throw new IllegalStateException("Compact session must commit before accepting another decision");
 	}
 
@@ -655,114 +491,9 @@ public final class SetupSession {
 			.add("unfinishedMovement", unfinishedMovement == null ? JsonValue.NULL : unfinishedMovement)
 			.add("skillPolicy", state.getOptionalSkillUse().snapshot()).add("historyBoundary", boundary.json())
 			.add("recordedView", baseline.view()).add("lastRecordTime", baseline.at());
-		addContinuationFields(payload, null);
-		return new CanonicalJson().encode(payload, MAX_MATCH_ARTIFACT_BYTES, COMPACT_SNAPSHOT_DEPTH,
+		addContinuationFields(payload);
+		return new CanonicalJson().encode(payload, CompactMatchWrite.SNAPSHOT_LIMIT, COMPACT_SNAPSHOT_DEPTH,
 			() -> new IllegalArgumentException("Compact snapshot exceeds encoding limits"));
-	}
-
-	public String recoveryArtifact() {
-		return new RecoveryArtifactJson().encodeCanonicalCheckpoint(recoveryCheckpointPayload()).envelope();
-	}
-	JsonObject recoveryCheckpointPayload() { return recoveryPayload(null); }
-
-	/** End an exhibition at its current score, without attributing a concession to either coach. */
-	void endForSizeLimit(long now) {
-		if (compact) throw new IllegalStateException("Legacy size limit is unavailable to compact sessions");
-		if (isComplete()) return;
-		if (staging != null) staging.finish(SetupStaging.StageEnd.DISCARD);
-		String role = "system";
-		Game game = state.getGame();
-		game.setDialogParameter(null);
-		pendingRoute = null; pendingActivation = null; confirmedKickoff = null; kickoffSelection.clear();
-		state.getStepStack().clear();
-		SequenceGeneratorFactory factory = game.getFactory(FactoryType.Factory.SEQUENCE_GENERATOR);
-		((EndGame) factory.forName(SequenceGenerator.Type.EndGame.name())).pushSequence(new EndGame.SequenceParams(state, true));
-		state.startNextStep();
-		if (!isComplete()) throw new IllegalStateException("Size-limit termination did not complete");
-		revision++;
-		refreshReaction(now);
-		endedForSizeLimit = true;
-		JsonObject decision = new JsonObject().add("operation", "sizeLimit").add("reason", MatchStopReason.MATCH_SIZE_LIMIT.name());
-		int suffix = 0;
-		String key;
-		do { key = role + "\nserver-size-limit-" + revision + "-" + suffix++; } while (history.containsKey(key));
-		history.put(key, new Record(canonical(decision), "ACCEPTED"));
-		recordEvent("FULL_TIME", role, decision);
-	}
-
-	boolean endedForSizeLimit() { return endedForSizeLimit; }
-
-	JsonObject orderedRecoveryPayload() { return ordered(recoveryPayload(null)).asObject(); }
-
-	/** Bounded native continuation plus only the history appended after the committed cursor. */
-	JsonObject recoveryJournalPayload(int[] from) { return recoveryPayload(from); }
-	int[] recoveryJournalCounts() {
-		return new int[] {history.size(), events.size(), state.getGameLog().size(), transcriptV2 ? transcript.size() : 0};
-	}
-	int revision() {
-		requireAvailable();
-		return revision;
-	}
-	long recoveryNativeEpoch() { return state.getGameLog().recoveryEpoch(); }
-
-	/** Exact decoded envelope size using cached history lengths and a bounded current-state projection. */
-	long recoveryBytes() {
-		if (recoveryDice == null) return artifactBytes();
-		int[] counts = recoveryJournalCounts();
-		JsonObject metadata = recoveryPayload(counts);
-		int index = 0;
-		for (Map.Entry<String, Record> item : history.entrySet()) {
-			if (index++ < measuredHistory) continue;
-			historyBytes += new Utf8Size().bytes(recoveryRequest(item.getKey(), item.getValue()).toString());
-		}
-		measuredHistory = history.size();
-		long bytes = new Utf8Size().bytes(metadata.toString()) + historyBytes + Math.max(0, history.size() - 1)
-			+ frozenHistoryDecodedBytes() + state.getGameLog().recoveryJsonBytes();
-		// Empty arrays/string brackets are already present in metadata; only their contents were added.
-		return bytes + RecoveryArtifactJson.ENVELOPE_BYTES;
-	}
-
-	private void freezeEvent(JsonValue event) {
-		String json = event.toString();
-		events.add(json);
-		replayBytes += new Utf8Size().bytes(json);
-		escapedReplayBytes += new Utf8Size().bytes(JsonValue.valueOf(json).toString()) - 2;
-		frozenReplayBytes += new FrozenJsonSize().retainedBytes(json);
-	}
-
-	long frozenHistoryDecodedBytes() {
-		long bytes = escapedReplayBytes + Math.max(0, events.size() - 1);
-		if (transcriptV2) bytes += transcript.bytes() + Math.max(0, transcript.size() - 1);
-		return bytes;
-	}
-
-	long frozenHistoryRetainedBytes() {
-		return frozenReplayBytes + (transcriptV2 ? transcript.frozenBytes() : 0);
-	}
-
-	private JsonObject recoveryRequest(String key, Record entry) {
-		JsonObject saved = new JsonObject().add("key", key).add("fingerprint", entry.fingerprint).add("code", entry.code);
-		if (entry.setupErrors != null) saved.add("setupErrors", entry.setupErrors);
-		return saved;
-	}
-
-	private JsonObject recoveryPayload(int[] from) {
-		if (recoveryDice == null || compact) throw new IllegalStateException("Session has no legacy checkpoint");
-		JsonArray requests = new JsonArray(), selections = new JsonArray();
-		int requestIndex = 0;
-		for (Map.Entry<String, Record> item : history.entrySet()) {
-			if (from != null && requestIndex++ < from[0]) continue;
-			requests.add(recoveryRequest(item.getKey(), item.getValue()));
-		}
-		kickoffSelection.forEach(selections::add);
-		JsonObject payload = new JsonObject().add("recoveryVersion", STAGED_RECOVERY_VERSION)
-			.add("runtimeVersion", STAGED_RUNTIME).add("engineVersion", "ffb-3.4.0-bb2025-m3d.1").add("replayVersion", 2).add("matchId", matchId)
-			.add("frozen", frozen()).add("revision", revision).add("drive", drive).add("failed", failed)
-			.add("native", recoveryNative(from == null ? -1 : from[2])).add("dice", recoveryDice.snapshot()).add("testRolls", testRolls())
-			.add("turnTimeStarted", state.getTurnTimeStarted()).add("lastCommandNr", state.getLastCommandNr()).add("history", requests).add("kickoffSelection", selections)
-			.add("eventsJson", recoveryEvents(from == null ? 0 : from[1])).add("pendingTerminal", isComplete()).add("homeView", view("home")).add("awayView", view("away"));
-		addContinuationFields(payload, from);
-		return payload;
 	}
 
 	private JsonObject testRolls() {
@@ -773,31 +504,20 @@ public final class SetupSession {
 		return rolls;
 	}
 
-	private void addContinuationFields(JsonObject payload, int[] from) {
+	private void addContinuationFields(JsonObject payload) {
 		if (staging != null && !defaultSetup) payload.add("defaultSetupEnabled", false);
 		if (confirmedKickoff != null) payload.add("confirmedKickoff", confirmedKickoff);
 		if (reactiveDecision.pending()) payload.add("reactiveDecision", reactiveDecision.checkpoint());
 		payload.add("reactionVersion", 1);
 		payload.add("blockPresentation", blockPresentation.checkpoint());
 		payload.add("matchAnnouncements", announcements.checkpoint());
-		if (transcriptV2) {
-			payload.add("saveResumeEnabled", saveResume);
-			if (!compact) payload.add("transcript", transcript.jsonFrom(from == null ? 0 : from[3]));
-			payload.add("saveResume", saveResume ? saveResumeState.json() : JsonValue.NULL);
-		} else if (saveResume) payload.add("saveResume", saveResumeState.json());
-		if (routeV2) payload.add("pendingRoute", pendingRoute == null ? JsonValue.NULL : pendingRoute.json());
-		if (routeV2) payload.add("activationVersion", 1);
+		payload.add("saveResumeEnabled", saveResume);
+		payload.add("saveResume", saveResume ? saveResumeState.summaryJson() : JsonValue.NULL);
+		payload.add("pendingRoute", pendingRoute == null ? JsonValue.NULL : pendingRoute.json());
+		payload.add("activationVersion", 1);
 		if (pendingActivation != null) payload.add("pendingActivation", pendingActivation.json());
-		if (chatV1) {
-			if (!compact) payload.add("chat", chat.json());
-			payload.add("clock", new JsonObject().add("homeUsedMs", homeReserveUsedMs).add("awayUsedMs", awayReserveUsedMs));
-		}
+		payload.add("clock", new JsonObject().add("homeUsedMs", homeReserveUsedMs).add("awayUsedMs", awayReserveUsedMs));
 		if (computerPolicy != null) payload.add("computerMemory", computerPolicy.json());
-	}
-
-	private String recoveryEvents(int from) {
-		// Frozen event strings avoid retaining a separate object graph for every historical board.
-		return "[" + String.join(",", events.subList(from, events.size())) + "]";
 	}
 
 	private JsonObject frozen() {
@@ -839,15 +559,6 @@ public final class SetupSession {
 			.add("seed", coach.seed).add("policyState", computerPolicy == null ? JsonValue.NULL : computerPolicy.policyState())
 			.add("progress", computerPolicy == null ? new JsonObject().add("turnKey", key).add("stalledTurns", 0) : computerPolicy.progress())
 			.add("attackDirection", home ? 1 : -1).add("movement", movement);
-	}
-
-	private JsonObject recoveryNative() {
-		return recoveryNative(-1);
-	}
-
-	private JsonObject recoveryNative(int commandFrom) {
-		JsonObject snapshot = nativeStateJson().add("gameLog", state.getGameLog().recoveryJsonFrom(Math.max(0, commandFrom)));
-		return new RecoveryNativeJson().normalize(snapshot);
 	}
 
 	private JsonObject compactNative() {
@@ -1010,19 +721,11 @@ public final class SetupSession {
 		requireCommittedCompactState();
 		if (!saveResume) throw new MatchService.Failure("SAVE_RESUME_UNAVAILABLE");
 		String id = request.getString("requestId", null);
-		String key = role + "\n" + id;
-		String fingerprint = canonical(request);
-		Record prior = saveResumeState.history.get(key);
-		if (prior != null) {
-			if (!prior.fingerprint.equals(fingerprint)) throw new MatchService.Failure("REQUEST_ID_REUSED");
-			return reply(id, prior.code, true, role);
-		}
 		if (failed) throw new MatchService.Failure("SESSION_UNAVAILABLE");
 		if (isComplete()) throw new MatchService.Failure("MATCH_COMPLETED");
 		if (saveResumeState.abandoned) throw new MatchService.Failure("MATCH_ABANDONED");
 		String operation = request.getString("operation", null);
 		expireSaveResumeProposal(now);
-		if (saveResumeState.history.size() >= SaveResumeState.HISTORY_LIMIT) throw new MatchService.Failure("SAVE_HISTORY_LIMIT");
 		if (request.get("expectedRevision").asInt() != revision) throw new MatchService.Failure("STALE_REVISION");
 		if ("saveRequest".equals(operation)) {
 			if (saveResumeState.suspended()) throw new MatchService.Failure("MATCH_SUSPENDED");
@@ -1046,7 +749,6 @@ public final class SetupSession {
 			saveResumeState.proposal = null;
 			refreshHumanActivity(role, now);
 		} else throw new MatchService.Failure("INVALID_REQUEST");
-		saveResumeState.history.put(key, new Record(fingerprint, "ACCEPTED"));
 		refreshHumanDecisionClock(!computerMemberIs(role), now);
 		return reply(id, "ACCEPTED", false, role);
 	}
@@ -1100,7 +802,7 @@ public final class SetupSession {
 			if ("spectator".equals(caller)) saveStatus.remove("proposalId");
 			state.add("saveResume", saveStatus);
 		}
-		if (chatV1) state.add("clock", clockProjection());
+		state.add("clock", clockProjection());
 		JsonObject reaction = reactiveDecision.publicJson(System.currentTimeMillis());
 		if (reaction != null && state.getInt("revision", -1) == revision) {
 			if (!reaction.getString("actor", "").equals(caller)) reaction.remove("id");
@@ -1118,7 +820,7 @@ public final class SetupSession {
 
 	/** The compact store supplies the generation of the write that owns this status. */
 	String format4Status(long generation, long sampledAt) {
-		requireCompactSession();
+		requireAvailable();
 		JsonObject save = saveResume ? saveResumeState.publicJson().remove("proposalId") : null;
 		boolean paused = saveResume && (saveResumeState.suspended() || saveResumeState.abandoned);
 		JsonObject clock = clockProjection(sampledAt);
@@ -1163,17 +865,11 @@ public final class SetupSession {
 		requireCommittedCompactState();
 		if (!expiringReaction) {
 			// An expired compact reaction has its own revision and must be written before new coach input.
-			if (compact && reactiveDecisionDue(decisionTime)) throw new MatchService.Failure("STALE_REVISION");
-			if (!compact) expireReactiveDecision(decisionTime);
+			if (reactiveDecisionDue(decisionTime)) throw new MatchService.Failure("STALE_REVISION");
 		}
 		String id = request.getString("requestId", null);
 		String key = role + "\n" + id;
 		String fingerprint = canonical(request);
-		Record prior = history.get(key);
-		if (prior != null) {
-			if (!prior.fingerprint.equals(fingerprint)) throw new MatchService.Failure("REQUEST_ID_REUSED");
-			return reply(id, prior.code, true, role, prior.setupErrors);
-		}
 		if (staging != null && staging.duplicate(key, fingerprint)) return reply(id, "ACCEPTED", true, role);
 		if (failed) throw new MatchService.Failure("SESSION_UNAVAILABLE");
 		if (isComplete()) throw new MatchService.Failure("MATCH_COMPLETED");
@@ -1188,10 +884,6 @@ public final class SetupSession {
 			return reply(id, "ACCEPTED", false, role);
 		}
 		SetupStaging.StageEnd stageEnd = staging == null ? SetupStaging.StageEnd.NONE : staging.stageEnd(request, role.equals(actor()));
-		// Reserve 1 MiB for one bounded projection, chat growth, canonical JSON, and the terminal envelope.
-		if (artifactBytes() > MAX_MATCH_ARTIFACT_BYTES - MATCH_ARTIFACT_RESERVE_BYTES)
-			throw new MatchService.Failure("REPLAY_LIMIT");
-		if (history.size() >= 8192) throw new MatchService.Failure("REQUEST_HISTORY_LIMIT");
 		ClientCommand command;
 		JsonObject committedBlitz = null;
 		Action reactionAction = null;
@@ -1202,7 +894,7 @@ public final class SetupSession {
         JsonObject logPresentation = new JsonObject().add("version", 1).add("action", JsonValue.NULL).add("movement", JsonValue.NULL);
         JsonObject acceptedDecision = JsonObject.readFrom(request.toString()).add("logPresentation", logPresentation);
         acceptedDecision.remove("computerDecision"); // Keep private plans out of public transcripts; fingerprint retains them.
-        JsonObject movement = compact ? unfinishedMovement : transcriptV2 ? transcript.pendingMovement() : null;
+        JsonObject movement = unfinishedMovement;
         if (movement == null && pendingRoute != null)
             movement = narrative.movement(pendingRoute.declaredRevision, pendingRoute.playerId, pendingRoute.origin);
 		if ("concede".equals(operation)) {
@@ -1240,7 +932,7 @@ public final class SetupSession {
 		} else if ("action".equals(operation)) {
             Action selected = offeredAction(role, request);
             JsonObject acceptedAction = narrative.action(game, selected);
-            if (compact) narrative.addRerollSource(acceptedAction, selected.command);
+            narrative.addRerollSource(acceptedAction, selected.command);
             logPresentation.set("action", acceptedAction);
             if ("move".equals(selected.kind) || "jump".equals(selected.kind)) {
                 String movingId = game.getActingPlayer().getPlayerId();
@@ -1262,7 +954,6 @@ public final class SetupSession {
                 String player = selected.id.substring("event-pick:".length());
                 if (!kickoffSelection.remove(player)) kickoffSelection.add(player);
                 revision++;
-                if (!compact) history.put(key, new Record(fingerprint, "ACCEPTED"));
 				endRunawayPeriod(decisionTime);
                 recordEvent(DecisionLimit.SELECTION, role, acceptedDecision, rollPresentation);
                 return reply(id, "ACCEPTED", false, role);
@@ -1336,7 +1027,7 @@ public final class SetupSession {
             } else if (command != null) {
 				if (setupPlacement != null)
 					setupPlacement.prepareSwap(move -> state.handleCommand(new ReceivedCommand(move, "home".equals(role))));
-				if (routeV2 && (reactionAction == null || !reactionAction.kind.startsWith("reaction") && !reactionAction.kind.startsWith("reactive") && !"onTheBall".equals(reactionAction.kind))) {
+				if ((reactionAction == null || !reactionAction.kind.startsWith("reaction") && !reactionAction.kind.startsWith("reactive") && !"onTheBall".equals(reactionAction.kind))) {
 					if (!new PlayerActivation(state).handle(command, role))
 						pendingActivation = new PendingActivation(role, (ClientCommandActingPlayer) command, game);
 				}
@@ -1358,7 +1049,7 @@ public final class SetupSession {
 			boolean turnCounterChanged = oldHalf != game.getHalf() || oldHomeTurn != game.getTurnDataHome().getTurnNr()
 				|| oldAwayTurn != game.getTurnDataAway().getTurnNr();
 			// Defer the off-turn counter adjustment's reserve charge until the Star of the Show response.
-			if (chatV1 && !awaitingStarOfTheShow
+			if (!awaitingStarOfTheShow
 				&& (turnCounterChanged || resolvedStarOfTheShow && pendingTouchdownEndingHome != oldHomePlaying)) {
 				long excess = Math.min(RESERVE_ALLOWANCE_MS, Math.max(0L, oldElapsed - TURN_ALLOWANCE_MS));
 				if (normalHomePlaying) homeReserveUsedMs = Math.min(RESERVE_ALLOWANCE_MS, homeReserveUsedMs + excess);
@@ -1378,7 +1069,6 @@ public final class SetupSession {
 			assertSupported();
 			revision++;
 			refreshReaction(decisionTime);
-			if (!compact) history.put(key, new Record(fingerprint, "ACCEPTED"));
 			boolean newHalf = oldHalf > 0 && game.getHalf() != oldHalf;
 			boolean touchdown = homeScore() + awayScore() != oldScore;
 			// A scoring update can pause for Star of the Show before the drive transition.
@@ -1432,7 +1122,6 @@ public final class SetupSession {
 		if (mechanic().checkSetup(state, game.isHomePlaying(), swarmers)) return null;
 		JsonArray errors = setupErrors(game.getDialogParameter());
 		game.setDialogParameter(previous);
-		if (!compact) history.put(key, new Record(fingerprint, "ILLEGAL_SETUP", errors));
 		return reply(id, "ILLEGAL_SETUP", false, role, errors);
 	}
 
@@ -1519,7 +1208,6 @@ public final class SetupSession {
 			.add("homeScore", homeScore()).add("awayScore", awayScore());
 	}
 
-	boolean usesCompactStorage() { return compact; }
 	private CompactCoachTranscript compactTranscript() {
 		if (compactTranscript == null) compactTranscript = new CompactCoachTranscript(document);
 		return compactTranscript;
@@ -1552,22 +1240,6 @@ public final class SetupSession {
 		return compactTranscript().change(record, committedFormat4.view());
 	}
 
-	CoachChange legacyChange(int requestedRevision) {
-		var change = CoachChange.fromTranscript(matchId, requestedRevision, transcriptPage(requestedRevision - 1, 2));
-		if (change != null && catchupTail.needs(requestedRevision)) catchupTail.append(change);
-		return change;
-	}
-
-	/** A publication normally fills the legacy tail. Retain an undelivered predecessor on the next commit. */
-	void rememberPreviousRecord() {
-		int previous = revision - 1;
-		if (failed || !catchupTail.needs(previous) || !supportsLegacyTranscript()) return;
-		try { legacyChange(previous); }
-		catch (RuntimeException unavailable) { catchupTail.discardThrough(previous); }
-	}
-
-	boolean supportsLegacyTranscript() { return !compact && transcriptV2; }
-
 	MatchRowSummary rowSummary() {
 		String currentActor = actor();
 		String promptActor = step() == StepId.COIN_CHOICE || step() == StepId.RECEIVE_CHOICE ? currentActor : null;
@@ -1599,7 +1271,7 @@ public final class SetupSession {
 	private JsonObject view(String role) { return view(role, false); }
 
 	private JsonObject view(String role, boolean live) {
-		return view(role, live, () -> captureNativeOutcomes(null).modelSyncs, false, !"spectator".equals(role));
+		return view(role, live, () -> captureNativeOutcomes(null).modelSyncs, !"spectator".equals(role));
 	}
 
 	private int passingRevision = -1;
@@ -1614,20 +1286,18 @@ public final class SetupSession {
 	}
 
 	private JsonObject view(String role, boolean live, Supplier<List<JsonObject>> pendingOutcomes,
-		boolean legacyRecovery, boolean coachOffer) {
+		boolean coachOffer) {
 		requireAvailable();
 		PublicMatchDecision decision = PublicMatchDecision.read(state);
 		KickoffAdjustmentBudget budget = new KickoffBudgetLookup().find(state);
 		JsonObject passing = "PLAY".equals(browsePhase()) ? passingGuidance() : null;
-		List<Action> legacyActions = legacyRecovery ? actions(budget, live) : List.of();
-		String viewActor = legacyRecovery ? legacyActor(legacyActions) : decision.actor();
+		String viewActor = decision.actor();
 		JsonObject view = publicBoard(live, pendingOutcomes, budget, passing, viewActor);
-		if (compact) view.add("phaseCursor", phases.cursor());
-		if (!legacyRecovery) view.add("decisionKind", decision.kind());
-		else view.remove("stopReason");
+		view.add("phaseCursor", phases.cursor());
+		view.add("decisionKind", decision.kind());
 		view.add("callerRole", role).add("actions", new JsonArray()).add("prompt", JsonValue.NULL);
-		if (legacyRecovery || coachOffer && role.equals(viewActor))
-			addOffer(view, role, legacyRecovery ? legacyActions : actions(budget, live), legacyRecovery);
+		if (coachOffer && role.equals(viewActor))
+			addOffer(view, role, actions(budget, live));
 		return view;
 	}
 
@@ -1692,7 +1362,6 @@ public final class SetupSession {
 			.add("awayTeamArt", new MatchTeamArt().project(document.away.team))
 			.add("homeResources", resources(game.getTeamHome(), game.getTurnDataHome()))
 			.add("awayResources", resources(game.getTeamAway(), game.getTurnDataAway()));
-        if (endedForSizeLimit()) projected.add("stopReason", MatchStopReason.MATCH_SIZE_LIMIT.name());
 		if (game.getActingPlayer().getPlayer() != null && game.getActingPlayer().getPlayerAction() != null)
             projected.add("activePlayerAction", new HailMaryActions().action(game).getName());
 		projected.add("ballState", new BallPresentation().project(game));
@@ -1715,7 +1384,7 @@ public final class SetupSession {
 		return projected;
 	}
 
-	private void addOffer(JsonObject projected, String role, List<Action> available, boolean legacyRecovery) {
+	private void addOffer(JsonObject projected, String role, List<Action> available) {
 		Game game = state.getGame();
 		String viewActor = projected.getString("actor", null);
 		boolean eligibleCoach = role.equals(viewActor);
@@ -1727,7 +1396,7 @@ public final class SetupSession {
 		}
 		JsonArray legal = new JsonArray();
         ActionSource source = new ActionSource();
-        List<Action> offered = legacyRecovery ? available : available.stream().filter(action -> role.equals(action.role)).toList();
+        List<Action> offered = available.stream().filter(action -> role.equals(action.role)).toList();
         for (Action action : offered) {
             JsonValue target = action.targetPlayerId != null ? new JsonObject().add("playerId", action.targetPlayerId)
                 : action.targetSquare != null ? new JsonObject().add("x", action.targetSquare.getX()).add("y", action.targetSquare.getY()) : JsonValue.NULL;
@@ -1738,14 +1407,14 @@ public final class SetupSession {
         }
         JsonArray playerActionMenu = new JsonArray();
         if (!isComplete()) {
-            for (Action action : new CoreTurnActions(state, routeV2 && activationSequencing).playerActionMenu()) {
-                if (action.targetPlayerId == null || !legacyRecovery && !role.equals(action.role)) continue;
+            for (Action action : new CoreTurnActions(state, activationSequencing).playerActionMenu()) {
+                if (action.targetPlayerId == null || !role.equals(action.role)) continue;
                 playerActionMenu.add(new JsonObject().add("playerId", action.targetPlayerId).add("kind", action.kind)
                     .add("spent", action.spent));
             }
         }
 		projected.set("actions", legal).set("prompt", prompt);
-		if (compact && eligibleCoach && !legacyRecovery && !isComplete())
+		if (eligibleCoach && !isComplete())
 			projected.add("gateRef", MatchPhases.gateRef(matchId, revision));
 		if (!playerActionMenu.isEmpty()) projected.add("playerActionMenu", playerActionMenu);
 		Player<?> mover = game.getActingPlayer().getPlayer();
@@ -1817,105 +1486,7 @@ public final class SetupSession {
 			if ((frozen.sourceTeamId + ":" + player.id).equals(enginePlayer.getId())) return player;
 		return null;
 	}
-	private boolean matchesRecoveredView(JsonObject saved, String role) {
-		JsonObject current = saved.get("decisionKind") == null
-			? view(role, false, () -> captureNativeOutcomes(null).modelSyncs, true, true)
-			: view(role);
-        if (saved.get("savedFormations") == null) current.remove("savedFormations");
-		// Existing checkpoints predate this optional, independently versioned public guidance.
-		if (saved.get("passing") == null) current.remove("passing");
-		for (String resources : new String[] { "homeResources", "awayResources" }) {
-			if (saved.get(resources) != null && saved.get(resources).asObject().get("bribes") == null)
-				current.get(resources).asObject().remove("bribes");
-		}
-		if (saved.get("kickoff") == null) current.remove("kickoff");
-        else if (current.get("kickoff") != null && saved.get("kickoff").asObject().get("participantIds") == null)
-            current.get("kickoff").asObject().remove("participantIds");
-		if (saved.get("driveTracker") == null) current.remove("driveTracker");
-		if (saved.get("ballState") == null) current.remove("ballState");
-		if (saved.get("kickPreview") == null) current.remove("kickPreview");
-		if (saved.get("playerActionMenu") == null) current.remove("playerActionMenu");
-		if (saved.get("activePlayerAction") == null) current.remove("activePlayerAction");
-		if (saved.get("movementForecast") == null) current.remove("movementForecast");
-		else if (saved.get("movementForecast").asObject().getInt("version", -1) == 1) {
-			JsonObject legacy = new RoutePlanner(state).legacyAdjacent(actions());
-			if (legacy == null) return false;
-			current.set("movementForecast", legacy);
-		}
-		if (saved.get("blockPreview") == null) current.remove("blockPreview");
-		JsonArray savedActions = saved.get("actions").asArray();
-		JsonArray currentActions = current.get("actions").asArray();
-		// Older browser checkpoints could stop at this native choice without projecting any actions.
-		boolean legacyBribeChoice = state.getCurrentStep() != null
-            && (state.getCurrentStep().getId() == StepId.BRIBES || state.getCurrentStep().getId() == StepId.END_TURN)
-            && (state.getGame().getDialogParameter() instanceof DialogBribesParameter
-                || state.getGame().getDialogParameter() instanceof DialogBriberyAndCorruptionParameter);
-		if (savedActions.isEmpty() && (legacyBribeChoice || state.getGame().getTurnMode() == TurnMode.HIT_AND_RUN
-			&& state.getCurrentStep() != null && state.getCurrentStep().getId() == StepId.HIT_AND_RUN)) {
-			current.set("actions", new JsonArray());
-            // With no projected actions, the old view used the turn owner as its actor.
-            String legacyActor = state.getGame().isHomePlaying() ? "home" : "away";
-            if (legacyActor.equals(saved.getString("actor", null))) current.set("actor", legacyActor);
-		}
-		if (savedActions.size() == currentActions.size()) for (int index = 0; index < savedActions.size(); index++) {
-			JsonObject previous = savedActions.get(index).asObject(), now = currentActions.get(index).asObject();
-			if (saved.get("movementForecast") == null && ("move".equals(previous.getString("kind", null))
-				|| "jump".equals(previous.getString("kind", null))) && previous.get("target") != null && previous.get("target").isObject()) {
-				JsonObject target = previous.get("target").asObject();
-				String legacyLabel = new CoreTurnActions(state).legacyMovementLabel(
-					new FieldCoordinate(target.getInt("x", -1), target.getInt("y", -1)), "jump".equals(previous.getString("kind", null)));
-				if (previous.getString("label", "").equals(legacyLabel)) now.set("label", legacyLabel);
-			}
-			// Reroll and Sidestep checkpoints previously used the active player rather than the native dialog owner.
-			if (state.getGame().getDialogParameter() instanceof DialogReRollPropertiesParameter
-				&& ("reroll".equals(previous.getString("kind", null)) || "proTestReroll".equals(previous.getString("kind", null)))
-				|| new ActionSource().isSidestepChoice(state.getGame(), previous.getString("kind", null))) {
-				String legacyId = new ActionSource().actingPlayerId(state.getGame(), previous.getString("actor", null));
-				JsonValue legacySource = legacyId == null ? JsonValue.NULL : JsonValue.valueOf(legacyId);
-				if (legacySource.equals(previous.get("sourcePlayerId"))) now.set("sourcePlayerId", legacySource);
-			}
-			// Old kickoff checkpoints omitted the moved player's source, but retained its exact target and action ID.
-			if ("kickoffMove".equals(previous.getString("kind", null)) && JsonValue.NULL.equals(previous.get("sourcePlayerId")))
-				now.set("sourcePlayerId", JsonValue.NULL);
-			// Follow-up targets are presentation metadata added after existing checkpoints were saved.
-			if ("followUp".equals(previous.getString("kind", null)) && JsonValue.NULL.equals(previous.get("target")))
-				now.set("target", JsonValue.NULL);
-            // New decision focus targets are presentation-only; retain exact native IDs and all other fields.
-            if (java.util.Arrays.asList("argueTheCall", "bribe", "interception").contains(previous.getString("kind", null))
-                && JsonValue.NULL.equals(previous.get("target"))) now.set("target", JsonValue.NULL);
-		}
-		int version = saved.get("projectionVersion") == null ? 1 : saved.getInt("projectionVersion", -1);
-		if (version < 1 || version > 4) return false;
-		// Old projections predate team-level art; compare their original public shape.
-		if (saved.get("homeTeamArt") == null) {
-			current.remove("homeTeamArt"); current.remove("awayTeamArt");
-		}
-		JsonArray savedPlayers = saved.get("players").asArray();
-		JsonArray currentPlayers = current.get("players").asArray();
-		if (savedPlayers.size() != currentPlayers.size()) return false;
-		for (int index = 0; index < savedPlayers.size(); index++) {
-			JsonObject previous = savedPlayers.get(index).asObject();
-			JsonObject now = currentPlayers.get(index).asObject();
-			for (String field : new String[] { "status", "positionRace", "positionRole", "skillMarkers", "conditions" })
-				if (previous.get(field) == null) now.remove(field);
-		}
-		if (version < 4) {
-			current.set("projectionVersion", 3);
-			current.remove("homeTeamName"); current.remove("awayTeamName");
-			current.remove("homeResources"); current.remove("awayResources");
-			for (JsonValue item : current.get("players").asArray()) {
-				JsonObject player = item.asObject();
-				for (String field : new String[] { "number", "position", "ma", "st", "ag", "pa", "av", "skills", "offPitch" }) player.remove(field);
-			}
-			for (JsonValue item : current.get("actions").asArray()) item.asObject().remove("sourcePlayerId");
-		}
-		if (version == 1) {
-			current.remove("projectionVersion");
-			for (JsonValue item : current.get("players").asArray()) item.asObject().remove("art");
-		} else if (version == 2) current.set("projectionVersion", 2);
-		if (version < 3) for (JsonValue item : current.get("actions").asArray()) item.asObject().remove("target");
-		return ordered(current).equals(saved);
-	}
+
 
 	private int rosterSlot(FrozenTeam frozen, Player<?> enginePlayer) {
 		// Historical matches exposed the engine number as the public slot.
@@ -1928,15 +1499,6 @@ public final class SetupSession {
 
 	private String actor() { return PublicMatchDecision.read(state).actor(); }
 
-    /** Reproduces the actor in checkpoints written before the public decision was recorded. */
-    private String legacyActor(List<Action> available) {
-        if (!available.isEmpty()) return available.get(0).role;
-		if (step() == StepId.RECEIVE_CHOICE) {
-			String team = ((DialogReceiveChoiceParameter) state.getGame().getDialogParameter()).getChoosingTeamId();
-			return team.equals(state.getGame().getTeamHome().getId()) ? "home" : "away";
-		}
-		return state.getGame().isHomePlaying() ? "home" : "away";
-	}
 	private String promptId() { return matchId + "-" + revision; }
 	private StepId step() { return state.getCurrentStep() == null ? StepId.END_GAME : state.getCurrentStep().getId(); }
     private void assertSupported() {
@@ -1955,7 +1517,7 @@ public final class SetupSession {
                 .stagedActions(budget, live ? staging.sequence() : 0, live ? staging.movedCount() : 0);
         }
         if (result.isEmpty()) result = new CorePromptActions(state).actions();
-        if (result.isEmpty()) result = new CoreTurnActions(state, routeV2 && activationSequencing).actions();
+        if (result.isEmpty()) result = new CoreTurnActions(state, activationSequencing).actions();
         if (recoveryDice != null) result.sort(java.util.Comparator.comparing(action -> action.role + "\n" + action.id));
         return result;
     }
@@ -2065,103 +1627,46 @@ public final class SetupSession {
         refreshReaction(decisionTime);
     }
 
-    /** Rebuild derived accounting after the durable event history is installed. */
-    void restoreDecisionLimit(JsonArray replayEvents) { decisionLimit.restore(replayEvents); }
-
     private void recordEvent(String kind, String role, JsonValue decision) { recordEvent(kind, role, decision, null); }
 
     private NativeOutcomeCapture.Capture captureNativeOutcomes(NativeRollPresentation rollPresentation) {
-        if (compact) return new NativeOutcomeCapture().since(state.getGameLog(), lastCapturedCommand, rollPresentation);
-        return transcript == null ? new NativeOutcomeCapture.Capture(0, List.of())
-            : new NativeOutcomeCapture().since(state.getGameLog(), transcript.nativeCursor(), rollPresentation);
+        return new NativeOutcomeCapture().since(state.getGameLog(), lastCapturedCommand, rollPresentation);
     }
 
     private void recordEvent(String kind, String role, JsonValue decision, NativeRollPresentation rollPresentation) {
         NativeOutcomeCapture.Capture capture = captureNativeOutcomes(rollPresentation);
-        JsonObject snapshot = view("home", false, () -> capture.modelSyncs, false, false);
+        JsonObject snapshot = view("home", false, () -> capture.modelSyncs, false);
         if (computerPolicy != null) computerPolicy.observe(snapshot,
             reactiveDecision.pending() ? reactiveDecision.normalHome() : state.getGame().isHomePlaying());
-        if (!compact) freezeEvent(new JsonObject().add("revision", revision).add("kind", kind).add("state", snapshot));
         decisionLimit.recorded(kind, snapshot);
-        if (compact || transcript != null) {
-            announcements.decorate(capture.modelSyncs);
-            JsonArray nativeOutcomes = new JsonArray();
-            capture.modelSyncs.forEach(sync -> { blockPresentation.decorate(sync); nativeOutcomes.add(sync); });
-            if (compact) {
-                if (compactCapture != null) throw new IllegalStateException("Previous compact decision is uncommitted");
-                unfinishedMovement = new AcceptedActionPresentation().unfinishedMovement(decision);
-                lastCapturedCommand = capture.lastCommandNr;
-                capturedCommandCount = state.getGameLog().size();
-                Game game = state.getGame();
-                Format4Records.MatchSides sides = new Format4Records.MatchSides(matchId,
-                    new Format4Records.NativeSide(game.getTeamHome().getId(), game.getTeamHome().getCoach()),
-                    new Format4Records.NativeSide(game.getTeamAway().getId(), game.getTeamAway().getCoach()));
-                Format4Records.Captured captured = format4.capture(committedFormat4, snapshot,
-                    System.currentTimeMillis(), kind, role, decision, nativeOutcomes, sides, phases.finish(matchId, revision, !isComplete()));
-                pendingFormat4 = captured.baseline();
-                compactCapture = new CompactMatchWrite.Capture(revision, lastCapturedCommand,
-                    ordered(nativeOutcomes).toString(), captured.encoded(), compactTurns.capture(snapshot, role));
-            } else {
-                JsonValue accepted = JsonValue.NULL;
-                if (decision.isObject()) {
-                    JsonObject publicDecision = JsonObject.readFrom(decision.toString());
-                    publicDecision.remove("computerDecision");
-                    accepted = JsonObject.readFrom(canonical(publicDecision));
-                }
-                transcript.append(revision, kind, role, Math.max(System.currentTimeMillis(), transcript.lastTime()), accepted,
-                    nativeOutcomes, snapshot, capture.lastCommandNr);
-            }
-            driveTracker.recorded(drive, snapshot.getString("phase", null), snapshot.getString("actor", null), capture.modelSyncs);
-        }
+        announcements.decorate(capture.modelSyncs);
+        JsonArray nativeOutcomes = new JsonArray();
+        capture.modelSyncs.forEach(sync -> { blockPresentation.decorate(sync); nativeOutcomes.add(sync); });
+        if (compactCapture != null) throw new IllegalStateException("Previous compact decision is uncommitted");
+        unfinishedMovement = new AcceptedActionPresentation().unfinishedMovement(decision);
+        lastCapturedCommand = capture.lastCommandNr;
+        capturedCommandCount = state.getGameLog().size();
+        Game game = state.getGame();
+        Format4Records.MatchSides sides = new Format4Records.MatchSides(matchId,
+            new Format4Records.NativeSide(game.getTeamHome().getId(), game.getTeamHome().getCoach()),
+            new Format4Records.NativeSide(game.getTeamAway().getId(), game.getTeamAway().getCoach()));
+        Format4Records.Captured captured = format4.capture(committedFormat4, snapshot,
+            System.currentTimeMillis(), kind, role, decision, nativeOutcomes, sides, phases.finish(matchId, revision, !isComplete()));
+        pendingFormat4 = captured.baseline();
+        compactCapture = new CompactMatchWrite.Capture(revision, lastCapturedCommand,
+            ordered(nativeOutcomes).toString(), captured.encoded(), compactTurns.capture(snapshot, role));
+        driveTracker.recorded(drive, snapshot.getString("phase", null), snapshot.getString("actor", null), capture.modelSyncs);
         blockPresentation.recorded();
         announcements.recorded();
     }
-	public CompletedMatch completedMatch() {
-		requireAvailable();
-        if (compact || !isComplete() || failed) throw new MatchService.Failure("NOT_COMPLETED");
-		JsonObject result = new JsonObject().add("formatVersion", chatV1 ? 3 : transcriptV2 ? 2 : 1)
-            .add("engineVersion", "ffb-3.4.0-bb2025-m3d.1").add("ruleset", document.home.team.ruleset)
-            .add("catalogVersion", document.home.team.catalogVersion).add("presetId", document.home.team.presetId)
-            .add("presetVersion", document.home.team.presetVersion).add("matchId", matchId)
-            .add("homeScore", homeScore()).add("awayScore", awayScore()).add("finalRevision", revision)
-            .add("events", JsonArray.readFrom(recoveryEvents(0)));
-		if (transcriptV2) result.add("transcript", transcript.json());
-		if (chatV1) result.add("chat", chat.json());
-        return new CompletedMatch(result, document);
-    }
-	public JsonObject transcriptPage(int from, int limit) {
-		requireAvailable();
-		if (!supportsLegacyTranscript()) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
-		return transcript.page(from, limit);
-	}
 	int chatWatermark() {
 		requireAvailable();
-		return compact ? compactHistory.chatCount() : chatV1 ? chat.size() : 0;
-	}
-	public JsonObject chatPage(int from, int limit) {
-		requireAvailable();
-		if (compact || !chatV1) throw new MatchService.Failure("CHAT_UNAVAILABLE");
-		return chat.page(from, limit);
-	}
-	public MatchChat.Outcome sendChat(String accountId, String role, String requestId, String content, long now) {
-		requireAvailable();
-		if (compact || !chatV1) throw new MatchService.Failure("CHAT_UNAVAILABLE");
-		if (isComplete()) return chat.duplicate(accountId, requestId, content);
-		if (artifactBytes() > MAX_MATCH_ARTIFACT_BYTES - MATCH_ARTIFACT_RESERVE_BYTES)
-			throw new MatchService.Failure("REPLAY_LIMIT");
-		return chat.append(accountId, role, requestId, content, revision, now);
-	}
-	private long artifactBytes() {
-		if (compact) return 0;
-		long total = replayBytes;
-		if (transcriptV2) total += transcript.bytes();
-		if (chatV1) total += chat.json().toString().getBytes(StandardCharsets.UTF_8).length;
-		return total;
+		return compactHistory.chatCount();
 	}
 	/** A revision-bound forecast; neither the engine nor the checkpoint is changed. */
 	public JsonObject routePreview(String role, int expectedRevision, JsonArray points) {
 		requireAvailable();
-		if (!routeV2) throw new MatchService.Failure("ROUTE_UNAVAILABLE");
+
 		if (expectedRevision != revision) throw new MatchService.Failure("STALE_REVISION");
 		if (failed || isComplete() || saveResume && saveResumeState.suspended())
 			throw new MatchService.Failure("ROUTE_UNAVAILABLE");
@@ -2317,7 +1822,7 @@ public final class SetupSession {
 
 	private void movementRead(String role, int expectedRevision) {
 		requireAvailable();
-		if (!routeV2 || failed || isComplete() || saveResume && saveResumeState.suspended())
+		if (failed || isComplete() || saveResume && saveResumeState.suspended())
 			throw new MatchService.Failure("ROUTE_UNAVAILABLE");
 		if (expectedRevision != revision) throw new MatchService.Failure("STALE_REVISION");
 		if (!("home".equals(role) || "away".equals(role))) throw new MatchService.Failure("AUTHORIZATION");
@@ -2354,15 +1859,6 @@ public final class SetupSession {
 		});
 		return result.toString();
 	}
-	private static final class Record {
-		final String fingerprint, code;
-		final JsonArray setupErrors;
-		Record(String fingerprint, String code) { this(fingerprint, code, null); }
-		Record(String fingerprint, String code, JsonArray setupErrors) {
-			this.fingerprint = fingerprint; this.code = code; this.setupErrors = setupErrors;
-		}
-	}
-
 	/** Remaining canonical squares after a route commit, retained through native prompts and recovery. */
 	private static final class PendingRoute {
 		final String actor, playerId, kind, targetPlayerId;
@@ -2577,21 +2073,24 @@ public final class SetupSession {
 		static final long RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000L;
 		static final long COMPUTER_RETENTION_MILLIS = 60L * 60 * 1000;
 		static final long RESUME_COUNTDOWN_QUIET_MILLIS = 5 * 60 * 1000L;
-		static final int HISTORY_LIMIT = 256;
 		long lastPlayerActivityAt;
 		long humanDecisionSince = -1L;
 		long suspendedAt = -1L;
 		boolean abandoned;
 		Proposal proposal;
-		final Map<String, Record> history = new LinkedHashMap<>();
 
 		SaveResumeState(long now) { lastPlayerActivityAt = now; }
 
 		SaveResumeState(JsonObject json) {
+			if (json.get("history") != null) {
+				// Older format-4 snapshots included a copy of the indexed save receipts.
+				json.get("history").asArray();
+				json = new JsonObject(json).remove("history");
+			}
 			if (json.get("humanDecisionSince") == null)
-				exact(json, "lastPlayerActivityAt", "suspendedAt", "abandoned", "proposal", "history");
+				exact(json, "lastPlayerActivityAt", "suspendedAt", "abandoned", "proposal");
 			else {
-				exact(json, "lastPlayerActivityAt", "humanDecisionSince", "suspendedAt", "abandoned", "proposal", "history");
+				exact(json, "lastPlayerActivityAt", "humanDecisionSince", "suspendedAt", "abandoned", "proposal");
 				humanDecisionSince = json.get("humanDecisionSince").asLong();
 				if (humanDecisionSince < 0) throw new IllegalArgumentException("Invalid human decision clock");
 			}
@@ -2603,14 +2102,6 @@ public final class SetupSession {
 			if (abandoned && proposal != null) throw new IllegalArgumentException("Abandoned match cannot have a proposal");
 			if (proposal != null && ((suspendedAt >= 0) != "RESUME".equals(proposal.intent)))
 				throw new IllegalArgumentException("Save/resume proposal does not match suspension state");
-			for (JsonValue item : json.get("history").asArray()) {
-				JsonObject entry = item.asObject();
-				exact(entry, "key", "fingerprint", "code");
-				String key = entry.get("key").asString();
-				if (!key.matches("(home|away)\\n[A-Za-z0-9_-]{1,100}") || !"ACCEPTED".equals(entry.getString("code", null))
-					|| history.put(key, new Record(entry.get("fingerprint").asString(), "ACCEPTED")) != null) throw new IllegalArgumentException("Invalid save request history");
-			}
-			if (history.size() > HISTORY_LIMIT) throw new IllegalArgumentException("Save request history limit");
 		}
 
 		boolean certifiesComputerWait(long now) {
@@ -2666,15 +2157,9 @@ public final class SetupSession {
 			return proposal == null ? 0L : proposal.expiresAt;
 		}
 
-		JsonObject json() {
-			JsonArray entries = new JsonArray();
-			history.forEach((key, entry) -> entries.add(new JsonObject().add("key", key).add("fingerprint", entry.fingerprint).add("code", entry.code)));
-			return summaryJson().set("history", entries);
-		}
-
 		JsonObject summaryJson() {
 			JsonObject result = new JsonObject().add("lastPlayerActivityAt", lastPlayerActivityAt).add("suspendedAt", suspendedAt).add("abandoned", abandoned)
-				.add("proposal", proposal == null ? JsonValue.NULL : proposal.json()).add("history", new JsonArray());
+				.add("proposal", proposal == null ? JsonValue.NULL : proposal.json());
 			if (humanDecisionSince >= 0) result.add("humanDecisionSince", humanDecisionSince);
 			return result;
 		}

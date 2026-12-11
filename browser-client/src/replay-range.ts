@@ -5,34 +5,22 @@ import { decodeMatchAnnouncements } from './match-announcements.ts';
 import { matchTeamName } from './match-team-name.ts';
 import { decodeSetupStateValue } from './setup-protocol.ts';
 import type { ReplayHistoryInfo } from './result-protocol.ts';
-import type { TranscriptPage, TranscriptRecord } from './transcript-protocol.ts';
-import { TranscriptHistory } from './transcript-history.ts';
+import type { TranscriptRecord } from './transcript-protocol.ts';
 
 export const replayPageSize = 8;
 
 type Reads = {
-  transcript: (from: number, limit: number) => Promise<TranscriptPage>;
   records: (cursor: { from: number } | { target: number }, limit: number) => Promise<MatchRecordPage>;
 };
 
 /** Read just the requested window, assembling compact views from the nearest keyframe. */
 export async function readReplayRange(reads: Reads, total: number, from: number, end: number,
-  names: ReplayHistoryInfo, compact: boolean): Promise<TranscriptRecord[]> {
+  names: ReplayHistoryInfo): Promise<TranscriptRecord[]> {
   const records: TranscriptRecord[] = [];
-  const progress = (page: TranscriptPage | MatchRecordPage) => {
+  const progress = (page: MatchRecordPage) => {
     if (page.total !== total || page.next <= page.from) throw Error('Incomplete replay history');
     return page.next;
   };
-  if (!compact) {
-    const history = new TranscriptHistory(from);
-    for (let cursor = from; cursor < end;) {
-      const page = await reads.transcript(cursor, Math.min(end - cursor, replayPageSize));
-      cursor = progress(page);
-      if (!history.accept(page)) throw Error('Incomplete replay history');
-    }
-    return history.records;
-  }
-
   // The keyframe holds the settled board, while the anchor record still owns its dice and log.
   let page = await reads.records({ target: from }, Math.min(end - from, replayPageSize));
   const frame = page.keyframe!;

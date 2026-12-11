@@ -155,7 +155,7 @@ class PassPromptRecoveryTest {
 	}
 
 	private SetupSession restore(BogrukEngineFixture fixture) {
-		SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+		SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
 		assertSameCoachViews(fixture.session, restored);
 		return restored;
 	}
@@ -185,7 +185,7 @@ class PassPromptRecoveryTest {
 	}
 
 	private JsonObject checkpoint(SetupSession session) {
-		return JsonObject.readFrom(session.recoveryArtifact()).get("payload").asObject();
+		return JsonObject.readFrom(CompactSessionFixture.snapshot(session));
 	}
 
 	private JsonObject view(SetupSession session, String role) {

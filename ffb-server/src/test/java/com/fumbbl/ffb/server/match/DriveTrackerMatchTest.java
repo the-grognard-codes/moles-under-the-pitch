@@ -42,6 +42,7 @@ class DriveTrackerMatchTest {
         GameState nativeState = sessionField(session, "state", GameState.class);
         nativeState.getDiceRoller().setRecoveryRoll(sides -> Math.min(sides, die));
         JsonObject live = view(session, "home");
+        CanonicalJson canonical = new CanonicalJson();
         JsonArray baseline = baseline(kickoffEvent);
         DriveTrackerPresentation.Summary carried = null;
         SetupSession continuing = null;
@@ -53,9 +54,9 @@ class DriveTrackerMatchTest {
             assertEquals(revision, live.getInt("revision", -1));
             JsonValue tracker = tracker(live);
             assertEquals(baseline.get(revision), tracker, "Main projection at revision " + revision);
-            JsonObject record = session.transcriptPage(revision, 1).get("records").asArray().get(0).asObject();
+            JsonObject record = CompactSessionFixture.transcriptPage(session, revision, 1).get("records").asArray().get(0).asObject();
             JsonObject recordedView = record.get("state").asObject();
-            assertEquals(tracker, tracker(recordedView), "Recorded projection at revision " + revision);
+            assertEquals(canonical.encode(tracker, 1024), canonical.encode(tracker(recordedView), 1024), "Recorded projection at revision " + revision);
             JsonArray outcomes = record.get("native").asArray();
             collectReports(outcomes, observedReports);
 
@@ -74,7 +75,7 @@ class DriveTrackerMatchTest {
             assertEquals(tracker, carriedProjection == null ? JsonValue.NULL : carriedProjection,
                 "Summary-only projection at revision " + revision);
 
-            SetupSession restored = new SetupSession(fixture.server, fixture.document, session.recoveryArtifact());
+            SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, session);
             assertEquals(carried, summary(restored), "Checkpoint summary at revision " + revision);
             for (String role : new String[] { "home", "away" })
                 assertEquals(tracker, tracker(view(restored, role)), "Restored " + role + " revision " + revision);
@@ -115,18 +116,12 @@ class DriveTrackerMatchTest {
         assertTrue(continuedToVisibleTracker, "The match restored at touchdown continued to a visible tracker");
         assertEquals(Set.of("kickoffResult", "secretWeaponBan", "knockoutRecovery"), observedReports);
 
-        JsonObject completed = JsonObject.readFrom(session.completedMatch().json());
-        JsonArray replay = completed.get("events").asArray();
-        JsonArray records = completed.get("transcript").asObject().get("records").asArray();
-        CanonicalJson canonical = new CanonicalJson();
-        assertEquals(baseline.size(), replay.size());
-        assertEquals(baseline.size(), records.size());
-        for (int revision = 0; revision < replay.size(); revision++) {
-            String expected = canonical.encode(baseline.get(revision), 1024);
-            assertEquals(expected, canonical.encode(tracker(replay.get(revision).asObject().get("state").asObject()), 1024),
-                "Completed replay event " + revision);
-            assertEquals(expected, canonical.encode(tracker(records.get(revision).asObject().get("state").asObject()), 1024),
-                "Completed replay transcript revision " + revision);
+        for (int from = 0; from < baseline.size();) {
+            JsonObject page = CompactSessionFixture.transcriptPage(session, from, 8);
+            for (JsonValue item : page.get("records").asArray()) {
+                JsonObject record = item.asObject();
+                assertEquals(canonical.encode(baseline.get(from++), 1024), canonical.encode(tracker(record.get("state").asObject()), 1024));
+            }
         }
     }
 

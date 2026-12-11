@@ -429,7 +429,7 @@ class SetupApplicationReadOnlyLoadTest {
 		fixture.now.addAndGet(1000);
 		application.expireReactiveDecisions();
 		assertEquals(1, application.lifecycleMetrics().getInt("idleReleases", 0));
-		JsonObject storedView = JsonObject.readFrom(fixture.recovery.record.json).get("payload").asObject()
+		JsonObject storedView = JsonObject.readFrom(fixture.recovery.record.json)
 			.get(computerRole + "View").asObject();
 		for (int index = 0; index < 3; index++) {
 			SetupApplication.HandleOutcome load = application.handleComputerWithOutcome(computerRole, fixture.load());
@@ -480,7 +480,7 @@ class SetupApplicationReadOnlyLoadTest {
 	}
 
 	private JsonObject retainedSave(Fixture fixture) {
-		return JsonObject.readFrom(fixture.recovery.record.json).get("payload").asObject().get("saveResume").asObject();
+		return JsonObject.readFrom(fixture.recovery.record.json).get("saveResume").asObject();
 	}
 
 	private String saveStatus(JsonObject state) { return state.get("saveResume").asObject().getString("status", null); }
@@ -504,7 +504,7 @@ class SetupApplicationReadOnlyLoadTest {
 			assertEquals("ACCEPTED", response.getString("code", null));
 			view = response.get("state").asObject();
 			fixture.engine.session.startSaveResumeRetention(fixture.now.get());
-			fixture.recovery.record = new RecoveryRepository.Record(fixture.id, 1, fixture.engine.session.recoveryArtifact());
+			fixture.recovery.record = new RecoveryRepository.Record(fixture.id, 1, CompactSessionFixture.snapshot(fixture.engine.session));
 		}
 		assertEquals(actor, view.getString("actor", null));
 	}
@@ -528,7 +528,7 @@ class SetupApplicationReadOnlyLoadTest {
 		String nativeJson = state(fixture.engine.session).toJsonValue(true, 0).toString();
 		fixture.engine.session.configureSkillUsePreferences(home, away);
 		assertEquals(nativeJson, state(fixture.engine.session).toJsonValue(true, 0).toString());
-		assertEquals(checkpoint, fixture.engine.session.recoveryArtifact(), "Policy references are not checkpoint state");
+		assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.engine.session), "Policy references are not checkpoint state");
 		try (MockedConstruction<RecoveryArtifactJson> codecs = mockConstruction(RecoveryArtifactJson.class,
 			withSettings().defaultAnswer(CALLS_REAL_METHODS))) {
 			SetupApplication application = fixture.application();
@@ -546,7 +546,7 @@ class SetupApplicationReadOnlyLoadTest {
 				state(resident).getGame().getTeamHome().getPlayers()[0]));
 			assertTrue(state(resident).getOptionalSkillUse().alwaysAsk(SkillUsePreferences.UseCase.DODGE_MOVEMENT,
 				state(resident).getGame().getTeamAway().getPlayers()[0]));
-			assertEquals(checkpoint, resident.recoveryArtifact(), "Loads and policy refresh leave the durable native state unchanged");
+			assertEquals(checkpoint, CompactSessionFixture.snapshot(resident), "Loads and policy refresh leave the durable native state unchanged");
 		}
 	}
 
@@ -574,7 +574,7 @@ class SetupApplicationReadOnlyLoadTest {
 			assertEquals(3, codecs.constructed().size());
 			JsonObject afterRestart = fixture.application().handle("home", fixture.load()).get("state").asObject();
 			assertEquals("ACTIVE", afterRestart.get("saveResume").asObject().getString("status", null));
-			assertTrue(JsonObject.readFrom(fixture.recovery.record.json).get("payload").asObject()
+			assertTrue(JsonObject.readFrom(fixture.recovery.record.json)
 				.get("saveResume").asObject().get("proposal").isNull());
 		}
 	}
@@ -628,7 +628,7 @@ class SetupApplicationReadOnlyLoadTest {
 			id = engine.document.matchId;
 			initial = engine.advanceToTurn();
 			engine.session.startSaveResumeRetention(now.get());
-			recovery = new MemoryRecovery(id, engine.session.recoveryArtifact());
+			recovery = new MemoryRecovery(id, CompactSessionFixture.snapshot(engine.session));
 			when(matches.load("home", id)).thenReturn(new MatchService.Result(engine.document, false));
 			when(matches.load("away", id)).thenReturn(new MatchService.Result(engine.document, false));
 			when(matches.loadForSetup("home", id)).thenReturn(new MatchService.Result(engine.document, false));

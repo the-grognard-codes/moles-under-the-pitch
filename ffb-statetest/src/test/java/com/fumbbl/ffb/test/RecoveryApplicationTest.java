@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.eclipsesource.json.JsonObject;
 import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.match.MatchHistory;
@@ -138,8 +140,8 @@ class RecoveryApplicationTest {
 		for (int index = 0; index < 2; index++) {
 			Fixture fixture = fixture();
 			new com.fumbbl.ffb.server.match.JdbcMatchRepository(connections::open).insert(fixture.repository.rows.get(fixture.id));
-			SetupSession initial = new SetupSession(new TestServer().getServer(), fixture.matches.load("home", fixture.id).document, -10 - index, true, true);
-			records.add(new RecoveryRepository.Record(fixture.id, 1, initial.recoveryArtifact()));
+			SetupSession initial = new CompactSessionFixture(new TestServer().getServer(), fixture.matches.load("home", fixture.id).document, -10 - index, true, false);
+			records.add(new RecoveryRepository.Record(fixture.id, 1, CompactSessionFixture.snapshot(initial)));
 		}
 		java.util.concurrent.ExecutorService writers = java.util.concurrent.Executors.newFixedThreadPool(2);
 		java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);

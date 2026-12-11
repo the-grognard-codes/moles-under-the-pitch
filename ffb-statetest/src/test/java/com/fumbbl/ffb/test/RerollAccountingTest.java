@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.LeaderState;
@@ -181,7 +183,7 @@ class RerollAccountingTest {
 	}
 	private JsonArray reports(SetupSession session, int revision) {
 		JsonArray reports = new JsonArray();
-		for (JsonValue sync : session.transcriptPage(revision, 1).get("records").asArray().get(0).asObject().get("native").asArray())
+		for (JsonValue sync : CompactSessionFixture.transcriptPage(session, revision, 1).get("records").asArray().get(0).asObject().get("native").asArray())
 			for (JsonValue report : sync.asObject().get("reportList").asObject().get("reports").asArray())
 				if (report.asObject().getString("reportId", "").equals("reRoll") || report.asObject().getString("reportId", "").equals("mascotUsed") || report.asObject().getString("reportId", "").equals("pickUpRoll")) reports.add(report);
 		return reports;

@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import com.fumbbl.ffb.server.GameState;
@@ -39,8 +41,8 @@ class RecoveryArtifactInspectionTest {
 		MatchDocument frozen = new MatchJson().decode(document.toString(), document.get("documentVersion").asInt());
 		if (checkpoint.get("payload").asObject().getInt("recoveryVersion", -1) == 1)
 			assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-				() -> new SetupSession(server.getServer(), frozen, checkpoint.toString())).code);
-		else new SetupSession(server.getServer(), frozen, checkpoint.toString());
+				() -> new CompactSessionFixture(server.getServer(), frozen, checkpoint.toString())).code);
+		else new CompactSessionFixture(server.getServer(), frozen, checkpoint.toString());
 	}
 
 	private void diff(JsonValue a, JsonValue b, String path, List<String> differences) {

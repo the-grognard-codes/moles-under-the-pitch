@@ -65,7 +65,7 @@ final class CompactCoachTranscript {
         return state;
     }
 
-    private JsonObject record(JsonObject record, JsonObject state) {
+    JsonObject record(JsonObject record, JsonObject state) {
         int revision = record.get("revision").asInt();
         var decision = record.get("decision");
         if (decision instanceof JsonObject accepted && accepted.get("logPresentation") instanceof JsonObject log

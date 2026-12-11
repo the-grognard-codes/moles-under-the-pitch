@@ -28,7 +28,7 @@ import static org.mockito.Mockito.when;
 class RetainedConcessionTest {
     @Test void closedStatusRejectsDigestValidArtifactsBeyondTheNestingLimit() throws Exception {
         SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
-        JsonObject payload = JsonObject.readFrom(fixture.session.recoveryArtifact()).get("payload").asObject();
+        JsonObject payload = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
         JsonValue nested = JsonValue.NULL;
         for (int index = 0; index < 65; index++) nested = new JsonArray().add(nested);
         payload.add("concession", new JsonObject().add("completion", new JsonObject().add("nested", nested)));
@@ -39,7 +39,7 @@ class RetainedConcessionTest {
 
     @Test void acceptedTerminalConcessionAtMaximumRevisionRetainsItsExistingFullTimeRecord() throws Exception {
         SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
-        JsonObject payload = JsonObject.readFrom(fixture.session.recoveryArtifact()).get("payload").asObject();
+        JsonObject payload = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
         JsonObject base = new JsonObject();
         for (String field : Arrays.asList("half", "drive", "homeScore", "awayScore", "homeTurn", "awayTurn", "actions", "turn", "turnMode",
             "activePlayerId", "ball", "matchId", "revision", "callerRole", "phase", "actor", "prompt", "players", "weather", "homeRerolls", "awayRerolls"))
@@ -83,7 +83,7 @@ class RetainedConcessionTest {
             JsonObject request = fixture.request("concede", "old-concession", fixture.session.spectatorView());
             int originalRevision = request.getInt("expectedRevision", -1);
             if (failureMode == 3) fixture.session.apply(role, request);
-            JsonObject envelope = JsonObject.readFrom(fixture.session.recoveryArtifact());
+            JsonObject envelope = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
             JsonObject payload = envelope.get("payload").asObject().set("runtimeVersion", "retired-runtime")
                 .set("engineVersion", "retired-engine").set("replayVersion", 99);
             envelope.set("sha256", digest(payload.toString()));
@@ -143,7 +143,7 @@ class RetainedConcessionTest {
             }
             assertEquals("ACCEPTED", response.getString("code", null));
             assertEquals("FULL_TIME", response.get("state").asObject().getString("phase", null));
-            assertEquals(payload.get("native"), JsonObject.readFrom(stored.get().json).get("payload").asObject().get("native"));
+            assertEquals(payload.get("native"), JsonObject.readFrom(stored.get().json).get("native"));
             long generation = stored.get().generation;
             SetupApplication restarted = new SetupApplication(fixture.server, matches, recovery);
             assertTrue(restarted.handle(role, request).getBoolean("duplicate", false));

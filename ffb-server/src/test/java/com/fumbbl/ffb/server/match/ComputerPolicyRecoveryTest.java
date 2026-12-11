@@ -35,7 +35,7 @@ class ComputerPolicyRecoveryTest {
 
 	@Test void acceptedPolicyStateAndEngineActionCheckpointTogetherAndExactRetriesDoNotAdvanceEither() throws Exception {
 		BogrukEngineFixture fixture = new BogrukEngineFixture("human", "orc", 42);
-		MemoryRecovery recovery = new MemoryRecovery(fixture.document.matchId, fixture.session.recoveryArtifact());
+		MemoryRecovery recovery = new MemoryRecovery(fixture.document.matchId, CompactSessionFixture.snapshot(fixture.session));
 		MatchService matches = mock(MatchService.class);
 		when(matches.load("away", fixture.document.matchId)).thenReturn(new MatchService.Result(fixture.document, false));
 		when(matches.loadForSetup("away", fixture.document.matchId)).thenReturn(new MatchService.Result(fixture.document, false));

@@ -20,13 +20,12 @@ final class MatchRowSummaryReader {
 			retention.isNull() ? null : new SetupSession.SaveResumeState(retention.asObject()), json.get("reactionDeadline").asLong());
 	}
 
-	Map<String, MatchRowSummary.Stored> read(Connection db, boolean compact, List<String> ids, LobbyReadBudget budget) throws SQLException {
+	Map<String, MatchRowSummary.Stored> read(Connection db, List<String> ids, LobbyReadBudget budget) throws SQLException {
 		budget.entries(ids.size());
 		var result = new LinkedHashMap<String, MatchRowSummary.Stored>();
 		if (ids.isEmpty()) return result;
 		var batch = new LobbyReadQuery();
-		String source = compact ? "FROM compact_state s WHERE storage_version=4 AND "
-			: "FROM ffb_recovery_summary s JOIN ffb_match_recovery r ON r.matchid=s.match_id AND r.generation=s.generation WHERE ";
+		String source = "FROM compact_state s WHERE storage_version=4 AND ";
 		try (var query = db.prepareStatement("SELECT s.match_id,s.generation,s.summary " + source
 			+ "OCTET_LENGTH(s.summary)<=4096 AND s.match_id IN (" + batch.slots(ids) + ")")) {
 			batch.bind(query, ids);

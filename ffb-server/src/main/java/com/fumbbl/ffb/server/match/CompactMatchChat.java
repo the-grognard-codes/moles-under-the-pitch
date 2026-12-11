@@ -16,10 +16,10 @@ import java.time.Clock;
 final class CompactMatchChat {
     private static final String MESSAGE_COLUMNS = "chat_index,at_ms,revision,author_id,author_role,message_text,spectator_number";
     private static final String TAIL = "FROM compact_chat WHERE match_id=? ORDER BY chat_index DESC LIMIT 1";
-    private final JdbcRecoveryRepository.Connections connections;
+    private final JdbcMatchRepository.Connections connections;
     private final ChatRules rules = new ChatRules();
 
-    CompactMatchChat(JdbcRecoveryRepository.Connections connections) {
+    CompactMatchChat(JdbcMatchRepository.Connections connections) {
         this.connections = connections;
     }
 

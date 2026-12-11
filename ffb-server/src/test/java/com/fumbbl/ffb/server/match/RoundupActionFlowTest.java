@@ -135,7 +135,7 @@ class RoundupActionFlowTest {
                 scenario.fixture.request("action", "ordered-pair", declared).add("actionId", option.get("actionId")))
                 .get("state").asObject();
             assertEquals(first, rolled.get("blockContext").asObject().get("blocks").asArray().get(0).asObject().getString("targetPlayerId", null));
-            SetupSession restored = new SetupSession(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session.recoveryArtifact());
+            SetupSession restored = CompactSessionFixture.restart(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session);
             List<String> pushed = new ArrayList<>();
             for (int index = 0; index < 16 && rolled.get("blockContext") != null; index++) {
                 JsonObject choice = resolution(rolled);
@@ -209,7 +209,7 @@ class RoundupActionFlowTest {
                 scenario.fixture.request("action", "both-down-targets", declared).add("actionId", option.get("actionId")))
                 .get("state").asObject();
             SetupSession session = recover
-                ? new SetupSession(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session.recoveryArtifact())
+                ? CompactSessionFixture.restart(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session)
                 : scenario.fixture.session;
             List<String> resolved = new ArrayList<>();
             List<String> pushed = new ArrayList<>();
@@ -228,10 +228,10 @@ class RoundupActionFlowTest {
                     .add("actionId", choice.get("id"))).get("state").asObject();
                 if (recover) {
                     try {
-                        session = new SetupSession(scenario.fixture.server, scenario.fixture.document, session.recoveryArtifact());
+                        session = CompactSessionFixture.restart(scenario.fixture.server, scenario.fixture.document, session);
                     } catch (MatchService.Failure failure) {
                         String evidencePath = System.getProperty("roundup.bothDownRecovery");
-                        if (evidencePath != null) Files.write(Paths.get(evidencePath), session.recoveryArtifact().getBytes(StandardCharsets.UTF_8));
+                        if (evidencePath != null) Files.write(Paths.get(evidencePath), CompactSessionFixture.snapshot(session).getBytes(StandardCharsets.UTF_8));
                         throw new AssertionError("Recovery after " + choice + "; reverse=" + reverse
                             + ", second=" + secondFace + ", Block=" + blockControl
                             + ", revision=" + rolled.getInt("revision", -1), failure);
@@ -258,7 +258,7 @@ class RoundupActionFlowTest {
     private boolean hasArmorReport(SetupSession session, String defenderId, int afterRevision) {
         int cursor = 0;
         do {
-            JsonObject page = session.transcriptPage(cursor, 8);
+            JsonObject page = CompactSessionFixture.transcriptPage(session, cursor, 8);
             for (JsonValue record : page.get("records").asArray()) {
                 if (record.asObject().get("state").asObject().getInt("revision", -1) <= afterRevision) continue;
                 for (JsonValue sync : record.asObject().get("native").asArray()) {

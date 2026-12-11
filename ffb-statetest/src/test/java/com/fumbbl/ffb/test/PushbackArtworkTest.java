@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.Weather;
@@ -53,7 +55,7 @@ class PushbackArtworkTest {
 			MatchDocument document = new MatchDocument("00000000-0000-0000-0000-000000000113", 3, "home",
 				MatchDocument.Lifecycle.ACTIVATED, new MatchDocument.Member("home", "home", frozen(catalog, "home", "human")),
 				new MatchDocument.Member("away", "away", frozen(catalog, "away", "orc")));
-			SetupSession session = new SetupSession(new TestServer().getServer(), document, -2);
+			SetupSession session = new CompactSessionFixture(new TestServer().getServer(), document, -2, false, false);
 			state.attachTo(session);
 			TestRolls.on(state).block("pow").armor(2, 2);
 			perform(session, "selectBlock");

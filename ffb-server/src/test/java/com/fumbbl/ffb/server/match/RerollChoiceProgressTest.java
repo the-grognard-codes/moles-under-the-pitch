@@ -66,7 +66,7 @@ class RerollChoiceProgressTest {
 		nativeState.getStepStack().push(step);
 		nativeState.startNextStep();
 		assertTrue(game.getDialogParameter() instanceof DialogReRollPropertiesParameter);
-		SetupSession session = restore ? new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact()) : fixture.session;
+		SetupSession session = restore ? CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session) : fixture.session;
 		nativeState = (GameState) field.get(session);
 		game = nativeState.getGame();
 		if (preferences) session.configureSkillUsePreferences(SkillUsePreferences.defaults(), SkillUsePreferences.defaults());

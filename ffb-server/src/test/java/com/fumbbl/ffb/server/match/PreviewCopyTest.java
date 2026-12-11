@@ -103,13 +103,13 @@ class PreviewCopyTest {
         Pitch pitch = new Pitch();
         GameState live = pitch.fixture.state;
         int size = live.getGameLog().size();
-        long epoch = live.getGameLog().recoveryEpoch();
+        String log = live.getGameLog().toJsonValue().toString();
 
         GameState copy = (GameState) PreviewCopyFixture.blockCopy().invoke(new BlockPreviewPresentation(live));
         assertEquals(0, copy.getGameLog().size());
         assertNotNull(copy.getGame().getRules().getSkillFactory().forName("Jump Up").getSkillBehaviour());
         assertEquals(size, live.getGameLog().size());
-        assertEquals(epoch, live.getGameLog().recoveryEpoch());
+        assertEquals(log, live.getGameLog().toJsonValue().toString());
     }
 
     @Test void plannedTransferCopiesWithoutTheLogAndLeavesTheLiveLogIntact() throws Exception {
@@ -117,7 +117,7 @@ class PreviewCopyTest {
         GameState live = pitch.fixture.state;
         pitch.giveBallToCarrier();
         int size = live.getGameLog().size();
-        long epoch = live.getGameLog().recoveryEpoch();
+        String log = live.getGameLog().toJsonValue().toString();
 
         GameState source = spy(live);
         List<JsonObject> snapshots = new ArrayList<>();
@@ -134,7 +134,7 @@ class PreviewCopyTest {
         assertNull(snapshot.get("gameLog"), "The JSON used by the actual transfer copy must omit the log");
         assertEquals(0, pitch.fixture.restore(snapshot).getGameLog().size());
         assertEquals(size, live.getGameLog().size());
-        assertEquals(epoch, live.getGameLog().recoveryEpoch());
+        assertEquals(log, live.getGameLog().toJsonValue().toString());
     }
 
     private static GameState fullLogCopiesFrom(GameState state) {

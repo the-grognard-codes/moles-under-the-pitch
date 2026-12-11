@@ -50,7 +50,7 @@ public final class PublicMatchView {
     JsonObject recordedFacts(JsonObject source) {
         JsonObject result = fields.scalars(source, "matchId", "revision", "phase", "half", "drive", "turn", "homeTurn", "awayTurn", "turnMode",
             "homeScore", "awayScore", "weather", "actor", "decisionKind", "activePlayerId", "activePlayerAction",
-            "homeTeamName", "awayTeamName", "homeRerolls", "awayRerolls", "stopReason");
+            "homeTeamName", "awayTeamName", "homeRerolls", "awayRerolls");
         fields.object(source, result, "phaseCursor", cursor -> fields.scalars(cursor, "phase", "team", "half", "turn"));
         for (String side : new String[] {"home", "away"}) {
             fields.object(source, result, side + "TeamArt", art -> {

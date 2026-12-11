@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.server.match.SetupSession;
 
@@ -59,7 +61,7 @@ class DiceProjectionTest {
 			for (JsonValue item : chosen.get("actions").asArray()) assertFalse(item.asObject().getString("kind", "").equals("blockDie"));
 			JsonArray reports = new JsonArray();
 			JsonArray reportIds = new JsonArray();
-			for (JsonValue record : session.transcriptPage(0, 8).get("records").asArray())
+			for (JsonValue record : CompactSessionFixture.transcriptPage(session, 0, 8).get("records").asArray())
 				for (JsonValue sync : record.asObject().get("native").asArray())
 					for (JsonValue report : sync.asObject().get("reportList").asObject().get("reports").asArray()) {
 						String id = report.asObject().getString("reportId", "");

@@ -47,7 +47,7 @@ class SetupApplicationTranscriptTest {
         var engine = new SetupSessionMovementTest.Fixture(0, true);
         String id = engine.document.matchId;
         engine.session.startSaveResumeRetention(System.currentTimeMillis());
-        var recovery = new MemoryRecovery(new RecoveryRepository.Record(id, 1, engine.session.recoveryArtifact()));
+        var recovery = new MemoryRecovery(new RecoveryRepository.Record(id, 1, CompactSessionFixture.snapshot(engine.session)));
         MatchService matches = mock(MatchService.class);
         for (String role : new String[] { "home", "away" }) {
             var result = new MatchService.Result(engine.document, false);
@@ -86,7 +86,7 @@ class SetupApplicationTranscriptTest {
 
         var patch = new MatchViewPatch();
         var canonical = new CanonicalJson();
-        JsonObject reconstructed = session.transcriptPage(firstBase, 1).get("records").asArray().get(0)
+        JsonObject reconstructed = CompactSessionFixture.transcriptPage(session, firstBase, 1).get("records").asArray().get(0)
             .asObject().get("state").asObject();
         var authorizationChecks = new AtomicInteger();
         clearInvocations(matches);

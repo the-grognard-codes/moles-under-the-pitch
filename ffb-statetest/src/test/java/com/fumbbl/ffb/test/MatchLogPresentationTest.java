@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.model.RosterPlayer;
@@ -275,7 +277,7 @@ class MatchLogPresentationTest {
     }
     SetupSession session(GameState state) throws Exception {
         SetupSession session = new SetupSessionTest().session(11, true);
-        state.initCommandNrGenerator(JsonObject.readFrom(session.recoveryArtifact()).get("payload").asObject().get("transcript").asObject().getInt("nativeCursor", 0));
+        state.initCommandNrGenerator(JsonObject.readFrom(CompactSessionFixture.snapshot(session)).getInt("lastCapturedCommand", 0));
         Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session, state);
         return session;
     }
@@ -297,7 +299,7 @@ class MatchLogPresentationTest {
     }
     JsonArray records(SetupSession session) {
         JsonArray all = new JsonArray(); int next = 0;
-        do { JsonObject page = session.transcriptPage(next, 8); for (JsonValue value : page.get("records").asArray()) all.add(value);
+        do { JsonObject page = CompactSessionFixture.transcriptPage(session, next, 8); for (JsonValue value : page.get("records").asArray()) all.add(value);
             next = page.getInt("next", 0); if (next == page.getInt("total", 0)) break; } while (true);
         return all;
     }

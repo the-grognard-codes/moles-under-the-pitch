@@ -4,13 +4,16 @@ import { decodeMatchResult } from '../src/result-protocol.ts';
 import { kickoffCodes, weatherCodes } from '../src/match-announcements.ts';
 
 const state = { matchId: '12345678-1234-1234-1234-123456789abc', revision: 7, callerRole: 'home', phase: 'FULL_TIME', actor: 'home', prompt: null, players: [], weather: 'NICE', homeRerolls: 0, awayRerolls: 0, actions: [], turn: 8, turnMode: 'FULL_TIME', ball: null, activePlayerId: null, half: 2, homeTurn: 8, awayTurn: 8, homeScore: 2, awayScore: 1, drive: 3 };
-const result = { formatVersion: 1, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: 'bb2025-human-2026-09-08.1', presetId: 'human-exhibition-1150', presetVersion: 'bb2025-human-2026-09-08.1', matchId: state.matchId, homeScore: 2, awayScore: 1, finalRevision: 7, eventCount: 8 };
-const response = { version: 1, type: 'matchResult', requestId: 'load', code: 'ACCEPTED', result, event: null };
-test('oversized historical replay returns a definitive size-limit rejection', () => {
-  assert.equal(decodeMatchResult(JSON.stringify({ ...response, code: 'MATCH_SIZE_LIMIT', result: null })).code, 'MATCH_SIZE_LIMIT');
-  assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, code: 'MATCH_SIZE_LIMIT' })));
+const result = { formatVersion: 4, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: 'bb2025-human-2026-09-08.1', presetId: 'human-exhibition-1150', presetVersion: 'bb2025-human-2026-09-08.1', matchId: state.matchId, homeScore: 2, awayScore: 1, finalRevision: 7, eventCount: 8 };
+const catalogue = (codes: string[]) => Object.fromEntries(codes.map(code => [code, { headline: code, reason: 'Rules text' }]));
+const history = { homeName: 'Home', awayName: 'Away', players: {}, turns: [], announcements: { kickoff: catalogue(kickoffCodes), weather: catalogue(weatherCodes) } };
+const response = { history, version: 1, type: 'matchResult', requestId: 'load', code: 'ACCEPTED', result, event: null };
+test('rejects retired event artifacts and an inline event on a compact result', () => {
+  for (const formatVersion of [1, 2, 3, 5]) {
+    assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, result: { ...result, formatVersion } })));
+  }
+  assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, event: { revision: 7, kind: 'FULL_TIME', state } })));
 });
-test('decodes a terminal result and first/last bounded native replay events', () => { assert.equal(decodeMatchResult(JSON.stringify(response)).result?.eventCount, 8); const first = decodeMatchResult(JSON.stringify({ ...response, requestId: 'first', event: { revision: 0, kind: 'START', state: { ...state, revision: 0, phase: 'PLAY' } } })); assert.equal(first.event?.revision, 0); const replay = decodeMatchResult(JSON.stringify({ ...response, requestId: 'replay', event: { revision: 7, kind: 'FULL_TIME', state } })); assert.equal(replay.event?.state.phase, 'FULL_TIME'); });
 test('decodes results from all frozen Human catalog versions', () => {
   const previous = 'bb2025-human-2026-09-24.1';
   const current = 'bb2025-human-2026-09-25.1';
@@ -24,18 +27,13 @@ test('accepts the shared Human and Orc exhibition result version', () => {
   assert.equal(decodeMatchResult(JSON.stringify({ ...response, result: shared })).result?.catalogVersion, version);
   assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, result: { ...shared, presetId: 'human-exhibition-1150' } })));
 });
-test('accepts transcript and chat completed matches while rejecting unknown future formats', () => {
-  assert.equal(decodeMatchResult(JSON.stringify({ ...response, result: { ...result, formatVersion: 2 } })).result?.formatVersion, 2);
-  assert.equal(decodeMatchResult(JSON.stringify({ ...response, result: { ...result, formatVersion: 3 } })).result?.formatVersion, 3);
-  assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, result: { ...result, formatVersion: 4 } })));
-});
 test('fails closed for metadata, event and rejected-response inconsistencies', () => { assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, result: { ...result, extra: true } }))); assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, event: { revision: 7, kind: 'FULL_TIME', state: { ...state, actions: [{ id: 'a', label: 'a', actor: 'home', kind: 'a' }] } } }))); assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, code: 'NOT_COMPLETED' }))); });
 
 test('accepts the maximum recorded history and reports unsupported formats explicitly', () => {
-  assert.equal(decodeMatchResult(JSON.stringify({ ...response, result: { ...result, finalRevision: 8192, eventCount: 8193 } })).result?.eventCount, 8193);
-  assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, result: { ...result, finalRevision: 8193, eventCount: 8194 } })));
+  assert.equal(decodeMatchResult(JSON.stringify({ ...response, result: { ...result, finalRevision: 2_147_483_646, eventCount: 2_147_483_647 } })).result?.eventCount, 2_147_483_647);
+  assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, result: { ...result, finalRevision: 2_147_483_647, eventCount: 2_147_483_648 } })));
   assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, result: { ...result, engineVersion: 'future' } })));
-  assert.equal(decodeMatchResult(JSON.stringify({ ...response, code: 'REPLAY_UNSUPPORTED', result: null })).code, 'REPLAY_UNSUPPORTED');
+  assert.equal(decodeMatchResult(JSON.stringify({ ...response, code: 'REPLAY_UNSUPPORTED', history: undefined, result: null })).code, 'REPLAY_UNSUPPORTED');
 });
 
 test('compact results carry only a bounded, ordered first-play index and a bounded name lookup', () => {

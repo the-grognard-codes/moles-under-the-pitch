@@ -47,7 +47,6 @@ class JdbcHealthyWorkerMariaDbTest {
 		exercise(true);
 	}
 	private void exercise(boolean realProvider) throws Exception {
-		boolean measureLegacyTail = !realProvider && Boolean.parseBoolean(System.getenv("JDBC_BOUNDS_LEGACY_TAIL"));
 		String base = System.getenv("JDBC_BOUNDS_TEST_URL"), password = System.getenv("JDBC_BOUNDS_TEST_PASSWORD");
 		Assumptions.assumeTrue(base != null && password != null, "Explicit synthetic JDBC bounds database required");
 		if (!base.matches("jdbc:mariadb://127\\.0\\.0\\.1:[0-9]+/ffb_jdbc_bounds_test")) throw new IllegalArgumentException("Only synthetic JDBC bounds schema allowed");
@@ -68,8 +67,6 @@ class JdbcHealthyWorkerMariaDbTest {
 		FantasyFootballServer nativeServer = new FantasyFootballServer(ServerMode.STANDALONE, new Properties());
 		nativeServer.setDebugLog(new DebugLog(nativeServer, logs.resolve("synthetic-worker.log").toFile(), logs.toFile(), 1));
 		nativeServer.setCommunication(new ServerCommunication(nativeServer));
-		LegacyTailWorkerBenchmark legacyTail = measureLegacyTail
-			? new LegacyTailWorkerBenchmark(nativeServer, Boolean.parseBoolean(System.getenv("JDBC_BOUNDS_LEGACY_TAIL_MIXED"))) : null;
 		try {
 		try (Connection connection = DriverManager.getConnection(url, "root", password); Statement sql = connection.createStatement()) {
 			sql.execute("CREATE TABLE ffb_local_schema(version INT PRIMARY KEY)"); sql.execute("INSERT INTO ffb_local_schema VALUES (7)");
@@ -83,11 +80,11 @@ class JdbcHealthyWorkerMariaDbTest {
 			sql.executeUpdate("INSERT INTO ffb_v2_account_scope VALUES ('" + HOME + "','PLAYER'),('" + HOME + "','SPECTATOR'),('" + AWAY + "','PLAYER'),('" + AWAY + "','SPECTATOR')");
 		}
 		// Record a separate complete native warmup; do not disguise JVM/class warmup as steady-state p99.
-		int matches = measureLegacyTail ? LegacyTailWorkerBenchmark.MEASURED_MATCHES : 20;
+		int matches = 20;
 		for (int repeat = -1; repeat < matches; repeat++) {
 			SetupSessionMovementTest.Fixture engine = new SetupSessionMovementTest.Fixture(0, true);
 			engine.advanceToTurn(); engine.session.startSaveResumeRetention(System.currentTimeMillis());
-			String initial = engine.session.recoveryArtifact();
+			String initial = CompactSessionFixture.snapshot(engine.session);
 			String fixtureDirectory = System.getenv("JDBC_BOUNDS_FIXTURE_DIRECTORY");
 			if (fixtureDirectory != null) {
 				Path directory = Path.of(fixtureDirectory); if (!directory.isAbsolute()) throw new IllegalArgumentException("Fixture directory must be absolute");
@@ -136,40 +133,32 @@ class JdbcHealthyWorkerMariaDbTest {
 				AuthenticatedPrincipal home = realProvider ? requestScope.within(() -> verifier.authenticate(homeBearer)) : new AuthenticatedPrincipal(HOME, EnumSet.of(ApplicationScope.PLAYER, ApplicationScope.SPECTATOR), expires, "synthetic", "home");
 				AuthenticatedPrincipal away = realProvider ? requestScope.within(() -> verifier.authenticate(awayBearer)) : new AuthenticatedPrincipal(AWAY, EnumSet.of(ApplicationScope.PLAYER, ApplicationScope.SPECTATOR), expires, "synthetic", "away");
 				assertEquals(HOME, home.accountId()); assertEquals(AWAY, away.accountId());
-				if (legacyTail != null) {
-					legacyTail.play(repeat, application, matchService, access, home, away, engine.document.matchId);
-				} else {
-					CaptureRequestProbe.Publication publication = requestScope.publication(access, application, home, engine.document.matchId, publicationPeers);
-					JsonObject[] current = {engine.session.reply("load", "ACCEPTED", false, "home").get("state").asObject()};
-					for (int index = 0; index < 43; index++) {
-						JsonObject request = load(engine.document.matchId, "healthy-load-" + index);
-						JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, home, request, current, realProvider);
-						if (index >= 3 && repeat >= 0) loads.add(sample);
-						else warmupLoads.add(sample);
-					}
-					for (int index = 0; index < 10; index++) {
-						JsonObject request = action(engine.document.matchId, "healthy-action-" + index, current[0], requestScope, application);
-						AuthenticatedPrincipal principal = "home".equals(current[0].getString("actor", null)) ? home : away;
-						JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, principal, request, current, realProvider);
-						assertEquals(publicationPeers, sample.getInt("deliveries", -1));
-						if (repeat < 0) warmup.add(sample); else actions.add(sample);
-					}
-					if (realProvider) providerNanos.addAndGet(FirebaseSessionVerification.VALIDITY_NANOS); else nextProviderDelay.set(1000);
-					JsonObject request = action(engine.document.matchId, "cold-provider-action", current[0], requestScope, application);
+				CaptureRequestProbe.Publication publication = requestScope.publication(access, application, home, engine.document.matchId, publicationPeers);
+				JsonObject[] current = {engine.session.reply("load", "ACCEPTED", false, "home").get("state").asObject()};
+				for (int index = 0; index < 43; index++) {
+					JsonObject request = load(engine.document.matchId, "healthy-load-" + index);
+					JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, home, request, current, realProvider);
+					if (index >= 3 && repeat >= 0) loads.add(sample);
+					else warmupLoads.add(sample);
+				}
+				for (int index = 0; index < 10; index++) {
+					JsonObject request = action(engine.document.matchId, "healthy-action-" + index, current[0], requestScope, application);
 					AuthenticatedPrincipal principal = "home".equals(current[0].getString("actor", null)) ? home : away;
 					JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, principal, request, current, realProvider);
-					if (realProvider) assertEquals(1, sample.getInt("providerCalls", -1));
-					assertTrue(sample.getDouble("executionMs", 0) < 2000); cold.add(sample);
+					assertEquals(publicationPeers, sample.getInt("deliveries", -1));
+					if (repeat < 0) warmup.add(sample); else actions.add(sample);
 				}
+				if (realProvider) providerNanos.addAndGet(FirebaseSessionVerification.VALIDITY_NANOS); else nextProviderDelay.set(1000);
+				JsonObject request = action(engine.document.matchId, "cold-provider-action", current[0], requestScope, application);
+				AuthenticatedPrincipal principal = "home".equals(current[0].getString("actor", null)) ? home : away;
+				JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, principal, request, current, realProvider);
+				if (realProvider) assertEquals(1, sample.getInt("providerCalls", -1));
+				assertTrue(sample.getDouble("executionMs", 0) < 2000); cold.add(sample);
 				}
 			}
 			try (Connection connection = DriverManager.getConnection(url, "root", password); Statement sql = connection.createStatement()) {
 				for (String table : new String[] {"ffb_match_recovery", "ffb_prepared_matches", "ffb_v2_match_members"}) sql.executeUpdate("DELETE FROM " + table);
 			}
-		}
-		if (legacyTail != null) {
-			legacyTail.report(fixtureDigests);
-			return;
 		}
 		JsonObject report = new JsonObject().add("providerMode", realProvider ? "actual DEV Firebase Admin through production bounded transport; explicit cache misses" : "bounded provider double")
 			.add("providerDouble", realProvider ? JsonValue.NULL : JsonValue.valueOf("zero-ms healthy/cache-hit; one 1000-ms cold operation; no production Firebase controls"))

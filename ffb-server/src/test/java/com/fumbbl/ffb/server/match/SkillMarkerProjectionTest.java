@@ -89,15 +89,15 @@ class SkillMarkerProjectionTest {
     @Test void newAndLegacyRecoveryRetainMarkerFactsWithoutChangingOldRecordedProjections() {
         SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
         JsonObject before = fixture.session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
-        SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
         assertEquals(before.get("players"), restored.reply("after", "ACCEPTED", false, "home").get("state").asObject().get("players"));
         // Historical public projections intentionally lack this optional field.
-        JsonObject envelope = JsonObject.readFrom(fixture.session.recoveryArtifact());
+        JsonObject envelope = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
         stripMarkers(envelope);
         // The checksum covers canonical payload bytes, as in the existing checkpoint fixtures.
         JsonObject payload = envelope.get("payload").asObject();
         envelope.set("sha256", checksum(payload.toString()));
-        SetupSession legacy = new SetupSession(fixture.server, fixture.document, envelope.toString());
+        SetupSession legacy = new CompactSessionFixture(fixture.server, fixture.document, envelope.toString());
         JsonArray players = legacy.reply("legacy", "ACCEPTED", false, "home").get("state").asObject().get("players").asArray();
         for (JsonValue value : players) assertTrue(value.asObject().get("skillMarkers") != null);
     }

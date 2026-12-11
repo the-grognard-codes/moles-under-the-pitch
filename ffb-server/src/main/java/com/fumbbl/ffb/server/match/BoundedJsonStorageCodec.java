@@ -23,8 +23,6 @@ final class BoundedJsonStorageCodec {
 	private final BrowserRequestTiming timing = new BrowserRequestTiming();
 	static final int PREPARED_ENCODED_LIMIT = 16 * 1024 * 1024 + 64 * 1024;
 	static final int PREPARED_DECODED_LIMIT = 64 * 1024 * 1024 + 64 * 1024;
-	static final int RECOVERY_ENCODED_LIMIT = 32 * 1024 * 1024;
-	static final int RECOVERY_DECODED_LIMIT = RecoveryArtifactJson.MAX_CHECKPOINT_BYTES;
 	private static final String MARKER = "ffb-match-gzip-json";
 	private static final int VERSION = 1;
 	private final int encodedLimit;
@@ -62,12 +60,6 @@ final class BoundedJsonStorageCodec {
 
 	String decode(String stored) {
 		try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.STORAGE_DECODE)) { return decodeMeasured(stored); }
-	}
-
-	/** Checks the stored decoded size before inflating the artifact. */
-	String decodeForActivation(String stored, MatchMemoryBudget budget) {
-		budget.requireDecodedBytes(decodedBytes(stored));
-		return decode(stored);
 	}
 
 	long decodedBytes(String stored) {

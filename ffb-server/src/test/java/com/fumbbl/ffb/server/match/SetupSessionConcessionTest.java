@@ -31,11 +31,11 @@ class SetupSessionConcessionTest {
         SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
         for (String role : new String[] { "home", "away" }) {
             for (boolean saveResume : new boolean[] {true, false}) {
-                SetupSession session = SetupSession.startRecoverable(fixture.server, fixture.document, -3, true, saveResume);
+                SetupSession session = new CompactSessionFixture(fixture.server, fixture.document, -3, true, saveResume);
                 JsonObject request = fixture.request("concede", "legacy-concede", session.spectatorView());
                 assertEquals("ACCEPTED", session.apply(role, request).getString("code", null));
                 new MatchJson().validateCompletion(session.completedMatch(), fixture.document);
-                SetupSession recovered = new SetupSession(fixture.server, fixture.document, session.recoveryArtifact());
+                SetupSession recovered = CompactSessionFixture.restart(fixture.server, fixture.document, session);
                 assertTrue(recovered.apply(role, request).getBoolean("duplicate", false));
                 assertEquals(session.completedMatch(), recovered.completedMatch());
             }
@@ -87,7 +87,7 @@ class SetupSessionConcessionTest {
         when(server.getFactory(any())).thenAnswer(invocation -> factories.get(invocation.getArgument(0)));
         when(server.getDebugLog()).thenReturn(mock(DebugLog.class));
         when(server.getCommunication()).thenReturn(mock(ServerCommunication.class));
-        SetupSession session = SetupSession.startRecoverable(server, document, -2, true, true);
+        SetupSession session = new CompactSessionFixture(server, document, -2, true, true);
         assertBrowseSummaryMatchesView(session);
         JsonObject initialClock = session.decorateSaveResume(session.reply("load", "ACCEPTED", false, "home"))
             .get("state").asObject().get("clock").asObject();
@@ -98,10 +98,10 @@ class SetupSessionConcessionTest {
         assertEquals("Reserve", playerCard.getString("status", null));
         assertEquals(600000L, initialClock.get("homeReserveMs").asLong());
         assertEquals(600000L, initialClock.get("awayReserveMs").asLong());
-        JsonObject checkpointClock = JsonObject.readFrom(session.recoveryArtifact()).get("payload").asObject().get("clock").asObject();
+        JsonObject checkpointClock = JsonObject.readFrom(CompactSessionFixture.snapshot(session)).get("clock").asObject();
         assertEquals(0L, checkpointClock.get("homeUsedMs").asLong());
         assertEquals(0L, checkpointClock.get("awayUsedMs").asLong());
-        SetupSession recovered = new SetupSession(server, document, session.recoveryArtifact());
+        SetupSession recovered = CompactSessionFixture.restart(server, document, session);
         assertEquals(initialClock.get("homeReserveMs").asLong(), recovered.decorateSaveResumeState(recovered.spectatorView())
             .get("clock").asObject().get("homeReserveMs").asLong());
         JsonObject before = actingRole == null ? session.spectatorView() : advanceToTurn(session, document.matchId, actingRole);

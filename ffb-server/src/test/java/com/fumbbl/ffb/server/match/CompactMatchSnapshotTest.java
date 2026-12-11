@@ -771,7 +771,7 @@ class CompactMatchSnapshotTest {
     }
 
     @Test
-    void stageRestoresToBaseAndSuspensionKeepsClockAndBoundedSaveRequests() throws Exception {
+    void stageRestoresToBaseAndSuspensionKeepsClockWithoutRequestHistory() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 46)) {
             SetupSession baseline = fixture.session;
             String snapshot = commit(baseline, 7);
@@ -808,7 +808,10 @@ class CompactMatchSnapshotTest {
             SetupSession recovered = restoreAndCompare(fixture, afterCrash, suspended);
             assertEquals(suspended, commit(recovered, 7));
             assertEquals(17_000L, nativeState(recovered).getTurnTimeStarted());
-            assertTrue(recovered.saveResume("away", accept, 21_600L).getBoolean("duplicate", false));
+            JsonObject older = JsonObject.readFrom(suspended);
+            assertNull(older.get("saveResume").asObject().get("history"));
+            older.get("saveResume").asObject().add("history", new JsonArray());
+            assertEquals(suspended, commit(SetupSession.restoreCompactSnapshot(fixture.server, older.toString()), 7));
             assertEquals(ask.toJson(), nativeState(recovered).getOptionalSkillUse().snapshot().asObject().get("home"));
             JsonObject resume = request(recovered, "resumeRequest", "resume");
             JsonValue resumeId = recovered.decorateSaveResume(recovered.saveResume("away", resume, 22_000L))

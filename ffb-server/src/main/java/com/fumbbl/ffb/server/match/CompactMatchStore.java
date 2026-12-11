@@ -20,15 +20,15 @@ import java.util.function.LongSupplier;
 final class CompactMatchStore {
     static final int RECEIPT_LIMIT = 64 * 1024;
     // Snapshot, record, keyframe and private receipt, including its indexed identity.
-    static final long RESERVATION_BYTES = CompletedMatch.MAX_BYTES + 2L * Format4Json.MAX_BYTES + RECEIPT_LIMIT;
-    private final JdbcRecoveryRepository.Connections connections;
+    static final long RESERVATION_BYTES = CompactMatchWrite.SNAPSHOT_LIMIT + 2L * Format4Json.MAX_BYTES + RECEIPT_LIMIT;
+    private final JdbcMatchRepository.Connections connections;
     private final CompactMatchChat chat;
     private final JsonDigest hash = new JsonDigest();
 
     private final LongSupplier availableBytes;
     private long reservedBytes;
 
-    CompactMatchStore(JdbcRecoveryRepository.Connections connections, LongSupplier availableBytes) {
+    CompactMatchStore(JdbcMatchRepository.Connections connections, LongSupplier availableBytes) {
         this.availableBytes = availableBytes;
         this.connections = connections;
         this.chat = new CompactMatchChat(connections);
@@ -60,7 +60,7 @@ final class CompactMatchStore {
         List<MatchHistory.TurnIndexEntry> turns, boolean incompatible, boolean terminal, long playableUntil, String digest) { }
 
     CompactMatchWrite.Result commit(String id, long expected, SetupSession session, Receipt receipt, Runnable release) {
-        return commit(id, expected, session, receipt, bytes -> {}, release, new CompactMatchAdmission(System.currentTimeMillis(), Set.of(), false));
+        return commit(id, expected, session, receipt, bytes -> {}, release, new CompactMatchAdmission(System.currentTimeMillis(), Set.of()));
     }
 
     CompactMatchWrite.Result commit(String id, long expected, SetupSession session, Receipt receipt, LongConsumer admit, Runnable release, CompactMatchAdmission admission) {
@@ -196,15 +196,6 @@ final class CompactMatchStore {
         }
     }
 
-    void rejectLegacySeed(String id) throws SQLException {
-        try (var db = connections.open(); var query = db.prepareStatement("SELECT 1 FROM ffb_match_recovery WHERE matchid=?")) {
-            query.setString(1, id);
-            try (var row = query.executeQuery()) {
-                if (row.next()) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
-            }
-        }
-    }
-
     private void requireSupported(int storageVersion) {
         if (storageVersion != 4) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
     }
@@ -212,7 +203,7 @@ final class CompactMatchStore {
     Map<String, MatchRowSummary.Stored> summaries(List<String> ids, LobbyReadBudget budget) throws SQLException {
         if (ids.isEmpty()) return Map.of();
         try (var db = connections.open()) {
-            return new MatchRowSummaryReader().read(db, true, ids, budget);
+            return new MatchRowSummaryReader().read(db, ids, budget);
         }
     }
 
@@ -315,7 +306,7 @@ final class CompactMatchStore {
             try (PreparedStatement query = db.prepareStatement("SELECT generation,revision,IF(OCTET_LENGTH(snapshot)<=?,snapshot,NULL),checksum,digest,storage_version,OCTET_LENGTH(snapshot), "
                 + "CASE WHEN OCTET_LENGTH(summary)<=4096 THEN summary END,terminal,playable_until "
                 + "FROM compact_state WHERE match_id=? FOR UPDATE WAIT 1")) {
-                query.setInt(1, CompletedMatch.MAX_BYTES);
+                query.setInt(1, CompactMatchWrite.SNAPSHOT_LIMIT);
                 query.setString(2, id);
                 try (ResultSet row = query.executeQuery()) {
                     if (!row.next()) { db.rollback(); return null; }
@@ -323,20 +314,20 @@ final class CompactMatchStore {
                     long generation = row.getLong(1);
                     int revision = row.getInt(2);
                     long size = row.getLong(7);
-                    if (size > CompletedMatch.MAX_BYTES) throw new RecoveryRepository.CorruptRecord(id, generation);
+                    if (size > CompactMatchWrite.SNAPSHOT_LIMIT) throw new MatchService.Failure("RECOVERY_CORRUPT");
                     admit.accept(size);
                     byte[] stored = row.getBytes(3);
-                    if (stored == null) throw new RecoveryRepository.CorruptRecord(id, generation);
+                    if (stored == null) throw new MatchService.Failure("RECOVERY_CORRUPT");
                     String snapshot = new String(stored, StandardCharsets.UTF_8);
                     String digest = row.getString(5);
                     if (revision < 0 || generation <= revision
                         || !checksum(id, generation, revision, digest, snapshot).equals(row.getString(4)))
-                        throw new RecoveryRepository.CorruptRecord(id, generation);
-                    JsonObject data = new MatchJson().parse(snapshot, CompletedMatch.MAX_BYTES, 96);
+                        throw new MatchService.Failure("RECOVERY_CORRUPT");
+                    JsonObject data = new MatchJson().parse(snapshot, CompactMatchWrite.SNAPSHOT_LIMIT, 96);
                     if (!id.equals(data.getString("matchId", null)) || revision != data.getInt("revision", -1)
                         || revision == Integer.MAX_VALUE || revision + 1 != data.get("historyBoundary").asObject().getInt("recordCount", -1)
                         || !digest.equals(data.get("historyBoundary").asObject().getString("digest", null)))
-                        throw new RecoveryRepository.CorruptRecord(id, generation);
+                        throw new MatchService.Failure("RECOVERY_CORRUPT");
                     validateTail(db, id, revision, generation);
                     List<MatchHistory.TurnIndexEntry> turns;
                     try {
@@ -344,7 +335,7 @@ final class CompactMatchStore {
                         if (summary == null) throw new IllegalArgumentException("Missing compact summary");
                         turns = turnIndex(JsonObject.readFrom(summary), id, revision).entries();
                     } catch (RuntimeException malformed) {
-                        throw new RecoveryRepository.CorruptRecord(id, generation);
+                        throw new MatchService.Failure("RECOVERY_CORRUPT");
                     }
                     State state = new State(generation, revision, snapshot, size, receipt(db, id, actor, requestId), turns,
                         !SetupSession.supportsCompactSnapshot(data), row.getBoolean(9), row.getLong(10), digest);
@@ -368,7 +359,7 @@ final class CompactMatchStore {
                 for (int offset = 0; offset < 32 && offset <= revision; offset++) {
                     if (!rows.next() || rows.getInt(1) != revision - offset
                         || rows.getLong(2) > upperGeneration || rows.getLong(2) <= revision - offset)
-                        throw new RecoveryRepository.CorruptRecord(id, generation);
+                        throw new MatchService.Failure("RECOVERY_CORRUPT");
                     upperGeneration = rows.getLong(2) - 1;
                 }
             }

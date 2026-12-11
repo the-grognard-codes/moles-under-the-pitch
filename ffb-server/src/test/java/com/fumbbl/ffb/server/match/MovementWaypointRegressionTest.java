@@ -28,7 +28,7 @@ class MovementWaypointRegressionTest {
         Game game = state(fixture.session).getGame();
         Player<?> player = isolate(game, PlayerState.STANDING);
         String role = ready.getString("actor", null);
-        String before = fixture.session.recoveryArtifact();
+        String before = CompactSessionFixture.snapshot(fixture.session);
         JsonObject plan = fixture.session.movementPreview(role, ready.getInt("revision", -1), player.getId(),
             "move", null, points(8, 7, 8, 8, 7, 8));
         JsonObject range = plan.get("range") == null ? null : plan.get("range").asObject();
@@ -37,7 +37,7 @@ class MovementWaypointRegressionTest {
         assertEquals(8, range.get("from").asObject().getInt("y", -1));
         assertEquals(player.getMovementWithModifiers() - 3, range.getInt("normalRemaining", -1));
         assertEquals(player.getMovementWithModifiers() - 1, range.getInt("remaining", -1));
-        assertEquals(before, fixture.session.recoveryArtifact());
+        assertEquals(before, CompactSessionFixture.snapshot(fixture.session));
     }
 
     @Test void blitzAppendsAnApproachAfterAllRequestedWaypoints() throws Exception {
@@ -69,16 +69,16 @@ class MovementWaypointRegressionTest {
         ready = fixture.session.reply("load", "ACCEPTED", false, role).get("state").asObject();
         JsonObject declared = fixture.session.apply(role, fixture.request("action", "declare-blitz", ready)
             .add("actionId", find(ready, "blitz", player.getId()).get("id"))).get("state").asObject();
-        String before = fixture.session.recoveryArtifact();
+        String before = CompactSessionFixture.snapshot(fixture.session);
         JsonObject draft = fixture.session.movementPreview(role, declared.getInt("revision", -1), player.getId(),
             "move", null, points(8, 8));
         assertEquals(1, draft.get("route").asObject().get("steps").asArray().size());
-        assertEquals(before, fixture.session.recoveryArtifact());
+        assertEquals(before, CompactSessionFixture.snapshot(fixture.session));
         assertTrue(fixture.session.movementRange(role, declared.getInt("revision", -1), player.getId()).getInt("remaining", 0) > 0);
         assertThrows(MatchService.Failure.class, () -> fixture.session.apply(role,
             fixture.request("movement", "targetless-blitz", declared).add("playerId", player.getId())
                 .add("kind", "move").add("targetPlayerId", JsonValue.NULL).add("waypoints", points(8, 8))));
-        assertEquals(before, fixture.session.recoveryArtifact());
+        assertEquals(before, CompactSessionFixture.snapshot(fixture.session));
         JsonObject plan = fixture.session.movementPreview(role, declared.getInt("revision", -1), player.getId(),
             "blitz", target.getId(), points(8, 8));
         assertEquals(points(8, 8).get(0), plan.get("waypoints").asArray().get(0));

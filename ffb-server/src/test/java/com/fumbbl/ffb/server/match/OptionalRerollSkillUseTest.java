@@ -169,19 +169,18 @@ class OptionalRerollSkillUseTest {
         assertEquals(fixture.player.getId(), ((DialogReRollPropertiesParameter) fixture.game.getDialogParameter()).getPlayerId());
         for (JsonValue value : before.get("actions").asArray())
             assertEquals(fixture.player.getId(), value.asObject().getString("sourcePlayerId", null));
-        JsonObject payload = JsonObject.readFrom(fixture.base.session.recoveryArtifact()).get("payload").asObject();
+        JsonObject payload = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.base.session));
         for (String seat : new String[] { "homeView", "awayView" })
             for (JsonValue value : payload.get(seat).asObject().get("actions").asArray())
                 value.asObject().set("sourcePlayerId", thrower.getId());
         String legacy = new RecoveryArtifactJson().encode(payload, 128 * 1024 * 1024);
-        SetupSession restored = new SetupSession(fixture.base.server, fixture.base.document, legacy);
+        SetupSession restored = new CompactSessionFixture(fixture.base.server, fixture.base.document, legacy, false, false);
         JsonObject after = restored.decorateSaveResume(restored.reply("load", "ACCEPTED", false, "home")).get("state").asObject();
         assertEquals(before.get("actions"), after.get("actions"), "Native choices survive while the graphical owner is corrected");
         assertEquals(before.get("reaction").asObject().get("expiresAt"), after.get("reaction").asObject().get("expiresAt"), "Recovery preserves the authoritative deadline");
         assertEquals(1, fixture.rolls.get(), "Recovery cannot roll again");
         payload.get("homeView").asObject().get("actions").asArray().get(0).asObject().set("sourcePlayerId", "unrelated-player");
-        MatchService.Failure invalid = assertThrows(MatchService.Failure.class, () -> new SetupSession(fixture.base.server,
-            fixture.base.document, new RecoveryArtifactJson().encode(payload, 128 * 1024 * 1024)));
+        MatchService.Failure invalid = assertThrows(MatchService.Failure.class, () -> new CompactSessionFixture(fixture.base.server, fixture.base.document, new RecoveryArtifactJson().encode(payload, 128 * 1024 * 1024)));
         assertEquals("RECOVERY_CORRUPT", invalid.code, "Only the historical thrower mapping is compatible");
     }
 
@@ -198,7 +197,7 @@ class OptionalRerollSkillUseTest {
             assertEquals("home", before.getString("actor", null));
             long deadline = before.getLong("expiresAt", -1);
             fixture.configure(Mode.ALWAYS_USE);
-            SetupSession recovered = new SetupSession(fixture.base.server, fixture.base.document, fixture.base.session.recoveryArtifact());
+            SetupSession recovered = CompactSessionFixture.restart(fixture.base.server, fixture.base.document, fixture.base.session);
             recovered.configureSkillUsePreferences(SkillUsePreferences.defaults(), SkillUsePreferences.defaults());
             Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true);
             GameState state = (GameState) field.get(recovered);

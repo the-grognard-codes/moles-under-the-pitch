@@ -53,10 +53,10 @@ class LimitedActionTagsTest {
             assertEquals(expected, fixture.player(after, player.getId()).getString("limitedAction", null), kind);
             for (String viewer : new String[] { "home", "away", "spectator" })
                 assertEquals(expected, fixture.player(view(fixture.session, viewer), player.getId()).getString("limitedAction", null));
-            String checkpoint = fixture.session.recoveryArtifact();
-            JsonArray replay = JsonArray.readFrom(JsonObject.readFrom(checkpoint).get("payload").asObject().getString("eventsJson", ""));
+            String checkpoint = CompactSessionFixture.snapshot(fixture.session);
+            JsonArray replay = JsonArray.readFrom(JsonObject.readFrom(checkpoint).getString("eventsJson", ""));
             assertEquals(expected, fixture.player(replay.get(replay.size() - 1).asObject().get("state").asObject(), player.getId()).getString("limitedAction", null));
-            SetupSession recovered = new SetupSession(fixture.server, fixture.document, checkpoint);
+            SetupSession recovered = new CompactSessionFixture(fixture.server, fixture.document, checkpoint);
             assertEquals(expected, fixture.player(view(recovered, role), player.getId()).getString("limitedAction", null));
             JsonObject terminal = recovered.apply(role, fixture.request("concede", "end-tag-match", view(recovered, role)))
                 .get("state").asObject();
@@ -184,7 +184,7 @@ class LimitedActionTagsTest {
             else assertTrue(game.getFieldModel().getPlayerState(player).isDistracted(), skillName);
             if (!"Bloodlust".equals(skillName)) assertEquals(new JsonArray().add("distracted"),
                 fixture.player(after, player.getId()).get("conditions"), skillName);
-            SetupSession recovered = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+            SetupSession recovered = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
             assertEquals("pass", fixture.player(view(recovered, role), player.getId()).getString("limitedAction", null));
         }
     }

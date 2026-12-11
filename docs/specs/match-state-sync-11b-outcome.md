@@ -19,8 +19,14 @@ markers before the clear. [Gate report](match-state-sync-19a-outcome.md)
 
 The maintainer-host Compose gate passed at `0dd4ef6bb`. With the JVM in WSL2,
 first-half ordinary worker p99 was 82.52 ms against the 100 ms budget.
-All five recipients received 891 contiguous moves. The shared-stack clear
-and switch are separate operator steps. [Maintainer’s gate report](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/681#issuecomment-7601443435)
+All five recipients received 891 contiguous moves. [Maintainer’s gate report](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/681#issuecomment-7601443435)
+
+On 2026-12-10 at about 23:56 UTC, the maintainer cleared the dev-local
+shared stack and restarted build `48047183b` on marker 13. A match against
+the computer finished with 855 contiguous records, 27 keyframes and 854
+accepted receipts. Replay paging and reconnect succeeded. The legacy recovery
+table was empty. Live spectator access was unverified. Hosted DEV and PROD
+remain on their previous deployments. [Live cutover report](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/762#issuecomment-7611050729)
 
 The retained database and its matching
 pre-cutover distribution are the rollback pair. Later writes to any table need

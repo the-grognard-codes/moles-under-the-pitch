@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.server.GameState;
@@ -62,17 +64,17 @@ class SavedFormationSessionTest {
 		JsonObject load = request(session, "formation").add("formationIndex", 0);
 		assertEquals("ACCEPTED", session.apply(actor, load).getString("code", null));
 		assertFalse(player(view(session), actor, 20).get("x").isNull());
-		String before = session.recoveryArtifact();
-		JsonArray replayEvents = JsonArray.readFrom(JsonObject.readFrom(before).get("payload").asObject().getString("eventsJson", null));
+		String before = CompactSessionFixture.snapshot(session);
+		JsonArray replayEvents = JsonArray.readFrom(JsonObject.readFrom(before).getString("eventsJson", null));
 		JsonObject replayState = replayEvents.get(replayEvents.size() - 1).asObject().get("state").asObject();
 		assertEquals(view(session).get("players"), replayState.get("players"));
 		assertTrue(replayState.get("savedFormations") == null, "Interactive controls must not enter replay snapshots");
 		assertTrue(session.apply(actor, load).getBoolean("duplicate", false));
-		assertEquals(before, session.recoveryArtifact());
+		assertEquals(before, CompactSessionFixture.snapshot(session));
 		session.apply(actor, request(session, "place").add("playerId", player.get("id")).add("to", JsonValue.NULL));
-		String edited = session.recoveryArtifact();
-		SetupSession restored = new SetupSession(new TestServer().getServer(), document(session), edited);
-		assertEquals(edited, restored.recoveryArtifact());
+		String edited = CompactSessionFixture.snapshot(session);
+		SetupSession restored = new CompactSessionFixture(new TestServer().getServer(), document(session), edited, false, false);
+		assertEquals(edited, CompactSessionFixture.snapshot(restored));
 		assertFalse(player(view(restored), actor, 20).get("x").isNull());
 		assertEquals("ACCEPTED", restored.apply(actor, request(restored, "confirm")).getString("code", null));
 	}
@@ -181,7 +183,7 @@ class SavedFormationSessionTest {
 		MatchDocument document = new MatchDocument(matchId, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
 			new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away), history);
 		if (computer) document = document.withComputer(opponents.identity(matchId, ComputerOpponentService.BUGMAN_ID));
-		SetupSession session = SetupSession.startRecoverable(new TestServer().getServer(), document, -7, true, false);
+		SetupSession session = new CompactSessionFixture(new TestServer().getServer(), document, -7, true, false);
 		engine(session).getGame().getFieldModel().setWeather(Weather.NICE);
 		return session;
 	}

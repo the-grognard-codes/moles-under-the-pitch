@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.server.GameState;
@@ -112,8 +114,8 @@ class RouteForecastTest {
 		.set("matchId", "00000000-0000-0000-0000-000000000192"); }
 	private SetupSession session(GameState state) throws Exception {
 		SetupSession session = new SetupSessionTest().session(11, true);
-		int cursor = JsonObject.readFrom(session.recoveryArtifact()).get("payload").asObject()
-			.get("transcript").asObject().getInt("nativeCursor", 0);
+		int cursor = JsonObject.readFrom(CompactSessionFixture.snapshot(session))
+			.getInt("lastCapturedCommand", 0);
 		state.initCommandNrGenerator(cursor);
 		Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session, state);
 		JsonObject view = view(session);

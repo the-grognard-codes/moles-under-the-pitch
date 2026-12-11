@@ -4,8 +4,6 @@ import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.db.JdbcConnections;
 
 import com.fumbbl.ffb.server.match.JdbcMatchMembershipRepository;
-import com.fumbbl.ffb.server.match.JdbcRecoveryRepository;
-import com.fumbbl.ffb.server.match.RecoveryRepository;
 import com.fumbbl.ffb.server.skilluse.JdbcSkillUsePreferenceRepository;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferenceService;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
@@ -56,16 +54,16 @@ class SkillUsePreferenceSchemaIntegrationTest {
 				SavedTeamService teams = new SavedTeamService(new JdbcSavedTeamRepository(
 					() -> DriverManager.getConnection(url, ContractDatabase.user(), password), true), new RosterCatalog());
 				String teamId = teams.create(first, "before_migration", draft("Before Migration")).document.teamId;
-				JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(() -> DriverManager.getConnection(url, ContractDatabase.user(), password));
-				String retained = "33333333-3333-3333-3333-333333333333", fresh = "44444444-4444-4444-4444-444444444444";
-				assertTrue(recovery.save(new RecoveryRepository.Record(retained, 1, "{}"), 0));
+				String retained = "33333333-3333-3333-3333-333333333333";
+				statement.executeUpdate("INSERT INTO ffb_match_recovery VALUES ('" + retained + "',1,'{}')");
 				LocalAcceptanceBootstrap.executeResource(statement, "/local-schema/008-skill-use-preferences.sql");
 				new Marker6Schema().verifySkillUsePreferences(connection);
 				try (ResultSet marker = statement.executeQuery("SELECT version FROM ffb_local_schema")) { marker.next(); assertEquals(8, marker.getInt(1)); }
-				assertTrue(recovery.save(new RecoveryRepository.Record(fresh, 1, "{}"), 0));
-				assertTrue(recovery.save(new RecoveryRepository.Record(retained, 2, "{}"), 1));
-				assertEquals(1, recovery.find(fresh).generation);
-				assertEquals(2, recovery.find(retained).generation);
+				try (ResultSet row = statement.executeQuery("SELECT generation, artifact_json FROM ffb_match_recovery WHERE matchid='" + retained + "'")) {
+					assertTrue(row.next());
+					assertEquals(1, row.getLong(1));
+					assertEquals("{}", row.getString(2));
+				}
 				assertEquals(2, teams.update(first, teamId, 1, draft("After Migration")).document.documentVersion);
 				String created = teams.create(first, "after_migration", draft("Another Team")).document.teamId;
 				assertEquals(created, teams.create(first, "after_migration", draft("Another Team")).document.teamId);

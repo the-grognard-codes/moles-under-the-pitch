@@ -93,18 +93,12 @@ public final class MatchJson {
 				ComputerCoach computer = document.computer;
 				envelope.remove("computer");
 				MatchDocument activated = completedPreparation(envelope, document.documentVersion, computer);
-				validateCompletion(document.completion, activated);
+				validateCompletion(JsonObject.readFrom(document.completion.json()), activated);
 				checkText(text, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT, 16);
 			}
 			return text;
 		} catch (MatchService.Failure failure) { throw failure; }
 		catch (RuntimeException failure) { throw new MatchService.Failure("SNAPSHOT_UNSUPPORTED"); }
-	}
-
-	String completionScope(MatchDocument document) {
-		MatchDocument activated = new MatchDocument(document.matchId, 3, document.intendedOpponent,
-			MatchDocument.Lifecycle.ACTIVATED, document.home, document.away, document.requests, null, document.computer);
-		return envelope(activated).toString();
 	}
 
 	JsonObject frozenIdentity(MatchDocument document) {
@@ -163,25 +157,11 @@ public final class MatchJson {
 	}
 
 	MatchDocument decodeAuthorized(String owner, String text, int persistedVersion) {
-		return decodeAuthorized(owner, text, persistedVersion, false);
-	}
-
-	MatchDocument decodeAuthorized(String owner, String text, int persistedVersion, boolean deferCompletionValidation) {
 		JsonObject object;
-		try {
-			if (!deferCompletionValidation || persistedVersion != 4) {
-				object = parse(text, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT, 16);
-			} else {
-				checkText(text, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT, 16);
-				object = JsonObject.readFrom(text);
-				if (new HashSet<>(object.names()).size() != object.size()) throw new IllegalArgumentException();
-				for (JsonObject.Member member : object)
-					if (!"completion".equals(member.getName())) unique(member.getValue());
-			}
-		}
+		try { object = parse(text, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT, 16); }
 		catch (RuntimeException failure) { throw new MatchService.Failure("NOT_FOUND"); }
 		authorizePersisted(owner, object);
-		return decode(object, persistedVersion, deferCompletionValidation);
+		return decode(object, persistedVersion);
 	}
 
 	public MatchDocument decode(String text, int persistedVersion) {
@@ -191,16 +171,12 @@ public final class MatchJson {
 	}
 
 	private MatchDocument decode(JsonObject object, int persistedVersion) {
-		return decode(object, persistedVersion, false);
-	}
-
-	private MatchDocument decode(JsonObject object, int persistedVersion, boolean deferCompletionValidation) {
 		try {
 			// Independently versioned private extension; old preparation/public formats retain their shape.
 			ComputerCoach computer = object.get("computer") == null ? null : new ComputerCoach(object.get("computer").asObject());
 			object.remove("computer");
 			if (object.getInt("formatVersion", -1) == 2 || object.getInt("formatVersion", -1) == 4)
-				return decodeCompleted(object, persistedVersion, computer, deferCompletionValidation);
+				return decodeCompleted(object, persistedVersion, computer);
 			exact(object, "formatVersion", "matchId", "documentVersion", "lifecycle", "invitation", "home", "away", "homeOwner", "requests");
 			int format = object.get("formatVersion").asInt();
 			if ((format != 1 && format != 3) || positive(object.get("documentVersion")) != persistedVersion) throw new IllegalArgumentException();
@@ -247,11 +223,9 @@ public final class MatchJson {
 		return result;
 	}
 
-	private MatchDocument decodeCompleted(JsonObject object, int persistedVersion, ComputerCoach computer, boolean deferValidation) {
+	private MatchDocument decodeCompleted(JsonObject object, int persistedVersion, ComputerCoach computer) {
 		MatchDocument activated = completedPreparation(object, persistedVersion, computer);
-		CompletedMatch completed = deferValidation ? new CompletedMatch(activated, object.get("completion").asObject())
-			: new CompletedMatch(object.get("completion").asObject(), activated);
-		return activated.completed(completed);
+		return activated.completed(new CompletedMatch(object.get("completion").asObject(), activated));
 	}
 
 	private MatchDocument completedPreparation(JsonObject object, int persistedVersion, ComputerCoach computer) {
@@ -265,417 +239,21 @@ public final class MatchJson {
 	}
 
 	/** Verifies the small, stable terminal envelope without interpreting game state. */
-	void validateCompletion(CompletedMatch completed, MatchDocument document) {
-		if (completed.validatedFor(completionScope(document))) return;
-		try { validateCompletion(JsonObject.readFrom(completed.json()), document); }
-		catch (RuntimeException failure) { throw new MatchService.Failure("REPLAY_UNSUPPORTED"); }
-	}
-
 	void validateCompletion(JsonObject artifact, MatchDocument document) {
 		try {
 			unique(artifact);
-			int format = artifact.getInt("formatVersion", -1);
-			if (format == 4) {
-				exact(artifact, "formatVersion", "matchId", "finalRevision", "recordCount", "digest", "completedAt", "homeScore", "awayScore");
-				int revision = artifact.get("finalRevision").asInt();
-				if (!document.matchId.equals(artifact.getString("matchId", null)) || revision < 1
-					|| artifact.get("recordCount").asInt() != Math.incrementExact(revision) || artifact.get("completedAt").asLong() < 0
-					|| !artifact.get("digest").asString().matches("[0-9a-f]{64}")) throw new IllegalArgumentException();
-				bounded(artifact.get("homeScore"), 0, 100);
-				bounded(artifact.get("awayScore"), 0, 100);
-				return;
-			}
-			if (format == 3) exact(artifact, "formatVersion", "engineVersion", "ruleset", "catalogVersion", "presetId", "presetVersion", "matchId", "homeScore", "awayScore", "finalRevision", "events", "transcript", "chat");
-			else if (format == 2) exact(artifact, "formatVersion", "engineVersion", "ruleset", "catalogVersion", "presetId", "presetVersion", "matchId", "homeScore", "awayScore", "finalRevision", "events", "transcript");
-			else exact(artifact, "formatVersion", "engineVersion", "ruleset", "catalogVersion", "presetId", "presetVersion", "matchId", "homeScore", "awayScore", "finalRevision", "events");
-			if ((format != 1 && format != 2 && format != 3) || !CompletedMatch.ENGINE_VERSION.equals(artifact.getString("engineVersion", null))
-				|| !"BB2025".equals(artifact.getString("ruleset", null)) || !document.matchId.equals(artifact.getString("matchId", null))
-				|| !document.home.team.catalogVersion.equals(artifact.getString("catalogVersion", null)) || !document.home.team.presetId.equals(artifact.getString("presetId", null))
-				|| !document.home.team.presetVersion.equals(artifact.getString("presetVersion", null))) throw new IllegalArgumentException();
-			int home = artifact.getInt("homeScore", -1), away = artifact.getInt("awayScore", -1), finalRevision = artifact.getInt("finalRevision", -1);
-			if (home < 0 || away < 0 || home > 100 || away > 100 || finalRevision < 0) throw new IllegalArgumentException();
-			JsonArray events = artifact.get("events").asArray(); if (events.size() == 0 || events.size() > 8193) throw new IllegalArgumentException();
-			int prior = -1;
-			for (JsonValue value : events) {
-				JsonObject event = value.asObject(); exact(event, "revision", "kind", "state"); int revision = event.getInt("revision", -1);
-				if (revision != prior + 1 || revision > finalRevision || !("START".equals(event.getString("kind", null)) || "ACTION".equals(event.getString("kind", null)) || "SELECTION".equals(event.getString("kind", null)) || "TOUCHDOWN".equals(event.getString("kind", null)) || "HALFTIME".equals(event.getString("kind", null)) || "FULL_TIME".equals(event.getString("kind", null)))) throw new IllegalArgumentException(); prior = revision;
-				JsonObject state = event.get("state").asObject();
-				boolean versionedArt = state.get("projectionVersion") != null;
-				if (versionedArt) {
-					int version = state.getInt("projectionVersion", -1);
-					if (version != 2 && version != 3 && version != 4) throw new IllegalArgumentException();
-					if (version == 4) {
-						exactPublicProjection(state, "projectionVersion", "half", "drive", "homeScore", "awayScore", "homeTurn", "awayTurn", "actions", "turn", "turnMode", "activePlayerId", "ball", "matchId", "revision", "callerRole", "phase", "actor", "prompt", "players", "weather", "homeRerolls", "awayRerolls", "homeTeamName", "awayTeamName", "homeResources", "awayResources");
-						if (state.get("homeTeamArt") != null) {
-							validateTeamArt(state.get("homeTeamArt"), document.home.team);
-							validateTeamArt(state.get("awayTeamArt"), document.away.team);
-						}
-						String homeName = document.home.team.teamName.isEmpty() ? "Home" : document.home.team.teamName;
-						String awayName = document.away.team.teamName.isEmpty() ? "Away" : document.away.team.teamName;
-						if (!homeName.equals(state.getString("homeTeamName", null)) || !awayName.equals(state.getString("awayTeamName", null))) throw new IllegalArgumentException();
-					} else exact(state, "projectionVersion", "half", "drive", "homeScore", "awayScore", "homeTurn", "awayTurn", "actions", "turn", "turnMode", "activePlayerId", "ball", "matchId", "revision", "callerRole", "phase", "actor", "prompt", "players", "weather", "homeRerolls", "awayRerolls");
-				} else exact(state, "half", "drive", "homeScore", "awayScore", "homeTurn", "awayTurn", "actions", "turn", "turnMode", "activePlayerId", "ball", "matchId", "revision", "callerRole", "phase", "actor", "prompt", "players", "weather", "homeRerolls", "awayRerolls");
-				if (state.get("actions").asArray().size() != 0 || !state.get("prompt").isNull() || !"home".equals(state.getString("callerRole", null)) || !document.matchId.equals(state.getString("matchId", null)) || state.getInt("revision", -1) != revision) throw new IllegalArgumentException();
-                validateReplayState(state);
-                if (event.toString().getBytes(StandardCharsets.UTF_8).length > 65536) throw new IllegalArgumentException();
-			}
-			JsonObject terminal = events.get(events.size() - 1).asObject().get("state").asObject();
-			if (prior != finalRevision || !"FULL_TIME".equals(events.get(events.size() - 1).asObject().getString("kind", null)) || !"FULL_TIME".equals(terminal.getString("phase", null)) || terminal.getInt("homeScore", -1) != home || terminal.getInt("awayScore", -1) != away) throw new IllegalArgumentException();
-			if (format == 2 || format == 3) {
-				JsonObject transcript = artifact.get("transcript").asObject();
-				if (new MatchTranscript(transcript).size() != events.size()) throw new IllegalArgumentException();
-				JsonArray records = transcript.get("records").asArray();
-				for (int index = 0; index < records.size(); index++) {
-					JsonObject record = records.get(index).asObject();
-					JsonObject event = events.get(index).asObject();
-					if (!record.get("kind").equals(event.get("kind")) || !sameJson(record.get("state"), event.get("state"))) throw new IllegalArgumentException();
-				}
-			}
-			if (format == 3) {
-				MatchChat chat = new MatchChat(artifact.get("chat").asObject());
-				JsonArray messages = chat.json().get("messages").asArray();
-				for (JsonValue value : messages) if (value.asObject().getInt("revision", -1) > finalRevision)
-					throw new IllegalArgumentException("Chat after final revision");
-			}
+			if (artifact.getInt("formatVersion", -1) != 4) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+			exact(artifact, "formatVersion", "matchId", "finalRevision", "recordCount", "digest", "completedAt", "homeScore", "awayScore");
+			int revision = artifact.get("finalRevision").asInt();
+			if (!document.matchId.equals(artifact.getString("matchId", null)) || revision < 1
+				|| artifact.get("recordCount").asInt() != Math.incrementExact(revision) || artifact.get("completedAt").asLong() < 0
+				|| !artifact.get("digest").asString().matches("[0-9a-f]{64}")) throw new IllegalArgumentException();
+			bounded(artifact.get("homeScore"), 0, 100);
+			bounded(artifact.get("awayScore"), 0, 100);
+		} catch (MatchService.Failure failure) { throw failure;
 		} catch (RuntimeException failure) { throw new MatchService.Failure("REPLAY_UNSUPPORTED"); }
 	}
 
-	/** Canonical equality for resident graphs whose object fields may have different insertion orders. */
-	private boolean sameJson(JsonValue left, JsonValue right) {
-		if (left == right) return true;
-		if (left == null || right == null) return false;
-		if (left.isObject() && right.isObject()) {
-			if (left.asObject().size() != right.asObject().size()) return false;
-			for (JsonObject.Member member : left.asObject()) if (!sameJson(member.getValue(), right.asObject().get(member.getName()))) return false;
-			return true;
-		}
-		if (left.isArray() && right.isArray()) {
-			if (left.asArray().size() != right.asArray().size()) return false;
-			for (int index = 0; index < left.asArray().size(); index++) if (!sameJson(left.asArray().get(index), right.asArray().get(index))) return false;
-			return true;
-		}
-		return left.equals(right);
-	}
-
-    private void validateReplayState(JsonObject state) {
-        boolean detailsV4 = state.getInt("projectionVersion", 1) == 4;
-        if (detailsV4) {
-            shortText(state.get("homeTeamName")); shortText(state.get("awayTeamName"));
-            for (String field : Arrays.asList("homeResources", "awayResources")) {
-                JsonObject resources = state.get(field).asObject();
-                if (resources.get("bribes") == null) exact(resources, "apothecaries", "assistantCoaches", "cheerleaders");
-                else {
-                    exact(resources, "apothecaries", "assistantCoaches", "cheerleaders", "bribes");
-                    bounded(resources.get("bribes"), 0, 100);
-                }
-                bounded(resources.get("apothecaries"), 0, 20);
-                bounded(resources.get("assistantCoaches"), 0, 20);
-                bounded(resources.get("cheerleaders"), 0, 20);
-            }
-        }
-        if (state.get("playerActionMenu") != null) {
-            if (!detailsV4 || !"PLAY".equals(state.getString("phase", null))) throw new IllegalArgumentException();
-            JsonArray menu = state.get("playerActionMenu").asArray();
-            if (menu.size() > 1024) throw new IllegalArgumentException();
-            Set<String> entries = new HashSet<>();
-            Set<String> playerIds = new HashSet<>();
-            for (JsonValue value : state.get("players").asArray()) playerIds.add(value.asObject().getString("id", ""));
-            for (JsonValue value : menu) {
-                JsonObject entry = value.asObject(); exact(entry, "playerId", "kind", "spent");
-                String playerId = entry.getString("playerId", ""), kind = entry.getString("kind", "");
-                if (!playerIds.contains(playerId) || kind.isEmpty() || kind.length() > 60
-                    || !entries.add(playerId + "\n" + kind) || !entry.get("spent").isBoolean()) throw new IllegalArgumentException();
-            }
-        }
-        if (state.get("activePlayerAction") != null) {
-            if (!detailsV4) throw new IllegalArgumentException();
-            shortText(state.get("activePlayerAction"));
-        }
-        for (String field : Arrays.asList("homeScore", "awayScore", "homeRerolls", "awayRerolls")) bounded(state.get(field), 0, 100);
-        bounded(state.get("half"), 1, 2); bounded(state.get("drive"), 1, 100);
-        bounded(state.get("homeTurn"), 0, 8); bounded(state.get("awayTurn"), 0, 8); bounded(state.get("turn"), 0, 8);
-        if (!Arrays.asList("PRE_MATCH", "SETUP", "READY_FOR_KICKOFF", "PLAY", "FULL_TIME").contains(state.getString("phase", null))) throw new IllegalArgumentException();
-        subject(state.get("actor")); shortText(state.get("turnMode")); shortText(state.get("weather"));
-        if (!state.get("activePlayerId").isNull()) shortText(state.get("activePlayerId"));
-        if (!state.get("ball").isNull()) {
-            JsonObject ball = state.get("ball").asObject(); exact(ball, "x", "y");
-            bounded(ball.get("x"), 0, 25); bounded(ball.get("y"), 0, 14);
-        }
-        JsonArray players = state.get("players").asArray(); if (players.size() > 32) throw new IllegalArgumentException();
-        if (state.get("passing") != null) {
-            if (!detailsV4 || !"PLAY".equals(state.getString("phase", null))) throw new IllegalArgumentException();
-            JsonObject passing = state.get("passing").asObject();
-            int version = passing.getInt("version", -1);
-            if (version == 2) exact(passing, "version", "playerId", "from", "weatherPenalty", "rangeLimited", "ranges", "action", "targets");
-            else exact(passing, "version", "playerId", "from", "weatherPenalty", "rangeLimited", "ranges");
-            if (version != 1 && version != 2) throw new IllegalArgumentException();
-            JsonObject from = passing.get("from").asObject(); exact(from, "x", "y");
-            bounded(from.get("x"), 0, 25); bounded(from.get("y"), 0, 14);
-            bounded(passing.get("weatherPenalty"), 0, 1); passing.get("rangeLimited").asBoolean();
-            boolean found = false;
-            for (JsonValue value : players) {
-                JsonObject player = value.asObject();
-                if (passing.get("playerId").equals(player.get("id")) && passing.get("playerId").equals(state.get("activePlayerId"))
-                    && from.get("x").equals(player.get("x")) && from.get("y").equals(player.get("y"))) found = true;
-            }
-            JsonArray ranges = passing.get("ranges").asArray();
-            if (!found || ranges.size() != 26) throw new IllegalArgumentException();
-            for (JsonValue row : ranges) if (!row.asString().matches(version == 2 ? "[QS-]{15}" : "[QSLBR-]{15}")) throw new IllegalArgumentException();
-            if (ranges.get(from.getInt("x", -1)).asString().charAt(from.getInt("y", -1)) != '-') throw new IllegalArgumentException();
-            if (version == 2) {
-                if (!Arrays.asList("throwTeamMate", "kickMateTo").contains(passing.getString("action", null))) throw new IllegalArgumentException();
-                JsonArray targets = passing.get("targets").asArray();
-                if (targets.size() != 26) throw new IllegalArgumentException();
-                for (int x = 0; x < 26; x++) {
-                    JsonArray row = targets.get(x).asArray();
-                    if (row.size() != 15) throw new IllegalArgumentException();
-                    for (int y = 0; y < 15; y++) {
-                        JsonValue target = row.get(y);
-                        if ((ranges.get(x).asString().charAt(y) == '-') != target.isNull()) throw new IllegalArgumentException();
-                        if (!target.isNull()) bounded(target, 2, 64);
-                    }
-                }
-            }
-        }
-        if (state.get("blockPreview") != null) {
-            if (!detailsV4 || !"PLAY".equals(state.getString("phase", null))) throw new IllegalArgumentException();
-            JsonObject preview = state.get("blockPreview").asObject();
-            if (preview.get("multiple") == null) exact(preview, "version", "rolls");
-            else exact(preview, "version", "rolls", "multiple");
-            if (preview.getInt("version", -1) != 1) throw new IllegalArgumentException();
-            JsonArray rolls = preview.get("rolls").asArray();
-            if (rolls.isEmpty() && preview.get("multiple") == null || rolls.size() > 256) throw new IllegalArgumentException();
-            Set<String> pairs = new HashSet<>();
-            for (JsonValue item : rolls) {
-                JsonObject roll = item.asObject();
-                if (roll.get("highlight") == null) exact(roll, "playerId", "targetPlayerId", "dice");
-                else {
-                    exact(roll, "playerId", "targetPlayerId", "dice", "highlight");
-                    new BlockHighlightJson().highlight(roll.get("highlight").asObject());
-                }
-                shortText(roll.get("playerId")); shortText(roll.get("targetPlayerId"));
-                int dice = roll.get("dice").asInt();
-                if (dice != 1 && dice != 2 && dice != 3 && dice != -2 && dice != -3
-                    || !pairs.add(roll.getString("playerId", "") + "\n" + roll.getString("targetPlayerId", "")))
-                    throw new IllegalArgumentException();
-            }
-            if (preview.get("multiple") != null) {
-                JsonArray multiple = preview.get("multiple").asArray();
-                if (multiple.isEmpty() || multiple.size() > 120) throw new IllegalArgumentException();
-                Set<String> options = new HashSet<>();
-                for (JsonValue item : multiple) {
-                    JsonObject option = item.asObject(); exact(option, "actionId", "context"); shortText(option.get("actionId"));
-                    if (!options.add(option.getString("actionId", ""))) throw new IllegalArgumentException();
-                    new BlockHighlightJson().context(option.get("context").asObject(), state.get("players").asArray());
-                }
-            }
-        }
-        if (state.get("blockContext") != null) {
-            if (!detailsV4 || !"PLAY".equals(state.getString("phase", null))) throw new IllegalArgumentException();
-            new BlockHighlightJson().context(state.get("blockContext").asObject(), state.get("players").asArray());
-        }
-        if (state.get("kickoff") != null) {
-            if (!detailsV4 || !"PLAY".equals(state.getString("phase", null))) throw new IllegalArgumentException();
-            JsonObject kickoff = state.get("kickoff").asObject();
-            if (kickoff.get("participantIds") == null) exact(kickoff, "version", "event", "actor", "stage", "allowed", "completed", "selected");
-            else {
-                exact(kickoff, "version", "event", "actor", "stage", "allowed", "completed", "selected", "participantIds");
-                JsonArray ids = kickoff.get("participantIds").asArray();
-                if (ids.size() > 16) throw new IllegalArgumentException();
-                java.util.Set<String> unique = new java.util.HashSet<>();
-                for (JsonValue id : ids) {
-                    shortText(id);
-                    if (!unique.add(id.asString())) throw new IllegalArgumentException();
-                }
-            }
-            if (kickoff.getInt("version", -1) != 1
-                || !Arrays.asList("HIGH_KICK", "SOLID_DEFENCE", "QUICK_SNAP", "CHARGE").contains(kickoff.getString("event", null))
-                || !("home".equals(kickoff.getString("actor", null)) || "away".equals(kickoff.getString("actor", null)))
-                || !Arrays.asList("selection", "movement").contains(kickoff.getString("stage", null))) throw new IllegalArgumentException();
-            bounded(kickoff.get("allowed"), 0, 16);
-            bounded(kickoff.get("completed"), 0, 16);
-            bounded(kickoff.get("selected"), 0, 16);
-        }
-        if (state.get("driveTracker") != null) {
-            if (!detailsV4 || "PRE_MATCH".equals(state.getString("phase", null))
-                || "FULL_TIME".equals(state.getString("phase", null))) throw new IllegalArgumentException();
-            JsonObject tracker = state.get("driveTracker").asObject();
-            exact(tracker, "version", "receivingRole", "phase", "secretWeapons", "knockouts", "event", "eventComplete");
-            if (tracker.getInt("version", -1) != 1
-                || !("home".equals(tracker.getString("receivingRole", null)) || "away".equals(tracker.getString("receivingRole", null)))
-                || !Arrays.asList("KICKING_SETUP", "RECEIVING_SETUP", "KICK_TARGET", "KICKOFF")
-                    .contains(tracker.getString("phase", null))) throw new IllegalArgumentException();
-            String trackerPhase = tracker.getString("phase", null), publicPhase = state.getString("phase", null);
-            if (!("SETUP".equals(publicPhase) && ("KICKING_SETUP".equals(trackerPhase) || "RECEIVING_SETUP".equals(trackerPhase))
-                || "READY_FOR_KICKOFF".equals(publicPhase) && "KICK_TARGET".equals(trackerPhase)
-                || "PLAY".equals(publicPhase) && "KICKOFF".equals(trackerPhase))) throw new IllegalArgumentException();
-            tracker.get("secretWeapons").asBoolean(); tracker.get("knockouts").asBoolean();
-            boolean complete = tracker.get("eventComplete").asBoolean();
-            if (tracker.get("event").isNull()) {
-                if (complete) throw new IllegalArgumentException();
-            } else if (!Arrays.asList("HIGH_KICK", "SOLID_DEFENCE", "QUICK_SNAP", "CHARGE")
-                .contains(tracker.getString("event", null)) || !"KICKOFF".equals(tracker.getString("phase", null)))
-                throw new IllegalArgumentException();
-        }
-        if (state.get("kickPreview") != null) {
-            if (!detailsV4) throw new IllegalArgumentException();
-            JsonObject preview = state.get("kickPreview").asObject(); exact(preview, "deviation", "withKick");
-            for (String key : new String[] {"deviation", "withKick"}) {
-                JsonObject square = preview.get(key).asObject(); exact(square, "x", "y");
-                int x = square.getInt("x", -100), y = square.getInt("y", -100);
-                if (x < -6 || x > 31 || y < -6 || y > 20) throw new IllegalArgumentException();
-            }
-        }
-        if (state.get("ballState") != null) {
-            if (!detailsV4) throw new IllegalArgumentException();
-            JsonObject ballState = state.get("ballState").asObject(); exact(ballState, "version", "carrierPlayerId", "inPlay", "moving");
-            if (ballState.getInt("version", -1) != 1) throw new IllegalArgumentException();
-            boolean inPlay = ballState.get("inPlay").asBoolean(), moving = ballState.get("moving").asBoolean();
-            if (!ballState.get("carrierPlayerId").isNull()) {
-                if (!inPlay || moving) throw new IllegalArgumentException();
-                String carrier = ballState.get("carrierPlayerId").asString(); shortText(ballState.get("carrierPlayerId"));
-                JsonObject ball = state.get("ball").asObject();
-                boolean found = false;
-                for (JsonValue value : players) {
-                    JsonObject player = value.asObject();
-                    if (carrier.equals(player.getString("id", null)) && ball.get("x").equals(player.get("x")) && ball.get("y").equals(player.get("y"))) found = true;
-                }
-                if (!found) throw new IllegalArgumentException();
-            }
-        }
-        if (state.get("movementForecast") != null) {
-            if (!detailsV4 || !"PLAY".equals(state.getString("phase", null))) throw new IllegalArgumentException();
-            JsonObject forecast = state.get("movementForecast").asObject(); exact(forecast, "version", "playerId", "steps");
-            int forecastVersion = forecast.getInt("version", -1);
-            if ((forecastVersion != 1 && forecastVersion != 2) || !forecast.get("playerId").equals(state.get("activePlayerId"))) throw new IllegalArgumentException();
-            JsonObject mover = null;
-            for (JsonValue value : players) if (value.asObject().get("id").equals(forecast.get("playerId"))) mover = value.asObject();
-            if (mover == null || mover.get("x").isNull()) throw new IllegalArgumentException();
-            JsonArray steps = forecast.get("steps").asArray();
-            if (steps.size() < 1 || steps.size() > (forecastVersion == 2 ? 24 : 8)) throw new IllegalArgumentException();
-            Set<String> squares = new HashSet<>();
-            for (JsonValue value : steps) {
-                JsonObject step = value.asObject();
-                if (forecastVersion == 2) { exact(step, "x", "y", "dodge", "rush", "dodgeModifier", "reactions", "checks"); movementChecks(step.get("checks")); }
-                else exact(step, "x", "y", "dodge", "rush", "dodgeModifier", "reactions");
-                bounded(step.get("x"), 0, 25); bounded(step.get("y"), 0, 14);
-                bounded(step.get("dodge"), 0, 6); bounded(step.get("rush"), 0, 6); bounded(step.get("dodgeModifier"), -64, 64);
-                int x = step.getInt("x", -1), y = step.getInt("y", -1);
-                if (!squares.add(x + ":" + y)) throw new IllegalArgumentException();
-                int distance = Math.max(Math.abs(x - mover.getInt("x", -1)), Math.abs(y - mover.getInt("y", -1)));
-                boolean offered = false;
-                for (JsonValue option : state.get("actions").asArray()) {
-                    JsonObject action = option.asObject();
-                    boolean jumping = forecastVersion == 2 && "jump".equals(action.getString("kind", null));
-                    if (("move".equals(action.getString("kind", null)) || jumping) && distance == (jumping ? 2 : 1)
-                        && forecast.get("playerId").equals(action.get("sourcePlayerId"))
-                        && action.get("target").isObject() && step.get("x").equals(action.get("target").asObject().get("x"))
-                        && step.get("y").equals(action.get("target").asObject().get("y"))) {
-                        boolean jumpCheck = forecastVersion == 2 && step.get("checks").asArray().values().stream()
-                            .anyMatch(check -> "Jump".equals(check.asObject().getString("name", null)));
-                        if (jumping != jumpCheck) throw new IllegalArgumentException();
-                        offered = true;
-                    }
-                }
-                if (!offered) throw new IllegalArgumentException();
-                JsonArray reactions = step.get("reactions").asArray();
-                if (reactions.size() > 3) throw new IllegalArgumentException();
-                for (JsonValue reaction : reactions) if (!Arrays.asList("Diving Tackle", "Tentacles", "Shadowing").contains(reaction.asString())) throw new IllegalArgumentException();
-                if (forecastVersion == 2) {
-                    Set<String> names = new HashSet<>(), possible = new HashSet<>();
-                    for (JsonValue item : step.get("checks").asArray()) {
-                        JsonObject check = item.asObject(); names.add(check.getString("name", null));
-                        if ("possible".equals(check.getString("condition", null))) possible.add(check.getString("name", null));
-                    }
-                    Set<String> reactionNames = new HashSet<>(); for (JsonValue reaction : reactions) reactionNames.add(reaction.asString());
-                    if (!possible.equals(reactionNames) || reactionNames.size() != reactions.size()
-                        || (names.contains("Pickup") && names.contains("Ball scatter"))
-                        || (names.contains("Jump") && (step.getInt("dodge", -1) != 0 || step.getInt("dodgeModifier", -1) != 0))
-                        || (names.contains("Steady Footing") && step.getInt("dodge", 0) == 0 && step.getInt("rush", 0) == 0 && !names.contains("Jump"))) throw new IllegalArgumentException();
-                    if (names.contains("Pickup") || names.contains("Ball scatter")) {
-                        JsonObject ball = state.get("ball").asObject(), flags = state.get("ballState").asObject();
-                        if (!step.get("x").equals(ball.get("x")) || !step.get("y").equals(ball.get("y"))
-                            || !flags.getBoolean("inPlay", false) || !flags.getBoolean("moving", false)) throw new IllegalArgumentException();
-                    }
-                }
-            }
-        }
-        Set<String> ids = new HashSet<>();
-        for (JsonValue value : players) {
-			JsonObject player = value.asObject();
-			if (state.get("projectionVersion") != null) {
-				if (detailsV4) {
-					List<String> fields = new ArrayList<>(Arrays.asList("id", "name", "slot", "art", "role", "state", "x", "y", "number", "position", "ma", "st", "ag", "pa", "av", "skills", "offPitch"));
-					if (player.get("status") != null) {
-						fields.add("status");
-						shortText(player.get("status"));
-					}
-					if (player.get("positionRace") != null || player.get("positionRole") != null) {
-						fields.add("positionRace"); fields.add("positionRole");
-						shortText(player.get("positionRace")); shortText(player.get("positionRole"));
-					}
-					if (player.get("skillMarkers") != null) fields.add("skillMarkers");
-					if (player.get("conditions") != null) {
-						fields.add("conditions");
-						JsonArray conditions = player.get("conditions").asArray();
-						if (conditions.size() > 6) throw new IllegalArgumentException();
-						Set<String> uniqueConditions = new HashSet<>();
-						for (JsonValue condition : conditions) {
-							String kind = condition.asString();
-							if (!Arrays.asList("distracted", "chomped", "rooted", "dodgySnack", "greasyCleats", "eyeGouged").contains(kind)
-								|| !uniqueConditions.add(kind)) throw new IllegalArgumentException();
-						}
-					}
-					if (player.get("limitedAction") != null) {
-						fields.add("limitedAction");
-						if (!Arrays.asList("blitz", "pass", "handOff", "foul", "bomb", "throwMate", "kickMate", "punt", "secure")
-							.contains(player.get("limitedAction").asString()) || player.get("x").isNull()
-							|| !"PLAY".equals(state.getString("phase", null))) throw new IllegalArgumentException();
-					}
-					exact(player, fields.toArray(new String[0]));
-					bounded(player.get("number"), 1, 99); shortText(player.get("position"));
-					for (String stat : Arrays.asList("ma", "st", "ag", "pa", "av")) bounded(player.get(stat), 0, 30);
-					JsonArray skills = player.get("skills").asArray(); if (skills.size() > 64) throw new IllegalArgumentException();
-					for (JsonValue skill : skills) shortText(skill);
-					if (player.get("skillMarkers") != null) {
-						validateSkillMarkers(player.get("skillMarkers").asObject());
-					}
-					String offPitch = player.getString("offPitch", null);
-					if (!Arrays.asList("pitch", "reserve", "knockedOut", "casualty", "sentOff", "other").contains(offPitch)
-						|| player.get("x").isNull() == "pitch".equals(offPitch)) throw new IllegalArgumentException();
-				} else exact(player, "id", "name", "slot", "art", "role", "state", "x", "y");
-				if (!player.get("art").isNull()) {
-					JsonObject art = player.get("art").asObject(); exact(art, "rosterId", "positionId");
-					shortText(art.get("rosterId")); shortText(art.get("positionId"));
-					if (art.getString("rosterId", "").length() > 60 || art.getString("positionId", "").length() > 60) throw new IllegalArgumentException();
-				}
-			} else exact(player, "id", "name", "slot", "role", "state", "x", "y");
-            shortText(player.get("id")); shortText(player.get("name")); shortText(player.get("state"));
-            if (!ids.add(player.get("id").asString())) throw new IllegalArgumentException();
-            bounded(player.get("slot"), 1, 16); subject(player.get("role"));
-            if (player.get("x").isNull() != player.get("y").isNull()) throw new IllegalArgumentException();
-            if (!player.get("x").isNull()) { bounded(player.get("x"), 0, 25); bounded(player.get("y"), 0, 14); }
-        }
-    }
-    private void validateSkillMarkers(JsonObject markers) {
-        exact(markers, "version", "entries", "details");
-        if (markers.getInt("version", -1) != 1 || markers.get("entries").asArray().size() > 108
-            || markers.get("details").asArray().size() > 128) throw new IllegalArgumentException();
-        Set<String> ids = new HashSet<>();
-        for (JsonValue value : markers.get("entries").asArray()) {
-            JsonObject entry = value.asObject(); exact(entry, "id", "category", "origin");
-            SkillDefinitions.Definition definition =
-                SkillDefinitions.forId(entry.getString("id", null));
-            if (definition == null || !ids.add(definition.id) || !definition.category.name().equals(entry.getString("category", null))
-                || !Arrays.asList("base", "acquired").contains(entry.getString("origin", null))) throw new IllegalArgumentException();
-        }
-        for (JsonValue detail : markers.get("details").asArray())
-            if (detail.asString().isEmpty() || detail.asString().length() > 300) throw new IllegalArgumentException();
-    }
-
-	private void shortText(JsonValue value) {
-        String text = value.asString(); if (text.isEmpty() || text.length() > 100) throw new IllegalArgumentException();
-    }
     private void bounded(JsonValue value, int min, int max) {
         int number = value.asInt(); if (number < min || number > max) throw new IllegalArgumentException();
     }
@@ -900,69 +478,6 @@ public final class MatchJson {
 	private String subject(JsonValue value) { String subject = value.asString(); if (!"home".equals(subject) && !"away".equals(subject)) throw new IllegalArgumentException(); return subject; }
 	private int positive(JsonValue value) { int number = value.asInt(); if (number < 1 || number > 2147483646) throw new IllegalArgumentException(); return number; }
 	private int amount(JsonValue value) { int number = value.asInt(); if (number < 0 || number > 5000000) throw new IllegalArgumentException(); return number; }
-	private void validateTeamArt(JsonValue value, FrozenTeam team) {
-        JsonObject art = value.asObject();
-        if (art.get("colors") == null) exact(art, "rosterId", "league");
-        else { exact(art, "rosterId", "league", "colors"); new TeamColorPalette().decode(art.get("colors").asObject()); }
-        JsonObject expected = new MatchTeamArt().project(team);
-        if (team.colors == null ? art.get("colors") != null
-            : art.get("colors") == null || !team.colors.equals(new TeamColorPalette().decode(art.get("colors").asObject())))
-            throw new IllegalArgumentException("Frozen colors differ");
-        if (!expected.get("rosterId").equals(art.get("rosterId"))
-            || !expected.get("league").equals(art.get("league"))) throw new IllegalArgumentException();
-    }
-
-    private void exactPublicProjection(JsonObject object, String... fields) {
-        boolean home = object.get("homeTeamArt") != null;
-        if (home != (object.get("awayTeamArt") != null)) throw new IllegalArgumentException();
-        List<String> extended = new ArrayList<>(Arrays.asList(fields));
-        if (home) { extended.add("homeTeamArt"); extended.add("awayTeamArt"); }
-        if (object.get("ballState") != null) extended.add("ballState");
-        if (object.get("kickPreview") != null) extended.add("kickPreview");
-        if (object.get("movementForecast") != null) extended.add("movementForecast");
-        if (object.get("blockPreview") != null) extended.add("blockPreview");
-        if (object.get("blockContext") != null) extended.add("blockContext");
-        if (object.get("kickoff") != null) extended.add("kickoff");
-        if (object.get("driveTracker") != null) extended.add("driveTracker");
-        if (object.get("playerActionMenu") != null) extended.add("playerActionMenu");
-        if (object.get("activePlayerAction") != null) extended.add("activePlayerAction");
-        if (object.get("passing") != null) extended.add("passing");
-        if (object.get("decisionKind") != null) {
-            extended.add("decisionKind");
-            String kind = object.get("decisionKind").asString();
-            if (!PublicMatchDecision.isKind(kind) || "none".equals(kind) != "FULL_TIME".equals(object.getString("phase", null))
-                || object.get("movementForecast") != null || object.get("blockPreview") != null || object.get("playerActionMenu") != null)
-                throw new IllegalArgumentException();
-        }
-        if (object.get("stopReason") != null) {
-            extended.add("stopReason");
-            if (!"FULL_TIME".equals(object.getString("phase", null))
-                || !MatchStopReason.MATCH_SIZE_LIMIT.name().equals(object.getString("stopReason", null))) throw new IllegalArgumentException();
-        }
-        exact(object, extended.toArray(new String[0]));
-    }
-
-    private void movementChecks(JsonValue value) {
-        JsonArray checks = value.asArray();
-        if (checks.size() > 7) throw new IllegalArgumentException();
-        Set<String> names = new HashSet<>();
-        for (JsonValue item : checks) {
-            JsonObject check = item.asObject(); exact(check, "name", "target", "condition");
-            String name = check.getString("name", null), condition = check.getString("condition", null);
-            if (!names.add(name)) throw new IllegalArgumentException();
-            if (Arrays.asList("Pickup", "Jump").contains(name)) {
-                if (!"entry".equals(condition)) throw new IllegalArgumentException();
-                bounded(check.get("target"), 2, 6);
-            } else if ("Steady Footing".equals(name)) {
-                if (!"fall".equals(condition) || check.getInt("target", -1) != 6) throw new IllegalArgumentException();
-            } else if ("Ball scatter".equals(name)) {
-                if (!"entry".equals(condition) || !check.get("target").isNull()) throw new IllegalArgumentException();
-            } else if (Arrays.asList("Diving Tackle", "Tentacles", "Shadowing").contains(name)) {
-                if (!"possible".equals(condition) || !check.get("target").isNull()) throw new IllegalArgumentException();
-            } else throw new IllegalArgumentException();
-        }
-    }
-
 	private void exact(JsonObject object, String... fields) { if (object.size() != fields.length || !new HashSet<>(object.names()).equals(new HashSet<>(Arrays.asList(fields)))) throw new IllegalArgumentException(); }
 	JsonObject parse(String text, int bytes, int maximumDepth) {
 		checkText(text, bytes, maximumDepth);

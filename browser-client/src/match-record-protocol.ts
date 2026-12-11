@@ -191,7 +191,6 @@ function validateMatchRecord(source: unknown): MatchRecord {
   if (actor && actor.teamId !== matchTeamId(record.matchId, actor.side)) throw invalid('record.actor.teamId');
   if (decision) {
     if (decision.optionId !== undefined && decision.operation !== 'choice'
-      || decision.reason !== undefined && decision.operation !== 'sizeLimit'
       || (decision.playerId !== undefined || decision.to !== undefined) && decision.operation !== 'place'
       || decision.playerIds !== undefined && decision.operation !== 'action') throw invalid('record.decision');
     const movement = (decision.logPresentation as { movement: { commitRevision: number } | null } | undefined)?.movement;

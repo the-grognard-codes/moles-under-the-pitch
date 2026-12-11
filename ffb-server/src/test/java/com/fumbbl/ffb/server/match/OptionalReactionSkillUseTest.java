@@ -88,7 +88,7 @@ class OptionalReactionSkillUseTest {
 			JsonObject unchanged = fixture.live(fixture.role).get("reaction").asObject();
 			assertEquals(reaction.getString("id", null), unchanged.getString("id", null));
 			assertEquals(deadline, unchanged.getLong("expiresAt", -1));
-			SetupSession restored = new SetupSession(fixture.base.server, fixture.base.document, fixture.session.recoveryArtifact());
+			SetupSession restored = CompactSessionFixture.restart(fixture.base.server, fixture.base.document, fixture.session);
 			restored.configureSkillUsePreferences(fixture.homePreferences, fixture.awayPreferences);
 			assertFalse(restored.expireReactiveDecision(deadline - 1));
 			JsonObject recovered = restored.decorateSaveResume(restored.reply("load", "ACCEPTED", false, fixture.role)).get("state").asObject();

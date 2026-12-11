@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.PlayerGender;
 import com.fumbbl.ffb.PlayerState;
@@ -123,15 +125,15 @@ class RiotousRookiesTest {
 			assertEquals(StepId.RECEIVE_CHOICE, state.getCurrentStep().getId());
 			assertTrue(Arrays.stream(state.getGame().getTeamHome().getPlayers())
 				.filter(player -> player.getPlayerType() == PlayerType.RIOTOUS_ROOKIE).count() >= 6);
-			String checkpoint = fixture.session.recoveryArtifact();
+			String checkpoint = CompactSessionFixture.snapshot(fixture.session);
 			assertTrue(fixture.session.apply(actor, request).getBoolean("duplicate", false));
-			assertEquals(checkpoint, fixture.session.recoveryArtifact());
-			SetupSession restored = new SetupSession(fixture.server.getServer(), fixture.document, checkpoint);
-			assertEquals(checkpoint, restored.recoveryArtifact());
+			assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
+			SetupSession restored = new CompactSessionFixture(fixture.server.getServer(), fixture.document, checkpoint);
+			assertEquals(checkpoint, CompactSessionFixture.snapshot(restored));
 			assertEquals(view(fixture.session), view(restored));
 			assertTrue(restored.apply(actor, request).getBoolean("duplicate", false));
-			assertEquals(checkpoint, restored.recoveryArtifact(), "Includes native players, dice cursor, reports and transcript");
-			JsonObject transcript = restored.transcriptPage(0, 8);
+			assertEquals(checkpoint, CompactSessionFixture.snapshot(restored), "Includes native players, dice cursor, reports and transcript");
+			JsonObject transcript = CompactSessionFixture.transcriptPage(restored, 0, 8);
 			assertEquals(2, transcript.getInt("total", -1));
 			assertTrue(transcript.toString().contains("\"reportId\":\"riotousRookies\""));
 			assertTrue(view(restored).toString().contains("RiotousRookie #0"));
@@ -156,9 +158,9 @@ class RiotousRookiesTest {
 		new StepRiotousRookies(state).start();
 		RosterPlayer player = (RosterPlayer) state.getGame().getTeamHome().getPlayerById(state.getGame().getTeamHome().getId() + "Riotous0");
 		player.setName("Previously accepted rookie name");
-		String checkpoint = fixture.session.recoveryArtifact();
-		SetupSession restored = new SetupSession(fixture.server.getServer(), fixture.document, checkpoint);
-		assertEquals(checkpoint, restored.recoveryArtifact());
+		String checkpoint = CompactSessionFixture.snapshot(fixture.session);
+		SetupSession restored = new CompactSessionFixture(fixture.server.getServer(), fixture.document, checkpoint);
+		assertEquals(checkpoint, CompactSessionFixture.snapshot(restored));
 		assertEquals("Previously accepted rookie name", engine(restored).getGame().getPlayerById(player.getId()).getName());
 	}
 
@@ -208,7 +210,7 @@ class RiotousRookiesTest {
 			Field field = SetupSession.class.getDeclaredField("document");
 			field.setAccessible(true);
 			document = (MatchDocument) field.get(seed);
-			session = SetupSession.startRecoverable(server.getServer(), document, -514, false, false);
+			session = new CompactSessionFixture(server.getServer(), document, -514, false, false);
 		}
 
 		GameState state() throws Exception { return engine(session); }

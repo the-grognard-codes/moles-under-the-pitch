@@ -1,11 +1,9 @@
 package com.fumbbl.ffb.server.local;
 
+
 import com.fumbbl.ffb.server.FantasyFootballServer;
-import com.fumbbl.ffb.server.match.MatchDocument;
 import com.fumbbl.ffb.server.match.MatchService;
-import com.fumbbl.ffb.server.match.RecoveryRepository;
 import com.fumbbl.ffb.server.match.SetupApplication;
-import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.net.ServerCommunication;
 
@@ -17,17 +15,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.mockito.Answers;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
 import java.sql.SQLException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,8 +29,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -73,21 +62,17 @@ class BrowserRequestTimingTest {
 		assertTrue(lines.isEmpty());
 	}
 
-	@Test void serverLogSeparatesLocalAuthorizationReuseAndCheckpointPreparation() {
+	@Test void serverLogSeparatesLocalAuthorizationAndReuse() {
 		try (BrowserRequestTiming.Scope handling = timing.handling(timing.queued())) {
 			timing.selectRequest(action());
 			try (BrowserRequestTiming.Scope local = timing.span(BrowserRequestTiming.Phase.LOCAL_AUTHORIZATION)) { nanos.addAndGet(3000000); }
 			try (BrowserRequestTiming.Scope reuse = timing.span(BrowserRequestTiming.Phase.FIREBASE_REUSE)) { }
-			try (BrowserRequestTiming.Scope cursor = timing.span(BrowserRequestTiming.Phase.RECOVERY_CURSOR)) { nanos.addAndGet(5000000); }
-			try (BrowserRequestTiming.Scope hash = timing.span(BrowserRequestTiming.Phase.RECOVERY_FINGERPRINT)) { nanos.addAndGet(2000000); }
 		}
 		JsonObject event = JsonObject.readFrom(lines.get(0).substring("FFB_BROWSER_TIMING ".length()));
 		assertEquals(3, event.getDouble("localAuthorizationMs", -1));
 		assertEquals(1, event.getInt("localAuthorizationChecks", -1));
 		assertEquals(1, event.getInt("firebaseReuseHits", -1));
 		assertEquals(0, event.getInt("firebaseLookups", -1));
-		assertEquals(5, event.getDouble("recoveryCursorMs", -1));
-		assertEquals(2, event.getDouble("recoveryFingerprintMs", -1));
 	}
 
 	@Test void telemetryIsOptInAllowlistedClampedAndSnapshotsActiveNestedPhasesBeforePublication() {
@@ -118,7 +103,7 @@ class BrowserRequestTimingTest {
 		assertEquals(3.0, durations.get("handlingMs").asDouble());
 		assertEquals(2.0, durations.get("queueWaitMs").asDouble());
 		assertEquals(3.0, durations.get("sessionApplyMs").asDouble());
-		assertEquals(java.util.Set.of("queueWaitMs", "handlingMs", "authorizationMs", "sessionApplyMs", "checkpointMs", "recoverySerializeMs", "checkpointSqlMs"),
+		assertEquals(java.util.Set.of("queueWaitMs", "handlingMs", "authorizationMs", "sessionApplyMs", "checkpointMs", "dbWriteMs", "dbCommitMs"),
 			new java.util.HashSet<>(durations.names()));
 		telemetry.clear();
 		try (BrowserRequestTiming.Scope work = timing.handling(timing.queued())) {
@@ -204,7 +189,7 @@ class BrowserRequestTimingTest {
 		assertEquals(0.0, event.get("liveDeliveryMs").asDouble());
 		assertEquals(0.0, event.get("coachOfferMs").asDouble());
 		assertEquals(0.0, event.get("computerNotificationMs").asDouble());
-		assertEquals(29, event.size());
+		assertEquals(24, event.size());
 		assertFalse(lines.get(0).contains("private-"));
 		try (BrowserRequestTiming.Scope work = timing.handling(timing.queued())) {
 			try (BrowserRequestTiming.Scope span = timing.span(BrowserRequestTiming.Phase.CHECKPOINT)) { nanos.incrementAndGet(); }
@@ -403,80 +388,6 @@ class BrowserRequestTimingTest {
 		} finally { assertEquals(1, lines.size()); }
 	}
 
-	@Test void applicationSeparatesApplyAndCheckpointIncludingPersistenceFailure() throws Exception {
-		for (boolean failSave : new boolean[] { false, true }) {
-			lines.clear(); nanos.set(0);
-			MatchService matches = mock(MatchService.class);
-			RecoveryRepository recovery = mock(RecoveryRepository.class, org.mockito.Mockito.CALLS_REAL_METHODS);
-			// The clock-aware apply overload is package-private to the match application.
-			SetupSession session = mock(SetupSession.class, call -> {
-				if ("apply".equals(call.getMethod().getName()) && call.getArguments().length == 3) {
-					nanos.addAndGet(3000000); return new JsonObject().add("code", "ACCEPTED").add("duplicate", false);
-				}
-				return Answers.RETURNS_DEFAULTS.answer(call);
-			});
-			SetupApplication application = new SetupApplication(mock(FantasyFootballServer.class), matches, recovery, false,
-				Clock.fixed(Instant.ofEpochMilli(2000000000000L), ZoneOffset.UTC));
-			MatchDocument document = new MatchDocument(MATCH, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
-				new MatchDocument.Member("home", "home", null), new MatchDocument.Member("away", "away", null));
-			Constructor<MatchService.Result> constructor = MatchService.Result.class.getDeclaredConstructor(MatchDocument.class, boolean.class);
-			constructor.setAccessible(true);
-			when(matches.load("home", MATCH)).thenReturn(constructor.newInstance(document, false));
-			when(matches.loadForSetup("home", MATCH)).thenReturn(constructor.newInstance(document, false));
-			put(application, "sessions", MATCH, session); put(application, "generations", MATCH, 4L);
-			put(application, "committedFingerprints", MATCH, MessageDigest.getInstance("SHA-256").digest("before".getBytes(StandardCharsets.UTF_8)));
-			when(session.recoveryArtifact()).thenReturn("after");
-			when(session.expireReactiveDecision(anyLong())).thenAnswer(call -> { nanos.addAndGet(1000000); return false; });
-			when(recovery.save(any(RecoveryRepository.Record.class), eq(4L))).thenAnswer(call -> {
-				assertTrue(lines.isEmpty()); nanos.addAndGet(5000000);
-				if (failSave) throw new SQLException("private database details");
-				return true;
-			});
-			try (BrowserRequestTiming.Scope work = timing.handling(timing.queued())) {
-				timing.selectRequest(action());
-				SetupApplication.HandleOutcome outcome = application.handleWithOutcome("home", action());
-				assertEquals(failSave ? "PERSISTENCE_FAILED" : "ACCEPTED", outcome.response().getString("code", null));
-				assertEquals(!failSave, outcome.publish());
-				nanos.addAndGet(2000000); // Projection/publication work after the application returns.
-			}
-			assertEquals(4.0, event().get("sessionApplyMs").asDouble());
-			assertEquals(5.0, event().get("checkpointMs").asDouble());
-			assertEquals(5.0, event().get("checkpointStoreMs").asDouble());
-			assertEquals(0.0, event().get("recoverySerializeMs").asDouble());
-			assertEquals(11.0, event().get("handlingMs").asDouble());
-		}
-	}
-
-	@Test void applicationSeparatesFailedRestoreFromEngineAndCheckpoint() throws Exception {
-		MatchService matches = mock(MatchService.class);
-		RecoveryRepository recovery = mock(RecoveryRepository.class, org.mockito.Mockito.CALLS_REAL_METHODS);
-		SetupApplication application = new SetupApplication(mock(FantasyFootballServer.class), matches, recovery, false,
-			Clock.fixed(Instant.ofEpochMilli(2000000000000L), ZoneOffset.UTC));
-		MatchDocument document = new MatchDocument(MATCH, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
-			new MatchDocument.Member("home", "home", null), new MatchDocument.Member("away", "away", null));
-		Constructor<MatchService.Result> constructor = MatchService.Result.class.getDeclaredConstructor(MatchDocument.class, boolean.class);
-		constructor.setAccessible(true);
-		when(matches.load("home", MATCH)).thenReturn(constructor.newInstance(document, false));
-		when(matches.loadForSetup("home", MATCH)).thenReturn(constructor.newInstance(document, false));
-		when(recovery.find(MATCH)).thenAnswer(call -> {
-			nanos.addAndGet(6000000); throw new SQLException("private recovery failure");
-		});
-		try (BrowserRequestTiming.Scope work = timing.handling(timing.queued())) {
-			timing.selectRequest(action());
-			assertEquals("PERSISTENCE_FAILED", application.handle("home", action()).getString("code", null));
-		}
-		assertEquals(6.0, event().get("recoveryRestoreMs").asDouble());
-		assertEquals(6.0, event().get("handlingMs").asDouble());
-		assertEquals(0.0, event().get("sessionApplyMs").asDouble());
-		assertEquals(0.0, event().get("checkpointMs").asDouble());
-		assertFalse(lines.get(0).contains("private"));
-	}
-
-	@SuppressWarnings("unchecked")
-	private void put(SetupApplication application, String fieldName, String key, Object value) throws Exception {
-		Field field = SetupApplication.class.getDeclaredField(fieldName); field.setAccessible(true);
-		((Map<String, Object>) field.get(application)).put(key, value);
-	}
 	private JsonObject event() {
 		assertEquals(1, lines.size());
 		assertTrue(lines.get(0).startsWith("FFB_BROWSER_TIMING "));
