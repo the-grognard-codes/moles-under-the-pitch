@@ -38,13 +38,13 @@ A player position change during setup or a kick-off event that every viewer sees
 _Avoid_: Provisional move (which names client-side movement forecasts)
 
 **Match checkpoint**:
-The private format-4 snapshot used to resume an unfinished match at its last accepted decision. Match records and chat are stored separately.
+The private state from which an unfinished match resumes at its last accepted decision. It carries no history. Staged placements are excluded.
 
 **Match record**:
 One accepted decision with its revealed outcomes, phase markers and public changes, or the match's starting state at revision zero. Live play, catch-up and replay all use it.
 
 **Catch-up tail**:
-The bounded set of recent public changes kept with a resident match. A reconnecting viewer can read older changes from the durable match records.
+The recent public changes a reconnecting viewer can use to catch up. Earlier changes are available in the match transcript.
 
 **Request receipt**:
 The stored outcome of an identified request. A coach can resend a request after losing the reply and recover its outcome without applying the decision twice.

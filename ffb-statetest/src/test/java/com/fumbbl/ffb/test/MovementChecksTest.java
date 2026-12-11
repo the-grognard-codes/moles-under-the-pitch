@@ -1,13 +1,13 @@
 package com.fumbbl.ffb.test;
 
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SetupSession;
 
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.util.UtilServerPlayerMove;
 
 import com.eclipsesource.json.JsonArray;
@@ -33,7 +33,7 @@ class MovementChecksTest {
             for (String skill : new String[] {"", "Extra Arms", "Big Hand"}) {
                 GameState state = fixture(false, zones, skill);
                 state.getGame().getFieldModel().setWeather(rain ? Weather.POURING_RAIN : Weather.NICE);
-                SetupSession session = session(state);
+                CompactSessionFixture session = session(state);
                 String unchanged = state.toJsonValue().toString();
                 JsonObject route = route(session, point(9, 7));
                 JsonObject check = check(route.get("steps").asArray().get(0).asObject(), "Pickup");
@@ -49,7 +49,7 @@ class MovementChecksTest {
     @Test void ballContactIsNotInventedForCarriedOrOutOfPlayBallsAndOnlyOccursOncePerPlan() throws Exception {
         JsonArray cases = new JsonArray();
         GameState state = fixture(false, 0);
-        SetupSession session = session(state);
+        CompactSessionFixture session = session(state);
         JsonObject route = route(session, point(9, 7), point(8, 7), point(9, 7));
         long pickups = route.get("steps").asArray().values().stream().filter(step -> has(step.asObject(), "Pickup")).count();
         assertEquals(1, pickups, "Successful pickup is carried through subsequent waypoints");
@@ -60,7 +60,7 @@ class MovementChecksTest {
         state.getGame().getFieldModel().setBallInPlay(false);
         assertFalse(has(route(session, point(9, 7)).get("steps").asArray().get(0).asObject(), "Pickup"));
         GameState noHands = fixture(false, 0, "No Ball");
-        SetupSession unable = session(noHands);
+        CompactSessionFixture unable = session(noHands);
         JsonObject contact = route(unable, point(9, 7));
         assertTrue(check(contact.get("steps").asArray().get(0).asObject(), "Ball scatter").get("target").isNull());
         assertFalse(has(contact.get("steps").asArray().get(0).asObject(), "Pickup"));
@@ -71,7 +71,7 @@ class MovementChecksTest {
     @Test void secureTheBallUsesItsNativeFixedBaseInsteadOfAgility() throws Exception {
         for (boolean rain : new boolean[] {false, true}) {
             GameState state = fixture(false, 1);
-            SetupSession session = session(state);
+            CompactSessionFixture session = session(state);
             state.getGame().getActingPlayer().setPlayerAction(PlayerAction.SECURE_THE_BALL);
             state.getGame().getFieldModel().setWeather(rain ? Weather.POURING_RAIN : Weather.NICE);
             UtilServerPlayerMove.updateMoveSquares(state, false);
@@ -82,7 +82,7 @@ class MovementChecksTest {
 
     @Test void conditionalReactionsOverlapWithDodgeRushAndPickupAndRefreshFromNativeState() throws Exception {
         GameState state = fixture(true, 1, "Steady Footing");
-        SetupSession session = session(state);
+        CompactSessionFixture session = session(state);
         state.getGame().getActingPlayer().setCurrentMove(6);
         state.getGame().getActingPlayer().setGoingForIt(true);
         UtilServerPlayerMove.updateMoveSquares(state, false);
@@ -111,7 +111,7 @@ class MovementChecksTest {
 
     @Test void nativeJumpChoicesShowTheirOwnTargetAndConditionalReactions() throws Exception {
         GameState state = fixture(true, 0, "Leap", "Steady Footing");
-        SetupSession session = session(state);
+        CompactSessionFixture session = session(state);
         submit(session, action(session, "jumpMode"), "jump-mode");
         JsonObject forecast = view(session).get("movementForecast").asObject();
         assertEquals(2, forecast.getInt("version", 0));
@@ -128,7 +128,7 @@ class MovementChecksTest {
     @Test void failedNativePickupInterruptsTheCommittedRouteAndKeepsItsFailedReport() throws Exception {
         GameState state = fixture(false, 0);
         state.getGame().getTurnData().setReRolls(0);
-        SetupSession session = session(state);
+        CompactSessionFixture session = session(state);
         TestRolls.on(state).general(1, 3, 3, 3);
         JsonObject before = view(session);
         JsonObject request = new JsonObject().add("operation", "route").add("requestId", "failed-pickup")
@@ -137,10 +137,10 @@ class MovementChecksTest {
         assertEquals("ACCEPTED", session.apply("home", request).getString("code", null));
         assertTrue(session.apply("home", request).getBoolean("duplicate", false));
         assertEquals(new FieldCoordinate(9, 7), state.getGame().getFieldModel().getPlayerCoordinate(state.getGame().getPlayerById("actor")));
-        assertTrue(CompactSessionFixture.transcriptPage(session, 0, 8).toString().contains("pickUpRoll"));
+        assertTrue(session.transcriptPage(0, 8).toString().contains("pickUpRoll"));
     }
 
-    private JsonObject evidence(String name, SetupSession session, JsonObject route) {
+    private JsonObject evidence(String name, CompactSessionFixture session, JsonObject route) {
         return new JsonObject().add("name", name).add("state", view(session)).add("route", route == null ? JsonValue.NULL : route);
     }
     private JsonObject check(JsonObject step, String name) {
@@ -151,19 +151,19 @@ class MovementChecksTest {
         return step.get("checks").asArray().values().stream().anyMatch(value -> name.equals(value.asObject().getString("name", null)));
     }
     private JsonObject point(int x, int y) { return new JsonObject().add("x", x).add("y", y); }
-    private JsonObject route(SetupSession session, JsonObject... points) {
+    private JsonObject route(CompactSessionFixture session, JsonObject... points) {
         JsonArray waypoints = new JsonArray(); for (JsonObject point : points) waypoints.add(point);
         return session.routePreview("home", view(session).getInt("revision", -1), waypoints);
     }
-    private JsonObject action(SetupSession session, String kind) {
+    private JsonObject action(CompactSessionFixture session, String kind) {
         for (JsonValue value : view(session).get("actions").asArray()) if (kind.equals(value.asObject().getString("kind", null))) return value.asObject();
         throw new AssertionError("Missing " + kind);
     }
-    private void submit(SetupSession session, JsonObject action, String requestId) {
+    private void submit(CompactSessionFixture session, JsonObject action, String requestId) {
         assertEquals("ACCEPTED", session.apply("home", new JsonObject().add("operation", "action").add("requestId", requestId)
             .add("expectedRevision", view(session).get("revision")).add("actionId", action.get("id"))).getString("code", null));
     }
-    private void assertPublicViews(SetupSession session) {
+    private void assertPublicViews(CompactSessionFixture session) {
         JsonObject home = view(session);
         JsonObject away = session.reply("inspect", "ACCEPTED", false, "away").get("state").asObject();
         JsonObject spectator = session.spectatorView();
@@ -174,13 +174,13 @@ class MovementChecksTest {
             assertEquals(home.get("decisionKind"), observer.get("decisionKind"));
         }
     }
-    private JsonObject view(SetupSession session) {
+    private JsonObject view(CompactSessionFixture session) {
         return session.reply("inspect", "ACCEPTED", false, "home").get("state").asObject().set("matchId", "00000000-0000-0000-0000-000000000193");
     }
-    private SetupSession session(GameState state) throws Exception {
-        SetupSession session = new SetupSessionTest().session(11, true);
-        state.initCommandNrGenerator(JsonObject.readFrom(CompactSessionFixture.snapshot(session)).getInt("lastCapturedCommand", 0));
-        Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session, state);
+    private CompactSessionFixture session(GameState state) throws Exception {
+        CompactSessionFixture session = new SetupSessionTest().session(11, true);
+        state.initCommandNrGenerator(JsonObject.readFrom(session.snapshot()).getInt("lastCapturedCommand", 0));
+        Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session.engine(), state);
         submit(session, action(session, "select"), "select");
         return session;
     }

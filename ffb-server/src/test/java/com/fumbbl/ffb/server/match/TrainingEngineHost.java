@@ -61,7 +61,7 @@ public final class TrainingEngineHost {
 					}
 					BogrukEngineFixture active = matches.get(matchId);
 					if (active != null && parity != null && active.session.compactCapture() != null)
-						response.add("format4", parity.commit(active.session, workerStart));
+						response.add("format4", parity.commit(active.session.engine(), workerStart));
 					if (active != null && "home".equals(role)) response.add("trainingMovement", active.homeMovement());
 				} catch (Exception failure) {
 					closeMatch(matchId);

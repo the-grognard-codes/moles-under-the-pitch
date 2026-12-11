@@ -17,11 +17,10 @@ import com.eclipsesource.json.JsonValue;
 
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -154,14 +153,14 @@ class FoulBribeFlowTest {
         assertEquals(0, scenario.bribes());
     }
 
-    private static GameState nativeState(SetupSession session) throws Exception {
+    private static GameState nativeState(CompactSessionFixture session) throws Exception {
         Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true);
-        return (GameState) field.get(session);
+        return (GameState) field.get(session.engine());
     }
 
     private final class Scenario {
         final SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
-        SetupSession session = fixture.session;
+        CompactSessionFixture session = fixture.session;
         final String role, foulerId;
         JsonObject view;
 
@@ -206,21 +205,13 @@ class FoulBribeFlowTest {
             recover(legacy, false);
         }
         void recover(boolean legacy, boolean withoutTargets) throws Exception {
-            String artifact = CompactSessionFixture.snapshot(session);
-            if (legacy || withoutTargets) {
-                JsonObject envelope = JsonObject.readFrom(artifact), payload = envelope.get("payload").asObject();
-                if (withoutTargets) stripNewSendOffFields(payload.get("native"));
-                for (String seat : new String[] {"homeView", "awayView"}) {
-                    if (legacy) payload.get(seat).asObject().set("actions", new JsonArray());
-                    else for (JsonValue action : payload.get(seat).asObject().get("actions").asArray())
-                        action.asObject().set("target", JsonValue.NULL);
-                }
-                StringBuilder checksum = new StringBuilder();
-                for (byte value : MessageDigest.getInstance("SHA-256").digest(payload.toString().getBytes(StandardCharsets.UTF_8)))
-                    checksum.append(String.format("%02x", value & 255));
-                artifact = envelope.set("sha256", checksum.toString()).toString();
+            JsonObject snapshot = JsonObject.readFrom(session.snapshot());
+            if (legacy) {
+                var baseline = snapshot.get("recordedView").asObject();
+                assertNull(baseline.get("actions"), "The compact baseline never stores private bribe choices");
             }
-            session = new CompactSessionFixture(fixture.server, fixture.document, artifact);
+            if (withoutTargets) stripNewSendOffFields(snapshot.get("native"));
+            session = session.restore(snapshot.toString());
             view = session.reply("load", "ACCEPTED", false, role).get("state").asObject();
         }
         void stripNewSendOffFields(JsonValue value) {

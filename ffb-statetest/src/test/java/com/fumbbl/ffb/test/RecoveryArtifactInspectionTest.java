@@ -7,9 +7,7 @@ import com.eclipsesource.json.JsonValue;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.MatchDocument;
 import com.fumbbl.ffb.server.match.MatchJson;
-import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.match.RecoveryNativeJson;
-import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
 
 import java.nio.charset.StandardCharsets;
@@ -22,7 +20,6 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Read-only inspection of an explicitly supplied retained private process checkpoint. */
@@ -32,17 +29,15 @@ class RecoveryArtifactInspectionTest {
 		JsonObject evidence = JsonObject.readFrom(new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8));
 		JsonObject checkpoint = evidence.get("checkpoint").asObject(), document = evidence.get("document").asObject();
 		TestServer server = new TestServer(); GameState state = new GameState(server.getServer());
-		JsonValue original = checkpoint.get("payload").asObject().get("native");
+		JsonValue original = checkpoint.get("native");
 		state.initFrom(server.getServer().getFactorySource(), original);
 		UtilSkillBehaviours.registerBehaviours(state.getGame(), server.getServer().getDebugLog());
 		RecoveryNativeJson format = new RecoveryNativeJson();
 		List<String> differences = new ArrayList<>(); diff(format.normalize(JsonObject.readFrom(original.toString())), format.normalize(state.toJsonValue(true, 0)), "native", differences);
 		assertTrue(differences.isEmpty(), "Native differences (paths only): " + differences);
 		MatchDocument frozen = new MatchJson().decode(document.toString(), document.get("documentVersion").asInt());
-		if (checkpoint.get("payload").asObject().getInt("recoveryVersion", -1) == 1)
-			assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
-				() -> new CompactSessionFixture(server.getServer(), frozen, checkpoint.toString())).code);
-		else new CompactSessionFixture(server.getServer(), frozen, checkpoint.toString());
+		var restored = new CompactSessionFixture(server.getServer(), frozen, checkpoint.toString());
+		assertEquals(checkpoint, JsonObject.readFrom(restored.snapshot()));
 	}
 
 	private void diff(JsonValue a, JsonValue b, String path, List<String> differences) {

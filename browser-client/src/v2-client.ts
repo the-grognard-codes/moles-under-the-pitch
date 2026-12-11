@@ -791,9 +791,8 @@ export class V2Client {
       const decoded = this.observe('validate', () => decodeMatchResult(JSON.stringify({ ...message, version: 1 })));
       if (!request || request.type !== 'matchResult' || (decoded.result && decoded.result.matchId !== request.matchId)) throw Error('Foreign result');
       if (decoded.history && request.includeHistory !== true
-        || decoded.code === 'ACCEPTED' && (request.operation === 'replay'
-          ? decoded.event?.revision !== request.index : decoded.event !== null)) throw Error('Foreign replay event');
-      message.result = decoded.result; message.event = decoded.event; message.history = decoded.history;
+        || decoded.code === 'ACCEPTED' && request.operation !== 'load') throw Error('Unexpected match result');
+      message.result = decoded.result; message.history = decoded.history;
     }
     if (message.type === 'matchRecordPage') {
       if (!request || message.code !== 'ACCEPTED' || message.matchId !== request.matchId

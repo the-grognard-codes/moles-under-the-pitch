@@ -3,7 +3,6 @@ package com.fumbbl.ffb.test;
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
 
 import com.fumbbl.ffb.Weather;
-import com.fumbbl.ffb.server.match.SetupSession;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -37,9 +36,10 @@ class DiceProjectionTest {
 			state.getGame().getTurnData().setReRolls(1);
 			StepEngine.start(state);
 			TestRolls.on(state).block(Arrays.copyOf(new String[] {"skull", "pushback", "pow"}, count)).armor(1, 1).general(1, 6);
-			SetupSession session = new SetupSessionTest().session(11, true);
+			CompactSessionFixture session = new SetupSessionTest().session(11, true);
 			state.attachTo(session);
 			String role = home ? "home" : "away";
+			String matchId = session.spectatorView().getString("matchId", "");
 			if (count == 0) { submit(session, role, "declarePass"); submit(session, role, "move-9-7"); }
 			else { submit(session, role, "selectBlock"); submit(session, role, "block"); }
 			JsonObject offered = view(session, role);
@@ -61,12 +61,18 @@ class DiceProjectionTest {
 			for (JsonValue item : chosen.get("actions").asArray()) assertFalse(item.asObject().getString("kind", "").equals("blockDie"));
 			JsonArray reports = new JsonArray();
 			JsonArray reportIds = new JsonArray();
-			for (JsonValue record : CompactSessionFixture.transcriptPage(session, 0, 8).get("records").asArray())
+			for (JsonValue record : session.transcriptPage(0, 8).get("records").asArray())
 				for (JsonValue sync : record.asObject().get("native").asArray())
 					for (JsonValue report : sync.asObject().get("reportList").asObject().get("reports").asArray()) {
 						String id = report.asObject().getString("reportId", "");
 						reportIds.add(id);
-						if (id.equals("blockRoll") || id.equals("blockChoice") || id.equals("pickUpRoll")) reports.add(report);
+						if (id.equals("blockRoll")) {
+							JsonObject blockRoll = new JsonObject(report.asObject());
+							assertEquals(matchId + ":" + role, blockRoll.getString("choosingTeamId", ""));
+							reports.add(blockRoll.set("choosingTeamId", role + "Team"));
+						} else if (id.equals("blockChoice") || id.equals("pickUpRoll")) {
+							reports.add(report);
+						}
 					}
 			assertEquals(2, reports.size(), reportIds.toString());
 			if (count == 0) for (JsonValue report : reports)
@@ -78,11 +84,13 @@ class DiceProjectionTest {
 		Files.createDirectories(Paths.get("target"));
 		String json = journeys.toString();
 		Files.write(Paths.get("target", "adr0003-dice.json"), json.getBytes(StandardCharsets.UTF_8));
-		assertEquals(new String(Files.readAllBytes(Paths.get("..", "browser-client", "test", "fixtures", "adr0003-dice.json")), StandardCharsets.UTF_8), json);
+		JsonArray prior = JsonArray.readFrom(Files.readString(
+			Paths.get("..", "browser-client", "test", "fixtures", "adr0003-dice.json"), StandardCharsets.UTF_8));
+		ProjectionFixtureParity.assertFields(prior, journeys, "dice");
 	}
 	private JsonObject normalize(JsonObject view) { return view.set("matchId", "00000000-0000-0000-0000-000000000116"); }
-	private JsonObject view(SetupSession session, String role) { return normalize(session.reply("load", "ACCEPTED", false, role).get("state").asObject()); }
-	private void submit(SetupSession session, String role, String kindOrId) {
+	private JsonObject view(CompactSessionFixture session, String role) { return normalize(session.reply("load", "ACCEPTED", false, role).get("state").asObject()); }
+	private void submit(CompactSessionFixture session, String role, String kindOrId) {
 		JsonObject view = view(session, role);
 		for (JsonValue item : view.get("actions").asArray()) {
 			JsonObject action = item.asObject();

@@ -630,19 +630,6 @@ test('a resume announced while the suspended worker is closing starts a fresh wo
   assert.equal(loads, 2);
 });
 
-test('dispatcher continues a partial inventory before its regular refresh', { timeout: 9000 }, async t => {
-  let registrations = 0;
-  const { waitFor } = await dispatcherHarness(t, (socket, body) => {
-    if (body.operation === 'register') {
-      registrations++;
-      send(socket, { version: 2, type: 'computerJobs', requestId: body.requestId, code: 'AVAILABLE', matches: [] });
-      send(socket, { version: 2, type: 'computer', requestId: body.requestId, code: 'READY',
-        ...(registrations === 1 ? { inventoryPending: true } : {}) });
-    }
-  }, [], 30000);
-  await waitFor(() => registrations === 2);
-});
-
 test('older change-capable servers can readvertise a saved match without respawning its worker', { timeout: 9000 }, async t => {
   let dispatcher, registrations = 0, loads = 0;
   const { waitFor } = await dispatcherHarness(t, (socket, body) => {

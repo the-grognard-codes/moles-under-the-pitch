@@ -5,7 +5,7 @@ import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.net.commands.ServerCommand;
 import com.fumbbl.ffb.net.commands.ServerCommandModelSync;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.SetupSession;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -24,7 +24,7 @@ class BlockLogPresentationTest {
     @Test void allNativeFacesKeepParticipantsChooserAndActualPlayerOutcomes() throws Exception {
         JsonArray cases = new JsonArray();
         for (boolean home : new boolean[] {true, false}) for (String face : new String[] {"skull", "bothdown", "pushback", "push-four", "stumble", "pow"}) {
-            GameState state = fixture(home); SetupSession session = log.session(state);
+            GameState state = fixture(home); CompactSessionFixture session = log.session(state);
             if ("push-four".equals(face)) TestRolls.on(state).general(4);
             else TestRolls.on(state).block(face, face, face);
             TestRolls.on(state).general(2, 2, 2, 2, 2, 2);
@@ -57,7 +57,7 @@ class BlockLogPresentationTest {
             if (kind.equals("chain")) state.getGame().getFieldModel().setPlayerCoordinate(state.getGame().getPlayerById("mate"), new FieldCoordinate(12, 7));
             String face = kind.contains("block") || kind.startsWith("wrestle") ? "bothdown" : kind.equals("dodge") || kind.equals("tackle") ? "stumble" : "pushback";
             TestRolls.on(state).block(face, face, face).general(2, 2, 2, 2, 2, 2);
-            SetupSession session = log.session(state); start(session); choose(session, "block-die:0"); resolve(session, kind.equals("chain"), !kind.equals("wrestle-decline"));
+            CompactSessionFixture session = log.session(state); start(session); choose(session, "block-die:0"); resolve(session, kind.equals("chain"), !kind.equals("wrestle-decline"));
             JsonArray records = log.records(session);
             if (kind.equals("both-block")) {
                 assertTrue(hasOutcome(records, "actor", "standing")); assertTrue(hasOutcome(records, "opponent", "standing"));
@@ -88,7 +88,7 @@ class BlockLogPresentationTest {
         for (boolean home : new boolean[] {true, false}) for (boolean uphill : new boolean[] {true, false}) for (String skill : new String[] {"Pro", "Brawler"}) {
             GameState state = fixture(home); state.getGame().getPlayerById("actor").setStrength(uphill ? 2 : 4); log.addSkill(state, "actor", skill);
             TestRolls.on(state).block("bothdown", "skull", "pushback").general(6, 2, 2, 2, 2);
-            SetupSession session = log.session(state); start(session);
+            CompactSessionFixture session = log.session(state); start(session);
             JsonObject initial = report(log.records(session), "blockRoll"); assertEquals(new JsonArray().add(2).add(1), initial.get("blockRoll"));
             choose(session, "block-reroll:" + skill.toLowerCase());
             if (actions(session).values().stream().anyMatch(value -> "rerollDie".equals(value.asObject().getString("kind", "")))) choose(session, "block-reroll-die:1");
@@ -106,7 +106,7 @@ class BlockLogPresentationTest {
         for (boolean home : new boolean[] {true, false}) {
             GameState state = fixture(home); state.getGame().getPlayerById("actor").setStrength(2); log.addSkill(state, "actor", "Pro");
             state.getGame().getTurnData().setReRolls(1); TestRolls.on(state).block("bothdown", "skull", "pushback").general(1, 6, 2, 2, 2, 2);
-            SetupSession session = log.session(state); start(session); choose(session, "block-reroll:pro"); choose(session, "block-pro-test:team"); choose(session, "block-reroll-die:1");
+            CompactSessionFixture session = log.session(state); start(session); choose(session, "block-reroll:pro"); choose(session, "block-pro-test:team"); choose(session, "block-reroll-die:1");
             JsonObject die = action(session, "block-die:1"), before = log.view(session, "home");
             JsonObject request = new JsonObject().add("operation", "action").add("requestId", "choose-exact")
                 .add("expectedRevision", before.get("revision")).add("actionId", die.get("id"));
@@ -126,19 +126,19 @@ class BlockLogPresentationTest {
         state.getGame().getFieldModel().setPlayerCoordinate(state.getGame().getPlayerById("opponent"), new FieldCoordinate(11, 7));
         state.getGame().getTurnData().setReRolls(0); return state;
     }
-    private void start(SetupSession session) { choose(session, "selectBlock", true); choose(session, "block", true); }
-    private JsonArray actions(SetupSession session) { return SetupSessionFixtureState.actingView(session).get("actions").asArray(); }
-    private JsonObject action(SetupSession session, String id) { return actions(session).values().stream().map(JsonValue::asObject)
+    private void start(CompactSessionFixture session) { choose(session, "selectBlock", true); choose(session, "block", true); }
+    private JsonArray actions(CompactSessionFixture session) { return SetupSessionFixtureState.actingView(session).get("actions").asArray(); }
+    private JsonObject action(CompactSessionFixture session, String id) { return actions(session).values().stream().map(JsonValue::asObject)
         .filter(value -> value.getString("id", "").endsWith(id)).findFirst().orElseThrow(() -> new AssertionError("Missing " + id + " actions " + actions(session))); }
-    private void choose(SetupSession session, String id) { choose(session, id, false); }
-    private void choose(SetupSession session, String id, boolean kind) {
+    private void choose(CompactSessionFixture session, String id) { choose(session, id, false); }
+    private void choose(CompactSessionFixture session, String id, boolean kind) {
         JsonObject action = kind ? actions(session).values().stream().map(JsonValue::asObject).filter(value -> id.equals(value.getString("kind", null))).findFirst().get() : action(session, id);
         JsonObject view = log.view(session, "home");
         assertEquals("ACCEPTED", session.apply(action.getString("actor", null), new JsonObject().add("operation", "action")
             .add("requestId", "block-" + view.getInt("revision", 0)).add("expectedRevision", view.get("revision")).add("actionId", action.get("id"))).getString("code", null));
     }
-    private void resolve(SetupSession session, boolean follow) { resolve(session, follow, true); }
-    private void resolve(SetupSession session, boolean follow, boolean useSkill) {
+    private void resolve(CompactSessionFixture session, boolean follow) { resolve(session, follow, true); }
+    private void resolve(CompactSessionFixture session, boolean follow, boolean useSkill) {
         for (int count = 0; count < 12; count++) {
             JsonArray actions = actions(session);
             if (actions.values().stream().anyMatch(value -> "skill".equals(value.asObject().getString("kind", null)))) choose(session, "skill:" + useSkill);

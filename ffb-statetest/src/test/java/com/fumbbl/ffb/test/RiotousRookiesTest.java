@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.test;
 
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SetupSession;
 
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.PlayerGender;
@@ -18,7 +19,6 @@ import com.fumbbl.ffb.report.IReport;
 import com.fumbbl.ffb.report.ReportRiotousRookies;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.MatchDocument;
-import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.step.StepAction;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.phase.inducement.StepRiotousRookies;
@@ -112,28 +112,23 @@ class RiotousRookiesTest {
 			Fixture fixture = new Fixture();
 			endpoint.configure(fixture.server);
 			GameState state = fixture.state();
-			inducements(state, 2);
-			// Insert the real native Step after the pending coin choice, inside that accepted action.
-			state.getStepStack().push(new StepRiotousRookies(state));
-			JsonObject before = view(fixture.session);
-			JsonObject request = new JsonObject().add("operation", "choice").add("requestId", "rookies")
-				.add("expectedRevision", before.get("revision")).add("promptId", before.get("prompt").asObject().get("id"))
-				.add("optionId", "heads");
-			String actor = before.getString("actor", null);
+			prepareRookieCreation(state);
+			String actor = view(fixture.session).getString("actor", null);
+			JsonObject request = rookieChoice(fixture.session);
 			assertTimeout(Duration.ofSeconds(2), () ->
 				assertEquals("ACCEPTED", fixture.session.apply(actor, request).getString("code", null)));
 			assertEquals(StepId.RECEIVE_CHOICE, state.getCurrentStep().getId());
-			assertTrue(Arrays.stream(state.getGame().getTeamHome().getPlayers())
-				.filter(player -> player.getPlayerType() == PlayerType.RIOTOUS_ROOKIE).count() >= 6);
-			String checkpoint = CompactSessionFixture.snapshot(fixture.session);
+			assertEquals(6, Arrays.stream(state.getGame().getTeamHome().getPlayers())
+				.filter(player -> player.getPlayerType() == PlayerType.RIOTOUS_ROOKIE).count());
+			String checkpoint = fixture.session.snapshot();
 			assertTrue(fixture.session.apply(actor, request).getBoolean("duplicate", false));
-			assertEquals(checkpoint, CompactSessionFixture.snapshot(fixture.session));
-			SetupSession restored = new CompactSessionFixture(fixture.server.getServer(), fixture.document, checkpoint);
-			assertEquals(checkpoint, CompactSessionFixture.snapshot(restored));
+			assertEquals(checkpoint, fixture.session.snapshot());
+			CompactSessionFixture restored = fixture.session.restore(checkpoint);
+			assertEquals(checkpoint, restored.snapshot());
 			assertEquals(view(fixture.session), view(restored));
 			assertTrue(restored.apply(actor, request).getBoolean("duplicate", false));
-			assertEquals(checkpoint, CompactSessionFixture.snapshot(restored), "Includes native players, dice cursor, reports and transcript");
-			JsonObject transcript = CompactSessionFixture.transcriptPage(restored, 0, 8);
+			assertEquals(checkpoint, restored.snapshot(), "Includes native players, dice cursor, reports and transcript");
+			JsonObject transcript = restored.transcriptPage(0, 8);
 			assertEquals(2, transcript.getInt("total", -1));
 			assertTrue(transcript.toString().contains("\"reportId\":\"riotousRookies\""));
 			assertTrue(view(restored).toString().contains("RiotousRookie #0"));
@@ -154,14 +149,35 @@ class RiotousRookiesTest {
 	@Test void restorePreservesAnExistingRookiesStoredName() throws Exception {
 		Fixture fixture = new Fixture();
 		GameState state = fixture.state();
-		inducements(state, 1);
-		new StepRiotousRookies(state).start();
+		prepareRookieCreation(state);
+		String actor = view(fixture.session).getString("actor", null);
+		assertEquals("ACCEPTED", fixture.session.apply(actor, rookieChoice(fixture.session)).getString("code", null));
+		fixture.session.snapshot();
 		RosterPlayer player = (RosterPlayer) state.getGame().getTeamHome().getPlayerById(state.getGame().getTeamHome().getId() + "Riotous0");
 		player.setName("Previously accepted rookie name");
-		String checkpoint = CompactSessionFixture.snapshot(fixture.session);
-		SetupSession restored = new CompactSessionFixture(fixture.server.getServer(), fixture.document, checkpoint);
-		assertEquals(checkpoint, CompactSessionFixture.snapshot(restored));
+		String checkpoint = fixture.session.snapshot();
+		CompactSessionFixture restored = fixture.session.restore(checkpoint);
+		assertEquals(checkpoint, restored.snapshot());
 		assertEquals("Previously accepted rookie name", engine(restored).getGame().getPlayerById(player.getId()).getName());
+	}
+
+	private void prepareRookieCreation(GameState state) {
+		inducements(state, 1);
+		FixedRolls rolls = new FixedRolls();
+		rolls.sides.add(2);
+		rolls.values.add(1);
+		rolls.batch(3, 2, 1, 2, 3, 4, 1, 2);
+		rolls.batch(1, 1, 4, 3, 2);
+		state.getDiceRoller().setRecoveryRoll(rolls);
+		// Create both sets of rookies inside the accepted coin choice.
+		state.getStepStack().push(new StepRiotousRookies(state));
+	}
+
+	private JsonObject rookieChoice(CompactSessionFixture session) {
+		JsonObject before = view(session);
+		return new JsonObject().add("operation", "choice").add("requestId", "rookies")
+			.add("expectedRevision", before.get("revision")).add("promptId", before.get("prompt").asObject().get("id"))
+			.add("optionId", "heads");
 	}
 
 	private void inducements(GameState state, int applications) {
@@ -190,26 +206,26 @@ class RiotousRookiesTest {
 		}
 	}
 
-	private static JsonObject view(SetupSession session) {
+	private static JsonObject view(CompactSessionFixture session) {
 		return SetupSessionFixtureState.actingView(session);
 	}
 
-	private static GameState engine(SetupSession session) throws Exception {
+	private static GameState engine(CompactSessionFixture session) throws Exception {
 		Field field = SetupSession.class.getDeclaredField("state");
 		field.setAccessible(true);
-		return (GameState) field.get(session);
+		return (GameState) field.get(session.engine());
 	}
 
 	private static class Fixture {
 		final TestServer server = new TestServer();
 		final MatchDocument document;
-		final SetupSession session;
+		final CompactSessionFixture session;
 
 		Fixture() throws Exception {
-			SetupSession seed = new SetupSessionTest().session(11);
+			CompactSessionFixture seed = new SetupSessionTest().session(11);
 			Field field = SetupSession.class.getDeclaredField("document");
 			field.setAccessible(true);
-			document = (MatchDocument) field.get(seed);
+			document = (MatchDocument) field.get(seed.engine());
 			session = new CompactSessionFixture(server.getServer(), document, -514, false, false);
 		}
 

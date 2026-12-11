@@ -285,7 +285,7 @@ The internal account ID belongs in the private receipt. See the [implementation 
 - The switch happens with the gate's evidence, on the maintainer's word.
 - Old stored data is refused with `RECOVERY_UNSUPPORTED`.
 
-### 11c. Retire the old storage
+### 11c. Retire the old storage ([#681](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/681))
 
 **What it delivers:** The journal, compaction, `events`, the request history, the game-log freezing and the completed-result size limits are gone.
 
@@ -294,6 +294,7 @@ The internal account ID belongs in the private receipt. See the [implementation 
 - `MATCH_SIZE_LIMIT` and the memory budget are removed or restated. Every 8,192 and 8,193 bound, on the server and in the browser, changes together.
 - The diagnostics fields, capture tools and analysis scripts are adapted or deleted.
 - The architecture map, the `CONTEXT.md` terms and the operations guides match.
+- Marker 14 removes the two retired recovery tables after verifying they are empty. It preserves the format-4 rows already on marker 13.
 
 ### 12. The server fills in ADR 0007's markers
 

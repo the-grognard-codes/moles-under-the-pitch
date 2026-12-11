@@ -17,8 +17,6 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -69,8 +67,7 @@ class JdbcHealthyWorkerMariaDbTest {
 		nativeServer.setCommunication(new ServerCommunication(nativeServer));
 		try {
 		try (Connection connection = DriverManager.getConnection(url, "root", password); Statement sql = connection.createStatement()) {
-			sql.execute("CREATE TABLE ffb_local_schema(version INT PRIMARY KEY)"); sql.execute("INSERT INTO ffb_local_schema VALUES (7)");
-			for (String name : new String[] {"003-prepared-matches", "005-match-recovery", "006-v2-membership", "008-skill-use-preferences", "009-recovery-journal"}) resource(sql, name);
+			new JdbcMatchTestSeed().initialize(sql, true);
 			sql.executeUpdate("INSERT INTO ffb_v2_account VALUES ('" + HOME + "','ACTIVE'),('" + AWAY + "','ACTIVE')");
 			try (java.sql.PreparedStatement identities = connection.prepareStatement("INSERT INTO ffb_v2_identity VALUES (?,?,?,'ACTIVE'),(?,?,?,'ACTIVE')")) {
 				String issuer = realProvider ? "https://securetoken.google.com/dev-moles-under-the-pitch-org" : "synthetic";
@@ -83,15 +80,7 @@ class JdbcHealthyWorkerMariaDbTest {
 		int matches = 20;
 		for (int repeat = -1; repeat < matches; repeat++) {
 			SetupSessionMovementTest.Fixture engine = new SetupSessionMovementTest.Fixture(0, true);
-			engine.advanceToTurn(); engine.session.startSaveResumeRetention(System.currentTimeMillis());
-			String initial = CompactSessionFixture.snapshot(engine.session);
-			String fixtureDirectory = System.getenv("JDBC_BOUNDS_FIXTURE_DIRECTORY");
-			if (fixtureDirectory != null) {
-				Path directory = Path.of(fixtureDirectory); if (!directory.isAbsolute()) throw new IllegalArgumentException("Fixture directory must be absolute");
-				Files.createDirectories(directory); Path fixture = directory.resolve("synthetic-" + Math.max(0, repeat) % 3 + ".json");
-				if (Files.exists(fixture)) initial = Files.readString(fixture); else Files.writeString(fixture, initial);
-			}
-			if (repeat >= 0) fixtureDigests.add(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(initial.getBytes(StandardCharsets.UTF_8))));
+
 			try (JdbcRequestConnections connections = new JdbcRequestConnections(url, "root", password, Boolean.parseBoolean(System.getenv("JDBC_BOUNDS_POOL")))) {
 				JdbcMatchRepository prepared = new JdbcMatchRepository(connections::open);
 				java.util.Map<String, MatchDocument.Request> history = new java.util.LinkedHashMap<>();
@@ -101,13 +90,17 @@ class JdbcHealthyWorkerMariaDbTest {
 				MatchDocument persisted = new MatchDocument(engine.document.matchId, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
 					engine.document.home, engine.document.away, history);
 				prepared.insert(new MatchRepository.Record(persisted.matchId, 3, new MatchJson().storageText(persisted)));
-				JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(connections::open, true);
-				assertTrue(recovery.save(new RecoveryRepository.Record(engine.document.matchId, 1, initial), 0));
+				var store = new CompactMatchStore(connections::open, () -> CompactMatchStore.RESERVATION_BYTES);
+				var seed = new SetupSession(nativeServer, persisted, -2, true, true);
+				seed.startSaveResumeRetention(System.currentTimeMillis());
+				assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(persisted.matchId, 0, seed, null, () -> {}));
+				new JdbcMatchTestSeed().advanceToTurn(store, seed, persisted.matchId);
+				if (repeat >= 0) fixtureDigests.add(store.load(persisted.matchId, null, null).digest());
 				JdbcMatchMembershipRepository membership = new JdbcMatchMembershipRepository(connections);
 				membership.insert(new MatchMembership(engine.document.matchId, HOME, "home")); membership.insert(new MatchMembership(engine.document.matchId, AWAY, "away"));
 				MatchService matchService = new MatchService(prepared, null, new RosterCatalog());
-				SetupApplication application = new SetupApplication(nativeServer, matchService, recovery, true, true);
-				application.configureStorageAdmission(connections::requireAvailable);
+				SetupApplication application = SetupApplication.forLiveMatches(nativeServer, matchService, connections, Clock.systemUTC(),
+					new MatchMemoryBudget(), new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED));
 				application.configureSkillUsePreferences(new SkillUsePreferenceService(new JdbcSkillUsePreferenceRepository(connections), membership));
 				AtomicInteger providerCalls = new AtomicInteger(), nextProviderDelay = new AtomicInteger();
 				JdbcV2PrincipalDirectory directory = new JdbcV2PrincipalDirectory(connections::open, Clock.systemUTC());
@@ -134,7 +127,7 @@ class JdbcHealthyWorkerMariaDbTest {
 				AuthenticatedPrincipal away = realProvider ? requestScope.within(() -> verifier.authenticate(awayBearer)) : new AuthenticatedPrincipal(AWAY, EnumSet.of(ApplicationScope.PLAYER, ApplicationScope.SPECTATOR), expires, "synthetic", "away");
 				assertEquals(HOME, home.accountId()); assertEquals(AWAY, away.accountId());
 				CaptureRequestProbe.Publication publication = requestScope.publication(access, application, home, engine.document.matchId, publicationPeers);
-				JsonObject[] current = {engine.session.reply("load", "ACCEPTED", false, "home").get("state").asObject()};
+				JsonObject[] current = {seed.reply("load", "ACCEPTED", false, "home").get("state").asObject()};
 				for (int index = 0; index < 43; index++) {
 					JsonObject request = load(engine.document.matchId, "healthy-load-" + index);
 					JsonObject sample = measure(connections, providerCalls, publication, requestScope, access, application, home, request, current, realProvider);
@@ -157,7 +150,7 @@ class JdbcHealthyWorkerMariaDbTest {
 				}
 			}
 			try (Connection connection = DriverManager.getConnection(url, "root", password); Statement sql = connection.createStatement()) {
-				for (String table : new String[] {"ffb_match_recovery", "ffb_prepared_matches", "ffb_v2_match_members"}) sql.executeUpdate("DELETE FROM " + table);
+				for (String table : new String[] {"compact_chat", "compact_receipt", "compact_record", "compact_state", "ffb_prepared_matches", "ffb_v2_match_members"}) sql.executeUpdate("DELETE FROM " + table);
 			}
 		}
 		JsonObject report = new JsonObject().add("providerMode", realProvider ? "actual DEV Firebase Admin through production bounded transport; explicit cache misses" : "bounded provider double")
@@ -173,7 +166,7 @@ class JdbcHealthyWorkerMariaDbTest {
 		} finally {
 			nativeServer.shutdownResources();
 			try (Connection connection = DriverManager.getConnection(url, "root", password); Statement sql = connection.createStatement()) {
-				for (String table : new String[] {"ffb_match_recovery_journal", "ffb_match_recovery", "ffb_prepared_matches", "ffb_v2_skill_use_preferences", "ffb_v2_account_scope", "ffb_v2_identity", "ffb_v2_account", "ffb_v2_match_members", "ffb_local_schema"}) sql.execute("DROP TABLE IF EXISTS " + table);
+				for (String table : new String[] {"compact_chat", "compact_receipt", "compact_record", "compact_state", "ffb_prepared_matches", "ffb_v2_skill_use_preferences", "ffb_v2_account_scope", "ffb_v2_identity", "ffb_v2_account", "ffb_v2_match_members", "ffb_local_schema"}) sql.execute("DROP TABLE IF EXISTS " + table);
 			}
 		}
 	}
@@ -219,5 +212,4 @@ class JdbcHealthyWorkerMariaDbTest {
 		return load(id, requestId).set("operation", "action")
 			.add("expectedRevision", state.getInt("revision", -1)).add("actionId", endTurn.get("id"));
 	}
-	private void resource(Statement sql, String name) throws Exception { try (InputStream input = getClass().getResourceAsStream("/local-schema/" + name + ".sql")) { for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)--[^\\r\\n]*", "").split(";")) if (!statement.isBlank()) sql.execute(statement); } }
 }

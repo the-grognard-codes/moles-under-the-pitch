@@ -1,10 +1,10 @@
 package com.fumbbl.ffb.test;
 
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SetupSession;
 
 import com.eclipsesource.json.JsonObject;
 import com.fumbbl.ffb.server.match.MatchDocument;
-import com.fumbbl.ffb.server.match.SetupSession;
 
 import java.lang.reflect.Field;
 
@@ -16,11 +16,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SpectatorProjectionTest {
 	@Test void spectatorUsesPlayerStateAndRecoveryWithoutPrivateEngineData() throws Exception {
-		SetupSession fixture = new SetupSessionTest().session(11);
+		CompactSessionFixture fixture = new SetupSessionTest().session(11);
 		Field field = SetupSession.class.getDeclaredField("document"); field.setAccessible(true);
-		MatchDocument document = (MatchDocument) field.get(fixture);
+		MatchDocument document = (MatchDocument) field.get(fixture.engine());
 		TestServer server = new TestServer();
-		SetupSession recoverable = new CompactSessionFixture(server.getServer(), document, -7, false, false);
+		CompactSessionFixture recoverable = new CompactSessionFixture(server.getServer(), document, -7, false, false);
 		JsonObject view = recoverable.spectatorView();
 		String json = view.toString();
 		assertEquals(recoverable.reply("read", "ACCEPTED", false, "home").get("state").asObject().set("callerRole", "spectator"), view);
@@ -29,7 +29,7 @@ class SpectatorProjectionTest {
 		assertFalse(json.contains("homeOwner"));
 		assertTrue(view.get("players").asArray().size() > 0);
 		assertEquals("spectator", view.getString("callerRole", null));
-		SetupSession restored = CompactSessionFixture.restart(server.getServer(), document, recoverable);
+		CompactSessionFixture restored = recoverable.restart();
 		assertEquals(view, restored.spectatorView());
 	}
 }

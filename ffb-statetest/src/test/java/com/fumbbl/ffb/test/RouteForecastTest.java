@@ -1,11 +1,11 @@
 package com.fumbbl.ffb.test;
 
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SetupSession;
 
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.util.UtilServerPlayerMove;
 
 import com.eclipsesource.json.JsonArray;
@@ -25,7 +25,7 @@ class RouteForecastTest {
 		JsonArray cases = new JsonArray();
 		for (int agility : new int[] {2, 4}) for (int penalty = 0; penalty <= 4; penalty++) {
 			GameState state = fixture(agility, penalty, false);
-			SetupSession session = session(state);
+			CompactSessionFixture session = session(state);
 			String unchanged = state.toJsonValue().toString();
 			JsonObject route = route(session, 9, 7), step = route.get("steps").asArray().get(0).asObject();
 			assertEquals(3, route.getInt("routeVersion", 0));
@@ -36,7 +36,7 @@ class RouteForecastTest {
 			cases.add(new JsonObject().add("name", "AG" + agility + "-penalty" + penalty)
 				.add("state", view(session)).add("route", route));
 		}
-		SetupSession bonusSession = session(fixture(4, 0, false, "Two Heads"));
+		CompactSessionFixture bonusSession = session(fixture(4, 0, false, "Two Heads"));
 		JsonObject bonusRoute = route(bonusSession, 9, 7), bonusStep = bonusRoute.get("steps").asArray().get(0).asObject();
 		assertEquals(1, bonusStep.getInt("dodgeModifier", 99));
 		assertEquals(3, bonusStep.getInt("dodge", 0));
@@ -45,7 +45,7 @@ class RouteForecastTest {
 	}
 
 	@Test void safeDestinationDoesNotInheritAnEarlierSquaresDodge() throws Exception {
-		SetupSession session = session(fixture(3, 0, false));
+		CompactSessionFixture session = session(fixture(3, 0, false));
 		JsonArray points = new JsonArray().add(point(9, 7)).add(point(8, 7));
 		JsonObject route = session.routePreview("home", view(session).getInt("revision", -1), points);
 		assertEquals(3, route.get("steps").asArray().get(0).asObject().getInt("dodge", 0));
@@ -60,7 +60,7 @@ class RouteForecastTest {
 		for (boolean drunkard : new boolean[] {false, true}) for (boolean blizzard : new boolean[] {false, true})
 			for (boolean moles : new boolean[] {false, true}) {
 				GameState state = fixture(3, 1, drunkard);
-				SetupSession session = session(state);
+				CompactSessionFixture session = session(state);
 				state.getGame().getFieldModel().setWeather(blizzard ? Weather.BLIZZARD : Weather.NICE);
 				if (moles) state.getPrayerState().addMolesUnderThePitch(state.getGame().getTeamAway());
 				state.getGame().getActingPlayer().setCurrentMove(6);
@@ -75,7 +75,7 @@ class RouteForecastTest {
 			}
 		GameState unmarked = fixture(3, 0, false);
 		unmarked.getGame().getFieldModel().setPlayerCoordinate(unmarked.getGame().getPlayerById("start-marker"), new FieldCoordinate(20, 7));
-		SetupSession rushSession = session(unmarked);
+		CompactSessionFixture rushSession = session(unmarked);
 		unmarked.getGame().getActingPlayer().setCurrentMove(6);
 		unmarked.getGame().getActingPlayer().setGoingForIt(true);
 		UtilServerPlayerMove.updateMoveSquares(unmarked, false);
@@ -86,7 +86,7 @@ class RouteForecastTest {
 		Files.write(Paths.get("target", "route-forecast-rush.json"), cases.toString().getBytes(StandardCharsets.UTF_8));
 	}
 
-	private JsonObject route(SetupSession session, int x, int y) {
+	private JsonObject route(CompactSessionFixture session, int x, int y) {
 		JsonObject route = session.routePreview("home", view(session).getInt("revision", -1), new JsonArray().add(point(x, y)));
 		JsonObject forecast = view(session).get("movementForecast").asObject();
 		assertEquals(2, forecast.getInt("version", 0));
@@ -110,14 +110,14 @@ class RouteForecastTest {
 		return route;
 	}
 	private JsonObject point(int x, int y) { return new JsonObject().add("x", x).add("y", y); }
-	private JsonObject view(SetupSession session) { return session.reply("inspect", "ACCEPTED", false, "home").get("state").asObject()
+	private JsonObject view(CompactSessionFixture session) { return session.reply("inspect", "ACCEPTED", false, "home").get("state").asObject()
 		.set("matchId", "00000000-0000-0000-0000-000000000192"); }
-	private SetupSession session(GameState state) throws Exception {
-		SetupSession session = new SetupSessionTest().session(11, true);
-		int cursor = JsonObject.readFrom(CompactSessionFixture.snapshot(session))
+	private CompactSessionFixture session(GameState state) throws Exception {
+		CompactSessionFixture session = new SetupSessionTest().session(11, true);
+		int cursor = JsonObject.readFrom(session.snapshot())
 			.getInt("lastCapturedCommand", 0);
 		state.initCommandNrGenerator(cursor);
-		Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session, state);
+		Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session.engine(), state);
 		JsonObject view = view(session);
 		assertEquals("ACCEPTED", session.apply("home", new JsonObject().add("operation", "action").add("requestId", "select")
 			.add("expectedRevision", view.get("revision")).add("actionId", view.getInt("revision", 0) + ":select-actor")).getString("code", null));

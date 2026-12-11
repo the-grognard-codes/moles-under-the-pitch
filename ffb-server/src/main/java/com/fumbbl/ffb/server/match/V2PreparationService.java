@@ -105,7 +105,7 @@ public final class V2PreparationService {
 		return computer != null && computer.role.equals(role);
 	}
 
-	public record ComputerInventory(List<String> matches, boolean inventoryPending) {
+	public record ComputerInventory(List<String> matches) {
 		public ComputerInventory { matches = List.copyOf(matches); }
 	}
 
@@ -123,7 +123,7 @@ public final class V2PreparationService {
 				while (rows.next()) result.add(rows.getString(1));
 			}
 		}
-		return new ComputerInventory(result, false);
+		return new ComputerInventory(result);
 	}
 
 	/** A disconnect tracker must grant this permission; clients cannot express it through {@link #handle}. */

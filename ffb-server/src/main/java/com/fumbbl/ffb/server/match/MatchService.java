@@ -118,10 +118,6 @@ public final class MatchService {
 		if (!matches.historyPublished(matchId)) throw new Failure("NOT_FOUND");
 	}
 
-	public Result loadForSetup(String owner, String matchId) throws SQLException {
-		return load(owner, matchId);
-	}
-
 	private Result repeated(MatchDocument document, String owner, String requestId, String fingerprint) {
 		MatchDocument.Request prior = document.request(owner, requestId);
 		if (prior == null || !prior.fingerprint.equals(fingerprint)) throw new Failure("REQUEST_ID_REUSED");

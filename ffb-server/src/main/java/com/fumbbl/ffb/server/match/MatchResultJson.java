@@ -26,21 +26,21 @@ public final class MatchResultJson {
                 || (includeHistory && !request.get("includeHistory").equals(JsonValue.TRUE))
                 || (!replay && !"load".equals(request.getString("operation", null)))) throw new IllegalArgumentException();
             String matchId = request.get("matchId").asString();
-            JsonObject compact = setup.compactResult(owner, matchId);
-            if (compact == null) throw new MatchService.Failure("NOT_COMPLETED");
             if (replay) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
-            JsonObject reply = response(id, "ACCEPTED", compact.get("result"), JsonValue.NULL);
-            return includeHistory ? reply.add("history", compact.get("history")) : reply;
-        } catch (MatchService.Failure failure) { return response(id, failure.code, JsonValue.NULL, JsonValue.NULL); }
+            JsonObject result = setup.result(owner, matchId);
+            if (result == null) throw new MatchService.Failure("NOT_COMPLETED");
+            JsonObject reply = response(id, "ACCEPTED", result.get("result"));
+            return includeHistory ? reply.add("history", result.get("history")) : reply;
+        } catch (MatchService.Failure failure) { return response(id, failure.code, JsonValue.NULL); }
         catch (SQLException failure) {
             new MatchPersistenceLog().rejected("result-load", request.getString("matchId", null), id, failure);
-            return response(id, "PERSISTENCE_FAILED", JsonValue.NULL, JsonValue.NULL);
+            return response(id, "PERSISTENCE_FAILED", JsonValue.NULL);
         }
-        catch (RuntimeException failure) { return response(id, "INVALID_REQUEST", JsonValue.NULL, JsonValue.NULL); }
+        catch (RuntimeException failure) { return response(id, "INVALID_REQUEST", JsonValue.NULL); }
     }
 
-    private JsonObject response(String id, String code, JsonValue result, JsonValue event) {
+    private JsonObject response(String id, String code, JsonValue result) {
         return new JsonObject().add("version", 1).add("type", "matchResult").add("requestId", id)
-            .add("code", code).add("result", result).add("event", event);
+            .add("code", code).add("result", result).add("event", JsonValue.NULL);
     }
 }

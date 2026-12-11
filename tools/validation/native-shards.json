@@ -33,8 +33,6 @@
       "com.fumbbl.ffb.server.match.PlayerActivationAllowanceTest",
       "com.fumbbl.ffb.server.match.RecoveryJournalMariaDbTest",
       "com.fumbbl.ffb.server.match.RoutePlannerTest",
-      "com.fumbbl.ffb.server.match.SetupApplicationRecoveryFailureTest",
-      "com.fumbbl.ffb.server.match.SetupApplicationTranscriptTest",
       "com.fumbbl.ffb.server.match.SetupBrowseSummaryTest",
       "com.fumbbl.ffb.server.match.SetupSessionPlacementTest",
       "com.fumbbl.ffb.server.match.SpecialTurnActionsTest",
@@ -49,7 +47,6 @@
       "com.fumbbl.ffb.test.HailMaryWorkflowTest",
       "com.fumbbl.ffb.test.OnTheBallSkillTest",
       "com.fumbbl.ffb.test.PushbackArtworkTest",
-      "com.fumbbl.ffb.test.RecoveryApplicationTest",
       "com.fumbbl.ffb.test.RiotousRookiesTest",
       "com.fumbbl.ffb.test.SecretWeaponDecisionTest",
       "com.fumbbl.ffb.test.SolidDefenceRedeploymentTest",
@@ -129,7 +126,6 @@
       "com.fumbbl.ffb.server.match.OnTheBallMovementTest",
       "com.fumbbl.ffb.server.match.ReactiveSkillDecisionTest",
       "com.fumbbl.ffb.server.match.Roundup5NativeActionsTest",
-      "com.fumbbl.ffb.server.match.SetupApplicationCheckpointTest",
       "com.fumbbl.ffb.server.match.SetupSessionConcessionTest",
       "com.fumbbl.ffb.server.match.SetupSessionMovementTest",
       "com.fumbbl.ffb.server.match.SkillMarkerProjectionTest",
@@ -150,7 +146,6 @@
       "com.fumbbl.ffb.test.MatchChatTest",
       "com.fumbbl.ffb.test.MatchLogPresentationTest",
       "com.fumbbl.ffb.test.MovementChecksTest",
-      "com.fumbbl.ffb.test.R5RestoredContinuationTest",
       "com.fumbbl.ffb.test.RecipientProjectionTest",
       "com.fumbbl.ffb.test.RecoverySessionTest",
       "com.fumbbl.ffb.test.SetupSessionTest",
@@ -183,9 +178,7 @@
       "com.fumbbl.ffb.server.match.PlayerActivationRecoveryTest",
       "com.fumbbl.ffb.server.match.ProviderSessionRejectionTest",
       "com.fumbbl.ffb.server.match.RecoveryDiceTest",
-      "com.fumbbl.ffb.server.match.RetainedConcessionTest",
       "com.fumbbl.ffb.server.match.RoundupActionFlowTest",
-      "com.fumbbl.ffb.server.match.SetupApplicationReadOnlyLoadTest",
       "com.fumbbl.ffb.server.match.StartOfDriveConcessionTest",
       "com.fumbbl.ffb.server.match.V2MatchAccessTest",
       "com.fumbbl.ffb.server.team.JdbcSavedTeamRepositoryTest",
@@ -194,7 +187,6 @@
       "com.fumbbl.ffb.test.GameStateExecuteStepTest",
       "com.fumbbl.ffb.test.ManualSkillRerollTest",
       "com.fumbbl.ffb.test.PassWorkflowTest",
-      "com.fumbbl.ffb.test.R5CompletedFixtureGeneratorTest",
       "com.fumbbl.ffb.test.RecoveryArtifactInspectionTest",
       "com.fumbbl.ffb.test.RecoveryScenariosTest",
       "com.fumbbl.ffb.test.RerollChoicesTest",
@@ -229,16 +221,6 @@
     },
     "com.fumbbl.ffb.server.match.V2PreparationJdbcTest": {
       "createsJoinsRetriesReleasesAndExpiresInvitationsOnIsolatedMarker6Target": "org.opentest4j.TestAbortedException: Assumption failed: Set isolated M6_TEST_JDBC_URL and M6_TEST_PASSWORD_FILE to run MariaDB acceptance"
-    },
-    "com.fumbbl.ffb.test.R5CompletedFixtureGeneratorTest": {
-      "createsCurrentCompletedFixtureWithoutChangingPausedFixture": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in current-dev fixture generation only"
-    },
-    "com.fumbbl.ffb.test.R5RestoredContinuationTest": {
-      "reconcilesRetainedRequestThenContinuesPausedDecisionForBothMembers": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in restored-fixture continuation only"
-    },
-    "com.fumbbl.ffb.test.RecoveryApplicationTest": {
-      "isolatedJdbcLifecyclePressure": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in isolated R4 database required",
-      "isolatedJdbcRetentionSerializesLastSlotAndPreservesExistingCheckpoint": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in isolated R4 database required"
     },
     "com.fumbbl.ffb.test.RecoveryArtifactInspectionTest": {
       "retainedArtifactHasNativeAndDecisionParityInAnotherJvm": "org.opentest4j.TestAbortedException: Assumption failed: assumption is not true"

@@ -10,9 +10,9 @@ import com.fumbbl.ffb.inducement.Inducement;
 import com.fumbbl.ffb.inducement.Usage;
 import com.fumbbl.ffb.model.TurnData;
 import com.fumbbl.ffb.server.match.MatchService;
-import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.util.UtilCards;
 
+import com.eclipsesource.json.Json;
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
@@ -59,7 +59,7 @@ class RerollChoicesTest {
 			int third = !block && mode.equals("pro-mascot-team") ? 1 : 6;
 			TestRolls.on(state).general(first, second, third, 6, 6, 6, 6, 6, 6, 6, 6)
 				.block(mode.equals("block-success") ? "pushback" : "bothdown", mode.equals("block-success") ? "pow" : "skull", "pushback", "pushback", "pushback");
-			SetupSession session = new SetupSessionTest().session(11, true);
+			CompactSessionFixture session = new SetupSessionTest().session(11, true);
 			state.attachTo(session);
 			String role = home ? "home" : "away", other = home ? "away" : "home";
 			submit(session, role, block ? "selectBlock" : "declarePass"); submit(session, role, block ? "block" : "move-9-7");
@@ -138,25 +138,26 @@ class RerollChoicesTest {
 			}
 		}
 		String json = journeys.toString(); Files.write(Paths.get("target", "adr0003-reroll-choices.json"), json.getBytes(StandardCharsets.UTF_8));
-		assertTrue(new String(Files.readAllBytes(Paths.get("..", "browser-client", "test", "fixtures", "adr0003-reroll-choices.json")), StandardCharsets.UTF_8).equals(json),
-			"Native reroll fixture differs; inspect target/adr0003-reroll-choices.json");
+		JsonValue expected = Json.parse(Files.readString(Paths.get("..", "browser-client", "test", "fixtures", "adr0003-reroll-choices.json")));
+		ProjectionFixtureParity.assertFields(expected, journeys, "adr0003-reroll-choices");
 	}
-	private JsonArray reports(SetupSession session, int revision) {
+	private JsonArray reports(CompactSessionFixture session, int revision) {
 		JsonArray reports = new JsonArray();
-		JsonObject record = CompactSessionFixture.transcriptPage(session, revision, 1).get("records").asArray().get(0).asObject();
+		String matchId = session.spectatorView().getString("matchId", "");
+		JsonObject record = session.transcriptPage(revision, 1).get("records").asArray().get(0).asObject();
 		for (JsonValue sync : record.get("native").asArray())
 			for (JsonValue report : sync.asObject().get("reportList").asObject().get("reports").asArray()) {
 				String id = report.asObject().getString("reportId", "");
-				if (id.equals("blockRoll") || id.equals("pickUpRoll") || id.equals("reRoll") || id.equals("mascotUsed")) reports.add(report);
+				if (id.equals("blockRoll") || id.equals("pickUpRoll") || id.equals("reRoll") || id.equals("mascotUsed")) reports.add(ProjectionFixtureParity.legacyTeamIds(report.asObject(), matchId));
 			}
 		return reports;
 	}
 	private JsonObject normalize(JsonObject view) { return view.set("matchId", "00000000-0000-0000-0000-000000000117"); }
-	private JsonObject view(SetupSession session, String role) { return normalize(session.reply("load", "ACCEPTED", false, role).get("state").asObject()); }
+	private JsonObject view(CompactSessionFixture session, String role) { return normalize(session.reply("load", "ACCEPTED", false, role).get("state").asObject()); }
 	private JsonObject request(JsonObject view, JsonObject action) { return new JsonObject().add("operation", "action").add("requestId", UUID.randomUUID().toString()).add("expectedRevision", view.get("revision")).add("actionId", action.get("id")); }
 	private JsonObject find(JsonObject view, String suffix) {
 		for (JsonValue item : view.get("actions").asArray()) if (item.asObject().getString("kind", "").equals(suffix) || item.asObject().getString("id", "").endsWith(":" + suffix)) return item.asObject();
 		throw new AssertionError("Missing " + suffix);
 	}
-	private void submit(SetupSession session, String role, String action) { assertEquals("ACCEPTED", session.apply(role, request(view(session, role), find(view(session, role), action))).getString("code", null)); }
+	private void submit(CompactSessionFixture session, String role, String action) { assertEquals("ACCEPTED", session.apply(role, request(view(session, role), find(view(session, role), action))).getString("code", null)); }
 }

@@ -6,6 +6,7 @@ import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
 import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.util.UtilPlayer;
 
@@ -40,10 +41,10 @@ class PassWorkflowTest {
 			game.getFieldModel().setBallMoving(pickup);
 			game.getTurnData().setReRolls(2);
 			StepEngine.start(state);
-			SetupSession session = new SetupSessionTest().session(11, true);
+			CompactSessionFixture session = new SetupSessionTest().session(11, true);
 			Field engine = SetupSession.class.getDeclaredField("state");
 			engine.setAccessible(true);
-			engine.set(session, state);
+			engine.set(session.engine(), state);
 			String role = home ? "home" : "away";
 			if (mode.equals("pickup-reroll")) TestRolls.on(state).general(1, 6, 6, 6);
 			else if (mode.equals("pickup-decline")) TestRolls.on(state).general(1, 1);
@@ -97,14 +98,15 @@ class PassWorkflowTest {
 		}
 		Files.createDirectories(Paths.get("target"));
 		Files.write(Paths.get("target", "adr0003-pass-workflow.json"), journeys.toString().getBytes(StandardCharsets.UTF_8));
-		assertEquals(new String(Files.readAllBytes(Paths.get("..", "browser-client", "test", "fixtures",
-			"adr0003-pass-workflow.json")), StandardCharsets.UTF_8), journeys.toString());
+		JsonArray prior = JsonArray.readFrom(Files.readString(
+			Paths.get("..", "browser-client", "test", "fixtures", "adr0003-pass-workflow.json"), StandardCharsets.UTF_8));
+		ProjectionFixtureParity.assertFields(prior, journeys, "adr0003-pass-workflow.json");
 	}
 
-	private JsonObject view(SetupSession session, String role) {
+	private JsonObject view(CompactSessionFixture session, String role) {
 		return session.reply("load", "ACCEPTED", false, role).get("state").asObject();
 	}
-	private void capture(SetupSession session, JsonArray frames, String role, String checkpoint) {
+	private void capture(CompactSessionFixture session, JsonArray frames, String role, String checkpoint) {
 		JsonObject actor = view(session, role);
 		JsonObject spectator = session.spectatorView();
 		JsonObject waiting = view(session, "home".equals(role) ? "away" : "home");
@@ -133,7 +135,7 @@ class PassWorkflowTest {
 		return new JsonObject().add("operation", operation).add("requestId", UUID.randomUUID().toString())
 			.add("expectedRevision", view.get("revision"));
 	}
-	private void submit(SetupSession session, String role, String kindOrId) {
+	private void submit(CompactSessionFixture session, String role, String kindOrId) {
 		JsonObject view = view(session, role);
 		assertEquals("ACCEPTED", session.apply(role, request(view, "action").add("actionId", find(view, kindOrId).get("id"))).getString("code", null));
 	}

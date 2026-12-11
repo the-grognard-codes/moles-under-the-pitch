@@ -37,7 +37,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -48,27 +47,27 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ReactiveSkillDecisionTest {
-    @Test void sizeTerminationClearsAnOptionalReactionAndRestoresTheRecordedReason() throws Exception {
+    @Test void concessionClearsAnOptionalReactionThroughRestore() throws Exception {
         SetupSessionMovementTest.Fixture fixture = pushback("Stand Firm", false);
-        fixture.session.expireReactiveDecision(System.currentTimeMillis());
-        assertNotNull(live(fixture.session, "away").get("reaction"));
-        fixture.session.endForSizeLimit(System.currentTimeMillis());
-        JsonObject terminal = live(fixture.session, "away");
+        long now = System.currentTimeMillis();
+        fixture.session.expireReactiveDecision(now);
+        var before = live(fixture.session, "away");
+        assertNotNull(before.get("reaction"));
+        var request = fixture.request("concede", "concede-during-reaction", before);
+        var terminal = fixture.session.apply("away", request, now).get("state").asObject();
         assertEquals("FULL_TIME", terminal.getString("phase", null));
-        assertEquals("MATCH_SIZE_LIMIT", terminal.getString("stopReason", null));
         assertNull(terminal.get("reaction"));
-        SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
-        assertTrue(restored.endedForSizeLimit());
+
+        CompactSessionFixture restored = fixture.session.restart();
         assertNull(live(restored, "home").get("reaction"));
-        assertTrue(restored.completedMatch().json().contains("MATCH_SIZE_LIMIT"));
-        JsonObject transcript = CompactSessionFixture.transcriptPage(restored, restored.revision(), 1);
-        assertEquals("system", transcript.get("records").asArray().get(0).asObject().getString("actor", null));
+        assertTrue(restored.apply("away", request).getBoolean("duplicate", false));
+        var event = restored.transcriptPage(restored.revision(), 1).get("records").asArray().get(0).asObject();
+        assertEquals("FULL_TIME", event.getString("kind", null));
+        assertEquals("away", event.getString("actor", null));
     }
 
     @Test void nativeTackleAndTentaclesPromptsExposeCalculatedTargetsAndTimeoutAsDeclines() throws Exception {
@@ -102,9 +101,12 @@ class ReactiveSkillDecisionTest {
     @Test void alreadyCommittedSideStepRecoveryCompletesALegalDestinationAtExpiry() throws Exception {
         SetupSessionMovementTest.Fixture fixture = pushback("Sidestep", false);
         GameState state = state(fixture.session); Player<?> defender = state.getGame().getDefender();
+        fixture.session.expireReactiveDecision(System.currentTimeMillis());
         state.handleCommand(new com.fumbbl.ffb.server.net.ReceivedCommand(new ClientCommandUseSkill(
             ((SkillFactory) state.getGame().getFactory(FactoryType.Factory.SKILL)).forName("Sidestep"), true, defender.getId(), null, false), false));
-        SetupSession recovered = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
+        state.getGameLog().discardCapturedCommands(state.getGameLog().size());
+        fixture.session.expireReactiveDecision(System.currentTimeMillis());
+        CompactSessionFixture recovered = fixture.session.restart();
         JsonObject before = live(recovered, "away");
         assertTrue(before.get("reaction").asObject().getString("title", "").contains("Sidestep"));
         assertTrue(recovered.expireReactiveDecision(before.get("reaction").asObject().getLong("expiresAt", -1)));
@@ -121,7 +123,7 @@ class ReactiveSkillDecisionTest {
         placement.setParameter(StepParameter.from(StepParameterKey.DROPPED_BALL_CARRIER, carrier.getId()));
         placement.setParameter(StepParameter.from(StepParameterKey.CATCH_SCATTER_THROW_IN_MODE, CatchScatterThrowInMode.SCATTER_BALL));
         state.getStepStack().push(placement); state.startNextStep(); fixture.session.expireReactiveDecision(System.currentTimeMillis());
-        SetupSession recovered = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
+        CompactSessionFixture recovered = fixture.session.restart();
         assertTrue(state(recovered).getTurnTimeStarted() > 0);
         JsonObject view = live(recovered, "home");
         recovered.apply("home", fixture.request("action", "decline-placement", view).add("actionId", view.getInt("revision", -1) + ":reaction-decline"));
@@ -175,16 +177,24 @@ class ReactiveSkillDecisionTest {
 
     @Test void idleServerDeadlineDeclinesAndPublishesWithoutAnyCoachRequest() throws Exception {
         SetupSessionMovementTest.Fixture fixture = pushback("Stand Firm", false);
-        fixture.session.expireReactiveDecision(System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        fixture.session.startSaveResumeRetention(now);
+        fixture.session.expireReactiveDecision(now);
         long deadline = live(fixture.session, "away").get("reaction").asObject().get("expiresAt").asLong();
-        SetupApplication application = new SetupApplication(fixture.server, org.mockito.Mockito.mock(MatchService.class), null, false,
-            Clock.fixed(Instant.ofEpochMilli(deadline), ZoneOffset.UTC));
+        var storage = new CompactApplicationFixture();
+        storage.seed(fixture.session);
+        var matches = mock(MatchService.class);
+        when(matches.load("home", fixture.document.matchId)).thenReturn(new MatchService.Result(fixture.document, false));
+        var application = storage.application(fixture.server, matches, Clock.fixed(Instant.ofEpochMilli(deadline), ZoneOffset.UTC));
         Field sessions = SetupApplication.class.getDeclaredField("sessions"); sessions.setAccessible(true);
         @SuppressWarnings("unchecked") Map<String, SetupSession> resident = (Map<String, SetupSession>) sessions.get(application);
-        resident.put(fixture.document.matchId, fixture.session);
+        resident.put(fixture.document.matchId, fixture.session.engine());
+        Field generations = SetupApplication.class.getDeclaredField("generations"); generations.setAccessible(true);
+        @SuppressWarnings("unchecked") Map<String, Long> generation = (Map<String, Long>) generations.get(application);
+        generation.put(fixture.document.matchId, storage.row(fixture.document.matchId).generation());
         Map<String, JsonObject> publications = application.expireReactiveDecisions();
         assertTrue(publications.containsKey(fixture.document.matchId));
-        assertNull(state(fixture.session).getGame().getDialogParameter());
+        assertNull(publications.get(fixture.document.matchId).get("reaction"));
         assertTrue(application.expireReactiveDecisions().isEmpty(), "Expiry must execute once");
     }
 
@@ -246,7 +256,7 @@ class ReactiveSkillDecisionTest {
                     .filter(value -> "reactiveSquare".equals(value.getString("kind", "")))
                     .allMatch(value -> Math.abs(value.get("target").asObject().getInt("x", -1) - 8) <= 3));
             }
-            SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
+            CompactSessionFixture restored = fixture.session.restart();
             JsonObject selected = before.get("actions").asArray().values().stream().map(JsonValue::asObject)
                 .filter(value -> "reactiveSquare".equals(value.getString("kind", ""))).findFirst().orElseThrow(AssertionError::new);
             restored.apply("away", fixture.request("action", "atomic-use", before).add("actionId", selected.get("id")));
@@ -303,7 +313,7 @@ class ReactiveSkillDecisionTest {
 
     @Test void nativeStandFirmTimeoutDeclinesAndRetainsClockDeadlineAcrossRecovery() throws Exception {
         SetupSessionMovementTest.Fixture fixture = pushback("Stand Firm", false);
-        SetupSession session = fixture.session;
+        CompactSessionFixture session = fixture.session;
         session.expireReactiveDecision(System.currentTimeMillis());
         JsonObject before = live(session, "away");
         JsonObject reaction = before.get("reaction").asObject();
@@ -313,12 +323,12 @@ class ReactiveSkillDecisionTest {
         assertEquals("WRONG_ACTOR", assertThrows(MatchService.Failure.class, () -> session.apply("home",
             fixture.request("action", "wrong-coach", before).add("actionId", before.getInt("revision", -1) + ":skill:true"))).code);
         assertFalse(session.expireReactiveDecision(deadline - 1));
-        SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, session);
+        CompactSessionFixture restored = session.restart();
         assertEquals(deadline, live(restored, "away").get("reaction").asObject().get("expiresAt").asLong());
         assertTrue(restored.expireReactiveDecision(deadline));
         assertNull(state(restored).getGame().getDialogParameter());
         assertTrue(live(restored, "home").get("actions").asArray().values().stream().anyMatch(value -> "push".equals(value.asObject().getString("kind", ""))));
-        for (JsonValue event : com.eclipsesource.json.JsonArray.readFrom(JsonObject.readFrom(CompactSessionFixture.snapshot(restored)).get("eventsJson").asString()))
+        for (JsonValue event : restored.transcriptPage(restored.revision(), 1).get("records").asArray())
             assertNull(event.asObject().get("state").asObject().get("reaction"), "Replay must not contain a live deadline");
         JsonObject stale = fixture.request("action", "late-use", before).add("actionId", before.getInt("revision", -1) + ":skill:true");
         assertEquals("STALE_REVISION", assertThrows(MatchService.Failure.class, () -> restored.apply("away", stale)).code);
@@ -360,7 +370,11 @@ class ReactiveSkillDecisionTest {
         SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true, computerRole);
         state(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
         fixture.advanceToTurn();
+        fixture.session.snapshot();
         pushback(fixture, "Stand Firm", false);
+        // Native fixture injection sets a pending dialog without a durable coach request.
+        var log = state(fixture.session).getGameLog();
+        log.discardCapturedCommands(log.size());
         long started = System.currentTimeMillis();
         assertFalse(fixture.session.expireReactiveDecision(started));
         fixture.session.startSaveResumeRetention(started);
@@ -371,27 +385,21 @@ class ReactiveSkillDecisionTest {
         when(clock.millis()).thenAnswer(call -> now.get());
         MatchService matches = mock(MatchService.class);
         for (String role : new String[] { "home", "away" }) {
-            when(matches.loadForSetup(role, id)).thenReturn(new MatchService.Result(fixture.document, false));
             when(matches.load(role, id)).thenReturn(new MatchService.Result(fixture.document, false));
         }
-        AtomicReference<RecoveryRepository.Record> durable = new AtomicReference<>(
-            new RecoveryRepository.Record(id, 1, CompactSessionFixture.snapshot(fixture.session)));
-        RecoveryRepository recovery = mock(RecoveryRepository.class, org.mockito.Mockito.CALLS_REAL_METHODS);
-        when(recovery.find(id)).thenAnswer(call -> durable.get());
-        when(recovery.save(any(RecoveryRepository.Record.class), anyLong())).thenAnswer(call -> {
-            durable.set(call.getArgument(0));
-            return true;
-        });
+        var storage = new CompactApplicationFixture();
+        storage.seed(fixture.session);
+        SetupSession.restoreCompactSnapshot(fixture.server, storage.row(id).snapshot());
         JsonObject load = new JsonObject().add("version", 1).add("type", "setup").add("operation", "load")
             .add("requestId", "load").add("matchId", id);
-        return new LateReaction(new SetupApplication(fixture.server, matches, recovery, true, clock, true),
-            load, id, deadline, now, durable);
+        return new LateReaction(storage.application(fixture.server, matches, clock),
+            load, id, deadline, now, storage);
     }
 
     private record LateReaction(SetupApplication application, JsonObject load, String matchId, long deadline, AtomicLong now,
-                                AtomicReference<RecoveryRepository.Record> durable) {
+                                CompactApplicationFixture storage) {
         JsonObject retainedSave() {
-            return JsonObject.readFrom(durable.get().json).get("saveResume").asObject();
+            return JsonObject.readFrom(storage.row(matchId).snapshot()).get("saveResume").asObject();
         }
     }
 
@@ -407,19 +415,12 @@ class ReactiveSkillDecisionTest {
             if (own) assertTrue(state(fixture.session).getTurnTimeStarted() > 0, "Own-turn choices must keep the normal clock running");
             Player<?> defender = state(fixture.session).getGame().getDefender();
             assertEquals(defender.getId(), choice.getString("sourcePlayerId", null));
-            JsonObject payload = JsonObject.readFrom(CompactSessionFixture.snapshot(fixture.session));
-            String legacySource = new ActionSource().actingPlayerId(state(fixture.session).getGame(), role);
-            for (String seat : new String[] { "homeView", "awayView" })
-                for (JsonValue value : payload.get(seat).asObject().get("actions").asArray())
-                    value.asObject().set("sourcePlayerId", legacySource == null ? JsonValue.NULL : JsonValue.valueOf(legacySource));
-            SetupSession restored = new CompactSessionFixture(fixture.server, fixture.document, new RecoveryArtifactJson().encode(payload, 128 * 1024 * 1024));
+            CompactSessionFixture restored = fixture.session.restart();
             JsonObject recovered = live(restored, role);
             assertEquals("reaction", before.getString("decisionKind", null));
             assertEquals("reaction", restored.spectatorView().getString("decisionKind", null));
             assertEquals(before.get("actions"), recovered.get("actions"), "Recovery retains exact destinations and corrects their graphical owner");
             assertEquals(before.get("reaction").asObject().get("expiresAt"), recovered.get("reaction").asObject().get("expiresAt"));
-            payload.get(role + "View").asObject().get("actions").asArray().get(0).asObject().set("sourcePlayerId", "unrelated-player");
-            assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class, () -> new CompactSessionFixture(fixture.server, fixture.document, new RecoveryArtifactJson().encode(payload, 128 * 1024 * 1024))).code);
             JsonObject result = restored.apply(role, fixture.request("action", "choose-square", recovered).add("actionId", choice.get("id")));
             assertEquals("ACCEPTED", result.getString("code", null));
             JsonObject target = choice.get("target").asObject();
@@ -460,12 +461,12 @@ class ReactiveSkillDecisionTest {
         fixture.session.expireReactiveDecision(System.currentTimeMillis());
         JsonObject before = live(fixture.session, "away");
         assertTrue(before.get("reaction").asObject().getString("title", "").contains("4+"));
-        SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
+        CompactSessionFixture restored = fixture.session.restart();
         JsonObject response = restored.apply("away", fixture.request("action", "decline-shadowing", before)
             .add("actionId", before.getInt("revision", -1) + ":reaction-decline"));
         assertEquals("ACCEPTED", response.getString("code", null));
         assertEquals(new FieldCoordinate(8, 8), state(restored).getGame().getFieldModel().getPlayerCoordinate(state(restored).getGame().getPlayerById(shadower.getId())));
-        SetupSession using = CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session);
+        CompactSessionFixture using = fixture.session.restart();
         state(using).getDiceRoller().setRecoveryRoll(sides -> 6);
         using.apply("away", fixture.request("action", "use-shadowing", before)
             .add("actionId", before.getInt("revision", -1) + ":reaction-player:" + shadower.getId()));
@@ -511,10 +512,10 @@ class ReactiveSkillDecisionTest {
         game.getFieldModel().setPlayerCoordinate(player, new FieldCoordinate(x, y));
         game.getFieldModel().setPlayerState(player, new PlayerState(PlayerState.STANDING));
     }
-    private GameState state(SetupSession session) throws Exception {
-        Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session);
+    private GameState state(CompactSessionFixture session) throws Exception {
+        Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session.engine());
     }
-    private JsonObject live(SetupSession session, String role) {
+    private JsonObject live(CompactSessionFixture session, String role) {
         JsonObject view = session.decorateSaveResume(session.reply("load", "ACCEPTED", false, role)).get("state").asObject();
         String export = System.getProperty("reactive.fixture");
         if (export != null) {

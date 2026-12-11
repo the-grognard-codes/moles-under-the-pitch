@@ -33,7 +33,6 @@ const series = {
 mkdirSync(directory, { recursive: true });
 const save = () => writeFileSync(resolve(directory, 'series.json'), JSON.stringify(series, null, 2));
 let expectedHashes;
-let expectedSeed;
 save();
 try {
   for (const [index, role] of order.entries()) {
@@ -57,8 +56,11 @@ try {
     }
     const hashes = JSON.stringify(manifest.sourceHashes);
     expectedHashes ??= hashes;
-    expectedSeed ??= measurement.seedSha256;
-    if (hashes !== expectedHashes || measurement.seedSha256 !== expectedSeed) throw Error('Harness or seed changed during series');
+    if (hashes !== expectedHashes) throw Error('Harness changed during series');
+    if (measurement.seedDigests?.length !== 32 || measurement.seedDigests.some(digest => !/^[a-f0-9]{64}$/.test(digest))) {
+      throw Error(`Capture ${name} has incomplete format-4 seed evidence`);
+    }
+    capture.seedDigests = measurement.seedDigests;
     if (measurement.workloadWarmupRepetitions !== 1 || summary.healthy.requests.acceptedActionsMs.count !== 24
       || summary.healthy.requests.admittedLobbyReadsMs.count !== 48 || summary.healthy.requests.rejectedLobbyReadsMs.count !== 0) {
       throw Error(`Capture ${name} has incomplete measured healthy work`);
@@ -72,7 +74,6 @@ try {
     save();
     console.log(`ENVELOPE_SERIES ${name} complete`);
   }
-  series.seedSha256 = expectedSeed;
   series.completed = true;
 } finally {
   series.finished = new Date().toISOString();

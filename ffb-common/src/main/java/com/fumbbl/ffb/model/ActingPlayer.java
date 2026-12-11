@@ -548,7 +548,8 @@ public class ActingPlayer implements IJsonSerializable {
 	// change tracking
 
 	private void notifyObservers(ModelChangeId pChangeId, Object pValue) {
-		if ((getGame() == null) || (pChangeId == null)) {
+		// Detached previews use the game's roster without contributing changes to its command stream.
+		if (getGame() == null || getGame().getActingPlayer() != this || pChangeId == null) {
 			return;
 		}
 		getGame().notifyObservers(new ModelChange(pChangeId, null, pValue));

@@ -63,6 +63,25 @@ public final class CaptureRequestProbe {
 		String summary = lines.stream().filter(line -> line.startsWith("FFB_BROWSER_TIMING ")).findFirst().orElseThrow();
 		return new Measurement(response, JsonObject.readFrom(summary.substring("FFB_BROWSER_TIMING ".length())));
 	}
+	/** Correlated timing at the normal enqueue boundary. */
+	public Measurement measureReply(JsonObject request, Supplier<JsonObject> action) {
+		BrowserRequestTiming timing = new BrowserRequestTiming();
+		List<String> replies = new ArrayList<>();
+		BrowserConnection connection = new BrowserConnection() {
+			@Override public void send(String message) { }
+			@Override public void sendDiagnostics(String message) { replies.add(message); }
+		};
+		JsonObject response;
+		try (BrowserRequestTiming.Scope handling = timing.handling(timing.queued())) {
+			timing.selectRequest(request);
+			timing.enableReplies(connection);
+			response = action.get();
+			timing.reply(connection, response, () -> { });
+		}
+		JsonObject measured = JsonObject.readFrom(replies.getFirst()).get("timing").asObject();
+		return new Measurement(response, measured);
+	}
+
 	public JsonObject details(JsonObject request, Supplier<JsonObject> action) {
 		List<String> lines = new ArrayList<>();
 		BrowserRequestTiming timing = new BrowserRequestTiming(System::nanoTime, Clock.systemUTC(), lines::add);

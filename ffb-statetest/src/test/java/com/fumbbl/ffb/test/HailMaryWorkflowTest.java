@@ -1,17 +1,15 @@
 package com.fumbbl.ffb.test;
 
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SetupSession;
 
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.Weather;
-import com.fumbbl.ffb.model.Roster;
 import com.fumbbl.ffb.model.RosterPlayer;
-import com.fumbbl.ffb.model.Team;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.MatchDocument;
 import com.fumbbl.ffb.server.match.MatchService;
-import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
 
 import com.eclipsesource.json.JsonArray;
@@ -38,7 +36,7 @@ class HailMaryWorkflowTest {
         for (boolean home : new boolean[] {true, false}) for (boolean bomb : new boolean[] {false, true})
             for (Weather weather : new Weather[] {Weather.NICE, Weather.BLIZZARD}) {
                 GameState state = fixture(home, bomb, weather);
-                SetupSession session = log.session(state);
+                CompactSessionFixture session = log.session(state);
                 String role = home ? "home" : "away";
                 JsonArray frames = new JsonArray();
                 capture(session, frames, role, "ready");
@@ -58,13 +56,13 @@ class HailMaryWorkflowTest {
                 capture(session, frames, role, "moved");
                 JsonObject beforeRecovery = view(session, role);
                 GameState restored = new GameState(state.getServer()) {
-
                     @Override public boolean consumesDeclaredActions() { return true; }
+                    @Override public boolean usesCompactSnapshot() { return true; }
                 };
                 restored.initFrom(state.getGame().getRules(), state.toJsonValue());
                 restored.initCommandNrGenerator(state.getLastCommandNr());
                 UtilSkillBehaviours.registerBehaviours(restored.getGame(), restored.getServer().getDebugLog());
-                Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session, restored);
+                Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session.engine(), restored);
                 state = restored;
                 assertEquals(beforeRecovery, view(session, role), "Recovered mode and targets must match the live state");
                 assertEquals(view(session, role).get("passing"), session.spectatorView().get("passing"));
@@ -102,7 +100,7 @@ class HailMaryWorkflowTest {
 
     @Test void hmpDeclarationsRequireSkillsAndCannotReuseAnotherPlayersReservedAction() throws Exception {
         GameState state = fixture(true, false, Weather.NICE);
-        SetupSession session = log.session(state);
+        CompactSessionFixture session = log.session(state);
         JsonObject initial = view(session, "home");
         assertFalse(hasFor(initial, "declareHailMaryPass", "mate"));
         assertFalse(hasFor(initial, "declareHailMaryBomb", "actor"));
@@ -119,7 +117,7 @@ class HailMaryWorkflowTest {
 
     @Test void jumpModeDoesNotClearThePassModeOrConsumeAnotherAction() throws Exception {
         GameState state = fixture(true, false, Weather.NICE, true);
-        SetupSession session = log.session(state);
+        CompactSessionFixture session = log.session(state);
         submit(session, "home", "declareHailMaryPass");
         submit(session, "home", "jumpMode");
         assertTrue(state.getGame().getActingPlayer().isJumping());
@@ -132,18 +130,10 @@ class HailMaryWorkflowTest {
 
     @Test void fullCheckpointRestoresSelectedHmpModeAndAllowsContinuation() throws Exception {
         GameState state = fixture(true, false, Weather.NICE);
-        // The lightweight engine builder omits rosters; durable sessions include them.
-        for (Team team : new Team[] {state.getGame().getTeamHome(), state.getGame().getTeamAway()}) {
-            JsonArray positions = new JsonArray().add(team.getPlayers()[0].getPosition().toJsonValue());
-            JsonObject roster = new Roster().toJsonValue();
-            roster.set("positionArray", positions);
-            team.updateRoster(new Roster().initFrom(state.getGame().getRules(), roster), false, state.getGame().getRules());
-        }
-        SetupSession original = log.session(state);
+        CompactSessionFixture original = log.session(state);
         submit(original, "home", "declareHailMaryPass");
         submit(original, "home", "move-11-7");
-        Field document = SetupSession.class.getDeclaredField("document"); document.setAccessible(true);
-        SetupSession restored = CompactSessionFixture.restart(new TestServer().getServer(), (MatchDocument) document.get(original), original);
+        CompactSessionFixture restored = original.restart();
         assertEquals(view(original, "home"), view(restored, "home"));
         assertEquals(original.spectatorView(), restored.spectatorView());
         submit(restored, "home", "normalPassMode");
@@ -158,8 +148,8 @@ class HailMaryWorkflowTest {
 
     private GameState fixture(boolean home, boolean bomb, Weather weather, boolean leap) throws Exception {
         GameState state = new GameState(new TestServer().getServer()) {
-
             @Override public boolean consumesDeclaredActions() { return true; }
+            @Override public boolean usesCompactSnapshot() { return true; }
         };
         new GameStateBuilder(state).withRule("BB2025").withWeather(weather).withBallAt(10, 7)
             .withTeam(home, team -> team.player("actor", player -> {
@@ -173,7 +163,7 @@ class HailMaryWorkflowTest {
         return state;
     }
 
-    private void verifyRange(SetupSession session, String role, boolean bomb, Weather weather) {
+    private void verifyRange(CompactSessionFixture session, String role, boolean bomb, Weather weather) {
         JsonObject current = view(session, role), passing = current.get("passing").asObject();
         assertEquals(3, passing.getInt("version", -1));
         assertEquals('B', passing.get("ranges").asArray().get(14).asString().charAt(7));
@@ -187,8 +177,8 @@ class HailMaryWorkflowTest {
         }
     }
 
-    private JsonObject view(SetupSession session, String role) { return log.view(session, role); }
-    private void submit(SetupSession session, String role, String kind) { log.submit(session, role, kind, null); }
+    private JsonObject view(CompactSessionFixture session, String role) { return log.view(session, role); }
+    private void submit(CompactSessionFixture session, String role, String kind) { log.submit(session, role, kind, null); }
     private boolean has(JsonObject view, String key) {
         for (JsonValue value : view.get("actions").asArray()) {
             JsonObject action = value.asObject();
@@ -203,7 +193,7 @@ class HailMaryWorkflowTest {
         }
         return false;
     }
-    private void capture(SetupSession session, JsonArray frames, String role, String checkpoint) {
+    private void capture(CompactSessionFixture session, JsonArray frames, String role, String checkpoint) {
         frames.add(new JsonObject().add("checkpoint", checkpoint).add("actor", view(session, role)));
     }
 }

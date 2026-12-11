@@ -31,13 +31,13 @@ class SetupSessionConcessionTest {
         SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
         for (String role : new String[] { "home", "away" }) {
             for (boolean saveResume : new boolean[] {true, false}) {
-                SetupSession session = new CompactSessionFixture(fixture.server, fixture.document, -3, true, saveResume);
+                CompactSessionFixture session = new CompactSessionFixture(fixture.server, fixture.document, -3, true, saveResume);
                 JsonObject request = fixture.request("concede", "legacy-concede", session.spectatorView());
                 assertEquals("ACCEPTED", session.apply(role, request).getString("code", null));
-                new MatchJson().validateCompletion(session.completedMatch(), fixture.document);
-                SetupSession recovered = CompactSessionFixture.restart(fixture.server, fixture.document, session);
+
+                CompactSessionFixture recovered = session.restart();
                 assertTrue(recovered.apply(role, request).getBoolean("duplicate", false));
-                assertEquals(session.completedMatch(), recovered.completedMatch());
+                assertEquals(session.snapshot(), recovered.snapshot());
             }
         }
     }
@@ -53,7 +53,11 @@ class SetupSessionConcessionTest {
             .add("actionId", pass.getString("id", null))).get("state").asObject();
         assertTrue(active.get("passing") != null, active.toString());
         fixture.session.apply(role, fixture.request("concede", "concede-pass", active));
-        new MatchJson().validateCompletion(fixture.session.completedMatch(), fixture.document);
+        var prior = fixture.session.transcriptPage(active.getInt("revision", -1), 1).get("records").asArray().get(0).asObject();
+        var json = new CanonicalJson();
+        assertEquals(json.encode(new PublicMatchView().recordedFacts(active).get("passing"), 64 * 1024),
+            json.encode(prior.get("state").asObject().get("passing"), 64 * 1024));
+
     }
     @Test void homeCoachConcedesBeforeKickoffWithReplayableResult() { assertConcession("home"); }
     @Test void awayCoachConcedesBeforeKickoffWithReplayableResult() { assertConcession("away"); }
@@ -87,7 +91,7 @@ class SetupSessionConcessionTest {
         when(server.getFactory(any())).thenAnswer(invocation -> factories.get(invocation.getArgument(0)));
         when(server.getDebugLog()).thenReturn(mock(DebugLog.class));
         when(server.getCommunication()).thenReturn(mock(ServerCommunication.class));
-        SetupSession session = new CompactSessionFixture(server, document, -2, true, true);
+        CompactSessionFixture session = new CompactSessionFixture(server, document, -2, true, true);
         assertBrowseSummaryMatchesView(session);
         JsonObject initialClock = session.decorateSaveResume(session.reply("load", "ACCEPTED", false, "home"))
             .get("state").asObject().get("clock").asObject();
@@ -98,10 +102,10 @@ class SetupSessionConcessionTest {
         assertEquals("Reserve", playerCard.getString("status", null));
         assertEquals(600000L, initialClock.get("homeReserveMs").asLong());
         assertEquals(600000L, initialClock.get("awayReserveMs").asLong());
-        JsonObject checkpointClock = JsonObject.readFrom(CompactSessionFixture.snapshot(session)).get("clock").asObject();
+        JsonObject checkpointClock = JsonObject.readFrom(session.snapshot()).get("clock").asObject();
         assertEquals(0L, checkpointClock.get("homeUsedMs").asLong());
         assertEquals(0L, checkpointClock.get("awayUsedMs").asLong());
-        SetupSession recovered = CompactSessionFixture.restart(server, document, session);
+        CompactSessionFixture recovered = session.restart();
         assertEquals(initialClock.get("homeReserveMs").asLong(), recovered.decorateSaveResumeState(recovered.spectatorView())
             .get("clock").asObject().get("homeReserveMs").asLong());
         JsonObject before = actingRole == null ? session.spectatorView() : advanceToTurn(session, document.matchId, actingRole);
@@ -120,16 +124,16 @@ class SetupSessionConcessionTest {
         int homeScore = response.get("state").asObject().getInt("homeScore", -1);
         int awayScore = response.get("state").asObject().getInt("awayScore", -1);
         assertTrue("home".equals(concedingRole) ? awayScore > homeScore : homeScore > awayScore);
-        JsonObject result = JsonObject.readFrom(session.completedMatch().json());
-        new MatchJson().validateCompletion(session.completedMatch(), document);
-        assertEquals("FULL_TIME", result.get("events").asArray().get(result.get("events").asArray().size() - 1).asObject().getString("kind", null));
+        JsonObject result = session.transcriptPage(session.revision(), 1);
+
+        assertEquals("FULL_TIME", result.get("records").asArray().get(0).asObject().getString("kind", null));
         assertEquals("ACCEPTED", session.apply(concedingRole, request).getString("code", null));
         assertTrue(session.apply(concedingRole, request).getBoolean("duplicate", false));
         JsonObject second = JsonObject.readFrom(request.toString()).set("requestId", "second").set("expectedRevision", revision + 1);
         assertEquals("MATCH_COMPLETED", assertThrows(MatchService.Failure.class, () -> session.apply(concedingRole, second)).code);
     }
 
-    private JsonObject advanceToTurn(SetupSession session, String matchId, String actingRole) {
+    private JsonObject advanceToTurn(CompactSessionFixture session, String matchId, String actingRole) {
         JsonObject view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
         for (int index = 0; index < 100; index++) {
             view = SetupSessionMovementTest.Fixture.actingView(session, view);
@@ -156,7 +160,7 @@ class SetupSessionConcessionTest {
         throw new AssertionError("Did not reach " + actingRole + " turn: " + view);
     }
 
-	private void assertBrowseSummaryMatchesView(SetupSession session) {
+	private void assertBrowseSummaryMatchesView(CompactSessionFixture session) {
 		JsonObject summary = session.browseSummary(), view = session.spectatorView();
 		assertEquals(5, summary.size());
 		for (String field : Arrays.asList("phase", "half", "turn", "homeScore", "awayScore"))

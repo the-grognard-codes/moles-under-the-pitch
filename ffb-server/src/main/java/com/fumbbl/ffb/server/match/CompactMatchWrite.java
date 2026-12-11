@@ -10,7 +10,7 @@ record CompactMatchWrite(String snapshot, Capture capture) {
 
     /** Native outcomes are serialized at capture, before a later command can change referenced state. */
     record Capture(int revision, int lastCapturedCommand, String nativeOutcomes, Format4Records.Encoded format4,
-        MatchHistory.TurnIndexEntry turn) {
+        MatchRecordHistory.TurnIndexEntry turn) {
         String record() { return format4.record(); }
         String keyframe() { return format4.keyframe(); }
     }

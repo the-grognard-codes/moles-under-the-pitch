@@ -137,7 +137,7 @@ class CompactMatchStoreTest {
             insert.setString(2, new MatchJson().encodeText(fixture.document));
             insert.executeUpdate();
         }
-        assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 0, fixture.session, null, () -> {}));
+        assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 0, fixture.session.engine(), null, () -> {}));
     }
 
     private void initEngine() throws Exception {
@@ -145,7 +145,6 @@ class CompactMatchStoreTest {
         id = fixture.document.matchId;
         matches = mock(MatchService.class);
         var activated = new MatchService.Result(fixture.document, false);
-        when(matches.loadForSetup(anyString(), anyString())).thenReturn(activated);
         when(matches.load(anyString(), anyString())).thenReturn(activated);
     }
 
@@ -184,7 +183,6 @@ class CompactMatchStoreTest {
         var base = fixture.document;
         var published = new MatchDocument(legacy, 3, "away", MatchDocument.Lifecycle.ACTIVATED, base.home, base.away);
         when(matches.load("home", legacy)).thenReturn(new MatchService.Result(published, false));
-        when(matches.loadForSetup("home", legacy)).thenReturn(new MatchService.Result(published, false));
         var app = liveWorker();
         assertEquals("RECOVERY_UNSUPPORTED", app.handle("home", request("load", "load").set("matchId", legacy)).getString("code", null));
         assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class, () -> app.matchRecordPage(legacy, 0, 1)).code);
@@ -193,7 +191,7 @@ class CompactMatchStoreTest {
             .add("operation", "load").add("matchId", legacy);
         assertEquals("RECOVERY_UNSUPPORTED", new MatchResultJson().handle(matches, app, "home", oldResult).getString("code", null));
         oldResult.set("operation", "replay").add("index", 0);
-        assertEquals("RECOVERY_UNSUPPORTED", new MatchResultJson().handle(matches, app, "home", oldResult).getString("code", null));
+        assertEquals("REPLAY_UNSUPPORTED", new MatchResultJson().handle(matches, app, "home", oldResult).getString("code", null));
         assertFalse(store.contains(legacy));
         execute("UPDATE compact_state SET storage_version=3");
         assertEquals("RECOVERY_UNSUPPORTED", app.handle("home", request("load", "load")).getString("code", null));
@@ -414,7 +412,7 @@ class CompactMatchStoreTest {
     @Test void coldProbesAndLobbyReadsUseCommittedSummaries() throws Exception {
         long now = System.currentTimeMillis();
         var app = worker(Clock.fixed(Instant.ofEpochMilli(now), ZoneOffset.UTC));
-        var session = fixture.session;
+        var session = fixture.session.engine();
         long current = advanceToHumanDecision(fixture, now);
         session.startSaveResumeRetention(now);
         assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, current, session, null, () -> {}));
@@ -433,7 +431,7 @@ class CompactMatchStoreTest {
     }
 
     private long advanceToHumanDecision(BogrukEngineFixture game, long now) throws Exception {
-        var session = game.session;
+        var session = game.session.engine();
         long current = 1;
         while (!"home".equals(session.rowSummary().actor())) {
             assertTrue(current < 10);
@@ -454,7 +452,7 @@ class CompactMatchStoreTest {
         var inventory = new V2PreparationService(this::connection, null, null, Clock.systemUTC(), new ComputerOpponentService(null));
         var app = worker();
         long generation = advanceToHumanDecision(fixture, System.currentTimeMillis());
-        int revision = fixture.session.revision();
+        int revision = fixture.session.engine().revision();
         var probe = request("parked", "load").add("seenRevision", revision).add("seenGeneration", generation);
         assertEquals("UNCHANGED", worker().handleComputerWithOutcome("away", probe).response().getString("code", null));
         for (String operation : List.of("saveRequest", "saveAccept", "resumeRequest", "resumeAccept")) {
@@ -483,6 +481,19 @@ class CompactMatchStoreTest {
         var expired = SetupApplication.compactForTests(fixture.server, matches, Clock.fixed(Instant.ofEpochMilli(until), ZoneOffset.UTC), store);
         assertEquals("MATCH_ABANDONED", expired.handle("home", request("resume", "resumeRequest")).getString("code", null));
         assertEquals(0, store.summaries(List.of(id), new LobbyReadBudget()).get(id).summary().playableUntil());
+    }
+
+    @Test void committedDecisionReportsDatabaseWriteAndCommitTimes() throws Exception {
+        var app = worker();
+        var view = app.handle("home", request("initial", "load")).get("state").asObject();
+        String role = view.getString("actor", null);
+        var offered = app.handle(role, request("offer", "load")).get("state").asObject();
+        var decision = fixture.recordedDecision(offered, "timed-decision", 0);
+        var measured = new CaptureRequestProbe().measureReply(decision, () -> app.handle(role, decision));
+        assertEquals("ACCEPTED", measured.response().getString("code", null));
+        assertEquals(offered.getInt("revision", -1) + 1, store.load(id, null, null).revision());
+        assertTrue(measured.timing().getDouble("dbWriteMs", 0) > 0, "Record and receipt writes must be measured");
+        assertTrue(measured.timing().getDouble("dbCommitMs", 0) > 0, "The durable commit must be measured");
     }
 
     @Test void confirmationCommitsTheStagedSwapAfterRefusedCommands() throws Exception {
@@ -810,7 +821,7 @@ class CompactMatchStoreTest {
             }
         }
 
-        var result = cold.compactResult("home", id);
+        var result = cold.result("home", id);
         var history = result.get("history");
         int total = result.get("result").asObject().getInt("eventCount", -1);
         var records = new JsonArray();
@@ -1044,7 +1055,7 @@ class CompactMatchStoreTest {
     private enum TimedCase { BESIDE_PROBE, LATE_REQUEST, FULL_TIME }
 
     private void exerciseDueReaction(TimedCase scenario) throws Exception {
-        var session = fixture.session;
+        var session = fixture.session.engine();
         var choices = new Random(43);
         for (int n = 0; n < 500 && !session.isComplete(); n++) {
             var view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
@@ -1103,8 +1114,8 @@ class CompactMatchStoreTest {
         String other = "00000000-0000-0000-0000-000000000022";
         var document = new MatchDocument(other, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
             fixture.document.home, fixture.document.away);
-        when(matches.loadForSetup("home", other)).thenReturn(new MatchService.Result(document, false));
-        var seed = SetupSession.startCompact(fixture.server, document, -3, true, true);
+        when(matches.load("home", other)).thenReturn(new MatchService.Result(document, false));
+        var seed = new SetupSession(fixture.server, document, -3, true, true);
         assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(other, 0, seed, null, () -> {}));
         app.handle("home", request("other-load", "load").set("matchId", other));
         fault.set("hold");
@@ -1198,7 +1209,7 @@ class CompactMatchStoreTest {
     }
 
     @Test void boundedTailIgnoresOlderHistoryAndRejectsMissingLastOrGap() throws Exception {
-        var session = fixture.session;
+        var session = fixture.session.engine();
         for (int n = 0; n < 40; n++) {
             var view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
             String role = view.getString("actor", null);
@@ -1214,7 +1225,7 @@ class CompactMatchStoreTest {
     }
 
     @Test void measuresDecisionWriteAndNativeRestoreEarlyAndLate() throws Exception {
-        SetupSession session = fixture.session;
+        SetupSession session = fixture.session.engine();
         long[][] writes = new long[2][100], restores = new long[2][10], tasks = new long[2][100];
         var choices = new Random(43);
         long maxSnapshot = 0;
@@ -1327,7 +1338,7 @@ class CompactMatchStoreTest {
         assertEquals(1, reply.get("result").asObject().getInt("finalRevision", -1));
         var record = app.matchRecordPage(id, 1, 1).get("records").asArray().get(0).asObject();
         assertEquals("FULL_TIME", record.getString("kind", null));
-        assertEquals(record.get("at").asLong(), app.compactCompletedAt(completed).orElseThrow());
+        assertEquals(record.get("at").asLong(), app.completedAt(completed));
 
         JsonObject tampered = new MatchJson().encode(completed);
         tampered.get("completion").asObject().set("digest", "0".repeat(64));
@@ -1566,7 +1577,7 @@ class CompactMatchStoreTest {
     }
 
     private void playToFinalDecision(StateSyncWorker transport) throws Exception {
-        var session = fixture.session;
+        var session = fixture.session.engine();
         for (int revision = 0; revision < 2000; revision++) {
             var view = session.reply("inspect", "ACCEPTED", false, "home").get("state").asObject();
             String role = view.getString("actor", null);
@@ -1623,7 +1634,7 @@ class CompactMatchStoreTest {
         String fingerprint = new JsonDigest().sha256(new CanonicalJson().encode(req, 1024 * 1024));
         var errors = new JsonArray().add("Place a player on the line of scrimmage");
         var receipt = new CompactMatchStore.Receipt("home", "refused", fingerprint, 0, "ILLEGAL_SETUP", errors.toString());
-        assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 1, fixture.session, receipt, () -> {}));
+        assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 1, fixture.session.engine(), receipt, () -> {}));
         var retry = worker().handleWithOutcome("home", req);
         assertFalse(retry.publish());
         assertTrue(retry.response().getBoolean("duplicate", false));

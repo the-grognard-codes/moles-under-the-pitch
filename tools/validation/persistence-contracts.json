@@ -10,7 +10,7 @@
     "module": "ffb-server",
     "url": "M6_TEST_JDBC_URL",
     "password": "M6_TEST_PASSWORD_FILE",
-    "marker": 13
+    "marker": 14
   },
   {
     "suite": "com.fumbbl.ffb.server.local.BrowserSchemaMariaDbTest",
@@ -53,29 +53,18 @@
     "module": "ffb-server",
     "url": "M6_TEST_JDBC_URL",
     "password": "M6_TEST_PASSWORD_FILE",
-    "marker": 13
+    "marker": 14
   },
   {
     "suite": "com.fumbbl.ffb.test.V2RuntimeIntegrationTest",
     "module": "ffb-statetest",
     "url": "M6_TEST_JDBC_URL",
     "password": "M6_TEST_PASSWORD_FILE",
-    "marker": 12,
+    "marker": 14,
     "cases": [
       "twoAccountsAndViewerShareNativeStateAndRecoverWithoutReexecuting",
-      "lostResultAcknowledgementPublishesFullTimeOnceAndExactRetryKeepsTheCheckpoint",
+      "rolledBackTerminalCommitPublishesFullTimeOnceAfterRetry",
       "uncertainTerminalCommitPublishesOneFinalFrameAfterExactRetry"
-    ]
-  },
-  {
-    "suite": "com.fumbbl.ffb.test.RecoveryApplicationTest",
-    "module": "ffb-statetest",
-    "url": "R4_TEST_JDBC_URL",
-    "password": "R4_TEST_PASSWORD_FILE",
-    "marker": 6,
-    "cases": [
-      "isolatedJdbcLifecyclePressure",
-      "isolatedJdbcRetentionSerializesLastSlotAndPreservesExistingCheckpoint"
     ]
   }
 ]

@@ -29,7 +29,6 @@ import java.lang.management.ManagementFactory;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -107,20 +106,11 @@ class OperatingEnvelopeTest {
 			initialize(base, password, compact);
 			var store = new CompactMatchStore(connections::open, () -> CompactMatchStore.RESERVATION_BYTES);
 			JdbcMatchRepository documents = new JdbcMatchRepository(connections::open);
-			JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(connections::open, true);
 			JdbcMatchMembershipRepository membership = new JdbcMatchMembershipRepository(connections);
 			SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
-			String payloadText = null, seedId = null;
-			if (!compact) {
-				fixture.advanceToTurn(); fixture.session.startSaveResumeRetention(System.currentTimeMillis());
-				Path seed = Path.of(System.getenv("ENVELOPE_SEED_FILE"));
-				if (!Files.exists(seed)) Files.writeString(seed, CompactSessionFixture.snapshot(fixture.session));
-				String initial = Files.readString(seed);
-				JsonObject payload = JsonObject.readFrom(initial);
-				payloadText = payload.toString();
-				seedId = payload.getString("matchId", fixture.document.matchId);
-				report.add("seedSha256", java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(initial.getBytes(StandardCharsets.UTF_8))));
-			}
+			var seed = new JdbcMatchTestSeed();
+			var seedDigests = new JsonArray();
+			if (!compact) report.add("seedDigests", seedDigests);
 			List<String> ids = new ArrayList<>();
 			int preparedCount = compact ? 33 : 32;
 			for (int index = 0; index < preparedCount; index++) {
@@ -131,19 +121,18 @@ class OperatingEnvelopeTest {
 				history.put("home\nactivate", new MatchDocument.Request("activate|" + id + "|2"));
 				MatchDocument document = new MatchDocument(id, 3, "away", MatchDocument.Lifecycle.ACTIVATED, fixture.document.home, fixture.document.away, history);
 				documents.insert(new MatchRepository.Record(id, 3, new MatchJson().storageText(document)));
-				if (compact) {
-					var session = SetupSession.startCompact(nativeServer, document, -1000 - index, true, true);
-					session.startSaveResumeRetention(System.currentTimeMillis());
-					assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 0, session, null, () -> {}));
-				} else {
-					String artifact = new RecoveryArtifactJson().encode(JsonObject.readFrom(payloadText.replace(seedId, id)), 128 * 1024 * 1024);
-					assertTrue(recovery.save(new RecoveryRepository.Record(id, 1, artifact), 0));
+				var session = new SetupSession(nativeServer, document, -1000 - index, true, true);
+				session.startSaveResumeRetention(System.currentTimeMillis());
+				assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, 0, session, null, () -> {}));
+				if (!compact) {
+					seed.advanceToTurn(store, session, id);
+					seedDigests.add(store.load(id, null, null).digest());
 				}
 				membership.insert(new MatchMembership(id, HOME, "home")); membership.insert(new MatchMembership(id, AWAY, "away"));
 			}
 			MatchService matches = new MatchService(documents, null, new RosterCatalog());
-			SetupApplication application = compact ? SetupApplication.forLiveMatches(nativeServer, matches, connections, Clock.systemUTC(), new MatchMemoryBudget(), new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED)) : new SetupApplication(nativeServer, matches, recovery, true, true);
-			application.configureStorageAdmission(connections::requireAvailable);
+			SetupApplication application = SetupApplication.forLiveMatches(nativeServer, matches, connections, Clock.systemUTC(),
+				new MatchMemoryBudget(), new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED));
 			AtomicInteger spectatorProviderReads = new AtomicInteger();
 			AtomicBoolean providerOutage = new AtomicBoolean(); AtomicInteger providerCalls = new AtomicInteger();
 			FirebaseAuth auth = mock(FirebaseAuth.class);
@@ -244,7 +233,8 @@ class OperatingEnvelopeTest {
 				report.add("reconnectEndToEndMs", (System.nanoTime() - reconnectStarted) / 1e6);
 				report.add("reconnectDuplicate", duplicate.getBoolean("duplicate", false)).add("reconnectRevisionUnchanged",
 					committed.getInt("revision", -1) == duplicate.getInt("revision", -2));
-				SetupApplication restored = new SetupApplication(nativeServer, matches, recovery, true, true);
+				SetupApplication restored = SetupApplication.forLiveMatches(nativeServer, matches, connections, Clock.systemUTC(),
+					new MatchMemoryBudget(), new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED));
 				JsonObject recovered = probe.control(() -> restored.handleWithOutcome("home", setup(id, "load").set("version", 1)).response());
 				report.add("durableRecoveryCode", recovered.getString("code", "missing")).add("durableRecoveryRevision",
 					recovered.get("state").asObject().getInt("revision", -1));
@@ -276,9 +266,16 @@ class OperatingEnvelopeTest {
 				beginPhase(probe, "completed-release");
 				for (String match : ids) {
 					JsonObject live = accepted(home, setup(match, "load")).get("state").asObject();
-					call(home, setup(match, "concede").add("expectedRevision", live.getInt("revision", -1)));
+					accepted(home, setup(match, "concede").add("expectedRevision", live.getInt("revision", -1)));
 				}
-				report.add("residentAfterCompletion", probe.control(application::lifecycleMetrics));
+				try (var db = DriverManager.getConnection(base, "root", password); var sql = db.createStatement();
+					var rows = sql.executeQuery("SELECT COUNT(*) FROM compact_state WHERE terminal=TRUE AND playable_until=0")) {
+					assertTrue(rows.next());
+					assertEquals(ids.size(), rows.getInt(1));
+					report.add("releasedPlayableSlots", rows.getInt(1));
+				}
+				JsonObject afterCompletion = probe.control(application::lifecycleMetrics);
+				report.add("residentAfterCompletion", afterCompletion);
 				beginPhase(probe, "ingress-saturation");
 				probe.pauseWorker(250);
                 List<CompletableFuture<JsonObject>> burst = new ArrayList<>();
@@ -296,8 +293,14 @@ class OperatingEnvelopeTest {
                 for (Client client : clients) client.close();
 				long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
 				while (servlet.getTransportMetrics().getLong("activeConnections", -1) != 0 && System.nanoTime() < deadline) Thread.sleep(10);
-				probe.control(() -> null); report.add("finalTransport", probe.evidence());
-                assertEquals(0, probe.control(application::lifecycleMetrics).getInt("residentSessions", -1));
+				JsonObject afterIdleRelease = probe.control(() -> {
+					application.retentionTime(System.currentTimeMillis() + afterCompletion.getLong("idleMillis", 0));
+					application.expireDecisions();
+					return application.lifecycleMetrics();
+				});
+				report.add("residentAfterIdleRelease", afterIdleRelease);
+				report.add("finalTransport", probe.evidence());
+				assertEquals(0, afterIdleRelease.getInt("residentSessions", -1));
                 assertEquals(0, servlet.getTransportMetrics().getLong("activeConnections", -1));
                 assertEquals(0, probe.evidence().getLong("missingSamples", -1));
                 assertTrue(report.getBoolean("reconnectDuplicate", false));
@@ -323,17 +326,7 @@ class OperatingEnvelopeTest {
     private void initialize(String url, String password, boolean compact) throws Exception {
 		try (Connection connection = DriverManager.getConnection(url, "root", password); Statement sql = connection.createStatement()) {
 			try (var rows = sql.executeQuery("SHOW TABLES")) { assertFalse(rows.next(), "Schema must be newly owned and empty"); }
-			sql.execute("CREATE TABLE ffb_local_schema(version INT PRIMARY KEY)"); sql.execute("INSERT INTO ffb_local_schema VALUES (8)");
-			for (String name : new String[] {"003-prepared-matches", "005-match-recovery", "006-v2-membership", "007-current-matches-index", "008-skill-use-preferences", "009-recovery-journal", "010-computer-job-availability", "011-expired-match-acknowledgement"})
-				try (var input = getClass().getResourceAsStream("/local-schema/" + name + ".sql")) {
-					for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)--[^\\r\\n]*", "").split(";")) if (!statement.isBlank()) sql.execute(statement);
-				}
-			if (compact) {
-				for (String file : List.of("012-compact-match.sql", "013-compact-playable-until.sql")) try (var input = getClass().getResourceAsStream("/local-schema/" + file)) {
-					for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).split(";"))
-						if (!statement.isBlank()) sql.execute(statement);
-				}
-			}
+			new JdbcMatchTestSeed().initialize(sql, true);
 			var roles = compact ? List.of("home", "away", "spectator", "viewer2", "viewer3", "viewer4")
 				: List.of("home", "away", "spectator");
 			for (String role : roles) {

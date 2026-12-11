@@ -18,6 +18,7 @@ import com.fumbbl.ffb.server.match.PassingProjection;
 import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
 
 import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -170,7 +171,10 @@ class TeammateActivationTest {
 			perform(state, selection(kicked));
 			assertEquals(10, queuedDice(state));
 			performId(state, (kicked ? "kick-mate-to-" : "throw-mate-") + "11-7");
-			assertTrue(state.getGameLog().toJsonValue().toString().contains("alwaysHungryRoll"));
+			assertTrue(evidence.snapshot(state, home ? "home" : "away").get("records").asArray().values().stream()
+				.map(JsonValue::asObject).flatMap(record -> record.get("native").asArray().values().stream())
+				.map(JsonValue::asObject).flatMap(sync -> sync.get("reportList").asObject().get("reports").asArray().values().stream())
+				.map(JsonValue::asObject).anyMatch(report -> "alwaysHungryRoll".equals(report.getString("reportId", ""))));
 		}
 	}
 

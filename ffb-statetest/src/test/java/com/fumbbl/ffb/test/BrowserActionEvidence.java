@@ -1,10 +1,10 @@
 package com.fumbbl.ffb.test;
 
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SetupSession;
 
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.MatchService;
-import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
 
 import com.eclipsesource.json.JsonArray;
@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Test-only injection and wire evidence. Never packaged or exposed by a product route. */
 final class BrowserActionEvidence {
-    private final Map<GameState, SetupSession> sessions = new IdentityHashMap<>();
+    private final Map<GameState, CompactSessionFixture> sessions = new IdentityHashMap<>();
     private final JsonArray frames = new JsonArray();
     private final boolean transcript;
 
@@ -33,14 +33,14 @@ final class BrowserActionEvidence {
 
     void perform(GameState state, Action action) {
         try {
-            SetupSession session = sessions.get(state);
+            CompactSessionFixture session = sessions.get(state);
             if (session == null) {
                 session = new SetupSessionTest().session(11, transcript);
                 Field field = SetupSession.class.getDeclaredField("state");
-                field.setAccessible(true); field.set(session, state);
+                field.setAccessible(true); field.set(session.engine(), state);
                 sessions.put(state, session);
             }
-            final SetupSession current = session;
+            final CompactSessionFixture current = session;
             JsonObject before = session.reply("load", "ACCEPTED", false, action.role);
             JsonObject view = before.get("state").asObject();
             JsonObject request = new JsonObject().add("version", 1).add("type", "setup").add("operation", "action")
@@ -67,9 +67,9 @@ final class BrowserActionEvidence {
     }
     private int queuedDice(GameState state) { return state.getDiceRoller().getTestRolls().values().stream().mapToInt(java.util.List::size).sum(); }
     JsonObject snapshot(GameState state, String role) {
-        SetupSession session = sessions.get(state);
+        CompactSessionFixture session = sessions.get(state);
         return new JsonObject().add("state", session.reply("inspect", "ACCEPTED", false, role).get("state"))
-            .add("records", CompactSessionFixture.transcriptPage(session, 0, 8).get("records"));
+            .add("records", session.transcriptPage(0, 8).get("records"));
     }
     void write() throws Exception {
         Files.createDirectories(Paths.get("target"));

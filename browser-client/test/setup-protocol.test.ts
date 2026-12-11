@@ -34,9 +34,10 @@ test('public decisions decode for each role and reject leaked private offers and
 });
 
 test('match safety stops are definitive responses with no authoritative state', () => {
-  const code = 'MATCH_QUARANTINED';
-  assert.equal(decodeSetupState(JSON.stringify({ ...response, code, state: null })).code, code);
-  assert.throws(() => decodeSetupState(JSON.stringify({ ...response, code })));
+  for (const code of ['MATCH_QUARANTINED', 'STORAGE_UNAVAILABLE']) {
+    assert.equal(decodeSetupState(JSON.stringify({ ...response, code, state: null })).code, code);
+    assert.throws(() => decodeSetupState(JSON.stringify({ ...response, code })));
+  }
 });
 
 test('saved formation controls are bounded and confined to the setup actor', () => {

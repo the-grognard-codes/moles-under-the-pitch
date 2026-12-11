@@ -1,8 +1,9 @@
 # DEV nginx-to-JVM handoff
 
-Current builds require separately provisioned schema marker 13 for durable recovery
-journaling, computer job availability, per-account expired-match acknowledgement and format-4 match storage. The marker-12 copy must have empty game tables before migration 013. See [the explicit migration procedure](../../../docs/operations/recovery-journal-schema.md)
-before an authorized rollout. Server startup verifies the database without migrating it.
+Current builds require separately provisioned schema marker 14 for format-4
+match storage. Upgrade through marker 13 after the authorized game-only clear.
+Migration 014 preserves format-4 matches and requires empty legacy recovery
+tables. Server startup verifies the provisioned schema. [Migration procedure](../../../docs/operations/recovery-journal-schema.md)
 
 **2026-09-21:** DEV backend installed: nginx on 443, native marker-6 Java on
 127.0.0.1:22231, MariaDB on 127.0.0.1:3306. Two legacy DEV identity links were

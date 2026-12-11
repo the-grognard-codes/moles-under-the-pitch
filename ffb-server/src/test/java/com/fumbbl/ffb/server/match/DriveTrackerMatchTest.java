@@ -38,14 +38,14 @@ class DriveTrackerMatchTest {
 
     private void playCompleteMatch(int die, String kickoffEvent) throws Exception {
         SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
-        SetupSession session = fixture.session;
+        CompactSessionFixture session = fixture.session;
         GameState nativeState = sessionField(session, "state", GameState.class);
         nativeState.getDiceRoller().setRecoveryRoll(sides -> Math.min(sides, die));
         JsonObject live = view(session, "home");
         CanonicalJson canonical = new CanonicalJson();
         JsonArray baseline = baseline(kickoffEvent);
         DriveTrackerPresentation.Summary carried = null;
-        SetupSession continuing = null;
+        CompactSessionFixture continuing = null;
         Set<String> observedReports = new HashSet<>();
         boolean scored = false;
         boolean continuedToVisibleTracker = false;
@@ -54,7 +54,7 @@ class DriveTrackerMatchTest {
             assertEquals(revision, live.getInt("revision", -1));
             JsonValue tracker = tracker(live);
             assertEquals(baseline.get(revision), tracker, "Main projection at revision " + revision);
-            JsonObject record = CompactSessionFixture.transcriptPage(session, revision, 1).get("records").asArray().get(0).asObject();
+            JsonObject record = session.transcriptPage(revision, 1).get("records").asArray().get(0).asObject();
             JsonObject recordedView = record.get("state").asObject();
             assertEquals(canonical.encode(tracker, 1024), canonical.encode(tracker(recordedView), 1024), "Recorded projection at revision " + revision);
             JsonArray outcomes = record.get("native").asArray();
@@ -75,7 +75,7 @@ class DriveTrackerMatchTest {
             assertEquals(tracker, carriedProjection == null ? JsonValue.NULL : carriedProjection,
                 "Summary-only projection at revision " + revision);
 
-            SetupSession restored = CompactSessionFixture.restart(fixture.server, fixture.document, session);
+            CompactSessionFixture restored = session.restart();
             assertEquals(carried, summary(restored), "Checkpoint summary at revision " + revision);
             for (String role : new String[] { "home", "away" })
                 assertEquals(tracker, tracker(view(restored, role)), "Restored " + role + " revision " + revision);
@@ -117,7 +117,7 @@ class DriveTrackerMatchTest {
         assertEquals(Set.of("kickoffResult", "secretWeaponBan", "knockoutRecovery"), observedReports);
 
         for (int from = 0; from < baseline.size();) {
-            JsonObject page = CompactSessionFixture.transcriptPage(session, from, 8);
+            JsonObject page = session.transcriptPage(from, 8);
             for (JsonValue item : page.get("records").asArray()) {
                 JsonObject record = item.asObject();
                 assertEquals(canonical.encode(baseline.get(from++), 1024), canonical.encode(tracker(record.get("state").asObject()), 1024));
@@ -182,7 +182,7 @@ class DriveTrackerMatchTest {
         }
     }
 
-    private JsonObject view(SetupSession session, String role) {
+    private JsonObject view(CompactSessionFixture session, String role) {
         return session.reply("load", "ACCEPTED", false, role).get("state").asObject();
     }
 
@@ -191,13 +191,13 @@ class DriveTrackerMatchTest {
         return value == null ? JsonValue.NULL : value;
     }
 
-    private DriveTrackerPresentation.Summary summary(SetupSession session) throws Exception {
+    private DriveTrackerPresentation.Summary summary(CompactSessionFixture session) throws Exception {
         return sessionField(session, "driveTracker", DriveTrackerPresentation.class).exportSummary();
     }
 
-    private <T> T sessionField(SetupSession session, String name, Class<T> type) throws Exception {
+    private <T> T sessionField(CompactSessionFixture session, String name, Class<T> type) throws Exception {
         Field field = SetupSession.class.getDeclaredField(name);
         field.setAccessible(true);
-        return type.cast(field.get(session));
+        return type.cast(field.get(session.engine()));
     }
 }

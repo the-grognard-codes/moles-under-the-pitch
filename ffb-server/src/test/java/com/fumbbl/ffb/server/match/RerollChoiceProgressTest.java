@@ -45,7 +45,7 @@ class RerollChoiceProgressTest {
 		fixture.advanceToTurn();
 		Field field = SetupSession.class.getDeclaredField("state");
 		field.setAccessible(true);
-		GameState nativeState = (GameState) field.get(fixture.session);
+		GameState nativeState = (GameState) field.get(fixture.session.engine());
 		Game game = nativeState.getGame();
 		game.setHomePlaying(true);
 		game.getTurnData().setReRolls(2);
@@ -66,8 +66,8 @@ class RerollChoiceProgressTest {
 		nativeState.getStepStack().push(step);
 		nativeState.startNextStep();
 		assertTrue(game.getDialogParameter() instanceof DialogReRollPropertiesParameter);
-		SetupSession session = restore ? CompactSessionFixture.restart(fixture.server, fixture.document, fixture.session) : fixture.session;
-		nativeState = (GameState) field.get(session);
+		CompactSessionFixture session = restore ? fixture.session.restart() : fixture.session;
+		nativeState = (GameState) field.get(session.engine());
 		game = nativeState.getGame();
 		if (preferences) session.configureSkillUsePreferences(SkillUsePreferences.defaults(), SkillUsePreferences.defaults());
 		JsonObject view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();

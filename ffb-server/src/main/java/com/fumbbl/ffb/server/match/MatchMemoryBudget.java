@@ -6,9 +6,10 @@ import java.util.Collection;
 public final class MatchMemoryBudget {
 	private static final long MIB = 1024 * 1024;
 	private static final int ACTIVATION_LIMIT = 32;
-	private static final int RETAINED_FACTOR = 4;
-	// Peak model includes both the resident and the memory used to reconstruct its snapshot.
-	private static final int WORKING_FACTOR = 11;
+	// Admission estimates for the decoded engine, cached public changes and temporary snapshot work.
+	private static final int ENGINE_FACTOR = 4;
+	private static final int TAIL_FACTOR = 4;
+	private static final int SNAPSHOT_SCRATCH_FACTOR = 4;
 	private final long availableBytes;
 
 	public MatchMemoryBudget() { this(Runtime.getRuntime().maxMemory()); }
@@ -20,15 +21,14 @@ public final class MatchMemoryBudget {
 	}
 
 	public int residentLimit() { return ACTIVATION_LIMIT; }
-	record ResidentSize(long decodedBytes, long retainedBytes) {
-		long workingBytes() { return Math.max(0, decodedBytes * WORKING_FACTOR - retainedBytes); }
-
+	record ResidentSize(long snapshotBytes, long retainedBytes) {
+		long workingBytes() { return snapshotBytes * SNAPSHOT_SCRATCH_FACTOR; }
 	}
 
 	/** Reserve the entire catch-up tail before the next publication grows it. */
 	ResidentSize snapshotResident(long snapshotBytes) {
-		long engineBytes = Math.max(MIB, snapshotBytes * RETAINED_FACTOR);
-		return new ResidentSize(snapshotBytes, engineBytes + MatchCatchupTail.MAX_BYTES * RETAINED_FACTOR);
+		long engineBytes = Math.max(MIB, snapshotBytes * ENGINE_FACTOR);
+		return new ResidentSize(snapshotBytes, engineBytes + MatchCatchupTail.MAX_BYTES * TAIL_FACTOR);
 	}
 
 	/** The serial engine worker can materialize one snapshot at a time. */

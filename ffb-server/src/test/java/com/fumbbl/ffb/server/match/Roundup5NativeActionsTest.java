@@ -50,7 +50,7 @@ class Roundup5NativeActionsTest {
         scenario.game.getTurnData().setReRolls(1); scenario.blockRoll("push");
         JsonObject view = scenario.view(); view = scenario.apply(view, action(view, "jumpUpBlock"));
         assertEquals(StepId.JUMP_UP, scenario.state.getCurrentStep().getId());
-        SetupSession restored = CompactSessionFixture.restart(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session);
+        CompactSessionFixture restored = scenario.fixture.session.restart();
         java.util.concurrent.atomic.AtomicInteger recoveredRolls = new java.util.concurrent.atomic.AtomicInteger();
         state(restored).getDiceRoller().setRecoveryRoll(sides -> recoveredRolls.getAndIncrement() == 0 ? 1 : 6);
         JsonObject reroll = view.get("actions").asArray().values().stream().map(JsonValue::asObject)
@@ -75,7 +75,7 @@ class Roundup5NativeActionsTest {
         scenario.game.setHomePlaying(!scenario.game.isHomePlaying()); scenario.game.setTurnMode(TurnMode.KICKOFF);
         scenario.state.pushCurrentStepOnStack(); scenario.state.getStepStack().push(new StepKickoffReturn(scenario.state)); scenario.state.startNextStep();
         scenario.fixture.session.expireReactiveDecision(System.currentTimeMillis()); JsonObject view = scenario.view();
-        SetupSession restored = CompactSessionFixture.restart(scenario.fixture.server, scenario.fixture.document, scenario.fixture.session);
+        CompactSessionFixture restored = scenario.fixture.session.restart();
         JsonObject finish = action(view, "reactionEnd");
         assertEquals("WRONG_ACTOR", org.junit.jupiter.api.Assertions.assertThrows(MatchService.Failure.class,
             () -> restored.apply("home".equals(scenario.role) ? "away" : "home", scenario.fixture.request("action", "wrong-reaction-owner", view)
@@ -95,7 +95,7 @@ class Roundup5NativeActionsTest {
         step.setParameter(StepParameter.from(StepParameterKey.KICKOFF_START_COORDINATE, new FieldCoordinate(19, 7))); step.start();
         assertTrue(scenario.game.getDialogParameter() instanceof com.fumbbl.ffb.dialog.DialogKickSkillParameter);
         assertEquals(StepAction.CONTINUE, step.getResult().getNextAction());
-        SetupSession session = scenario.fixture.session;
+        CompactSessionFixture session = scenario.fixture.session;
         JsonObject home = session.reply("home-kick", "ACCEPTED", false, "home").get("state").asObject();
         JsonObject away = session.reply("away-kick", "ACCEPTED", false, "away").get("state").asObject();
         assertEquals("home", home.getString("actor", null));
@@ -377,8 +377,8 @@ class Roundup5NativeActionsTest {
             .filter(action -> kind.equals(action.getString("kind", null))).findFirst().orElse(null);
     }
     static boolean has(JsonObject view, String kind) { return action(view, kind) != null; }
-    static GameState state(SetupSession session) throws Exception {
-        Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session);
+    static GameState state(CompactSessionFixture session) throws Exception {
+        Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session.engine());
     }
     static final class Scenario {
         final SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();

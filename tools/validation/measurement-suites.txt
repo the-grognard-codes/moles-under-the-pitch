@@ -3,5 +3,4 @@ com/fumbbl/ffb/server/local/JdbcBoundsMariaDbTest.java
 com/fumbbl/ffb/server/local/JdbcPoolMariaDbTest.java
 com/fumbbl/ffb/server/match/FirebaseJdbcBudgetMariaDbTest.java
 com/fumbbl/ffb/server/match/JdbcHealthyWorkerMariaDbTest.java
-com/fumbbl/ffb/server/match/JdbcRecoveryBudgetMariaDbTest.java
 com/fumbbl/ffb/server/match/OperatingEnvelopeTest.java

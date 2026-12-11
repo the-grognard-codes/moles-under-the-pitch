@@ -43,6 +43,7 @@ remain open.
 The repeatable command is:
 
 ```powershell
+# Historical command from the R4 verification commit. The script was retired with R4 storage.
 powershell -ExecutionPolicy Bypass -File tools/r4-lifecycle-measure.ps1
 ```
 

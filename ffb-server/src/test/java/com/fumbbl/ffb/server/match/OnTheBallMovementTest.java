@@ -13,11 +13,8 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.util.HexFormat;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -60,15 +57,13 @@ class OnTheBallMovementTest {
                     .add("playerId", scenario.attacker.getId()).add("kind", "move").add("waypoints", points)).get("state").asObject();
                 paused = SetupSessionMovementTest.Fixture.actingView(scenario.fixture.session, paused);
                 assertNotNull(Roundup5NativeActionsTest.action(paused, "reactiveSkill"), paused.toString());
-                assertFalse(JsonObject.readFrom(CompactSessionFixture.snapshot(scenario.fixture.session)).get("pendingRoute").isNull());
-                JsonObject artifact = JsonObject.readFrom(CompactSessionFixture.snapshot(scenario.fixture.session));
+                assertFalse(JsonObject.readFrom(scenario.fixture.session.snapshot()).get("pendingRoute").isNull());
+                JsonObject artifact = JsonObject.readFrom(scenario.fixture.session.snapshot());
                 if (legacy) {
-                    JsonObject payload = artifact.get("payload").asObject();
-                    removeReactionFlags(payload.get("native"));
-                    artifact.set("sha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                        .digest(payload.toString().getBytes(StandardCharsets.UTF_8))));
+                    removeReactionFlags(artifact.get("native"));
+                    assertThrows(IllegalArgumentException.class, () -> scenario.fixture.session.restore(artifact.toString()));
                 }
-                SetupSession recovered = new CompactSessionFixture(scenario.fixture.server, scenario.fixture.document, artifact.toString());
+                CompactSessionFixture recovered = scenario.fixture.session.restart();
                 assertEquals(scenario.state.getCurrentStep().toJsonValue(), Roundup5NativeActionsTest.state(recovered).getCurrentStep().toJsonValue());
                 if (!legacy) assertEquals(scenario.state.getStepStack().toJsonValue(), Roundup5NativeActionsTest.state(recovered).getStepStack().toJsonValue());
                 Roundup5NativeActionsTest.state(recovered).getDiceRoller().setRecoveryRoll(sides -> 6);
@@ -82,7 +77,7 @@ class OnTheBallMovementTest {
                 assertEquals(scenario.game.getFieldModel().getPlayerState(scenario.attacker).getBase(),
                     Roundup5NativeActionsTest.state(recovered).getGame().getFieldModel().getPlayerState(scenario.attacker).getBase());
                 assertFalse(recovered.isFailed());
-                assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(recovered)).get("pendingRoute").isNull());
+                assertTrue(JsonObject.readFrom(recovered.snapshot()).get("pendingRoute").isNull());
             }
         }
     }
@@ -95,7 +90,7 @@ class OnTheBallMovementTest {
         } else if (value.isArray()) for (JsonValue item : value.asArray()) removeReactionFlags(item);
     }
 
-    @Test void anInterruptedJumpKeepsItsNativeCheckAndOutcomeAfterCurrentOrLegacyRecovery() throws Exception {
+    @Test void anInterruptedJumpKeepsItsNativeCheckAndOutcomeAfterCompactRecovery() throws Exception {
         for (boolean legacy : new boolean[] {false, true}) for (boolean success : new boolean[] {false, true}) {
             Roundup5NativeActionsTest.Scenario scenario = pass();
             scenario.place(scenario.attacker.getTeam().getPlayers()[1], 7, 6, PlayerState.PRONE);
@@ -108,13 +103,12 @@ class OnTheBallMovementTest {
             JsonObject paused = scenario.fixture.session.apply(scenario.role, scenario.fixture.request("movement", "jump-pause", active)
                 .add("playerId", scenario.attacker.getId()).add("kind", "move").add("waypoints", points)).get("state").asObject();
             assertTrue(scenario.game.getActingPlayer().isJumping());
-            JsonObject artifact = JsonObject.readFrom(CompactSessionFixture.snapshot(scenario.fixture.session));
+            JsonObject artifact = JsonObject.readFrom(scenario.fixture.session.snapshot());
             if (legacy) {
-                JsonObject payload = artifact.get("payload").asObject(); removeReactionFlags(payload.get("native"));
-                artifact.set("sha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(payload.toString().getBytes(StandardCharsets.UTF_8))));
+                removeReactionFlags(artifact.get("native"));
+                assertThrows(IllegalArgumentException.class, () -> scenario.fixture.session.restore(artifact.toString()));
             }
-            SetupSession recovered = new CompactSessionFixture(scenario.fixture.server, scenario.fixture.document, artifact.toString());
+            CompactSessionFixture recovered = scenario.fixture.session.restart();
             paused = SetupSessionMovementTest.Fixture.actingView(scenario.fixture.session, paused);
             JsonObject answer = byId(paused, "reaction-decline");
             JsonObject request = scenario.fixture.request("action", "holder-decline", paused).add("actionId", answer.get("id"));
@@ -128,7 +122,7 @@ class OnTheBallMovementTest {
             assertEquals(scenario.game.getFieldModel().getPlayerState(scenario.attacker).getBase(),
                 Roundup5NativeActionsTest.state(recovered).getGame().getFieldModel().getPlayerState(scenario.attacker).getBase());
             assertFalse(recovered.isFailed());
-            assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(recovered)).get("pendingRoute").isNull());
+            assertTrue(JsonObject.readFrom(recovered.snapshot()).get("pendingRoute").isNull());
         }
     }
 
@@ -145,13 +139,12 @@ class OnTheBallMovementTest {
                 : new JsonArray().add(new JsonObject().add("x", 7).add("y", 4));
             JsonObject paused = scenario.fixture.session.apply(scenario.role, scenario.fixture.request("movement", "held-route", active)
                 .add("playerId", scenario.attacker.getId()).add("kind", "move").add("waypoints", points)).get("state").asObject();
-            JsonObject artifact = JsonObject.readFrom(CompactSessionFixture.snapshot(scenario.fixture.session));
+            JsonObject artifact = JsonObject.readFrom(scenario.fixture.session.snapshot());
             if (legacy) {
-                JsonObject payload = artifact.get("payload").asObject(); removeReactionFlags(payload.get("native"));
-                artifact.set("sha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(payload.toString().getBytes(StandardCharsets.UTF_8))));
+                removeReactionFlags(artifact.get("native"));
+                assertThrows(IllegalArgumentException.class, () -> scenario.fixture.session.restore(artifact.toString()));
             }
-            SetupSession recovered = new CompactSessionFixture(scenario.fixture.server, scenario.fixture.document, artifact.toString());
+            CompactSessionFixture recovered = scenario.fixture.session.restart();
             paused = SetupSessionMovementTest.Fixture.actingView(scenario.fixture.session, paused);
             JsonObject answer = byId(paused, "reaction-player:" + holder.getId());
             JsonObject request = scenario.fixture.request("action", "holder-use", paused).add("actionId", answer.get("id"));
@@ -181,7 +174,7 @@ class OnTheBallMovementTest {
         assertFalse(new FieldCoordinate(7, 4).equals(scenario.game.getFieldModel().getPlayerCoordinate(scenario.attacker)));
         assertEquals(TurnMode.REGULAR, scenario.game.getTurnMode());
         assertFalse(scenario.fixture.session.isFailed());
-        assertTrue(JsonObject.readFrom(CompactSessionFixture.snapshot(scenario.fixture.session)).get("pendingRoute").isNull());
+        assertTrue(JsonObject.readFrom(scenario.fixture.session.snapshot()).get("pendingRoute").isNull());
     }
 
     @Test void aPlannedJumpAndWalkShareTheThreeSquareReactionBudget() throws Exception {
@@ -230,7 +223,7 @@ class OnTheBallMovementTest {
             Roundup5NativeActionsTest.Scenario scenario = pass ? pass() : kickoff();
             JsonObject selection = scenario.view();
             JsonObject accepted = scenario.apply(selection, byId(selection, "reaction-select:" + scenario.attacker.getId()));
-            String acceptedCheckpoint = CompactSessionFixture.snapshot(scenario.fixture.session);
+            String acceptedCheckpoint = scenario.fixture.session.snapshot();
             JsonObject emptyPlan = scenario.fixture.session.movementPreview(scenario.role, accepted.getInt("revision", -1),
                 scenario.attacker.getId(), "move", null, new JsonArray());
             FieldCoordinate start = scenario.game.getFieldModel().getPlayerCoordinate(scenario.attacker);
@@ -246,7 +239,7 @@ class OnTheBallMovementTest {
                 .add("playerId", scenario.attacker.getId()).add("kind", "move").add("waypoints", points)).get("state").asObject();
             assertEquals(new FieldCoordinate(start.getX(), start.getY() - 3), scenario.game.getFieldModel().getPlayerCoordinate(scenario.attacker));
             assertFalse(Roundup5NativeActionsTest.has(moved, "reactionMove"));
-            SetupSession finishSession = new CompactSessionFixture(scenario.fixture.server, scenario.fixture.document, acceptedCheckpoint);
+            CompactSessionFixture finishSession = scenario.fixture.session.restore(acceptedCheckpoint);
             JsonObject finished = finishSession.apply(scenario.role, scenario.fixture.request("action", "finish-without-moving", accepted)
                 .add("actionId", byId(accepted, "reaction-end-player").get("id"))).get("state").asObject();
             assertFalse(scenario.fixture.session.isFailed());

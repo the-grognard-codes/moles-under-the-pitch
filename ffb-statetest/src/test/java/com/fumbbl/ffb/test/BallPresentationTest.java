@@ -1,12 +1,12 @@
 package com.fumbbl.ffb.test;
 
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SetupSession;
 
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.CoreTurnActions;
-import com.fumbbl.ffb.server.match.SetupSession;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -25,7 +25,7 @@ class BallPresentationTest {
 		for (boolean home : new boolean[] { true, false }) {
 			GameState state = fixture(home);
 			state.getGame().getFieldModel().setPlayerCoordinate(state.getGame().getPlayerById("actor"), new FieldCoordinate(9, 7));
-			SetupSession session = session(state);
+			CompactSessionFixture session = session(state);
 			assertTrue(view(session, home).get("ballState").asObject().get("carrierPlayerId").isNull());
 			state.getGame().getFieldModel().setBallMoving(false);
 			assertEquals("actor", view(session, home).get("ballState").asObject().getString("carrierPlayerId", null));
@@ -47,7 +47,7 @@ class BallPresentationTest {
 			assertEquals("actor", frames.get(1).asObject().get("state").asObject().get("ballState").asObject().getString("carrierPlayerId", null));
 			evidence.perform(state, action(state, "move-8-7")); frames.add(evidence.snapshot(state, role));
 			assertEquals(new FieldCoordinate(8, 7), state.getGame().getFieldModel().getBallCoordinate());
-			SetupSession session = session(state);
+			CompactSessionFixture session = session(state);
 			String unchanged = state.toJsonValue().toString();
 			assertEquals(view(session, home).get("ballState"), view(session, !home).get("ballState"));
 			assertEquals(view(session, home).get("ballState"), session.spectatorView().get("ballState"));
@@ -65,7 +65,7 @@ class BallPresentationTest {
 				state.getGame().getFieldModel().setBallMoving(false);
 				state.getGame().getTurnData().setReRolls(0);
 			}
-			SetupSession session = session(state);
+			CompactSessionFixture session = session(state);
 			String role = home ? "home" : "away";
 			JsonObject before = view(session, home);
 			session.apply(role, new JsonObject().add("operation", "action").add("requestId", "select")
@@ -95,22 +95,22 @@ class BallPresentationTest {
 		}
 		Files.write(Paths.get("target", "ball-route-presentation.json"), journeys.toString().getBytes(StandardCharsets.UTF_8));
 	}
-	private JsonObject snapshot(SetupSession session, boolean home) {
-		return new JsonObject().add("state", view(session, home)).add("records", CompactSessionFixture.transcriptPage(session, 0, 8).get("records"));
+	private JsonObject snapshot(CompactSessionFixture session, boolean home) {
+		return new JsonObject().add("state", view(session, home)).add("records", session.transcriptPage(0, 8).get("records"));
 	}
 
 	private CoreTurnActions.Action action(GameState state, String id) {
 		return new CoreTurnActions(state).actions().stream().filter(action -> action.id.equals(id))
 			.findFirst().orElseThrow(() -> new AssertionError("Missing " + id));
 	}
-	private JsonObject view(SetupSession session, boolean home) { return session.reply("inspect", "ACCEPTED", false, home ? "home" : "away").get("state").asObject(); }
-	private SetupSession session(GameState state) throws Exception {
-		SetupSession session = new SetupSessionTest().session(11, true);
+	private JsonObject view(CompactSessionFixture session, boolean home) { return session.reply("inspect", "ACCEPTED", false, home ? "home" : "away").get("state").asObject(); }
+	private CompactSessionFixture session(GameState state) throws Exception {
+		CompactSessionFixture session = new SetupSessionTest().session(11, true);
 		// Injected engines must continue the seed transcript's command cursor,
 		// just as durable recovery does, so its first movement is captured.
-		int cursor = JsonObject.readFrom(CompactSessionFixture.snapshot(session)).getInt("lastCapturedCommand", 0);
+		int cursor = JsonObject.readFrom(session.snapshot()).getInt("lastCapturedCommand", 0);
 		state.initCommandNrGenerator(cursor);
-		Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session, state); return session;
+		Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session.engine(), state); return session;
 	}
 	private GameState fixture(boolean home) throws Exception {
 		GameState state = new GameState(new TestServer().getServer());

@@ -32,7 +32,7 @@ class JumpPlanningTest {
 	@Test void firstSquareAndMixedJumpPlansAreReadOnlyAndChargeTwoMovement() throws Exception {
 		Fixture fixture = new Fixture();
 		fixture.place(fixture.opponent, 8, 7, PlayerState.PRONE);
-		String before = CompactSessionFixture.snapshot(fixture.session);
+		String before = fixture.session.snapshot();
 		JsonObject initial = fixture.plan(new JsonArray());
 		assertTrue(initial.get("jumpOptions").asArray().values().stream().anyMatch(value -> value.asObject().getInt("x", 0) == 9));
 		JsonObject plan = fixture.plan(new JsonArray().add(point(9, 7).add("jump", true)).add(point(10, 7)));
@@ -41,7 +41,7 @@ class JumpPlanningTest {
 		assertEquals(2, route.get("steps").asArray().size());
 		assertTrue(route.get("steps").asArray().get(0).asObject().get("checks").toString().contains("Jump"));
 		assertEquals(fixture.player.getMovementWithModifiers() - 1, plan.get("range").asObject().getInt("remaining", -1));
-		assertEquals(before, CompactSessionFixture.snapshot(fixture.session));
+		assertEquals(before, fixture.session.snapshot());
 		assertEquals(3, fixture.plan(new JsonArray().add(point(7, 8))).get("route").asObject().getInt("routeVersion", 0));
 	}
 
@@ -66,9 +66,9 @@ class JumpPlanningTest {
 
 	@Test void invalidJumpAndExhaustedMovementAreRejectedWithoutMutation() throws Exception {
 		Fixture fixture = new Fixture();
-		String before = CompactSessionFixture.snapshot(fixture.session);
+		String before = fixture.session.snapshot();
 		assertThrows(MatchService.Failure.class, () -> fixture.plan(new JsonArray().add(point(9, 7).add("jump", true))));
-		assertEquals(before, CompactSessionFixture.snapshot(fixture.session));
+		assertEquals(before, fixture.session.snapshot());
 		fixture.skill(fixture.player, "Leap");
 		assertThrows(MatchService.Failure.class, () -> fixture.plan(new JsonArray().add(point(8, 7).add("jump", true))));
 		fixture.place(fixture.opponent, 9, 7, PlayerState.STANDING);
@@ -90,7 +90,7 @@ class JumpPlanningTest {
 		assertEquals(new FieldCoordinate(10, 7), fixture.game.getFieldModel().getPlayerCoordinate(fixture.player));
 		assertEquals(3, fixture.game.getActingPlayer().getCurrentMove());
 		assertFalse(fixture.session.spectatorView().names().contains("pendingRoute"));
-		SetupSession restored = CompactSessionFixture.restart(fixture.base.server, fixture.base.document, fixture.session);
+		CompactSessionFixture restored = fixture.session.restart();
 		assertEquals(fixture.view().get("activePlayerId"), restored.reply("load", "ACCEPTED", false, fixture.role).get("state").asObject().get("activePlayerId"));
 	}
 
@@ -101,9 +101,9 @@ class JumpPlanningTest {
 		JsonObject plan = fixture.plan(new JsonArray().add(point(9, 7).add("jump", true)).add(point(10, 7)));
 		fixture.session.apply(fixture.role, fixture.base.request("movement", "interrupted-jump", fixture.view())
 			.add("playerId", fixture.player.getId()).add("kind", "move").add("targetPlayerId", JsonValue.NULL).add("waypoints", plan.get("waypoints")));
-		String checkpoint = CompactSessionFixture.snapshot(fixture.session);
+		String checkpoint = fixture.session.snapshot();
 		assertTrue(checkpoint.contains("\"jump\":true"));
-		SetupSession restored = new CompactSessionFixture(fixture.base.server, fixture.base.document, checkpoint);
+		CompactSessionFixture restored = new CompactSessionFixture(fixture.base.server, fixture.base.document, checkpoint);
 		fixture.dice(restored, 6);
 		JsonObject ready = restored.reply("load", "ACCEPTED", false, fixture.role).get("state").asObject();
 		JsonObject reroll = ready.get("actions").asArray().values().stream().map(JsonValue::asObject)
@@ -177,7 +177,7 @@ class JumpPlanningTest {
 
 	private final class Fixture {
 		final SetupSessionMovementTest.Fixture base = new SetupSessionMovementTest.Fixture(1);
-		final SetupSession session = base.session;
+		final CompactSessionFixture session = base.session;
 		final Game game;
 		final String role;
 		final Player<?> player, opponent;
@@ -185,7 +185,7 @@ class JumpPlanningTest {
 			JsonObject ready = base.advanceToTurn();
 			role = ready.getString("actor", null);
 			Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true);
-			game = ((GameState) field.get(session)).getGame();
+			game = ((GameState) field.get(session.engine())).getGame();
 			player = game.getActingTeam().getPlayers()[0];
 			opponent = game.getOtherTeam(game.getActingTeam()).getPlayers()[0];
 			UtilBox.putAllPlayersIntoBox(game);
@@ -202,13 +202,13 @@ class JumpPlanningTest {
 			((RosterPlayer) player).addSkill(factory.forName(name));
 		}
 		void dice(int roll) throws Exception { dice(session, roll); }
-		void dice(SetupSession session, int roll) throws Exception {
+		void dice(CompactSessionFixture session, int roll) throws Exception {
 			Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true);
-			GameState state = (GameState) engine.get(session);
+			GameState state = (GameState) engine.get(session.engine());
 			DiceRoller dice = spy(state.getDiceRoller()); doReturn(roll).when(dice).rollSkill(); doReturn(roll).when(dice).rollGoingForIt();
 			Field roller = GameState.class.getDeclaredField("fDiceRoller"); roller.setAccessible(true); roller.set(state, dice);
 		}
-		GameState state() throws Exception { Field engine=SetupSession.class.getDeclaredField("state");engine.setAccessible(true);return (GameState)engine.get(session); }
+		GameState state() throws Exception { Field engine=SetupSession.class.getDeclaredField("state");engine.setAccessible(true);return (GameState)engine.get(session.engine()); }
 		JsonObject view() { return session.reply("load", "ACCEPTED", false, role).get("state").asObject(); }
 		JsonObject plan(JsonArray points) { return session.movementPreview(role, view().getInt("revision", -1), player.getId(), "move", null, points); }
 	}

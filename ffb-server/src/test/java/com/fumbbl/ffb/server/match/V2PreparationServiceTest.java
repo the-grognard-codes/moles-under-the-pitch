@@ -225,7 +225,7 @@ class V2PreparationServiceTest {
 		});
 		V2PreparationService service = new V2PreparationService(() -> connection, null, catalog, Clock.systemUTC(), computers);
 		assertTrue(service.isComputerMatch(matchId));
-		assertEquals(new V2PreparationService.ComputerInventory(List.of(), false), service.activeComputerMatches(),
+		assertEquals(new V2PreparationService.ComputerInventory(List.of()), service.activeComputerMatches(),
 			"a completed match is no longer an active computer job");
 		assertEquals(1, documentReads.get(), "historical completed rows must be filtered before document decode");
 		verify(connection).prepareStatement(startsWith("SELECT p.match_id FROM compact_state"));

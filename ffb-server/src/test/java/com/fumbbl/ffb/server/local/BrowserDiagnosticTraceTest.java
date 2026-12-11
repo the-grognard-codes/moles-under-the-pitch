@@ -120,7 +120,9 @@ class BrowserDiagnosticTraceTest {
 		assertTrue(encoded.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= BrowserMatchDelivery.TRACE_BYTES);
 		JsonObject trace = JsonObject.readFrom(encoded).get("trace").asObject();
 		assertEquals(BrowserRequestTiming.Phase.values().length, trace.get("totals").asObject().size());
-		assertTrue(trace.getInt("droppedSpans", -1) >= 21);
+		int emitted = trace.get("spans").asArray().size(), dropped = trace.getInt("droppedSpans", -1);
+		assertTrue(emitted <= BrowserDiagnosticTrace.MAX_SPANS);
+		assertEquals(3 * BrowserRequestTiming.Phase.values().length, emitted + dropped);
 	}
 	@Test void frameTrimmingPreservesTheOriginalLogAndPrefersOuterPhaseIntervals() {
 		List<String> logs = new ArrayList<>();

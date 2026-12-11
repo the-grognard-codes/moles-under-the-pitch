@@ -646,7 +646,6 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			// Only correlated chunks before READY form an authoritative snapshot, including an empty list.
 			if (watch) dispatcher.jobs(activeMatches, id);
 			JsonObject ready = computerResponse(id, "READY");
-			if (suspension && inventory.inventoryPending()) ready.add("inventoryPending", true);
 			send(connection, ready);
 			if (!watch) dispatcher.jobs(activeMatches, null);
 		} else if (type == BrowserV2RequestType.SETUP) {
@@ -826,9 +825,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		if (document.lifecycle != MatchDocument.Lifecycle.COMPLETED) { preparationCompletedAt.remove(connection); return false; }
 		Long completedAt = preparationCompletedAt.get(connection);
 		if (completedAt == null) {
-			completedAt = clock.millis();
-			var compactTime = setup.compactCompletedAt(document);
-			completedAt = compactTime.isPresent() ? compactTime.getAsLong() : completedAt;
+			completedAt = setup.completedAt(document);
 			preparationCompletedAt.put(connection, completedAt);
 		}
 		if (clock.millis() - completedAt < 15 * 60 * 1000L) return false;

@@ -39,11 +39,13 @@ class MatchMemoryIsolationTest {
 		assertEquals(32, budget.residentLimit());
 		var small = budget.snapshotResident(MIB);
 		assertEquals(4 * (MIB + MatchCatchupTail.MAX_BYTES), small.retainedBytes());
-		assertEquals(11 * MIB, small.workingBytes() + small.retainedBytes());
+		assertEquals(4 * MIB, small.workingBytes());
 		assertTrue(budget.admitsResidents(java.util.Collections.nCopies(32, small), 0));
-		var large = budget.snapshotResident(40 * MIB);
+		var large = budget.snapshotResident(CompactMatchWrite.SNAPSHOT_LIMIT);
 		assertTrue(budget.admitsResidents(List.of(large), 0));
 		assertFalse(budget.admitsResidents(List.of(large, large), 0));
+		assertEquals(large.workingBytes(), budget.sharedWorkingBytes(List.of(small, large)));
+		assertEquals(small.retainedBytes() + large.retainedBytes() + 2 * MIB, budget.retainedBytes(List.of(small, large), 2));
 		assertThrows(IllegalArgumentException.class, () -> new MatchMemoryBudget(63 * MIB));
 	}
 

@@ -1,16 +1,18 @@
 package com.fumbbl.ffb.server.local;
 
 import com.fumbbl.ffb.server.FantasyFootballServer;
+import com.fumbbl.ffb.server.db.JdbcConnections;
 import com.fumbbl.ffb.server.match.ApplicationScope;
 import com.fumbbl.ffb.server.match.AuthenticatedPrincipal;
 import com.fumbbl.ffb.server.match.CompletedMatch;
 import com.fumbbl.ffb.server.match.ComputerOpponentService;
 import com.fumbbl.ffb.server.match.FrozenTeam;
 import com.fumbbl.ffb.server.match.MatchDocument;
-import com.fumbbl.ffb.server.match.MatchHistory;
+import com.fumbbl.ffb.server.match.MatchMemoryBudget;
 import com.fumbbl.ffb.server.match.MatchMembership;
 import com.fumbbl.ffb.server.match.MatchMembershipRepository;
 import com.fumbbl.ffb.server.match.MatchRepository;
+import com.fumbbl.ffb.server.match.MatchSafetyJournal;
 import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
@@ -25,6 +27,8 @@ import com.eclipsesource.json.JsonValue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
@@ -131,7 +135,6 @@ class BrowserV2AdapterTest {
 		java.lang.reflect.Constructor<MatchService.Result> resultConstructor = MatchService.Result.class.getDeclaredConstructor(MatchDocument.class, boolean.class);
 		resultConstructor.setAccessible(true);
 		when(matches.load("home", MATCH)).thenReturn(resultConstructor.newInstance(active, false));
-		when(matches.loadForSetup("home", MATCH)).thenReturn(resultConstructor.newInstance(active, false));
 		when(setup.browseDocument(MATCH)).thenReturn(active);
 		BrowserV2Adapter adapter = new BrowserV2Adapter(bearer -> player, access, setup, matches, preparation,
 			mock(BrowserSavedTeamJson.class), new com.fumbbl.ffb.server.match.ComputerOpponentService(null), clock);
@@ -142,11 +145,9 @@ class BrowserV2AdapterTest {
 		when(clock.millis()).thenReturn(finished);
 		adapter.receive(connection, request("currentMatches", "while-playing").add("after", JsonValue.NULL).toString());
 		assertEquals(0, connection.closeStatusCode);
-		CompletedMatch completion = new CompletedMatch(new JsonObject().add("formatVersion", 2).add("transcript", new JsonObject()
-			.add("records", new JsonArray().add(new JsonObject().add("at", finished)))).toString());
-		MatchDocument completed = active.completed(completion);
+		MatchDocument completed = active.completed(mock(CompletedMatch.class));
 		when(setup.browseDocument(MATCH)).thenReturn(completed);
-		when(matches.openHistory(completed)).thenCallRealMethod();
+		when(setup.completedAt(completed)).thenReturn(finished);
 		when(clock.millis()).thenReturn(finished + 899999L);
 		adapter.receive(connection, request("currentMatches", "retained").add("after", JsonValue.NULL).toString());
 		assertEquals(0, connection.closeStatusCode);
@@ -482,7 +483,7 @@ class BrowserV2AdapterTest {
 		V2MatchAccess access = mock(V2MatchAccess.class);
 		when(access.require(home, ApplicationScope.PLAYER)).thenReturn(home);
 		V2PreparationService preparation = mock(V2PreparationService.class);
-		when(preparation.activeComputerMatches()).thenReturn(new V2PreparationService.ComputerInventory(List.of(MATCH), true));
+		when(preparation.activeComputerMatches()).thenReturn(new V2PreparationService.ComputerInventory(List.of(MATCH)));
 		when(preparation.isComputerMatch(MATCH)).thenReturn(true);
 		when(preparation.computerMembershipRole(MATCH)).thenReturn("away");
 		SetupApplication setup = mock(SetupApplication.class);
@@ -537,7 +538,7 @@ class BrowserV2AdapterTest {
 		when(access.require(home, ApplicationScope.PLAYER)).thenReturn(home);
 		when(access.playerRole(home, MATCH)).thenReturn("home");
 		V2PreparationService preparation = mock(V2PreparationService.class);
-		when(preparation.activeComputerMatches()).thenReturn(new V2PreparationService.ComputerInventory(List.of(), true));
+		when(preparation.activeComputerMatches()).thenReturn(new V2PreparationService.ComputerInventory(List.of()));
 		when(preparation.isComputerMatch(MATCH)).thenReturn(true);
 		when(preparation.computerMembershipRole(MATCH)).thenReturn("away");
 		SetupApplication setup = mock(SetupApplication.class);
@@ -571,7 +572,6 @@ class BrowserV2AdapterTest {
 		assertEquals("register", snapshot.getString("requestId", null));
 		assertEquals(0, snapshot.get("matches").asArray().size());
 		assertEquals("READY", code(dispatcher, 2));
-		assertNull(JsonObject.readFrom(dispatcher.messages.get(2)).get("inventoryPending"), "Only suspension-aware dispatchers see the backlog flag");
 		adapter.receive(player, request("preparedMatch", "activate").add("operation", "activate")
 			.add("matchId", MATCH).toString());
 		assertEquals("ACCEPTED", code(player, 1));
@@ -628,8 +628,8 @@ class BrowserV2AdapterTest {
 		V2PreparationService preparation = mock(V2PreparationService.class);
 		when(preparation.isComputerMatch(MATCH)).thenReturn(true);
 		when(preparation.computerMembershipRole(MATCH)).thenReturn("away");
-		when(preparation.activeComputerMatches()).thenReturn(new V2PreparationService.ComputerInventory(List.of(MATCH), true),
-			new V2PreparationService.ComputerInventory(List.of(), false));
+		when(preparation.activeComputerMatches()).thenReturn(new V2PreparationService.ComputerInventory(List.of(MATCH)),
+			new V2PreparationService.ComputerInventory(List.of()));
 		SetupApplication setup = mock(SetupApplication.class);
 		when(setup.handleComputerWithOutcome(eq("away"), any(JsonObject.class))).thenAnswer(call ->
 			savedSetupOutcome(call.getArgument(1), "away", "SUSPENDED"));
@@ -646,7 +646,7 @@ class BrowserV2AdapterTest {
 		JsonObject ready = JsonObject.readFrom(dispatcher.messages.getLast());
 		assertEquals("register", ready.getString("requestId", null));
 		assertEquals("READY", ready.getString("code", null));
-		assertTrue(ready.getBoolean("inventoryPending", false));
+		assertNull(ready.get("inventoryPending"));
 
 		adapter.receive(worker, setup("accept-save").set("operation", "saveAccept").toString());
 		assertEquals(new JsonObject().add("type", "computerJobSuspended").add("requestId", JsonValue.NULL)
@@ -685,14 +685,29 @@ class BrowserV2AdapterTest {
 		when(access.playerRole(outsider, MATCH)).thenThrow(new MatchService.Failure("NOT_FOUND"));
 		when(access.require(spectator, ApplicationScope.PLAYER)).thenThrow(new MatchService.Failure("AUTHORIZATION"));
 		MatchService matches = mock(MatchService.class);
-		MatchHistory history = mock(MatchHistory.class);
-		when(matches.resultHistory("home", MATCH)).thenReturn(history);
-		when(history.resultMetadata()).thenReturn(new JsonObject().add("matchId", MATCH).add("eventCount", 1));
-		when(history.replayEvent(0)).thenReturn(new JsonObject().add("revision", 0).add("kind", "FULL_TIME")
-			.add("state", new JsonObject().add("revision", 0).add("phase", "FULL_TIME").add("decisionKind", "none")
-				.add("movementForecast", new JsonObject()).add("actions", new JsonArray().add("private"))));
+		FrozenTeam team = frozenTeam("The Reavers", "human", 1000000);
+		MatchDocument active = new MatchDocument(MATCH, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
+			new MatchDocument.Member("home", "home", team), new MatchDocument.Member("away", "away", team));
+		var resultConstructor = MatchService.Result.class.getDeclaredConstructor(MatchDocument.class, boolean.class);
+		resultConstructor.setAccessible(true);
+		when(matches.load("home", MATCH)).thenReturn(resultConstructor.newInstance(active, false));
+
+		java.sql.Connection db = mock(java.sql.Connection.class);
+		PreparedStatement query = mock(PreparedStatement.class);
+		ResultSet row = mock(ResultSet.class);
+		when(db.prepareStatement(any(String.class))).thenReturn(query);
+		when(query.executeQuery()).thenReturn(row);
+		when(row.next()).thenReturn(true);
+		when(row.getInt(1)).thenReturn(4);
+		when(row.getInt(2)).thenReturn(1);
+		when(row.getBoolean(3)).thenReturn(true);
+		when(row.getString(4)).thenReturn(new JsonObject().add("matchId", MATCH).add("revision", 1)
+			.add("turns", new JsonArray()).add("board", new JsonObject().add("phase", "FULL_TIME")
+				.add("homeScore", 1).add("awayScore", 0)).toString());
+		var setup = SetupApplication.forLiveMatches(null, matches, () -> db, Clock.systemUTC(), new MatchMemoryBudget(),
+			new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED));
 		BrowserV2Adapter adapter = new BrowserV2Adapter(bearer -> "player".equals(bearer) ? player : "outsider".equals(bearer) ? outsider : spectator,
-			access, mock(SetupApplication.class), matches, mock(V2PreparationService.class), mock(BrowserSavedTeamJson.class));
+			access, setup, matches, mock(V2PreparationService.class), mock(BrowserSavedTeamJson.class));
 		Connection participant = new Connection(), viewer = new Connection();
 		adapter.receive(participant, authenticate("auth-1", "player").toString());
 		adapter.receive(viewer, authenticate("auth-2", "spectator").toString());
@@ -700,14 +715,10 @@ class BrowserV2AdapterTest {
 		JsonObject loaded = JsonObject.readFrom(participant.messages.get(1));
 		assertEquals(2, loaded.getInt("version", -1));
 		assertEquals("ACCEPTED", loaded.getString("code", null));
-		assertEquals(1, loaded.get("result").asObject().getInt("eventCount", -1));
+		assertEquals(2, loaded.get("result").asObject().getInt("eventCount", -1));
+		assertTrue(loaded.get("event").isNull());
 		adapter.receive(participant, request("matchResult", "replay").add("operation", "replay").add("matchId", MATCH).add("index", 0).toString());
-		JsonObject event = JsonObject.readFrom(participant.messages.get(2)).get("event").asObject();
-		assertEquals("FULL_TIME", event.getString("kind", null));
-		JsonObject board = event.get("state").asObject();
-		assertEquals("none", board.getString("decisionKind", null));
-		assertTrue(board.get("actions").asArray().isEmpty());
-		assertFalse(board.names().contains("movementForecast"));
+		assertEquals("REPLAY_UNSUPPORTED", code(participant, 2));
 		adapter.receive(viewer, request("matchResult", "denied").add("operation", "load").add("matchId", MATCH).toString());
 		assertEquals("AUTHORIZATION", code(viewer, 1));
 		Connection unrelated = new Connection();
@@ -716,9 +727,10 @@ class BrowserV2AdapterTest {
 		adapter.receive(unrelated, request("matchResult", "outside-replay").add("operation", "replay").add("matchId", MATCH).add("index", 0).toString());
 		assertEquals("NOT_FOUND", code(unrelated, 1));
 		assertEquals("NOT_FOUND", code(unrelated, 2));
-		verify(matches, times(2)).resultHistory("home", MATCH);
-		verify(matches, never()).resultHistory(FIRST, MATCH);
-		verify(matches, never()).resultHistory(outsider.accountId(), MATCH);
+		verify(matches).load("home", MATCH);
+		verify(matches, never()).load(FIRST, MATCH);
+		verify(matches, never()).load(outsider.accountId(), MATCH);
+		verify(query).executeQuery();
 	}
 
 	@Test void rejectedAuthenticationDoesNotEchoOrLogProviderOrPrivatePayloads() throws Exception {
@@ -913,7 +925,9 @@ class BrowserV2AdapterTest {
 		when(access.browse(player)).thenAnswer(call -> { nanos.set(1_950_000_000L); return List.of(MATCH); });
 		MatchRepository repository = mock(MatchRepository.class, CALLS_REAL_METHODS);
 		MatchService matches = new MatchService(repository, null, null);
-		SetupApplication setup = new SetupApplication(null, matches);
+		JdbcConnections connections = mock(JdbcConnections.class);
+		SetupApplication setup = SetupApplication.forLiveMatches(null, matches, connections, Clock.systemUTC(),
+			new MatchMemoryBudget(), new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED));
 		BrowserV2Adapter adapter = adapter(bearer -> player, access, setup);
 		FantasyFootballServer server = mock(FantasyFootballServer.class);
 		ServerCommunication communication = mock(ServerCommunication.class);
@@ -933,6 +947,7 @@ class BrowserV2AdapterTest {
 			assertEquals("RATE_LIMITED", response.getString("code", null));
 			assertEquals("deadline", response.getString("requestId", null));
 			verify(repository, never()).find(any());
+			verify(connections, never()).open();
 			assertEquals(2, transport.getMetrics().toJson().get("workerTasks").asArray().get(0).asObject().getInt("count", -1));
 			socket.onClose(1000, "done");
 		} finally { transport.destroy(); }

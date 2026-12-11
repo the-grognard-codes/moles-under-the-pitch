@@ -1,4 +1,4 @@
-> Historical reference: V1 runtime and its executable tooling are retired. Use the V2 dev-local workflow; do not run the legacy startup or migration commands below.
+> This page documents the retired V1 runtime. See the [V2 protocol](public-api-v2.md) and [current request and storage limits](../containers/local/session-retention.md).
 
 # Browser protocol history — movement, choices and M1c transport bounds
 

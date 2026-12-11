@@ -188,11 +188,11 @@ class ComputerCoachNativeDecisionTest {
     }
 
     private void assertRejectedWithoutMutation(BogrukEngineFixture fixture, JsonObject view, String action) {
-        String before = CompactSessionFixture.snapshot(fixture.session);
+        String before = fixture.session.snapshot();
         MatchService.Failure failure = assertThrows(MatchService.Failure.class,
             () -> fixture.session.apply("away", actionRequest(fixture, view, action, "over-limit")));
         assertEquals("INVALID_OPTION", failure.code);
-        assertEquals(before, CompactSessionFixture.snapshot(fixture.session), "Rejected adjustment changes no state, revision, history or event");
+        assertEquals(before, fixture.session.snapshot(), "Rejected adjustment changes no state, revision, history or event");
     }
     @Test void genericLimitEndsAChargeActivationWithoutStartingANormalTurn() throws Exception {
         BogrukEngineFixture fixture = kickoffFixture(KickoffResult.CHARGE);
@@ -258,7 +258,7 @@ class ComputerCoachNativeDecisionTest {
     private void fillDecisionBudget(BogrukEngineFixture fixture, JsonObject view) throws ReflectiveOperationException {
         Field field = SetupSession.class.getDeclaredField("decisionLimit");
         field.setAccessible(true);
-        DecisionLimit limit = (DecisionLimit) field.get(fixture.session);
+        DecisionLimit limit = (DecisionLimit) field.get(fixture.session.engine());
         limit.recorded("START", view);
         limit.restoreSnapshot(limit.snapshot().set("decisions", DecisionLimit.MAX_DECISIONS - 1));
     }
@@ -416,6 +416,6 @@ class ComputerCoachNativeDecisionTest {
     private GameState nativeState(BogrukEngineFixture fixture) throws Exception {
         Field field = SetupSession.class.getDeclaredField("state");
         field.setAccessible(true);
-        return (GameState) field.get(fixture.session);
+        return (GameState) field.get(fixture.session.engine());
     }
 }

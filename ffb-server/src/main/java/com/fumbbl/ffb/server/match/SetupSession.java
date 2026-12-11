@@ -8,11 +8,7 @@ import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerChoiceMode;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.TurnMode;
-import com.fumbbl.ffb.dialog.DialogBriberyAndCorruptionParameter;
-import com.fumbbl.ffb.dialog.DialogBribesParameter;
 import com.fumbbl.ffb.dialog.DialogKickSkillParameter;
-import com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter;
-import com.fumbbl.ffb.dialog.DialogReceiveChoiceParameter;
 import com.fumbbl.ffb.dialog.DialogSetupErrorParameter;
 import com.fumbbl.ffb.factory.MechanicsFactory;
 import com.fumbbl.ffb.factory.SkillFactory;
@@ -63,7 +59,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -76,7 +71,7 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 /** One authoritative engine lifetime, initialized once or restored from a versioned private checkpoint. */
-public class SetupSession {
+public final class SetupSession {
 	private static final BrowserRequestTiming TIMING = new BrowserRequestTiming();
 	private static final int COMPACT_SNAPSHOT_VERSION = 3;
 	private static final int COMPACT_SNAPSHOT_DEPTH = 96;
@@ -99,8 +94,6 @@ public class SetupSession {
 	private boolean released;
 	private boolean defaultSetup;
 	private boolean saveResume;
-
-
 
 	private PendingRoute pendingRoute;
 	private PendingActivation pendingActivation;
@@ -177,13 +170,7 @@ public class SetupSession {
 		state.startNextStep();
 		refreshReaction(System.currentTimeMillis());
 		assertSupported();
-		recordEvent("START", "system", JsonValue.NULL);
-	}
-
-	/** Start the engine at the format-4 revision-zero boundary. */
-	static SetupSession startCompact(FantasyFootballServer server, MatchDocument document, long engineId,
-		boolean defaultSetup, boolean saveResume) {
-		return new SetupSession(server, document, engineId, defaultSetup, saveResume);
+		captureMatchRecord("START", "system", JsonValue.NULL);
 	}
 
 	private GameState newGameState(FantasyFootballServer server) {
@@ -336,8 +323,8 @@ public class SetupSession {
 		JsonObject nativeSnapshot = new RecoveryNativeJson().normalize(payload.get("native").asObject());
 		state.initFrom(server.getFactorySource(), nativeSnapshot);
 		state.restoreContinuation(nativeSnapshot.get("continuation").asObject());
-		if (savedBlockPresentation != null) blockPresentation.restore(savedBlockPresentation.asObject(), state.getGame());
-		if (savedAnnouncements != null) announcements.restore(savedAnnouncements.asObject());
+		blockPresentation.restore(savedBlockPresentation.asObject(), state.getGame());
+		announcements.restore(savedAnnouncements.asObject());
 		if (savedReaction != null && !savedReaction.isNull()) {
 			reactiveDecision.restoreSnapshot(savedReaction.asObject(), state);
 		}
@@ -412,7 +399,7 @@ public class SetupSession {
 		return compactHistory;
 	}
 
-	void restoreCompactTurns(List<MatchHistory.TurnIndexEntry> turns) {
+	void restoreCompactTurns(List<MatchRecordHistory.TurnIndexEntry> turns) {
 		requireAvailable();
 		turns.forEach(compactTurns::add);
 	}
@@ -955,7 +942,7 @@ public class SetupSession {
                 if (!kickoffSelection.remove(player)) kickoffSelection.add(player);
                 revision++;
 				endRunawayPeriod(decisionTime);
-                recordEvent(DecisionLimit.SELECTION, role, acceptedDecision, rollPresentation);
+                captureMatchRecord(DecisionLimit.SELECTION, role, acceptedDecision, rollPresentation);
                 return reply(id, "ACCEPTED", false, role);
             }
             if ("confirm-solid-defence".equals(selected.id)) {
@@ -1080,7 +1067,7 @@ public class SetupSession {
             JsonObject progress = narrative.finishMovement(game, movement, pendingRoute != null);
             logPresentation.set("movement", progress == null ? JsonValue.NULL : progress);
 			if (!isComplete() && !startsNextDrive && !touchdown) endRunawayPeriod(decisionTime);
-			recordEvent(isComplete() ? "FULL_TIME" : newHalf ? "HALFTIME" : touchdown ? "TOUCHDOWN" : DecisionLimit.ACTION, role, acceptedDecision, rollPresentation);
+			captureMatchRecord(isComplete() ? "FULL_TIME" : newHalf ? "HALFTIME" : touchdown ? "TOUCHDOWN" : DecisionLimit.ACTION, role, acceptedDecision, rollPresentation);
 			return reply(id, "ACCEPTED", false, role);
 		} catch (RuntimeException failure) {
 			failed = true;
@@ -1627,13 +1614,13 @@ public class SetupSession {
         refreshReaction(decisionTime);
     }
 
-    private void recordEvent(String kind, String role, JsonValue decision) { recordEvent(kind, role, decision, null); }
+    private void captureMatchRecord(String kind, String role, JsonValue decision) { captureMatchRecord(kind, role, decision, null); }
 
     private NativeOutcomeCapture.Capture captureNativeOutcomes(NativeRollPresentation rollPresentation) {
         return new NativeOutcomeCapture().since(state.getGameLog(), lastCapturedCommand, rollPresentation);
     }
 
-    private void recordEvent(String kind, String role, JsonValue decision, NativeRollPresentation rollPresentation) {
+    private void captureMatchRecord(String kind, String role, JsonValue decision, NativeRollPresentation rollPresentation) {
         NativeOutcomeCapture.Capture capture = captureNativeOutcomes(rollPresentation);
         JsonObject snapshot = view("home", false, () -> capture.modelSyncs, false);
         if (computerPolicy != null) computerPolicy.observe(snapshot,

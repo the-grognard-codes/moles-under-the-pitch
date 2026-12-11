@@ -8,7 +8,6 @@ import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.SkillDefinitions;
 import com.fumbbl.ffb.server.team.bb2025.TeamFormations;
 
-import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.text.Normalizer;
 import java.util.ArrayList;
@@ -72,7 +71,7 @@ public final class MatchJson {
 
 	public JsonObject encode(MatchDocument document) {
 		JsonObject out = envelope(document);
-		if (document.completion != null) out.add("completion", JsonObject.readFrom(document.completion.json()));
+		if (document.completion != null) out.add("completion", document.completion.seal());
 		return out;
 	}
 
@@ -93,7 +92,7 @@ public final class MatchJson {
 				ComputerCoach computer = document.computer;
 				envelope.remove("computer");
 				MatchDocument activated = completedPreparation(envelope, document.documentVersion, computer);
-				validateCompletion(JsonObject.readFrom(document.completion.json()), activated);
+				document.completion.requireMatch(activated);
 				checkText(text, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT, 16);
 			}
 			return text;

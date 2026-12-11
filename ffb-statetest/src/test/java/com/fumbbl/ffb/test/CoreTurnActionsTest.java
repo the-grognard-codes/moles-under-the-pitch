@@ -12,6 +12,7 @@ import com.fumbbl.ffb.server.match.CorePromptActions;
 import com.fumbbl.ffb.server.match.CoreTurnActions;
 import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
 import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
 import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
 
@@ -35,10 +36,7 @@ class CoreTurnActionsTest {
 		GameState state = fixture(true);
 		state.getGame().getFieldModel().setWeather(Weather.NICE);
 		state.getGame().getFieldModel().setPlayerCoordinate(state.getGame().getPlayerById("away1"), new FieldCoordinate(20, 7));
-		SetupSession session = sessionWithState(state);
-		Field routeVersion = SetupSession.class.getDeclaredField("routeV2");
-		routeVersion.setAccessible(true);
-		routeVersion.setBoolean(session, true);
+		CompactSessionFixture session = sessionWithState(state);
 		submit(session, "select", null);
 		for (int x : new int[] {9, 11}) {
 			JsonObject view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
@@ -59,10 +57,7 @@ class CoreTurnActionsTest {
 		state.getGame().getFieldModel().setWeather(Weather.NICE);
 		state.getGame().getTurnDataHome().setReRolls(2);
 		TestRolls.on(state).general(1, 6, 6);
-		SetupSession session = sessionWithState(state);
-		Field routeVersion = SetupSession.class.getDeclaredField("routeV2");
-		routeVersion.setAccessible(true);
-		routeVersion.setBoolean(session, true);
+		CompactSessionFixture session = sessionWithState(state);
 		submit(session, "select", null);
 		JsonObject selected = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
 		JsonArray waypoints = new JsonArray().add(new JsonObject().add("x", 7).add("y", 6))
@@ -158,7 +153,7 @@ class CoreTurnActionsTest {
         GameState state = fixture(true);
         state.getGame().getFieldModel().setWeather(Weather.NICE);
         state.getGame().getFieldModel().setPlayerCoordinate(state.getGame().getPlayerById("away1"), new FieldCoordinate(11, 7));
-        SetupSession session = sessionWithState(state);
+        CompactSessionFixture session = sessionWithState(state);
         JsonArray frames = new JsonArray();
         capture(session, frames, "ready");
         submit(session, "blitz", null);
@@ -193,7 +188,7 @@ class CoreTurnActionsTest {
         dodge.getGame().getFieldModel().setWeather(Weather.NICE);
         dodge.getGame().getTurnDataHome().setReRolls(2);
         TestRolls.on(dodge).general(1, 6);
-        SetupSession dodgeSession = sessionWithState(dodge);
+        CompactSessionFixture dodgeSession = sessionWithState(dodge);
         capture(dodgeSession, frames, "dodge-ready");
         submit(dodgeSession, "select", null);
         capture(dodgeSession, frames, "dodge-selected");
@@ -210,7 +205,7 @@ class CoreTurnActionsTest {
         rush.getGame().getActingPlayer().setGoingForIt(true);
         com.fumbbl.ffb.server.util.UtilServerPlayerMove.updateMoveSquares(rush, false);
         TestRolls.on(rush).general(1, 6);
-        SetupSession rushSession = sessionWithState(rush);
+        CompactSessionFixture rushSession = sessionWithState(rush);
         capture(rushSession, frames, "rush-ready");
         submit(rushSession, "move", null);
         capture(rushSession, frames, "rush-reroll");
@@ -221,13 +216,13 @@ class CoreTurnActionsTest {
         assertLegacyPublicParity("m5-route-interruption-projections.json", frames);
     }
 
-    private SetupSession sessionWithState(GameState state) throws Exception {
-        SetupSession session = new SetupSessionTest().session(11);
+    private CompactSessionFixture sessionWithState(GameState state) throws Exception {
+        CompactSessionFixture session = new SetupSessionTest().session(11);
         ((SetupSessionFixtureState) state).attachTo(session);
         return session;
     }
 
-    private boolean hasActionId(SetupSession session, String actionId) {
+    private boolean hasActionId(CompactSessionFixture session, String actionId) {
         JsonObject view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
         for (JsonValue value : view.get("actions").asArray()) {
             if (value.asObject().getString("id", "").endsWith(actionId)) return true;
@@ -246,13 +241,14 @@ class CoreTurnActionsTest {
                 for (String field : before.names()) {
                     if (!"actor".equals(role) && java.util.Set.of("actions", "prompt", "movementForecast", "playerActionMenu",
                         "blockPreview", "threats", "savedFormations").contains(field)) continue;
-                    assertEquals(before.get(field), after.get(field), index + " " + role + " " + field);
+                    String label = index + "." + role + "." + field;
+                    ProjectionFixtureParity.assertFields(before.get(field), after.get(field), label);
                 }
             }
         }
     }
 
-    private void capture(SetupSession session, JsonArray frames, String checkpoint) {
+    private void capture(CompactSessionFixture session, JsonArray frames, String checkpoint) {
         JsonObject actor = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
         JsonObject otherCoach = session.reply("load", "ACCEPTED", false, "away").get("state").asObject();
         JsonObject spectator = session.spectatorView();
@@ -282,7 +278,7 @@ class CoreTurnActionsTest {
             .add("otherCoach", otherCoach).add("spectator", spectator));
     }
 
-    private void submit(SetupSession session, String kind, Integer targetX) {
+    private void submit(CompactSessionFixture session, String kind, Integer targetX) {
         JsonObject view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
         JsonObject selected = null;
         for (JsonValue value : view.get("actions").asArray()) {
