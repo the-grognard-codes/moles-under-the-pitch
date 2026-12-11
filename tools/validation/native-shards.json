@@ -226,9 +226,9 @@
       "retainedArtifactHasNativeAndDecisionParityInAnotherJvm": "org.opentest4j.TestAbortedException: Assumption failed: assumption is not true"
     },
     "com.fumbbl.ffb.test.V2RuntimeIntegrationTest": {
-      "twoAccountsAndViewerShareNativeStateAndRecoverWithoutReexecuting": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in isolated marker-12 database required",
-      "lostResultAcknowledgementPublishesFullTimeOnceAndExactRetryKeepsTheCheckpoint": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in isolated marker-12 database required",
-      "uncertainTerminalCommitPublishesOneFinalFrameAfterExactRetry": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in isolated marker-12 database required"
+      "twoAccountsAndViewerShareNativeStateAndRecoverWithoutReexecuting": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in isolated marker-14 database required",
+      "rolledBackTerminalCommitPublishesFullTimeOnceAfterRetry": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in isolated marker-14 database required",
+      "uncertainTerminalCommitPublishesOneFinalFrameAfterExactRetry": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in isolated marker-14 database required"
     }
   },
   "allowedEmptySuites": {
