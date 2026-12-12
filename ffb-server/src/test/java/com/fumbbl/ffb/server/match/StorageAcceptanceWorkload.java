@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -24,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Ticket 19a. All coach and spectator commands enter the single worker over real V2 sockets. */
 final class StorageAcceptanceWorkload {
+	private static final int RESTORE_INTERVAL_REVISIONS = 12;
+
 	private final OperatingEnvelopeTest wire;
 	private final EnvelopeTransportProbe probe;
 	private int repairedDeliveries;
@@ -43,9 +46,12 @@ final class StorageAcceptanceWorkload {
 		}
 		report.add("schemaMarker", 14).add("databaseVersion", db.getMetaData().getDatabaseProductVersion())
 			.add("javaVersion", Runtime.version().toString()).add("maxHeapBytes", Runtime.getRuntime().maxMemory());
+		var configuration = new JsonObject().add("restoreIntervalRevisions", RESTORE_INTERVAL_REVISIONS)
+			.add("plannedMatches", ids.size()).add("concurrentMatches", 1)
+			.add("startedAtUtc", Instant.now().toString());
 		var attempts = new JsonArray();
 		var finishedMatches = new JsonArray();
-		report.add("restoreAttempts", attempts).add("finishedMatches", finishedMatches);
+		report.add("configuration", configuration).add("restoreAttempts", attempts).add("finishedMatches", finishedMatches);
 		try (var durable = db.prepareStatement("SELECT revision, terminal FROM compact_state WHERE match_id=?")) {
 			Client home = wire.connect("home"), away = wire.connect("away");
 			for (int match = 0; match < ids.size(); match++) {
@@ -62,7 +68,7 @@ final class StorageAcceptanceWorkload {
 					Client actor = "away".equals(view.getString("actor", "")) ? away : home;
 					if (actor == away) view = wire.accepted(away, wire.setup(id, "load")).get("state").asObject();
 					int half = view.getInt("half", 0);
-					if ((half == 1 || half == 2) && revision > 0 && revision % 12 == 0) {
+					if ((half == 1 || half == 2) && revision > 0 && revision % RESTORE_INTERVAL_REVISIONS == 0) {
 						try (var rows = durable.executeQuery()) {
 							assertTrue(rows.next() && !rows.getBoolean(2), "Expected a durable active snapshot");
 							assertEquals(revision, rows.getInt(1));
@@ -80,12 +86,15 @@ final class StorageAcceptanceWorkload {
 				assertEquals(match + 1, finishedMatches.size(), "Restore workload did not finish the match");
 			}
 			report.add("completed", true);
+		} finally {
+			configuration.add("endedAtUtc", Instant.now().toString());
 		}
 	}
 
 	private JsonObject sampleColdRestore(SetupApplication application, Client actor, String id, JsonObject attempt) throws Exception {
 		String key = "soak-restore-" + attempt.get("match") + "-" + attempt.get("expectedRevision");
-		attempt.add("requestId", key);
+		var request = wire.setup(id, "load").set("requestId", key);
+		attempt.add("requestId", key).add("requestType", request.get("type")).add("operation", request.get("operation"));
 		long before = probe.control(() -> {
 			var resident = application.lifecycleMetrics();
 			application.release(id);
@@ -95,7 +104,7 @@ final class StorageAcceptanceWorkload {
 		});
 		JsonObject reply;
 		try {
-			reply = actor.send(wire.setup(id, "load").set("requestId", key)).get(10, TimeUnit.SECONDS);
+			reply = actor.send(request).get(10, TimeUnit.SECONDS);
 		} catch (TimeoutException timeout) {
 			attempt.add("outcome", "timeout");
 			return null;
@@ -103,8 +112,9 @@ final class StorageAcceptanceWorkload {
 			attempt.add("outcome", "transportFailure");
 			throw failed;
 		}
-		if (!"ACCEPTED".equals(reply.getString("code", ""))) {
-			attempt.add("outcome", "rejected");
+		String code = reply.getString("code", "UNKNOWN");
+		if (!"ACCEPTED".equals(code)) {
+			attempt.add("outcome", "rejected").add("code", code);
 			return null;
 		}
 		var state = reply.get("state").asObject();

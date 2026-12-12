@@ -296,6 +296,14 @@ The internal account ID belongs in the private receipt. See the [implementation 
 - The architecture map, the `CONTEXT.md` terms and the operations guides match.
 - Marker 14 removes the two retired recovery tables after verifying they are empty. It preserves the format-4 rows already on marker 13.
 
+[Follow-up #764](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/764)
+tracks five format-4 regression tests from the PR #762 review. Cover refusal
+under pressure with a pending reaction, terminal-first eviction, checkpoints
+across three active matches within budget, detached probes at the 32-slot
+ceiling, and prepared-document reads that leave resident engines untouched.
+The issue is open for refinement, with implementation planned after the
+match-state workstream.
+
 ### 12. The server fills in ADR 0007's markers
 
 **What it delivers:** Each record carries its ordered phase markers.

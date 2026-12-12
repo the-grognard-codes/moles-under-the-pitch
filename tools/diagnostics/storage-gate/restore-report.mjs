@@ -1,10 +1,10 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { measurementStatistics } from '../history-analysis.mjs';
 
 const timingPrefix = 'FFB_BROWSER_TIMING ';
 const sampleMinimum = 100;
+const perHalfMinimum = 10;
 const restoreBudgetMs = 60;
 
 function increment(counts, key) {
@@ -29,9 +29,7 @@ function validTiming(timing) {
 }
 
 function distribution(rows, field) {
-  const stats = measurementStatistics(rows.map(row => row[field]));
-  // The nearest-rank p99 is the maximum when a half has fewer than 100 samples.
-  return { ...stats, p99: stats.p99 ?? stats.max };
+  return measurementStatistics(rows.map(row => row[field]));
 }
 
 export function summarizeColdRestores(workload, timings, processSucceeded) {
@@ -48,6 +46,7 @@ export function summarizeColdRestores(workload, timings, processSucceeded) {
     timingByRequest.set(timing.requestId, timing);
   }
   const counts = { rejected: 0, timeout: 0, transportFailure: 0, warm: 0, invalid: 0 };
+  const rejectionCodes = new Map();
   const qualified = [];
   for (const attempt of attempts) {
     const { requestId } = attempt;
@@ -57,6 +56,10 @@ export function summarizeColdRestores(workload, timings, processSucceeded) {
     }
     if (['rejected', 'timeout', 'transportFailure'].includes(attempt.outcome)) {
       counts[attempt.outcome]++;
+      if (attempt.outcome === 'rejected') {
+        const code = attempt.code;
+        increment(rejectionCodes, typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : 'UNKNOWN');
+      }
       continue;
     }
     const timing = timingByRequest.get(requestId);
@@ -81,15 +84,16 @@ export function summarizeColdRestores(workload, timings, processSucceeded) {
     const native = distribution(rows, 'recoveryRestoreMs');
     return {
       half, native, worker: distribution(rows, 'handlingMs'), queue: distribution(rows, 'queueWaitMs'),
-      restoreBudget: native.count === 0 ? 'insufficient' : (native.p90 <= restoreBudgetMs ? 'pass' : 'miss'),
+      restoreBudget: native.count < perHalfMinimum ? 'insufficient' : (native.p90 <= restoreBudgetMs ? 'pass' : 'miss'),
     };
   });
   const matches = new Set(qualified.map(row => row.match));
   const complete = processSucceeded && workload.schemaMarker === 14 && workload.completed === true
     && new Set(workload.finishedMatches).size >= 2 && matches.size >= 2
-    && qualified.length >= sampleMinimum && byHalf.every(half => half.native.count > 0);
+    && qualified.length >= sampleMinimum && byHalf.every(half => half.native.count >= perHalfMinimum);
   return {
     complete, qualified: qualified.length, matches: matches.size, ...counts, byHalf,
+    rejectionCodes: Object.fromEntries(rejectionCodes), configuration: workload.configuration ?? null,
     pooled: distribution(qualified, 'recoveryRestoreMs'),
   };
 }
@@ -97,11 +101,19 @@ export function summarizeColdRestores(workload, timings, processSucceeded) {
 function formatReport(result, revision) {
   const format = stats => [stats.count, stats.p50, stats.p90, stats.p99, stats.max]
     .map((value, index) => value == null ? '—' : index === 0 ? String(value) : value.toFixed(3)).join(' | ');
+  const { configuration } = result;
+  const rejections = Object.entries(result.rejectionCodes).sort().map(([code, count]) => `${code} (${count})`);
   return [
     '# Format-4 cold restore workload', '',
-    `Checkout ${revision}.`, '',
+    `Checkout ${revision || 'unavailable'}.`,
+    ...(configuration ? [
+      `${configuration.plannedMatches} planned matches, ${configuration.concurrentMatches} at a time, sampled every ${configuration.restoreIntervalRevisions} revisions.`,
+      `Measured window ${configuration.startedAtUtc} to ${configuration.endedAtUtc ?? 'unavailable'}.`,
+    ] : []), '',
     `${result.complete ? 'Complete' : 'Incomplete'} evidence. ${result.qualified} qualifying restores across ${result.matches} matches.`,
-    `${result.rejected} rejected, ${result.timeout} timed out, ${result.transportFailure} transport failures, ${result.warm} warm, ${result.invalid} invalid or duplicate.`, '',
+    `${result.rejected} rejected, ${result.timeout} timed out, ${result.transportFailure} transport failures, ${result.warm} warm, ${result.invalid} invalid or duplicate.`,
+    ...(rejections.length ? [`Rejected setup/load responses: ${rejections.join(', ')}.`] : []),
+    ...result.evidenceProblems, '',
     '| Half | Measurement | Count | p50 ms | p90 ms | p99 ms | Max ms |',
     '| --- | --- | ---: | ---: | ---: | ---: | ---: |',
     ...result.byHalf.flatMap(({ half, native, worker, queue }) => [
@@ -111,8 +123,18 @@ function formatReport(result, revision) {
     ]),
     `| Both | Native restore | ${format(result.pooled)} |`, '',
     ...result.byHalf.map(half => `Half ${half.half} native restore p90 ≤ ${restoreBudgetMs} ms: ${half.restoreBudget}.`), '',
-    'A p99 from fewer than 100 observations is the sample maximum. These results are from the focused workload.', '',
+    `The per-half restore verdict requires at least ${perHalfMinimum} samples. p99 requires at least ${sampleMinimum} samples in its group.`, '',
   ].join('\n');
+}
+
+function parseObject(raw) {
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return null;
+  }
 }
 
 async function main(directory) {
@@ -122,9 +144,27 @@ async function main(directory) {
     catch (error) { if (error.code !== 'ENOENT') throw error; return ''; }
   }
   const [rawWorkload, log, revision, exitCode] = await Promise.all(['workload.json', 'run.log', 'revision', 'java.exit'].map(read));
-  const timings = log.split(/\r?\n/).filter(line => line.startsWith(timingPrefix))
-    .map(line => JSON.parse(line.slice(timingPrefix.length)));
-  const result = summarizeColdRestores(JSON.parse(rawWorkload || '{}'), timings, exitCode.trim() === '0');
+  const workload = parseObject(rawWorkload);
+  const evidenceProblems = [];
+  const validWorkload = Array.isArray(workload?.restoreAttempts) && Array.isArray(workload.finishedMatches)
+    && workload.restoreAttempts.every(attempt => attempt && typeof attempt === 'object' && !Array.isArray(attempt));
+  if (!validWorkload) evidenceProblems.push('workload.json is missing, malformed or lacks restore records.');
+  if (!log.trim()) evidenceProblems.push('run.log is missing or empty.');
+  if (!revision.trim()) evidenceProblems.push('The checkout revision was not recorded.');
+  if (exitCode.trim() !== '0') evidenceProblems.push('The Java workload did not record a successful exit.');
+  const timings = [];
+  let malformedTimingLines = 0;
+  for (const line of log.split(/\r?\n/)) {
+    if (!line.startsWith(timingPrefix)) continue;
+    const timing = parseObject(line.slice(timingPrefix.length));
+    if (timing) timings.push(timing);
+    else malformedTimingLines++;
+  }
+  if (malformedTimingLines) evidenceProblems.push(`run.log contains ${malformedTimingLines} malformed timing lines.`);
+  const result = {
+    ...summarizeColdRestores(validWorkload ? workload : {}, timings, evidenceProblems.length === 0),
+    malformedTimingLines, evidenceProblems,
+  };
   const summary = formatReport(result, revision.trim());
   await writeFile(join(directory, 'restore-summary.json'), JSON.stringify(result, null, 2) + '\n');
   await writeFile(join(directory, 'summary.md'), summary);
@@ -132,6 +172,6 @@ async function main(directory) {
   process.exitCode = result.complete ? 0 : 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   await main(process.argv[2]);
 }

@@ -88,7 +88,8 @@ bash tools/diagnostics/storage-gate/run.sh --restore-samples
 
 The runner creates a disposable loopback MariaDB Compose project with marker
 14. In the test JVM, two matches advance through both halves over authenticated
-V2 sockets using the existing Firebase SDK test double. Every 12 committed
+V2 sockets using the existing Firebase SDK test double. The matches run one
+at a time. Every 12 committed
 revisions in an active half, the workload checks the durable revision, evicts
 the match on the engine worker and checks that an authorized load reconstructs
 that revision. The report joins each attempt to its server timing by request ID.
@@ -96,15 +97,17 @@ that revision. The report joins each attempt to its server timing by request ID.
 The runner prints its ignored evidence directory under `.tools/storage-gate-*`.
 Use `summary.md` and `restore-summary.json` for the native restore, entire
 worker task and queue wait distributions. Rebuild both from the retained
-`workload.json` and `run.log` with the same checkout.
+`workload.json`, `run.log`, `revision` and `java.exit` with the same checkout.
 
 ```sh
 node tools/diagnostics/storage-gate/restore-report.mjs <evidence-directory>
 ```
 
 The report records a budget miss as a measurement result and exits nonzero
-when evidence is incomplete. At least 100 qualifying restores across both
-halves and multiple matches are required. The focused check is one component
+when evidence is incomplete. At least 100 qualifying restores across multiple
+matches are required, with at least 10 per half so the per-half p90 can differ
+from the maximum. The report leaves p99 empty for groups under 100 samples
+and reports their maximum separately. The focused check is one component
 of the [integrated soak tooling](../specs/integrated-format4-soak-harness.md).
 The browser/heap diagnostics and sustained acceptance workload have their own
 requirements in [#765](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/765)
