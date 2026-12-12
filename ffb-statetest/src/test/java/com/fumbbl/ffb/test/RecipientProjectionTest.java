@@ -2,7 +2,7 @@ package com.fumbbl.ffb.test;
 
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
-import com.fumbbl.ffb.server.match.SetupSession;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
 import com.fumbbl.ffb.server.match.MatchService;
 
 import java.util.Arrays;
@@ -15,14 +15,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class RecipientProjectionTest {
 	@Test void nativeHomeAwayAndSpectatorShareOnlyTheExplicitPublicState() throws Exception {
-		SetupSession session = new SetupSessionTest().session(11);
+		CompactSessionFixture session = new SetupSessionTest().session(11);
 		JsonObject home = session.reply("contract", "ACCEPTED", false, "home").get("state").asObject();
 		JsonObject away = session.reply("contract", "ACCEPTED", false, "away").get("state").asObject();
 		JsonObject spectator = session.spectatorView();
 		for (JsonObject view : Arrays.asList(home, away, spectator)) {
-			keys(view, "projectionVersion", "matchId", "revision", "callerRole", "phase", "actor", "decisionKind", "prompt", "players", "weather", "homeRerolls", "awayRerolls",
+			boolean actor = view.get("actor").equals(view.get("callerRole"));
+			assertEquals(actor ? JsonValue.valueOf(view.getString("matchId", null) + ":0:gate") : null, view.get("gateRef"));
+			keys(new JsonObject(view).remove("gateRef"), "projectionVersion", "matchId", "revision", "callerRole", "phase", "actor", "decisionKind", "prompt", "players", "weather", "homeRerolls", "awayRerolls",
 				"actions", "turn", "turnMode", "ball", "activePlayerId", "half", "homeTurn", "awayTurn", "homeScore", "awayScore", "drive",
-				"homeTeamName", "awayTeamName", "homeTeamArt", "awayTeamArt", "homeResources", "awayResources", "ballState");
+				"homeTeamName", "awayTeamName", "homeTeamArt", "awayTeamArt", "homeResources", "awayResources", "ballState", "phaseCursor");
+			keys(view.get("phaseCursor").asObject(), "phase", "team", "half", "turn");
 			keys(view.get("ballState").asObject(), "version", "carrierPlayerId", "inPlay", "moving");
 			assertEquals(4, view.getInt("projectionVersion", 0));
 			assertEquals("Home", view.getString("homeTeamName", null));

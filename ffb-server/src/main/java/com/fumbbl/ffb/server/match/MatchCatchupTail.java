@@ -10,7 +10,7 @@ import java.util.function.BiPredicate;
 /** Worker-local public records and the settled public keyframe for the first retained record. */
 final class MatchCatchupTail {
     private static final int MAX_RECORDS = 32;
-    private static final int MAX_BYTES = 64 * 1024;
+    static final int MAX_BYTES = 64 * 1024;
     private final ArrayDeque<Entry> entries = new ArrayDeque<>();
     private int latest = -1;
     private long recordBytes;

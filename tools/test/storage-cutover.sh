@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# From the repository root, pass the marker-11 and marker-13 server distribution zips.
+# From the repository root, pass the marker-11 and marker-14 server distribution zips.
 set -euo pipefail
 umask 077
 PATH="$PATH:/usr/sbin"
-[[ $# == 2 ]] || { echo "Expected marker-11 and marker-13 ffb-server.zip paths" >&2; exit 2; }
+[[ $# == 2 ]] || { echo "Expected marker-11 and marker-14 ffb-server.zip paths" >&2; exit 2; }
 dir=$(mktemp -d)
 server=''
 game=''
@@ -14,7 +14,7 @@ cleanup() {
 }
 trap cleanup EXIT
 stamp() { date -u "+%FT%T.%3NZ $*"; }
-for marker in 11 13; do
+for marker in 11 14; do
   mkdir "$dir/$marker"
   unzip -q "$1" -d "$dir/$marker"
   shift
@@ -132,7 +132,22 @@ sed '/UPDATE ffb_local_schema/,$d' "$migration13" | sql partial13
 if backup backup partial13 interrupted13; then exit 1; fi
 sql ffb_local < "$migration13"
 backup backup ffb_local marker13
-health 13
+stamp "Retire legacy recovery and preserve the existing format-4 match"
+sql ffb_local <<'SQL'
+INSERT INTO compact_state VALUES ('compact',4,1,0,0x00FF,REPEAT('a',64),REPEAT('b',64),'{}',0,0,0);
+INSERT INTO compact_record VALUES ('compact',0,1,0x00FF,0x0100);
+INSERT INTO compact_receipt VALUES ('compact','actor','request',REPEAT('a',64),0,'OK',NULL);
+INSERT INTO compact_chat VALUES ('compact',1,100,0,'actor','home','request','hello',NULL);
+SQL
+migration14=ffb-server/src/main/resources/local-schema/014-retire-match-recovery.sql
+sql ffb_local < "$migration14"
+[[ $(sql ffb_local -e 'SELECT version FROM ffb_local_schema') == 14 ]]
+[[ -z $(sql ffb_local -e "SHOW TABLES LIKE 'ffb_match_recovery%'") ]]
+[[ $(sql ffb_local -e 'SELECT HEX(record_json) FROM compact_record WHERE match_id="compact"') == 00FF ]]
+backup backup ffb_local marker14
+fresh_slot
+backup restore ffb_local marker14
+health 14
 stamp "Roll back the build and database together"
 fresh_slot
 backup restore ffb_local marker11

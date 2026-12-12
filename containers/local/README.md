@@ -38,7 +38,10 @@ With dev-local browser services stopped, `node tools/coach-match-acceptance.mjs
 Set `COACH_ACCEPTANCE_TOKENS_FILE` to the returned ignored path and run
 `node tools/coach-match-acceptance.mjs --test` for live play, completion and replay.
 Set `COACH_ACCEPTANCE_PROCESS_KILL=1` to additionally exercise isolated V2 process
-restart recovery. Stop only these browser helpers with `--stop-browser`, then
+restart recovery. It compares the committed snapshot, records and receipts
+across restart, then retries the exact request. The terminal case also interrupts
+the transaction before the result seal commits and verifies that a retry finalizes
+the match once. Stop only these browser helpers with `--stop-browser`, then
 start dev-local for manual review. The acceptance helper never deletes volumes.
 
 ## Retired diagnostic storage

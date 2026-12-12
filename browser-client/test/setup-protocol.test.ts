@@ -34,7 +34,7 @@ test('public decisions decode for each role and reject leaked private offers and
 });
 
 test('match safety stops are definitive responses with no authoritative state', () => {
-  for (const code of ['MATCH_SIZE_LIMIT', 'MATCH_QUARANTINED']) {
+  for (const code of ['MATCH_QUARANTINED', 'STORAGE_UNAVAILABLE']) {
     assert.equal(decodeSetupState(JSON.stringify({ ...response, code, state: null })).code, code);
     assert.throws(() => decodeSetupState(JSON.stringify({ ...response, code })));
   }
@@ -208,8 +208,6 @@ test('skill marker facts validate core identity, category and provenance in live
     assert.throws(() => decodeSetupStateValue(snapshot(invalid)));
 });
 
-test('size termination reason survives completed loads and rejects invalid active-state reasons', () => {
-  assert.equal(decodeSetupStateValue({...state, phase:'FULL_TIME', stopReason:'MATCH_SIZE_LIMIT'}).stopReason, 'MATCH_SIZE_LIMIT');
-  assert.throws(() => decodeSetupStateValue({...state, stopReason:'MATCH_SIZE_LIMIT'}));
-  assert.throws(() => decodeSetupStateValue({...state, phase:'FULL_TIME', stopReason:'unknown'}));
+test('rejects retired stop reasons on match states', () => {
+  assert.throws(() => decodeSetupStateValue({ ...state, phase: 'FULL_TIME', stopReason: 'MATCH_SIZE_LIMIT' }));
 });

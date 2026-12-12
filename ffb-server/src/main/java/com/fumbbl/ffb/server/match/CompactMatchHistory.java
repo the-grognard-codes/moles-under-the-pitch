@@ -1,5 +1,9 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.local.BrowserRequestTiming;
+import com.fumbbl.ffb.server.local.BrowserRequestTiming.Phase;
+import com.fumbbl.ffb.server.local.BrowserRequestTiming.Scope;
+
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 
@@ -14,31 +18,32 @@ import java.sql.SQLException;
 /** Immutable records indexed by (match_id, revision), read up to the boundary captured on open. */
 final class CompactMatchHistory implements MatchRecordHistory {
     private static final int PAGE_BYTES = 512 * 1024;
-    private final JdbcRecoveryRepository.Connections connections;
+    private final JdbcMatchRepository.Connections connections;
     private final String matchId;
     private final int total;
+    private final BrowserRequestTiming timing = new BrowserRequestTiming();
     private final Format4Json codec = new Format4Json();
 
-    CompactMatchHistory(JdbcRecoveryRepository.Connections connections, String matchId, int total) {
+    CompactMatchHistory(JdbcMatchRepository.Connections connections, String matchId, int total) {
         this.connections = connections;
         this.matchId = matchId;
         this.total = total;
     }
 
     @Override
-    public MatchHistory.Keyframe keyframeAtOrBefore(int target) throws SQLException {
+    public MatchRecordHistory.Keyframe keyframeAtOrBefore(int target) throws SQLException {
         if (target < 0 || target >= total) throw new IllegalArgumentException("Invalid seek revision");
         int revision = target - target % Format4Json.KEYFRAME_INTERVAL;
-        try (Connection db = connections.open(); PreparedStatement query = db.prepareStatement(
+        try (Connection db = openConnection(); PreparedStatement query = db.prepareStatement(
             "SELECT CASE WHEN OCTET_LENGTH(keyframe)<=? THEN keyframe END FROM compact_record WHERE match_id=? AND revision=?")) {
             query.setInt(1, Format4Json.MAX_BYTES);
             query.setString(2, matchId);
             query.setInt(3, revision);
-            try (ResultSet row = query.executeQuery()) {
+            try (Scope read = timing.span(Phase.DB_READ); ResultSet row = query.executeQuery()) {
                 if (!row.next()) throw corrupt();
                 JsonObject view = decode(row.getBytes(1), true).get("view").asObject();
                 requireIdentity(view, revision);
-                return new MatchHistory.Keyframe(revision, view);
+                return new MatchRecordHistory.Keyframe(revision, view);
             }
         }
     }
@@ -50,10 +55,10 @@ final class CompactMatchHistory implements MatchRecordHistory {
         int count = Math.min(total - from, limit);
         JsonArray records = new JsonArray();
         if (count > 0) {
-            try (Connection db = connections.open()) {
+            try (Connection db = openConnection()) {
                 int end = payloadEnd(db, from, from + count);
                 try (PreparedStatement query = range(db, "record_json", from, end);
-                     ResultSet rows = query.executeQuery()) {
+                     Scope read = timing.span(Phase.DB_READ); ResultSet rows = query.executeQuery()) {
                     for (int revision = from; revision < end; revision++) {
                         if (!rows.next() || rows.getInt(1) != revision) throw corrupt();
                         JsonObject record = decode(rows.getBytes(2), false);
@@ -72,7 +77,7 @@ final class CompactMatchHistory implements MatchRecordHistory {
         int bytes = 0;
         int next = from;
         try (PreparedStatement query = range(db, "OCTET_LENGTH(record_json)", from, end);
-             ResultSet rows = query.executeQuery()) {
+             Scope read = timing.span(Phase.DB_READ); ResultSet rows = query.executeQuery()) {
             for (int revision = from; revision < end; revision++) {
                 if (!rows.next() || rows.getInt(1) != revision) throw corrupt();
                 long length = rows.getLong(2);
@@ -82,6 +87,12 @@ final class CompactMatchHistory implements MatchRecordHistory {
             }
         }
         return next;
+    }
+
+    private Connection openConnection() throws SQLException {
+        try (Scope connect = timing.span(Phase.DB_CONNECT)) {
+            return connections.open();
+        }
     }
 
     private PreparedStatement range(Connection db, String column, int from, int end) throws SQLException {

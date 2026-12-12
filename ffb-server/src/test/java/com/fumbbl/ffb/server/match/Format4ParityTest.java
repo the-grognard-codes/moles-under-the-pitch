@@ -42,7 +42,7 @@ class Format4ParityTest {
         Format4ParityCapture capture = new Format4ParityCapture();
         try (BogrukEngineFixture fixture = new BogrukEngineFixture("Human", "Orc", 43, true, BogrukEngineFixture.Mode.FORMAT4);
             BufferedWriter output = Files.newBufferedWriter(rows)) {
-            SetupSession session = fixture.session;
+            SetupSession session = fixture.session.engine();
             writeRow(output, capture.commit(session, System.nanoTime()));
             for (int sequence = 1; sequence <= 256 && !session.isComplete(); sequence++) {
                 int revision = session.revision();

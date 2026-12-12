@@ -9,6 +9,8 @@ import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.model.skill.SkillWithValue;
 import com.fumbbl.ffb.net.commands.ClientCommandArgueTheCall;
+import com.fumbbl.ffb.option.GameOptionBoolean;
+import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.CorePromptActions;
 import com.fumbbl.ffb.server.match.CoreTurnActions;
@@ -56,13 +58,15 @@ class BallAndFoulActionsTest {
         }
     }
     @Test void doublesFoulOffersNativeArgueCallAndDeclineResolvesBan() throws Exception {
-        GameState state = fixture(true, false);
+        GameState state = fixture(true, false, "", "", true);
         Game game = state.getGame();
+        game.getOptions().addOption(new GameOptionBoolean(GameOptionId.ARGUE_THE_CALL).setValue(true));
         game.getFieldModel().setPlayerCoordinate(game.getPlayerById("opponent"), new FieldCoordinate(8, 7));
         game.getFieldModel().setPlayerState(game.getPlayerById("opponent"), new PlayerState(PlayerState.PRONE));
+        perform(state, "declareFoul");
         // The ejected ball carrier drops the ball; pin its D8 bounce north.
-        TestRolls.on(state).armor(2, 2).general(1);
-        perform(state, "declareFoul"); perform(state, "foul");
+        TestRolls.on(state).armor(1, 1).general(1);
+        perform(state, "foul");
         assertTrue(game.getDialogParameter() instanceof DialogArgueTheCallParameter);
         Action yes = actions(state).stream().filter(a -> a.id.equals("argue:actor")).findFirst().get();
         assertEquals("actor", ((ClientCommandArgueTheCall) yes.command).getPlayerIds()[0]);
@@ -300,7 +304,12 @@ class BallAndFoulActionsTest {
         return fixture(home, ogre, "", "");
     }
     private GameState fixture(boolean home, boolean ogre, String actorSkill, String mateSkill) throws Exception {
-        GameState state = new GameState(new TestServer().getServer());
+        return fixture(home, ogre, actorSkill, mateSkill, false);
+    }
+    private GameState fixture(boolean home, boolean ogre, String actorSkill, String mateSkill, boolean declaredActions) throws Exception {
+        GameState state = new GameState(new TestServer().getServer()) {
+            @Override public boolean consumesDeclaredActions() { return declaredActions; }
+        };
         new GameStateBuilder(state).withRule("BB2025").withWeather(Weather.NICE).withBallAt(7, 7)
             .withTeam(home, team -> {
                 team.player("actor", p -> { p.at(7, 7).stats(6, ogre ? 5 : 3, 3, 3, 9); if (ogre) p.skill("Throw Team-mate"); if (!actorSkill.isEmpty()) p.skill(actorSkill); });

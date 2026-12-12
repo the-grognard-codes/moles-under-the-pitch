@@ -91,7 +91,7 @@ test('ring, traffic and correlation caps hold under sustained high rate, expiry 
   advance(61_000); assert.equal(service.snapshot().samples.length, 0); assert.equal(service.snapshot().traffic.length, 0);
 });
 test('timing projection only accepts finite bounded durations with exactly the seven allowlisted fields', () => {
-  const valid = { queueWaitMs: 2, handlingMs: 4, authorizationMs: 1, sessionApplyMs: 1, checkpointMs: 2, recoverySerializeMs: 1, checkpointSqlMs: 1 };
+  const valid = { queueWaitMs: 2, handlingMs: 4, authorizationMs: 1, sessionApplyMs: 1, checkpointMs: 2, dbWriteMs: 1, dbCommitMs: 1 };
   assert.deepEqual(decodeServerTiming(valid), valid);
   for (const value of [{ ...valid, privateGame: 'secret' }, { ...valid, handlingMs: -1 }, { ...valid, handlingMs: Infinity }, { ...valid, queueWaitMs: 3_600_001 }, {}]) assert.equal(decodeServerTiming(value), null);
   assert.throws(() => assertV2Projection({ version: 2, type: 'diagnosticsTiming', requestId: 'id', code: 'ACCEPTED', timing: { ...valid, secret: true } }));
@@ -203,7 +203,7 @@ test('negotiated own-request durations survive response order, off stops probes,
   const { service, client, socket, advance } = await clientFixture(); service.setMode('graph');
   socket.reply({ type: 'diagnostics', requestId: socket.sent.at(-1)!.requestId, code: 'ACCEPTED', enabled: true }); assert.equal(service.server, 'enabled');
   const read = client.request('browse'); advance(30);
-  socket.reply({ type: 'diagnosticsTiming', requestId: read, code: 'ACCEPTED', timing: { queueWaitMs: 2, handlingMs: 8, authorizationMs: 1, sessionApplyMs: 1, checkpointMs: 2, recoverySerializeMs: 1, checkpointSqlMs: 1 } });
+  socket.reply({ type: 'diagnosticsTiming', requestId: read, code: 'ACCEPTED', timing: { queueWaitMs: 2, handlingMs: 8, authorizationMs: 1, sessionApplyMs: 1, checkpointMs: 2, dbWriteMs: 1, dbCommitMs: 1 } });
   socket.reply({ type: 'browse', requestId: read, code: 'ACCEPTED', matches: [] });
   assert.ok(service.snapshot().samples.some(sample => sample.kind === 'queue' && sample.value === 2));
   service.setMode('off'); const disable = socket.sent.at(-1)!; assert.equal(disable.enabled, false);
@@ -228,6 +228,6 @@ test('optional diagnostic envelopes enforce V2 without breaking the ordinary con
   socket.reply({ version: 1, type: 'diagnostics', requestId: configure.requestId, code: 'ACCEPTED', enabled: true });
   assert.equal(service.server, 'unavailable'); assert.equal(socket.closed, false); assert.equal(service.snapshot().samples.length, 0);
   service.server = 'enabled'; service.sent('timed', 'browse', null, false);
-  socket.reply({ version: 1, type: 'diagnosticsTiming', requestId: 'timed', code: 'ACCEPTED', timing: { queueWaitMs: 2, handlingMs: 8, authorizationMs: 1, sessionApplyMs: 1, checkpointMs: 2, recoverySerializeMs: 1, checkpointSqlMs: 1 } });
+  socket.reply({ version: 1, type: 'diagnosticsTiming', requestId: 'timed', code: 'ACCEPTED', timing: { queueWaitMs: 2, handlingMs: 8, authorizationMs: 1, sessionApplyMs: 1, checkpointMs: 2, dbWriteMs: 1, dbCommitMs: 1 } });
   assert.equal(service.snapshot().samples.length, 0); assert.equal(socket.closed, false);
 });

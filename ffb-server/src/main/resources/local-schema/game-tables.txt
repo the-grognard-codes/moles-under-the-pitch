@@ -2,8 +2,6 @@ compact_chat
 compact_receipt
 compact_record
 compact_state
-ffb_match_recovery_journal
-ffb_match_recovery
 ffb_match_spectator_consent
 ffb_v2_preparation_requests
 ffb_v2_preparation_invites

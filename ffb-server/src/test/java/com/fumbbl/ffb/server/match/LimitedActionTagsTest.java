@@ -53,16 +53,16 @@ class LimitedActionTagsTest {
             assertEquals(expected, fixture.player(after, player.getId()).getString("limitedAction", null), kind);
             for (String viewer : new String[] { "home", "away", "spectator" })
                 assertEquals(expected, fixture.player(view(fixture.session, viewer), player.getId()).getString("limitedAction", null));
-            String checkpoint = fixture.session.recoveryArtifact();
-            JsonArray replay = JsonArray.readFrom(JsonObject.readFrom(checkpoint).get("payload").asObject().getString("eventsJson", ""));
+            int revision = after.getInt("revision", -1);
+            JsonArray replay = fixture.session.transcriptPage(revision, 1).get("records").asArray();
             assertEquals(expected, fixture.player(replay.get(replay.size() - 1).asObject().get("state").asObject(), player.getId()).getString("limitedAction", null));
-            SetupSession recovered = new SetupSession(fixture.server, fixture.document, checkpoint);
+            CompactSessionFixture recovered = fixture.session.restart();
             assertEquals(expected, fixture.player(view(recovered, role), player.getId()).getString("limitedAction", null));
             JsonObject terminal = recovered.apply(role, fixture.request("concede", "end-tag-match", view(recovered, role)))
                 .get("state").asObject();
             assertEquals("FULL_TIME", terminal.getString("phase", null));
             for (JsonValue item : terminal.get("players").asArray()) assertNull(item.asObject().get("limitedAction"));
-            JsonArray completedReplay = JsonObject.readFrom(recovered.completedMatch().json()).get("events").asArray();
+            JsonArray completedReplay = recovered.transcriptPage(revision, 2).get("records").asArray();
             assertEquals(expected, fixture.player(completedReplay.get(completedReplay.size() - 2).asObject()
                 .get("state").asObject(), player.getId()).getString("limitedAction", null));
             game.getFieldModel().setPlayerState(player, new PlayerState(PlayerState.STUNNED));
@@ -184,12 +184,12 @@ class LimitedActionTagsTest {
             else assertTrue(game.getFieldModel().getPlayerState(player).isDistracted(), skillName);
             if (!"Bloodlust".equals(skillName)) assertEquals(new JsonArray().add("distracted"),
                 fixture.player(after, player.getId()).get("conditions"), skillName);
-            SetupSession recovered = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+            CompactSessionFixture recovered = fixture.session.restart();
             assertEquals("pass", fixture.player(view(recovered, role), player.getId()).getString("limitedAction", null));
         }
     }
 
-    private JsonObject view(SetupSession session, String role) { return session.reply("load", "ACCEPTED", false, role).get("state").asObject(); }
+    private JsonObject view(CompactSessionFixture session, String role) { return session.reply("load", "ACCEPTED", false, role).get("state").asObject(); }
     private JsonObject action(JsonObject view, String kind, String playerId) {
         for (JsonValue value : view.get("actions").asArray()) {
             JsonObject action = value.asObject();
@@ -201,7 +201,7 @@ class LimitedActionTagsTest {
         game.getFieldModel().setPlayerCoordinate(player, new FieldCoordinate(x, y));
         game.getFieldModel().setPlayerState(player, new PlayerState(status).changeActive(true));
     }
-    private GameState nativeState(SetupSession session) throws Exception {
-        Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session);
+    private GameState nativeState(CompactSessionFixture session) throws Exception {
+        Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session.engine());
     }
 }

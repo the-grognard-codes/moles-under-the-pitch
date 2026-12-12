@@ -49,26 +49,23 @@ class DecisionLimitTest {
         assertFalse(limit.reached(state().set("phase", "SETUP")));
     }
 
-    @Test void appendAccountingAndRestoreDoNotDependOnArrayMutationDetection() {
+    @Test void restoringASnapshotReplacesThePreviousPeriodAndAllowance() {
         DecisionLimit limit = new DecisionLimit();
-        JsonArray events = new JsonArray().add(event("START", state()));
-        limit.restore(events);
-        for (int i = 0; i < DecisionLimit.MAX_DECISIONS - 2; i++) {
-            events.add(event(DecisionLimit.ACTION, state()));
-            limit.recorded(DecisionLimit.ACTION, state());
+        limit.recorded("START", state());
+        for (int i = 0; i < DecisionLimit.MAX_DECISIONS - 1; i++) {
             assertFalse(limit.reached(state()));
-            assertFalse(limit.reached(state()), "A query does not consume a decision");
+            limit.recorded(DecisionLimit.ACTION, state());
         }
-        events.add(event(DecisionLimit.ACTION, state()));
-        limit.recorded(DecisionLimit.ACTION, state());
-        assertTrue(limit.reached(state()));
-        assertTrue(restored(JsonArray.readFrom(events.toString())).reached(state()), "Restore derives the same allowance");
-        // Reinstall a different history with the same array identity, size and first entry.
-        events.remove(events.size() - 1);
-        events.add(event(DecisionLimit.ACTION, state().set("homeTurn", 4)));
-        limit.restore(events);
-        assertFalse(limit.reached(state().set("homeTurn", 4)), "Explicit restore starts the new period's count afresh");
-        assertFalse(limit.reached(state()), "No stale count remains for the replaced history");
+        DecisionLimit restored = new DecisionLimit();
+        restored.restoreSnapshot(JsonObject.readFrom(limit.snapshot().toString()));
+        assertTrue(restored.reached(state()));
+        assertTrue(restored.reached(state()), "A query does not consume a decision");
+
+        JsonObject nextTurn = state().set("homeTurn", 4);
+        limit.recorded(DecisionLimit.ACTION, nextTurn);
+        restored.restoreSnapshot(limit.snapshot());
+        assertFalse(restored.reached(nextTurn));
+        assertFalse(restored.reached(state()));
     }
 
     @Test void aHistoryStartingWithAnActionTreatsItAsAPeriodEntry() {
@@ -81,8 +78,13 @@ class DecisionLimitTest {
 
     private DecisionLimit restored(JsonArray events) {
         DecisionLimit limit = new DecisionLimit();
-        limit.restore(events);
-        return limit;
+        for (var value : events) {
+            var event = value.asObject();
+            limit.recorded(event.get("kind").asString(), event.get("state").asObject());
+        }
+        DecisionLimit restored = new DecisionLimit();
+        restored.restoreSnapshot(limit.snapshot());
+        return restored;
     }
 
     private JsonObject state() {

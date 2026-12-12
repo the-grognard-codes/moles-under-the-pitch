@@ -65,7 +65,7 @@ for (const file of migrations) {
   assert.equal(await finished, 0, `Review schema migration ${file} failed: ${migrationError}`);
 }
 assert.equal(await query(target, 'SELECT version FROM ffb_local_schema'), reviewSchemaMarker, 'Review schema marker mismatch');
-assert.equal(await query(target, 'SELECT COUNT(*) FROM ffb_match_recovery_journal'), '0');
+reviewMatchInventory(reviewSchemaMarker, parseReviewInventory(await query(target, reviewInventoryQuery)), { provision: true });
 for (const table of compactTables)
   assert.equal(await query(target, `SELECT COUNT(*) FROM ${table}`), '0');
-console.log('Isolated review schema verified at marker 13; match tables empty; accounts, teams and skill use preferences retained.');
+console.log(`Isolated review schema verified at marker ${reviewSchemaMarker}. Match tables are empty. Accounts, teams and skill use preferences are retained.`);

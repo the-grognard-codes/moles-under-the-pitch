@@ -118,9 +118,8 @@ test('opening a compact replay range retains its ordered markers and settled pha
   turn.patch.sections.phaseCursor = turn.presentation[0].cursor;
   const keyframe = decodeMatchKeyframe(encode(fixture.initialKeyframe));
   const records = await readReplayRange({
-    transcript: () => assert.fail('Expected compact history'),
     records: async () => ({ formatVersion: 4, from: 1, next: 2, total: 2, records: [turn], keyframe }),
-  }, 2, 1, 2, { turns: [], homeName: 'Home', awayName: 'Away' }, true);
+  }, 2, 1, 2, { turns: [], homeName: 'Home', awayName: 'Away' });
   assert.deepEqual(records[0].presentation, turn.presentation);
   assert.deepEqual(records[0].state.phaseCursor, turn.presentation[0].cursor);
 });

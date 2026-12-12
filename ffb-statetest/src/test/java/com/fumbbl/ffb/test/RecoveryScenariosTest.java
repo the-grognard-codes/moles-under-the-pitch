@@ -1,5 +1,8 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SetupSession;
+
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
@@ -15,7 +18,6 @@ import com.fumbbl.ffb.option.UtilGameOption;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.MatchDocument;
 import com.fumbbl.ffb.server.match.MatchService;
-import com.fumbbl.ffb.server.match.SetupSession;
 
 import java.lang.reflect.Field;
 
@@ -29,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RecoveryScenariosTest {
 	@Test void prematchCheckpointRestoresInAnotherJvm() throws Exception { restore(recoverable()); }
 	@Test void nativePostDeviationKickProjectsBothLandingSquares() throws Exception {
-        SetupSession session = recoverable();
+        CompactSessionFixture session = recoverable();
         Game game = engine(session).getGame();
         ready(session);
         assertTrue(UtilGameOption.isOptionEnabled(game, GameOptionId.ASK_FOR_KICK_AFTER_ROLL));
@@ -58,7 +60,7 @@ class RecoveryScenariosTest {
 	private int requestNumber;
 	@Test
 	void quickSnapCountsAcceptedPlayersAndRestoresLimitsAndEarlyFinish() throws Exception {
-		SetupSession session = ready(recoverable());
+		CompactSessionFixture session = ready(recoverable());
 		engine(session).getDiceRoller().clearTestRolls();
 		TestRolls.on(engine(session)).general(1, 1, 4, 5, 1, 6, 6, 6, 6, 6, 6, 6);
 		submit(session, SetupSessionFixtureState.actingView(session).get("actions").asArray().get(82).asObject(), unique("quick-kick"));
@@ -97,20 +99,13 @@ class RecoveryScenariosTest {
 			assertTrue(!JsonValue.valueOf(movedPlayer).equals(offered.asObject().get("sourcePlayerId")), "A moved player cannot move again");
 		assertEquals(after.get("kickoff"), session.spectatorView().get("kickoff"));
 		assertEquals(after.get("kickoff"), view(session, "home".equals(role) ? "away" : "home").get("kickoff"));
-		SetupSession restored = new SetupSession(new TestServer().getServer(), document(session), session.recoveryArtifact());
+		CompactSessionFixture restored = session.restart();
 		assertEquals(initial, view(restored, initial.getString("callerRole", null)));
-		JsonObject legacy = JsonObject.readFrom(session.recoveryArtifact()), payload = legacy.get("payload").asObject();
-		for (String key : new String[] { "homeView", "awayView" }) {
-			JsonObject saved = payload.get(key).asObject(); saved.remove("kickoff");
-			for (JsonValue offered : saved.get("actions").asArray()) if ("kickoffMove".equals(offered.asObject().getString("kind", null)))
-				offered.asObject().set("sourcePlayerId", JsonValue.NULL);
-		}
-		byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-		StringBuilder checksum = new StringBuilder();
-		for (byte value : hash) checksum.append(String.format("%02x", value & 0xff));
-		legacy.set("sha256", checksum.toString());
-		SetupSession upgraded = new SetupSession(new TestServer().getServer(), document(session), legacy.toString());
-		assertEquals(initial, view(upgraded, initial.getString("callerRole", null)), "Old kickoff checkpoint views remain recoverable");
+		var checkpoint = JsonObject.readFrom(session.snapshot());
+		checkpoint.get("recordedView").asObject().remove("kickoff");
+		var upgraded = session.restore(checkpoint.toString());
+		assertEquals(initial, view(upgraded, initial.getString("callerRole", null)),
+			"Native kickoff choices remain recoverable without a recorded kickoff section");
 		assertTrue(!restored.apply(role, command).getBoolean("duplicate", false));
 		assertTrue(restored.apply(role, command).getBoolean("duplicate", false));
 		assertEquals(1, view(restored, role).get("kickoff").asObject().getInt("completed", -1));
@@ -130,7 +125,7 @@ class RecoveryScenariosTest {
 	}
 	@Test
 	void highKickAndTouchbackUseNativeReceivingPlayerTargets() throws Exception {
-		SetupSession highKick = ready(recoverable());
+		CompactSessionFixture highKick = ready(recoverable());
 		engine(highKick).getDiceRoller().clearTestRolls();
 		TestRolls.on(engine(highKick)).general(1, 1, 2, 3, 6, 6, 6);
 		submit(highKick, SetupSessionFixtureState.actingView(highKick).get("actions").asArray().get(82).asObject(), unique("high-kick"));
@@ -145,7 +140,7 @@ class RecoveryScenariosTest {
 		FieldCoordinate moved = engine(highKick).getGame().getFieldModel().getPlayerCoordinate(engine(highKick).getGame().getPlayerById(playerId));
 		assertEquals(redeploy.get("target").asObject().getInt("x", -1), moved.getX());
 		assertEquals(redeploy.get("target").asObject().getInt("y", -1), moved.getY());
-		SetupSession touchback = ready(recoverable());
+		CompactSessionFixture touchback = ready(recoverable());
 		engine(touchback).getDiceRoller().clearTestRolls();
 		TestRolls.on(engine(touchback)).general(1, 6, 1, 1, 6, 6, 6);
 		submit(touchback, SetupSessionFixtureState.actingView(touchback).get("actions").asArray().get(0).asObject(), unique("out-kick"));
@@ -161,13 +156,13 @@ class RecoveryScenariosTest {
 	}
 	@Test
 	void placementCheckpointRestoresBaseAndAllowsRetry() throws Exception {
-		SetupSession session = recoverable(); choosePrematch(session);
+		CompactSessionFixture session = recoverable(); choosePrematch(session);
 		JsonObject snapshot = view(session, "home"); String role = snapshot.getString("actor", null);
 		JsonObject player = firstPlayer(snapshot, role);
 		JsonObject request = request(snapshot, "place", "placement").add("playerId", player.get("id"))
 			.add("to", new JsonObject().add("x", "home".equals(role) ? 10 : 15).add("y", 4));
 		assertEquals("ACCEPTED", session.apply(role, request).getString("code", null));
-		SetupSession restored = new SetupSession(new TestServer().getServer(), document(session), session.recoveryArtifact());
+		CompactSessionFixture restored = session.restart();
 		assertEquals(snapshot, view(restored, "home"));
 		assertTrue(!restored.apply(role, request).getBoolean("duplicate", false));
 		assertEquals(view(session, role), view(restored, role));
@@ -175,7 +170,7 @@ class RecoveryScenariosTest {
 
 	@Test
 	void defendingTeamBlockDecisionCheckpointRestoresNativeState() throws Exception {
-		SetupSession session = ready(recoverable()); advanceKickoff(session);
+		CompactSessionFixture session = ready(recoverable()); advanceKickoff(session);
 		String[] players = forceUphillBlock(session);
 		submit(session, actionFor(session, "selectBlock", players[0]), "select-block");
 		submit(session, actionFor(session, "block", players[1]), "block");
@@ -184,16 +179,16 @@ class RecoveryScenariosTest {
 		Game game = engine(session).getGame();
 		String active = game.getTeamHome().hasPlayer(game.getActingPlayer().getPlayer()) ? "home" : "away";
 		assertTrue(!active.equals(die.getString("actor", null)), "An uphill block leaves die selection to the defending team: " + game.getDialogParameter().toJsonValue());
-		SetupSession restored = restore(session);
+		CompactSessionFixture restored = restore(session);
 		assertEquals(session.apply(die.getString("actor", null), request), restored.apply(die.getString("actor", null), request));
-		String after = restored.recoveryArtifact();
+		String after = restored.snapshot();
 		assertTrue(restored.apply(die.getString("actor", null), request).getBoolean("duplicate", false));
-		assertEquals(after, restored.recoveryArtifact());
+		assertEquals(after, restored.snapshot());
 	}
 
 	@Test
 	void touchdownDriveAndTerminalCompletedMatchRestoreExactly() throws Exception {
-		SetupSession session = ready(recoverable()); advanceKickoff(session);
+		CompactSessionFixture session = ready(recoverable()); advanceKickoff(session);
 		Game game = engine(session).getGame(); Player<?> scorer = game.getActingTeam().getPlayers()[0];
 		boolean home = game.isHomePlaying(); FieldCoordinate at = new FieldCoordinate(home ? 24 : 1, 7);
 		game.getFieldModel().setPlayerCoordinate(scorer, at); game.getFieldModel().setBallCoordinate(at);
@@ -214,13 +209,13 @@ class RecoveryScenariosTest {
 			if ("Exhausted".equals(value.asObject().getString("status", null))) exhausted = true;
 		assertTrue(exhausted, "The recovered drive must exercise unavailable setup players");
 		assertRestoresAndRetries(session, score.getString("actor", null), touchdown);
-		SetupSession terminal = playToFullTime(session);
+		CompactSessionFixture terminal = playToFullTime(session);
 		assertPublicParity(terminal, view(terminal, "home").getString("actor", null), "none");
-		SetupSession restored = restore(terminal);
-		assertEquals(terminal.completedMatch().json(), restored.completedMatch().json());
+		CompactSessionFixture restored = restore(terminal);
+		assertEquals(terminal.snapshot(), restored.snapshot());
 	}
 
-	private void assertPublicParity(SetupSession session, String actor, String kind) {
+	private void assertPublicParity(CompactSessionFixture session, String actor, String kind) {
 		JsonObject deciding = view(session, actor);
 		JsonObject waiting = view(session, "home".equals(actor) ? "away" : "home");
 		JsonObject spectator = session.spectatorView();
@@ -245,7 +240,7 @@ class RecoveryScenariosTest {
 		}
 	}
 
-	private SetupSession playToFullTime(SetupSession session) throws Exception {
+	private CompactSessionFixture playToFullTime(CompactSessionFixture session) throws Exception {
 		boolean restoredAtHalftime = false;
 		JsonObject last = null; String role = null;
 		for (int number = 0; number < 160 && !session.isComplete(); number++) {
@@ -268,20 +263,20 @@ class RecoveryScenariosTest {
 			assertEquals("ACCEPTED", session.apply(role, last).getString("code", null));
 		}
 		assertTrue(session.isComplete()); assertTrue(restoredAtHalftime);
-		String artifact = session.recoveryArtifact();
-		assertTrue(session.apply(role, last).getBoolean("duplicate", false)); assertEquals(artifact, session.recoveryArtifact());
+		String artifact = session.snapshot();
+		assertTrue(session.apply(role, last).getBoolean("duplicate", false)); assertEquals(artifact, session.snapshot());
 		return session;
 	}
 
-	private SetupSession ready(SetupSession session) { choosePrematch(session); arrange(session); arrange(session); return session; }
-	private void choosePrematch(SetupSession session) {
+	private CompactSessionFixture ready(CompactSessionFixture session) { choosePrematch(session); arrange(session); arrange(session); return session; }
+	private void choosePrematch(CompactSessionFixture session) {
 		for (int i = 0; i < 2; i++) {
 			JsonObject state = SetupSessionFixtureState.actingView(session), prompt = state.get("prompt").asObject();
 			JsonObject command = request(state, "choice", "prematch-" + i).add("promptId", prompt.get("id")).add("optionId", prompt.get("options").asArray().get(0));
 			assertEquals("ACCEPTED", session.apply(prompt.getString("actor", null), command).getString("code", null));
 		}
 	}
-	private void arrange(SetupSession session) {
+	private void arrange(CompactSessionFixture session) {
 		JsonObject snapshot = view(session, "home"); String role = snapshot.getString("actor", null); int index = 0;
 		for (JsonValue value : snapshot.get("players").asArray()) {
 			JsonObject player = value.asObject(); if (!role.equals(player.getString("role", null))) continue;
@@ -295,48 +290,48 @@ class RecoveryScenariosTest {
 		}
 		assertEquals("ACCEPTED", session.apply(role, request(view(session, "home"), "confirm", unique("confirm-" + role))).getString("code", null));
 	}
-	private void advanceKickoff(SetupSession session) {
+	private void advanceKickoff(CompactSessionFixture session) {
 		TestRolls.on(engine(session)).general(1, 1, 3, 3, 3, 3, 3, 3);
 		submit(session, SetupSessionFixtureState.actingView(session).get("actions").asArray().get(82).asObject(), "kickoff");
 		for (int i = 0; i < 20 && !"REGULAR".equals(view(session, "home").getString("turnMode", null)); i++)
 			submit(session, SetupSessionFixtureState.actingView(session).get("actions").asArray().get(0).asObject(), "kickoff-next-" + i);
 		assertEquals("REGULAR", view(session, "home").getString("turnMode", null));
 	}
-	private void assertRestoresAndRetries(SetupSession original, String role, JsonObject prior) throws Exception {
-		SetupSession restored = restore(original); String before = restored.recoveryArtifact();
-		assertTrue(restored.apply(role, prior).getBoolean("duplicate", false)); assertEquals(before, restored.recoveryArtifact());
+	private void assertRestoresAndRetries(CompactSessionFixture original, String role, JsonObject prior) throws Exception {
+		CompactSessionFixture restored = restore(original); String before = restored.snapshot();
+		assertTrue(restored.apply(role, prior).getBoolean("duplicate", false)); assertEquals(before, restored.snapshot());
 	}
-	private SetupSession restore(SetupSession original) throws Exception {
+	private CompactSessionFixture restore(CompactSessionFixture original) throws Exception {
 		java.nio.file.Path directory = java.nio.file.Paths.get("target", "r2-process-characterization");
 		java.nio.file.Files.createDirectories(directory);
 		java.nio.file.Path artifact = java.nio.file.Files.createTempFile(directory, "checkpoint-", ".json");
 		java.nio.file.Files.write(artifact, new JsonObject().add("document", new com.fumbbl.ffb.server.match.MatchJson().encode(document(original)))
-			.add("artifact", original.recoveryArtifact()).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			.add("artifact", original.snapshot()).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
 		String javaExecutable = java.nio.file.Paths.get(System.getProperty("java.home"), "bin", "java").toString();
 		Process process = new ProcessBuilder(javaExecutable, "-cp", System.getProperty("surefire.test.class.path"),
 			RecoveryProcessFixture.class.getName(), artifact.toAbsolutePath().toString()).redirectErrorStream(true).start();
 		assertTrue(process.waitFor(45, java.util.concurrent.TimeUnit.SECONDS), "Separate recovery JVM timed out");
 		String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
 		assertEquals(0, process.exitValue(), output);
-		SetupSession restored = new SetupSession(new TestServer().getServer(), document(original), original.recoveryArtifact());
+		CompactSessionFixture restored = original.restart();
 		assertEquals(view(original, "home"), view(restored, "home")); assertEquals(view(original, "away"), view(restored, "away"));
-		assertEquals(original.recoveryArtifact(), restored.recoveryArtifact()); return restored;
+		assertEquals(original.snapshot(), restored.snapshot()); return restored;
 	}
-	private SetupSession recoverable() throws Exception {
+	private CompactSessionFixture recoverable() throws Exception {
 		MatchDocument seed = document(new SetupSessionTest().session(11));
 		java.util.Map<String, MatchDocument.Request> requests = new java.util.LinkedHashMap<>();
 		requests.put(seed.home.owner + "\ncreate", new MatchDocument.Request("create|" + seed.home.team.sourceTeamId + "|1|" + seed.away.owner));
 		requests.put(seed.away.owner + "\njoin", new MatchDocument.Request("join|" + seed.matchId + "|1|" + seed.away.team.sourceTeamId + "|1"));
 		requests.put(seed.home.owner + "\nactivate", new MatchDocument.Request("activate|" + seed.matchId + "|2"));
 		MatchDocument document = new MatchDocument(seed.matchId, 3, seed.intendedOpponent, seed.lifecycle, seed.home, seed.away, requests);
-		return SetupSession.startRecoverable(new TestServer().getServer(), document, -9, false, false);
+		return new CompactSessionFixture(new TestServer().getServer(), document, -9, false, false);
 	}
-	private MatchDocument document(SetupSession session) throws Exception { Field field = SetupSession.class.getDeclaredField("document"); field.setAccessible(true); return (MatchDocument) field.get(session); }
-	private GameState engine(SetupSession session) { try { Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session); } catch (Exception failure) { throw new AssertionError(failure); } }
-	private JsonObject view(SetupSession session, String role) { return session.reply("inspect", "ACCEPTED", false, role).get("state").asObject(); }
+	private MatchDocument document(CompactSessionFixture session) throws Exception { Field field = SetupSession.class.getDeclaredField("document"); field.setAccessible(true); return (MatchDocument) field.get(session.engine()); }
+	private GameState engine(CompactSessionFixture session) { try { Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session.engine()); } catch (Exception failure) { throw new AssertionError(failure); } }
+	private JsonObject view(CompactSessionFixture session, String role) { return session.reply("inspect", "ACCEPTED", false, role).get("state").asObject(); }
 	private JsonObject firstPlayer(JsonObject state, String role) { for (JsonValue value : state.get("players").asArray()) if (role.equals(value.asObject().getString("role", null))) return value.asObject(); throw new AssertionError("No player"); }
 	private String unique(String prefix) { return prefix + "-" + requestNumber++; }
-	private String[] forceUphillBlock(SetupSession session) {
+	private String[] forceUphillBlock(CompactSessionFixture session) {
 		Game game = engine(session).getGame(); Team attacker = game.isHomePlaying() ? game.getTeamHome() : game.getTeamAway();
 		Team defender = game.isHomePlaying() ? game.getTeamAway() : game.getTeamHome();
 		game.getTurnDataHome().setReRolls(0); game.getTurnDataAway().setReRolls(0);
@@ -352,9 +347,9 @@ class RecoveryScenariosTest {
 		return new String[] { attackerPlayer.getId(), target.getId() };
 	}
 	private JsonObject request(JsonObject state, String operation, String id) { return new JsonObject().add("operation", operation).add("requestId", id).add("expectedRevision", state.get("revision")); }
-	private JsonObject action(SetupSession session, String kind) { for (JsonValue value : SetupSessionFixtureState.actingView(session).get("actions").asArray()) if (kind.equals(value.asObject().getString("kind", null))) return value.asObject(); throw new AssertionError("Missing " + kind); }
-	private JsonObject actionFor(SetupSession session, String kind, String player) { for (JsonValue value : SetupSessionFixtureState.actingView(session).get("actions").asArray()) { JsonObject action = value.asObject(); if (kind.equals(action.getString("kind", null)) && action.getString("id", "").endsWith(player)) return action; } throw new AssertionError("Missing " + kind + " for " + player); }
-	private boolean hasAction(SetupSession session, String kind) { for (JsonValue value : SetupSessionFixtureState.actingView(session).get("actions").asArray()) if (kind.equals(value.asObject().getString("kind", null))) return true; return false; }
-	private JsonObject ending(SetupSession session, String ending) { for (JsonValue value : SetupSessionFixtureState.actingView(session).get("actions").asArray()) if (value.asObject().getString("id", "").endsWith(ending)) return value.asObject(); throw new AssertionError("Missing " + ending); }
-	private void submit(SetupSession session, JsonObject action, String id) { assertEquals("ACCEPTED", session.apply(action.getString("actor", null), request(view(session, "home"), "action", id).add("actionId", action.get("id"))).getString("code", null)); }
+	private JsonObject action(CompactSessionFixture session, String kind) { for (JsonValue value : SetupSessionFixtureState.actingView(session).get("actions").asArray()) if (kind.equals(value.asObject().getString("kind", null))) return value.asObject(); throw new AssertionError("Missing " + kind); }
+	private JsonObject actionFor(CompactSessionFixture session, String kind, String player) { for (JsonValue value : SetupSessionFixtureState.actingView(session).get("actions").asArray()) { JsonObject action = value.asObject(); if (kind.equals(action.getString("kind", null)) && action.getString("id", "").endsWith(player)) return action; } throw new AssertionError("Missing " + kind + " for " + player); }
+	private boolean hasAction(CompactSessionFixture session, String kind) { for (JsonValue value : SetupSessionFixtureState.actingView(session).get("actions").asArray()) if (kind.equals(value.asObject().getString("kind", null))) return true; return false; }
+	private JsonObject ending(CompactSessionFixture session, String ending) { for (JsonValue value : SetupSessionFixtureState.actingView(session).get("actions").asArray()) if (value.asObject().getString("id", "").endsWith(ending)) return value.asObject(); throw new AssertionError("Missing " + ending); }
+	private void submit(CompactSessionFixture session, JsonObject action, String id) { assertEquals("ACCEPTED", session.apply(action.getString("actor", null), request(view(session, "home"), "action", id).add("actionId", action.get("id"))).getString("code", null)); }
 }

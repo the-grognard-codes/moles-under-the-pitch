@@ -5,6 +5,7 @@ import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.property.NamedProperties;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
 import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
@@ -33,7 +34,7 @@ class HailMaryBombAllowanceTest {
 				// This existing special action is declared through its native skill flow.
 				StepEngine.respond(state, Commands.selectPlayer("actor", PlayerAction.ALL_YOU_CAN_EAT));
 				assertEquals(Boolean.TRUE, state.getPassState().getThrowTwoBombs());
-				SetupSession session = log.session(state);
+				CompactSessionFixture session = log.session(state);
 				log.submit(session, role, "hailMaryBombMode", null);
 				assertEquals("hailMaryBomb", view(session, role).getString("activePlayerAction", null));
 				TestRolls.on(state).general(6);
@@ -57,7 +58,7 @@ class HailMaryBombAllowanceTest {
 				UtilSkillBehaviours.registerBehaviours(restored.getGame(), restored.getServer().getDebugLog());
 				Field engine = SetupSession.class.getDeclaredField("state");
 				engine.setAccessible(true);
-				engine.set(session, restored);
+				engine.set(session.engine(), restored);
 				state = restored;
 				assertEquals(checkpoint, view(session, role));
 				assertNotNull(view(session, role).get("passing"));
@@ -131,7 +132,7 @@ class HailMaryBombAllowanceTest {
 		assertFalse(state.getGame().getTurnData().isPassUsed());
 	}
 
-	private JsonArray passReports(SetupSession session) {
+	private JsonArray passReports(CompactSessionFixture session) {
 		JsonArray reports = new JsonArray();
 		for (JsonValue value : log.reports(log.records(session))) {
 			if ("passRoll".equals(value.asObject().getString("reportId", null))) reports.add(value);
@@ -139,8 +140,8 @@ class HailMaryBombAllowanceTest {
 		return reports;
 	}
 
-	private JsonObject view(SetupSession session, String role) { return log.view(session, role); }
-	private char range(SetupSession session, String role, int x, int y) {
+	private JsonObject view(CompactSessionFixture session, String role) { return log.view(session, role); }
+	private char range(CompactSessionFixture session, String role, int x, int y) {
 		return view(session, role).get("passing").asObject().get("ranges").asArray().get(x).asString().charAt(y);
 	}
 	private boolean has(JsonObject view, String key) {

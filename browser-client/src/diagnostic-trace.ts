@@ -1,6 +1,6 @@
 /** Shared bounded schema for browser capture and offline analysis. No payload/SQL/identity fields. */
-export const serverPhases = ['SESSION_APPLY','CHECKPOINT','AUTHORIZATION','FIREBASE_LOOKUP','RECOVERY_SERIALIZE','CHECKPOINT_STORE','STORAGE_ENCODE','CHECKPOINT_SQL','PUBLICATION','RECOVERY_RESTORE','LOCAL_AUTHORIZATION','FIREBASE_REUSE','RECOVERY_CURSOR','RECOVERY_FINGERPRINT','DB_CONNECT','DB_READ','DB_WRITE','DB_COMMIT','DB_ROLLBACK','STORAGE_DECODE','STORAGE_COMPRESSION','STORAGE_DECOMPRESSION','RESPONSE_SERIALIZE','LIVE_DELIVERY','COACH_OFFER','COMPUTER_NOTIFICATION'] as const;
-export const traceValues = ['revision','half','turn','historyRequests','events','nativeCommands','transcriptRecords','journalEntries','journalBytes','checkpointPath','storageInputBytes','storageOutputBytes','storageReadBytes','storageDecodedBytes','responseBytes','predecessorBytes','predecessorDropped','actionKind','responseAccepted','duplicate'] as const;
+export const serverPhases = ['SESSION_APPLY','CHECKPOINT','AUTHORIZATION','FIREBASE_LOOKUP','STORAGE_ENCODE','PUBLICATION','RECOVERY_RESTORE','LOCAL_AUTHORIZATION','FIREBASE_REUSE','DB_CONNECT','DB_READ','DB_WRITE','DB_COMMIT','DB_ROLLBACK','STORAGE_DECODE','STORAGE_COMPRESSION','STORAGE_DECOMPRESSION','RESPONSE_SERIALIZE','LIVE_DELIVERY','COACH_OFFER','COMPUTER_NOTIFICATION'] as const;
+export const traceValues = ['revision','half','turn','snapshotBytes','storageInputBytes','storageOutputBytes','storageReadBytes','storageDecodedBytes','responseBytes','predecessorBytes','predecessorDropped','actionKind','responseAccepted','duplicate'] as const;
 export const clientPhases = ['parse','validate','notify','transcript','receive','responseToCommit'] as const;
 export const traceRequests = ['setup','routePreview','movementPreview','movementRange','matchRecordPage', 'matchTranscript','watch','currentMatches','browse','catalog','diagnostics'];
 const traceOperations = ['load','action','choice','place','formation','confirm','route','movement','concede','saveRequest','saveAccept','saveReject','saveCancel','resumeRequest','resumeAccept','resumeReject','resumeCancel','read','probe'];
@@ -21,7 +21,7 @@ function keys(value: Record<string, unknown>, required: readonly string[], optio
 }
 function number(value: unknown, max = 3_600_000): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max; }
 function count(value: unknown): value is number { return number(value, Number.MAX_SAFE_INTEGER) && Number.isSafeInteger(value); }
-const timingFields = ['queueWaitMs','handlingMs','authorizationMs','sessionApplyMs','checkpointMs','recoverySerializeMs','checkpointSqlMs'];
+const timingFields = ['queueWaitMs','handlingMs','authorizationMs','sessionApplyMs','checkpointMs','dbWriteMs','dbCommitMs'];
 export function decodeServerTrace(value: unknown): ServerTrace | null {
   if (!object(value) || !keys(value, ['version','correlation','requestType','operation','originUtcMs','queueMs','handlingMs','spans','totals','values','write','droppedSpans'], ['timing'])
     || value.version !== 1 || typeof value.correlation !== 'string' || !/^[a-f0-9]{32}$/.test(value.correlation)
@@ -33,7 +33,7 @@ export function decodeServerTrace(value: unknown): ServerTrace | null {
   for (const [phase, total] of Object.entries(value.totals)) if (!serverPhases.includes(phase as typeof serverPhases[number])
     || !object(total) || !keys(total, ['ms','count']) || !number(total.ms) || !count(total.count)) return null;
   for (const [key, item] of Object.entries(value.values)) if (!traceValues.includes(key as typeof traceValues[number]) || !count(item)) return null;
-  for (const [key, maximum] of [['checkpointPath', 3], ['actionKind', 7], ['responseAccepted', 1], ['duplicate', 1], ['predecessorDropped', 1]] as const)
+  for (const [key, maximum] of [['actionKind', 7], ['responseAccepted', 1], ['duplicate', 1], ['predecessorDropped', 1]] as const)
     if (value.values[key] !== undefined && (value.values[key] as number) > maximum) return null;
   const write = value.write;
   if (!keys(write, ['status','completedMs'], ['queueMs','durationMs'])

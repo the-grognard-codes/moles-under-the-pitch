@@ -6,7 +6,6 @@ import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,13 +34,12 @@ class ComputerPolicyRecoveryTest {
 
 	@Test void acceptedPolicyStateAndEngineActionCheckpointTogetherAndExactRetriesDoNotAdvanceEither() throws Exception {
 		BogrukEngineFixture fixture = new BogrukEngineFixture("human", "orc", 42);
-		MemoryRecovery recovery = new MemoryRecovery(fixture.document.matchId, fixture.session.recoveryArtifact());
+		CompactApplicationFixture recovery = new CompactApplicationFixture();
+		recovery.seed(fixture.session);
 		MatchService matches = mock(MatchService.class);
 		when(matches.load("away", fixture.document.matchId)).thenReturn(new MatchService.Result(fixture.document, false));
-		when(matches.loadForSetup("away", fixture.document.matchId)).thenReturn(new MatchService.Result(fixture.document, false));
 		when(matches.load("home", fixture.document.matchId)).thenReturn(new MatchService.Result(fixture.document, false));
-		when(matches.loadForSetup("home", fixture.document.matchId)).thenReturn(new MatchService.Result(fixture.document, false));
-		SetupApplication application = new SetupApplication(fixture.server, matches, recovery, true, true);
+		SetupApplication application = recovery.application(fixture.server, matches);
 		JsonObject initial = application.handleComputerWithOutcome("away", load(fixture)).response().get("state").asObject();
 		JsonObject prompt = initial.get("prompt").asObject();
 		assertEquals("away", prompt.getString("actor", null));
@@ -52,27 +50,26 @@ class ComputerPolicyRecoveryTest {
 		JsonObject malformed = JsonObject.readFrom(request.toString());
 		malformed.get("computerDecision").asObject().get("nextPolicyState").asObject().set("actions", 257);
 		assertEquals("INVALID_REQUEST", application.handleComputerWithOutcome("away", malformed).response().getString("code", null));
-		assertEquals(1, recovery.record.generation);
+		assertEquals(1, recovery.row(fixture.document.matchId).generation());
 		JsonObject accepted = application.handleComputerWithOutcome("away", request).response();
 		assertEquals("ACCEPTED", accepted.getString("code", null));
 		JsonObject memory = accepted.get("state").asObject().get("computer").asObject().get("policyState").asObject();
 		assertTrue(memory.getBoolean("mistakeUsed", false));
 		assertEquals(1, memory.getInt("actions", -1));
-		assertEquals(2, recovery.record.generation);
+		assertEquals(2, recovery.row(fixture.document.matchId).generation());
 		JsonObject duplicate = application.handleComputerWithOutcome("away", request).response();
 		assertTrue(duplicate.getBoolean("duplicate", false));
 		assertEquals(memory, duplicate.get("state").asObject().get("computer").asObject().get("policyState"));
-		assertEquals(2, recovery.record.generation);
-		SetupApplication restarted = new SetupApplication(fixture.server, matches, recovery, true, true);
+		assertEquals(2, recovery.row(fixture.document.matchId).generation());
+		SetupApplication restarted = recovery.application(fixture.server, matches);
 		JsonObject recovered = restarted.handleComputerWithOutcome("away", request).response();
 		assertEquals("ACCEPTED", recovered.getString("code", null));
 		assertTrue(recovered.getBoolean("duplicate", false));
 		JsonObject recoveredMemory = recovered.get("state").asObject().get("computer").asObject().get("policyState").asObject();
 		for (String field : memory.names()) assertEquals(memory.get(field), recoveredMemory.get(field), field);
-		assertEquals(2, recovery.record.generation);
+		assertEquals(2, recovery.row(fixture.document.matchId).generation());
 		JsonObject home = restarted.handle("home", load(fixture)).get("state").asObject();
 		assertNull(home.get("computer"));
-		assertFalse(restarted.transcriptPage(fixture.document.matchId, 0, 8).toString().contains("computerDecision"));
 
 		int revision = recovered.get("state").asObject().getInt("revision", -1);
 		JsonObject save = load(fixture).set("operation", "saveRequest").set("requestId", "human-save").add("expectedRevision", revision);
@@ -85,7 +82,7 @@ class ComputerPolicyRecoveryTest {
 		assertEquals("INVALID_REQUEST", restarted.handleComputerWithOutcome("away", rewrite).response().getString("code", null));
 		JsonObject suspended = restarted.handleComputerWithOutcome("away", acceptSave).response();
 		assertEquals("SUSPENDED", suspended.get("state").asObject().get("saveResume").asObject().getString("status", null));
-		SetupApplication resumedApplication = new SetupApplication(fixture.server, matches, recovery, true, true);
+		SetupApplication resumedApplication = recovery.application(fixture.server, matches);
 		JsonObject savedView = resumedApplication.handleComputerWithOutcome("away", load(fixture)).response().get("state").asObject();
 		for (String field : memory.names()) assertEquals(memory.get(field), savedView.get("computer").asObject().get("policyState").asObject().get(field), field);
 		JsonObject resume = load(fixture).set("operation", "resumeRequest").set("requestId", "human-resume").add("expectedRevision", revision);
@@ -96,9 +93,9 @@ class ComputerPolicyRecoveryTest {
 		JsonObject active = resumedApplication.handleComputerWithOutcome("away", acceptResume).response();
 		assertEquals("ACTIVE", active.get("state").asObject().get("saveResume").asObject().getString("status", null));
 		assertEquals(revision, active.get("state").asObject().getInt("revision", -1));
-		long generation = recovery.record.generation;
+		long generation = recovery.row(fixture.document.matchId).generation();
 		assertTrue(resumedApplication.handleComputerWithOutcome("away", acceptResume).response().getBoolean("duplicate", false));
-		assertEquals(generation, recovery.record.generation);
+		assertEquals(generation, recovery.row(fixture.document.matchId).generation());
 		for (String field : memory.names()) assertEquals(memory.get(field), active.get("state").asObject().get("computer").asObject().get("policyState").asObject().get(field), field);
 	}
 
@@ -114,13 +111,4 @@ class ComputerPolicyRecoveryTest {
 				.add("actions", 1).add("mistakeUsed", true).add("plan", JsonValue.NULL));
 	}
 
-	private static final class MemoryRecovery implements RecoveryRepository {
-		Record record;
-		MemoryRecovery(String id, String artifact) { record = new Record(id, 1, artifact); }
-		@Override public Record find(String matchId) { return record; }
-		@Override public boolean save(Record next, long generation) {
-			if (record.generation != generation) return false;
-			record = next; return true;
-		}
-	}
 }

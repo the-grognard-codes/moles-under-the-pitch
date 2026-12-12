@@ -228,9 +228,25 @@ test('interrupted compact DDL refuses cleanup before the server is stopped', () 
   }
 });
 
+test('marker fourteen clears compact games and rejects a mismatched retired table', () => {
+  const f = fixture(); f.state.marker = '14';
+  f.state.inventory = f.state.inventory.split('\n').filter(line => !line.startsWith('ffb_match_recovery\t')).join('\n');
+  for (const name of ['ffb_v2_skill_use_preferences', 'compact_chat', 'compact_record', 'compact_receipt', 'compact_state']) {
+    f.state.inventory += `\n${name}\tInnoDB`;
+    f.rows[name] = '1';
+  }
+  const mismatched = f.state.inventory + '\nffb_match_recovery\tInnoDB';
+  const result = f.invoke(true);
+  assert.equal(result.compact_state, '0');
+  assert.equal(result.ffb_match_recovery, undefined);
+  assert.equal(f.rows.ffb_v2_skill_use_preferences, '1');
+  f.state.inventory = mismatched;
+  assert.throws(() => f.invoke(), /REVIEW_TABLES_MISMATCH/);
+});
+
 test('rejects a future marker before stopping the server or deleting rows', () => {
   const f = fixture();
-  f.state.marker = '14';
+  f.state.marker = '15';
   assert.throws(() => f.invoke(true), /REVIEW_SCHEMA_MISMATCH/);
   assert.ok(f.operations.every(({ args, input }) => args[0] !== 'stop' && !input?.includes('DELETE')));
 });

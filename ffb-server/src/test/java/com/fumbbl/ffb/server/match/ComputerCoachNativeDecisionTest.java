@@ -188,11 +188,11 @@ class ComputerCoachNativeDecisionTest {
     }
 
     private void assertRejectedWithoutMutation(BogrukEngineFixture fixture, JsonObject view, String action) {
-        String before = fixture.session.recoveryArtifact();
+        String before = fixture.session.snapshot();
         MatchService.Failure failure = assertThrows(MatchService.Failure.class,
             () -> fixture.session.apply("away", actionRequest(fixture, view, action, "over-limit")));
         assertEquals("INVALID_OPTION", failure.code);
-        assertEquals(before, fixture.session.recoveryArtifact(), "Rejected adjustment changes no state, revision, history or event");
+        assertEquals(before, fixture.session.snapshot(), "Rejected adjustment changes no state, revision, history or event");
     }
     @Test void genericLimitEndsAChargeActivationWithoutStartingANormalTurn() throws Exception {
         BogrukEngineFixture fixture = kickoffFixture(KickoffResult.CHARGE);
@@ -255,12 +255,12 @@ class ComputerCoachNativeDecisionTest {
         assertFalse(role.equals(result.get("state").asObject().getString("actor", null)), "Forced native turn end advances the coach");
     }
 
-    private void fillDecisionBudget(BogrukEngineFixture fixture, JsonObject view) {
-        JsonArray events = new JsonArray();
-        events.add(new JsonObject().add("kind", "START").add("state", view));
-        JsonObject recorded = new JsonObject().add("kind", "ACTION").add("state", view);
-        for (int i = 0; i < DecisionLimit.MAX_DECISIONS - 1; i++) events.add(recorded);
-        fixture.session.restoreDecisionLimit(events);
+    private void fillDecisionBudget(BogrukEngineFixture fixture, JsonObject view) throws ReflectiveOperationException {
+        Field field = SetupSession.class.getDeclaredField("decisionLimit");
+        field.setAccessible(true);
+        DecisionLimit limit = (DecisionLimit) field.get(fixture.session.engine());
+        limit.recorded("START", view);
+        limit.restoreSnapshot(limit.snapshot().set("decisions", DecisionLimit.MAX_DECISIONS - 1));
     }
 
     private JsonObject request(BogrukEngineFixture fixture, JsonObject view, JsonObject outcome, String id) {
@@ -416,6 +416,6 @@ class ComputerCoachNativeDecisionTest {
     private GameState nativeState(BogrukEngineFixture fixture) throws Exception {
         Field field = SetupSession.class.getDeclaredField("state");
         field.setAccessible(true);
-        return (GameState) field.get(fixture.session);
+        return (GameState) field.get(fixture.session.engine());
     }
 }

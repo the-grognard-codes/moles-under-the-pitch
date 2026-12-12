@@ -7,7 +7,8 @@ const migrations = [
   [10, '010-computer-job-availability.sql'],
   [11, '011-expired-match-acknowledgement.sql'],
   [12, '012-compact-match.sql'],
-  [13, '013-compact-playable-until.sql']
+  [13, '013-compact-playable-until.sql'],
+  [14, '014-retire-match-recovery.sql']
 ];
 
 export const reviewSchemaMarker = String(migrations.at(-1)[0]);
@@ -24,6 +25,7 @@ export const compactTables = Object.freeze(['compact_chat', 'compact_receipt', '
 
 const gameTables = readFileSync(new URL('../ffb-server/src/main/resources/local-schema/game-tables.txt', import.meta.url),
   'utf8').trim().split(/\r?\n/);
+const retiredRecoveryTables = ['ffb_match_recovery_journal', 'ffb_match_recovery'];
 const nativeGames = ['ffb_games_serialized', 'ffb_games_info'];
 const retainedTables = [
   'ffb_local_schema', 'ffb_saved_teams', 'ffb_v2_account', 'ffb_v2_identity',
@@ -43,10 +45,12 @@ export function reviewMatchInventory(marker, inventory, { provision = false } = 
   const names = inventory.map(([name]) => name);
   const gamesForSchema = gameTables.filter(name => {
     if (compactTables.includes(name)) return version >= 12;
-    if (name === 'ffb_match_recovery_journal') return version >= 9;
     if (nativeGames.includes(name)) return (provision || version >= 12) && names.includes(name);
     return true;
   });
+  // Keep the historical clear order for copies that have not retired recovery storage.
+  if (version < 14) gamesForSchema.splice(version >= 12 ? compactTables.length : 0, 0,
+    ...(version >= 9 ? retiredRecoveryTables : retiredRecoveryTables.slice(1)));
   if (provision) gamesForSchema.unshift('ffb_v2_match_members');
   if (!provision && version < 12) retainedForSchema.push(...nativeGames.filter(name => names.includes(name)));
   const expected = [...gamesForSchema, ...retainedForSchema];

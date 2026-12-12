@@ -713,7 +713,7 @@ test('observer correlates wire data and changed DOM while ignoring stale dice', 
   } finally { await browser.close(); }
 });
 
-test('hosted replay seeks, steps and pages the same match through legacy and compact ranges', async t => {
+test('hosted replay seeks, steps and pages format-4 records at desktop and mobile sizes', async t => {
   const fixture = JSON.parse(await readFile(new URL('../../browser-client/test/fixtures/match-format-4.json', import.meta.url)));
   const { revision: _revision, matchId: _id, players, passing, kickoff, blockContext, kickPreview, ...facts } = fixture.initialKeyframe.view;
   const names = { homeName: 'Home Eleven', awayName: 'Away Eleven', players: { 'home-player': 'Ada', 'away-player': 'Bert' } };
@@ -721,7 +721,6 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
     { ...players[0], id: 'home-playerR1', number: 9, x: 12, y: 6 },
     { ...players[0], id: 'home-teamRiotous0', number: 10, x: 13, y: 6 },
   ];
-  const addedNames = { 'home-playerR1': 'Ada', 'home-teamRiotous0': 'RiotousRookie #0' };
   const weather = { headline: 'Pouring Rain', reason: 'Weather rules supplied by the server.' };
   const kickoffText = { headline: 'Weather Change', reason: 'Kickoff rules supplied by the server.' };
   const catalogue = codes => Object.fromEntries(codes.map(code => [code, { headline: code, reason: 'Rules text' }]));
@@ -737,37 +736,30 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
     ...(revision === finalRevision && { phase: 'FULL_TIME', decisionKind: 'none', homeScore: 1 }) }));
   const kind = revision => revision === 0 ? 'START' : revision === finalRevision ? 'FULL_TIME' : 'ACTION';
   const actor = revision => revision < 32 ? 'home' : 'away';
-  const decision = (revision, compact) => revision === 0 ? null : {
+  const decision = revision => revision === 0 ? null : {
     operation: revision === finalRevision ? 'concede' : 'action',
     ...(revision === 39 && { logPresentation: { version: 1, action: {
       kind: 'throwTeamMate', playerId: 'away-player', target: null,
-      ...(compact ? { description: ['Throw ', { playerId: 'home-playerR1' }, ' into an open square'] }
-        : { label: 'Throw Ada into an open square' }),
+      description: ['Throw ', { playerId: 'home-playerR1' }, ' into an open square'],
     }, movement: null } }),
   };
-  const outcomes = (revision, compact) => revision === 32 || revision === 39 || revision === 40 ? [{ commandNr: revision,
+  const outcomes = revision => revision === 32 || revision === 39 || revision === 40 ? [{ commandNr: revision,
     reportList: { reports: [{ reportId: 'dodgeRoll', playerId: 'home-player', roll: revision === 39 ? 2 : 4, minimumRoll: 3, successful: revision !== 39 }] },
     ...(revision === 39 && { matchAnnouncements: { version: 1, events: [
       { kind: 'turnover', team: 'home', half: 1, turn: 1,
-        ...(compact ? { cause: [{ sameNamePlayerIds: ['home-player', 'home-playerR1'] }, ' failed to dodge.'] }
-          : { reason: 'Ada failed to dodge.' }) },
+        cause: [{ sameNamePlayerIds: ['home-player', 'home-playerR1'] }, ' failed to dodge.'] },
       { kind: 'kickoff', team: 'away', half: 1, turn: 1, teamSpecific: false, code: 'WEATHER_CHANGE',
-        ...(!compact && kickoffText), weather: { code: 'POURING_RAIN', ...(!compact && weather) } },
-      { kind: 'weather', team: 'away', half: 1, turn: 1, code: 'POURING_RAIN', ...(!compact && weather) },
+        weather: { code: 'POURING_RAIN' } },
+      { kind: 'weather', team: 'away', half: 1, turn: 1, code: 'POURING_RAIN' },
     ] } }),
   }] : [];
   const compactRecords = views.map(({ matchId, revision, players, ...sections }) => ({
     formatVersion: 4, matchId, revision, kind: kind(revision),
     actor: revision ? { side: actor(revision), teamId: `${matchId}:${actor(revision)}` } : null,
-    at: 100 + revision, decision: decision(revision, true), outcomes: outcomes(revision, true), presentation: [],
+    at: 100 + revision, decision: decision(revision), outcomes: outcomes(revision), presentation: [],
     patch: { baseRevision: revision ? revision - 1 : null, sections, removeSections: [], players, removePlayers: [],
       ...((revision === 0 || revision === 39) && { playerOrder: players.map(player => player.id) }) },
   }));
-  const transcript = views.map(view => ({ index: view.revision, revision: view.revision, kind: kind(view.revision),
-    actor: view.revision ? actor(view.revision) : 'system', at: 100 + view.revision, decision: decision(view.revision, false), native: outcomes(view.revision, false),
-    state: { ...view, projectionVersion: 4, callerRole: 'home', homeTeamName: names.homeName, awayTeamName: names.awayName,
-      actions: [], prompt: null, players: view.players.map(player => ({ ...player, name: names.players[player.id] ?? addedNames[player.id] })) } }));
-
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://local').pathname;
     if (path === '/firebase-web-config.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(configurationScript(resolveEnvironment(['--environment', 'local-dev']))); return; }
@@ -781,9 +773,8 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
     || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined) });
   const parity = [];
   try {
-    for (const { formatVersion, indexed } of [{ formatVersion: 3, indexed: true }, { formatVersion: 4, indexed: true },
-      { formatVersion: 3, indexed: false }]) await t.test(indexed ? `format ${formatVersion}` : 'older format 3 server', async () => {
-      const context = await browser.newContext({ reducedMotion: 'reduce' });
+    for (const viewport of [{ width: 1440, height: 1080 }, { width: 390, height: 844 }]) await t.test(`${viewport.width}px`, async () => {
+      const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
       const requests = [], errors = [];
       const historyRequests = () => requests.filter(request => ['matchRecordPage', 'matchTranscript'].includes(request.type));
       try {
@@ -795,27 +786,21 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
           const send = message => socket.send(JSON.stringify({ version: 2, type: request.type, requestId: request.requestId, code: 'ACCEPTED', ...message }));
           if (request.type === 'authenticate') send({ type: 'authentication', accountId: accounts[0] });
           if (request.type === 'matchResult') {
-            if (!indexed && request.includeHistory) { send({ code: 'INVALID_REQUEST', result: null, event: null }); return; }
-            if (indexed) {
-              assert.equal(request.operation, 'load');
-              assert.equal(request.includeHistory, true);
-            }
+            assert.equal(request.operation, 'load');
+            assert.equal(request.includeHistory, true);
             const catalog = 'bb2025-exhibition-2026-09-25.1';
-            const record = transcript[request.index];
-            const event = record ? { revision: record.revision, kind: record.kind, state: record.state } : null;
-            send({ event, result: { formatVersion, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: catalog,
+            send({ event: null, result: { formatVersion: 4, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: catalog,
               presetId: 'exhibition-1150', presetVersion: catalog, matchId, homeScore: 1, awayScore: 0, finalRevision, eventCount: total },
-            ...(indexed && { history: { turns, homeName: names.homeName, awayName: names.awayName,
-              ...(formatVersion === 4 && { players: names.players, announcements }) } }) });
+              history: { turns, ...names, announcements } });
           }
           if (request.type === 'matchChat') send({ matchId, duplicate: false, page: { formatVersion: 1, from: 0, next: 0, total: 0, messages: [] } });
-          if (request.type === 'matchTranscript' || request.type === 'matchRecordPage') {
+          if (request.type === 'matchRecordPage') {
             const anchor = request.target === undefined ? undefined : request.target - request.target % 32;
             const from = anchor === undefined ? request.from : anchor + 1;
             // Deliberately shorten compact responses to exercise continuation across the byte cap.
-            const next = Math.min(total, from + Math.min(request.limit, formatVersion === 4 ? 4 : 8));
-            send({ matchId, page: { formatVersion: formatVersion === 4 ? 4 : 2, from, next, total,
-              records: (formatVersion === 4 ? compactRecords : transcript).slice(from, next),
+            const next = Math.min(total, from + Math.min(request.limit, 4));
+            send({ matchId, page: { formatVersion: 4, from, next, total,
+              records: compactRecords.slice(from, next),
               ...(anchor !== undefined && { keyframe: { formatVersion: 4, view: views[anchor] } }) } });
           }
         }));
@@ -825,9 +810,7 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
         await page.getByLabel('Final score').waitFor();
         const turnsSelect = page.locator('.replay-seek select').first();
         const turnOptions = await turnsSelect.locator('option').allTextContents();
-        assert.deepEqual(turnOptions, indexed
-          ? ['Match start', 'Half 1 · Home Eleven turn 1', 'Half 1 · Away Eleven turn 1', 'Half 1 · Away Eleven turn 2']
-          : ['Match start']);
+        assert.deepEqual(turnOptions, ['Match start', 'Half 1 · Home Eleven turn 1', 'Half 1 · Away Eleven turn 1', 'Half 1 · Away Eleven turn 2']);
         assert.equal(historyRequests().length, 0, 'opening a result does not scan its transcript');
         await page.getByLabel('Event', { exact: true }).fill('40');
         await page.getByRole('button', { name: 'Seek', exact: true }).click();
@@ -849,12 +832,6 @@ test('hosted replay seeks, steps and pages the same match through legacy and com
         const readCount = historyRequests().length;
         await page.getByRole('button', { name: 'Next', exact: true }).click();
         await page.getByRole('heading', { name: 'Event 41 of 96: ACTION' }).waitFor();
-        if (!indexed) {
-          assert.equal(historyRequests().length, readCount);
-          assert.ok((await turnsSelect.locator('option').count()) > 1, 'older servers offer the turns in the loaded window');
-          assert.deepEqual(errors, []);
-          return;
-        }
         assert.equal(historyRequests().length, readCount, 'forward stepping uses the prefetched window');
         await page.getByRole('button', { name: 'Earlier log events' }).click();
         await page.getByText('25 to 32 of 41').waitFor();

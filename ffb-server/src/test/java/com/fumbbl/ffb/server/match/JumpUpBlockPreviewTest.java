@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class JumpUpBlockPreviewTest {
     @Test void forecastsBothLegalTargetsWithoutMutatingThePronePlayerOrConsumingDice() throws Exception {
         Roundup5NativeActionsTest.Scenario scenario = scenario();
-        String before = scenario.fixture.session.recoveryArtifact();
+        String before = scenario.fixture.session.snapshot();
         JsonObject ready = scenario.view();
         JsonObject preview = ready.get("blockPreview") == null ? null : ready.get("blockPreview").asObject();
         assertNotNull(preview, "Legal Jump Up blocks must offer native block dice and assist guidance");
@@ -35,7 +35,7 @@ class JumpUpBlockPreviewTest {
         assertFalse(first.get("highlight").asObject().get("defensiveAssists").asArray().isEmpty());
         assertNotEquals(first.get("highlight"), second.get("highlight"));
         assertEquals(PlayerState.PRONE, scenario.game.getFieldModel().getPlayerState(scenario.attacker).getBase());
-        assertEquals(before, scenario.fixture.session.recoveryArtifact(), "Projection must not change native state, reports, or dice queues");
+        assertEquals(before, scenario.fixture.session.snapshot(), "Projection must not change native state, reports, or dice queues");
         String other = "home".equals(scenario.role) ? "away" : "home";
         assertNull(scenario.fixture.session.reply("load", "ACCEPTED", false, other).get("state").asObject().get("blockPreview"));
         JsonObject spectator = scenario.fixture.session.spectatorView();

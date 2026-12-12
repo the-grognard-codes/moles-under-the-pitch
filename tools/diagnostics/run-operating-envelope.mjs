@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { cpus, totalmem, release } from 'node:os';
 import { createHash } from 'node:crypto';
-import { gunzipSync } from 'node:zlib';
 import { reviewMountSource } from '../review-mount-source.mjs';
 import { envelopeLocalStack } from './envelope-local-stack.mjs';
 
@@ -26,14 +25,12 @@ const manifest = {
 };
 writeFileSync(resolve(directory, 'manifest.json'), JSON.stringify(manifest, null, 2));
 const resourceSamples = [];
-const seedFile = resolve(process.env.ENVELOPE_SEED_FILE ?? '.tools/envelope-seed.json');
-if (!existsSync(seedFile)) writeFileSync(seedFile, gunzipSync(readFileSync('ffb-server/src/test/resources/operating-envelope/synthetic-turn.json.gz')));
 manifest.toolchain = JSON.parse(readFileSync('tools/target-build-toolchain.json', 'utf8'));
 manifest.sourceHashes = Object.fromEntries([
   'ffb-server/src/test/java/com/fumbbl/ffb/server/match/OperatingEnvelopeTest.java',
   'ffb-server/src/test/java/com/fumbbl/ffb/server/match/EnvelopeDatabaseProxy.java',
   'ffb-server/src/test/java/com/fumbbl/ffb/server/local/EnvelopeTransportProbe.java',
-  'ffb-server/src/test/resources/operating-envelope/synthetic-turn.json.gz',
+  'ffb-server/src/test/java/com/fumbbl/ffb/server/match/JdbcMatchTestSeed.java',
   'tools/diagnostics/run-operating-envelope.mjs', 'tools/diagnostics/summarize-operating-envelope.mjs',
   'tools/diagnostics/envelope-local-stack.mjs',
 ].map(path => [path, createHash('sha256').update(readFileSync(path)).digest('hex')]));
@@ -43,7 +40,7 @@ let timer;
 try {
   const env = { ...process.env, ENVELOPE_TEST_URL: `jdbc:mariadb://127.0.0.1:${databasePort}/ffb_envelope_test`,
     ENVELOPE_TEST_PASSWORD: readFileSync(reviewMountSource(db, '/run/secrets/db_root_password'), 'utf8').trim(),
-    ENVELOPE_TEST_OUTPUT: resolve(directory, 'measurement.json'), ENVELOPE_SEED_FILE: seedFile };
+    ENVELOPE_TEST_OUTPUT: resolve(directory, 'measurement.json') };
   const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tools/target-build.ps1', 'test', '-Module', 'ffb-server', '-Test', 'OperatingEnvelopeTest'], { env, stdio: 'inherit', windowsHide: true });
   timer = setInterval(() => {
     const pidFile = resolve(directory, 'java-pid.txt'); if (!existsSync(pidFile)) return;

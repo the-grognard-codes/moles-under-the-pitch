@@ -14,7 +14,7 @@ import java.util.Scanner;
 import java.util.Set;
 /** Versioned migrations for the dedicated local database; never deletes existing data. */
 public class LocalSchema {
-	public static final int CURRENT_VERSION = 13;
+	public static final int CURRENT_VERSION = 14;
 
 	/** Startup verifies the separately provisioned V2 schema without migrating existing data. */
 	public void initialize(DbConnectionManager manager) throws SQLException {
@@ -43,7 +43,6 @@ public class LocalSchema {
 			if (schemaVersion(statement) != CURRENT_VERSION) throw new SQLException("Browser startup requires a separately migrated schema version " + CURRENT_VERSION + " database");
 			verifySavedTeams(connection);
 			verifyCompletedMatches(connection);
-			verifyRecovery(connection, true);
 			verifyMarker6(connection);
 		}
 	}

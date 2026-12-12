@@ -81,7 +81,7 @@ final class StorageAcceptanceWorkload {
 					}
 					if (revision > 0) tails.add(probe.control(() -> application.residentCatchupTailMetrics(id)));
 					// Evict only volatile state, then time the next authorized socket load through native installation.
-					probe.control(() -> { application.releaseEngine(id); return null; });
+					probe.control(() -> { application.release(id); return null; });
 					view = wire.accepted(actor, wire.setup(id, "load").set("requestId", stage + "-restore-" + revision))
 						.get("state").asObject();
 					assertEquals(revision, view.getInt("revision", -1));
@@ -230,7 +230,7 @@ final class StorageAcceptanceWorkload {
 			}
 			probe.control(() -> {
 				boundary.rewind(id, prior);
-				application.releaseEngine(id);
+				application.release(id);
 				return null;
 			});
 			for (Client coach : List.of(actor, peer)) {

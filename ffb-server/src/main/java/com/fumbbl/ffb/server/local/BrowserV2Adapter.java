@@ -110,7 +110,6 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			else dispatcher.changed(id, state, publication.saveResumeChanged());
 			publisher.publish(id, null, state);
 		});
-		setup.drainStoppedMatches().forEach((id, code) -> publisher.publishStopped(id, null, code));
 	}
 
 	@Override public synchronized void receive(BrowserConnection connection, String text) {
@@ -392,8 +391,6 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					player = false;
 					spectatorTranscript(connection, principal, id);
 				}
-				if (!compact && revision > 8193 && !(publisher.usesLiveTranscript(connection) && setup.usesCompactStorage(id)))
-					throw new IllegalArgumentException();
 				JsonObject page;
 				if (seek) page = setup.seekMatchRecords(id, revision, limit);
 				else if (compact) page = setup.matchRecordPage(id, revision, limit);
@@ -649,7 +646,6 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			// Only correlated chunks before READY form an authoritative snapshot, including an empty list.
 			if (watch) dispatcher.jobs(activeMatches, id);
 			JsonObject ready = computerResponse(id, "READY");
-			if (suspension && inventory.inventoryPending()) ready.add("inventoryPending", true);
 			send(connection, ready);
 			if (!watch) dispatcher.jobs(activeMatches, null);
 		} else if (type == BrowserV2RequestType.SETUP) {
@@ -829,9 +825,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		if (document.lifecycle != MatchDocument.Lifecycle.COMPLETED) { preparationCompletedAt.remove(connection); return false; }
 		Long completedAt = preparationCompletedAt.get(connection);
 		if (completedAt == null) {
-			completedAt = clock.millis();
-			var compactTime = setup.compactCompletedAt(document);
-			completedAt = compactTime.isPresent() ? compactTime.getAsLong() : matches.openHistory(document).completedAt().orElse(completedAt);
+			completedAt = setup.completedAt(document);
 			preparationCompletedAt.put(connection, completedAt);
 		}
 		if (clock.millis() - completedAt < 15 * 60 * 1000L) return false;

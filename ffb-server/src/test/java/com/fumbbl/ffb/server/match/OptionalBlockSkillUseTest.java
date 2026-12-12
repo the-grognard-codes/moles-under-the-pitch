@@ -326,9 +326,9 @@ class OptionalBlockSkillUseTest {
 		return false;
 	}
 
-	private GameState state(SetupSession session) throws Exception {
+	private GameState state(CompactSessionFixture session) throws Exception {
 		Field field = SetupSession.class.getDeclaredField("state");
 		field.setAccessible(true);
-		return (GameState) field.get(session);
+		return (GameState) field.get(session.engine());
 	}
 }

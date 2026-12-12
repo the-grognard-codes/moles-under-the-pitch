@@ -17,12 +17,9 @@ import com.fumbbl.ffb.server.step.bb2025.block.StepEndBlocking;
 import com.fumbbl.ffb.util.UtilBox;
 
 import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonValue;
 
 import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 
 import org.junit.jupiter.api.Test;
 
@@ -71,14 +68,9 @@ class NativeRuleFlowTest {
             JsonObject view = fixture.session.reply("load", "ACCEPTED", false, role).get("state").asObject();
             JsonObject square = action(view, "hitAndRun");
             assertNotNull(square, "Hit and Run must offer a selectable destination: " + view.get("actions"));
-            JsonObject legacy = JsonObject.readFrom(fixture.session.recoveryArtifact());
-            for (String seat : new String[] { "homeView", "awayView" })
-                legacy.get("payload").asObject().get(seat).asObject().set("actions", new JsonArray());
-            StringBuilder checksum = new StringBuilder();
-            for (byte value : MessageDigest.getInstance("SHA-256").digest(legacy.get("payload").toString().getBytes(StandardCharsets.UTF_8)))
-                checksum.append(String.format("%02x", value & 255));
-            legacy.set("sha256", checksum.toString());
-            SetupSession restored = new SetupSession(fixture.server, fixture.document, legacy.toString());
+            var checkpoint = JsonObject.readFrom(fixture.session.snapshot());
+            assertNull(checkpoint.get("recordedView").asObject().get("actions"));
+            var restored = fixture.session.restore(checkpoint.toString());
             JsonObject resumed = restored.reply("load", "ACCEPTED", false, role).get("state").asObject();
             assertNotNull(action(resumed, "hitAndRun"));
             JsonObject declined = restored.apply(role, fixture.request("action", "decline-hit-run", resumed)
@@ -115,7 +107,7 @@ class NativeRuleFlowTest {
             assertFalse(JsonValue.valueOf(oldStun.getId()).equals(value.asObject().get("sourcePlayerId")));
         place(game, newStun, 6, 8, PlayerState.STUNNED);
         view = fixture.session.reply("load", "ACCEPTED", false, view.getString("actor", null)).get("state").asObject();
-        SetupSession restored = new SetupSession(fixture.server, fixture.document, fixture.session.recoveryArtifact());
+        CompactSessionFixture restored = fixture.session.restart();
         JsonObject restoredView = restored.reply("load", "ACCEPTED", false, view.getString("actor", null)).get("state").asObject();
         JsonObject end = action(restoredView, "endTurn");
         JsonObject after = restored.apply(restoredView.getString("actor", null), fixture.request("action", "own-end", restoredView)
@@ -135,7 +127,7 @@ class NativeRuleFlowTest {
         return endTurn(fixture, fixture.session, view, id);
     }
 
-    private JsonObject endTurn(SetupSessionMovementTest.Fixture fixture, SetupSession session, JsonObject view, String id) {
+    private JsonObject endTurn(SetupSessionMovementTest.Fixture fixture, CompactSessionFixture session, JsonObject view, String id) {
         view = session.reply("load", "ACCEPTED", false, view.getString("actor", null)).get("state").asObject();
         return session.apply(view.getString("actor", null), fixture.request("action", id, view)
             .add("actionId", action(view, "endTurn").get("id"))).get("state").asObject();
@@ -152,9 +144,9 @@ class NativeRuleFlowTest {
         game.getFieldModel().setPlayerState(player, new PlayerState(base).changeActive(true));
     }
 
-    private GameState nativeState(SetupSession session) throws Exception {
+    private GameState nativeState(CompactSessionFixture session) throws Exception {
         Field field = SetupSession.class.getDeclaredField("state");
         field.setAccessible(true);
-        return (GameState) field.get(session);
+        return (GameState) field.get(session.engine());
     }
 }

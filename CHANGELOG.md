@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Game Log pages support matches beyond 8,192 decisions for all viewers.
+
 - Advance the drive counter only once when a halftime touchdown pauses for Secret Weapon send-offs.
 
 - New matches use format-4 storage for live play, recovery and replay. The cutover clears previous matches and preserves coach accounts, memberships, teams and settings.

@@ -283,7 +283,7 @@ test('foreign saved-team content is rejected even on uncertain save responses', 
 });
 
 test('participant result reads retain match correlation and reject foreign replay content', async () => {
-  const metadata = { formatVersion: 1, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: 'bb2025-human-2026-09-08.1',
+  const metadata = { formatVersion: 4, engineVersion: 'ffb-3.4.0-bb2025-m3d.1', ruleset: 'BB2025', catalogVersion: 'bb2025-human-2026-09-08.1',
     presetId: 'human-exhibition-1150', presetVersion: 'bb2025-human-2026-09-08.1', matchId: match, homeScore: 1, awayScore: 0, finalRevision: 2, eventCount: 3 };
   const accepted = fixture(); const socket = await accepted.connect();
   const requestId = accepted.client.request('matchResult', { operation: 'load', matchId: match });

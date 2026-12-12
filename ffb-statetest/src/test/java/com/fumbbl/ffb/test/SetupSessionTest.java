@@ -1,5 +1,8 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SetupSession;
+
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonValue;
@@ -7,7 +10,6 @@ import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.server.match.FrozenTeam;
 import com.fumbbl.ffb.server.match.MatchDocument;
 import com.fumbbl.ffb.server.match.MatchService;
-import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 import com.fumbbl.ffb.server.team.bb2025.TeamValidation;
@@ -25,6 +27,7 @@ import java.nio.file.Paths;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -47,7 +50,7 @@ class SetupSessionTest {
 		FrozenTeam away = new FrozenTeam(UUID.randomUUID().toString(), 1, "away", orcDraft, orc.total, orc.skillPoints, catalog);
 		MatchDocument document = new MatchDocument(UUID.randomUUID().toString(), 3, "away", MatchDocument.Lifecycle.ACTIVATED,
 			new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away));
-		SetupSession session = new SetupSession(new TestServer().getServer(), document, -2);
+		CompactSessionFixture session = new CompactSessionFixture(new TestServer().getServer(), document, -2, false, false);
 		JsonObject initial = view(session);
 		assertEquals("coin", initial.get("prompt").asObject().getString("kind", null));
 		JsonObject awayView = session.reply("load", "ACCEPTED", false, "away").get("state").asObject();
@@ -73,7 +76,7 @@ class SetupSessionTest {
 		choices(session); assertEquals("SETUP", view(session).getString("phase", null));
 	}
 	@Test void crowdedPitchFixtureUsesEnginePlacementAndFrozenArt() throws Exception {
-		SetupSession session = readySession();
+		CompactSessionFixture session = readySession();
 		JsonObject projection = view(session);
 		JsonObject awayView = session.reply("load", "ACCEPTED", false, "away").get("state").asObject();
 		JsonObject spectatorView = session.spectatorView();
@@ -99,7 +102,7 @@ class SetupSessionTest {
 		assertEquals(new String(Files.readAllBytes(Paths.get("..", "browser-client", "test", "fixtures", "m5c-crowded-players.json")), StandardCharsets.UTF_8), players.toString());
 	}
 	@Test void nativeRouteCanStopAndContinueWithAnotherDeclaration() throws Exception {
-		SetupSession session = readySession(true);
+		CompactSessionFixture session = readySession(true);
 		TestRolls.on(engine(session)).general(1, 1, 3, 3, 3, 3, 3, 3);
 		submit(session, view(session).get("actions").asArray().get(82).asObject());
 		assertEquals("REGULAR", view(session).getString("turnMode", null));
@@ -143,7 +146,7 @@ class SetupSessionTest {
 		assertEquals(view(session).get("players"), session.spectatorView().get("players"));
 	}
 	@Test void nativeRoutePausesForDodgeRerollThenContinuesRemainingSquares() throws Exception {
-		SetupSession session = readySession(true);
+		CompactSessionFixture session = readySession(true);
 		TestRolls.on(engine(session)).general(1, 1, 3, 3, 3, 3, 3, 3);
 		submit(session, view(session).get("actions").asArray().get(82).asObject());
 		assertEquals("REGULAR", view(session).getString("turnMode", null));
@@ -195,7 +198,7 @@ class SetupSessionTest {
 		assertEquals(view(session).get("players"), session.spectatorView().get("players"));
 	}
 	@Test void nativeRouteIncludesBothRushSquaresAndResumesAfterTeamReroll() throws Exception {
-		SetupSession session = readySession(true);
+		CompactSessionFixture session = readySession(true);
 		TestRolls.on(engine(session)).general(1, 1, 3, 3, 3, 3, 3, 3);
 		submit(session, view(session).get("actions").asArray().get(82).asObject());
 		assertEquals("REGULAR", view(session).getString("turnMode", null));
@@ -241,7 +244,7 @@ class SetupSessionTest {
 		assertEquals(view(session).get("players"), session.spectatorView().get("players"));
 	}
 	@Test void nativeRouteAvoidsDodgeWhileManualRiskyRouteRemainsAvailable() throws Exception {
-		SetupSession session = readySession(true);
+		CompactSessionFixture session = readySession(true);
 		TestRolls.on(engine(session)).general(1, 1, 3, 3, 3, 3, 3, 3);
 		submit(session, view(session).get("actions").asArray().get(82).asObject());
 		assertEquals("REGULAR", view(session).getString("turnMode", null));
@@ -287,7 +290,7 @@ class SetupSessionTest {
 		assertTrue(manual.get(2).asObject().getInt("dodge", 0) > 0);
 	}
 	@Test void twelvePlayerRosterMustFieldItsCaptainAndCanCorrectPlacementThroughReserves() throws Exception {
-		SetupSession session = session(12); choices(session);
+		CompactSessionFixture session = session(12); choices(session);
 		JsonObject view = view(session); String actor = view.getString("actor", null);
 		String captain = null, replacement = null;
 		int index = 0;
@@ -308,16 +311,16 @@ class SetupSessionTest {
 		assertEquals("ACCEPTED", session.apply(actor, request(view(session), "confirm")).getString("code", null));
 	}
 	@Test void failedEngineCannotAdvertiseAnAcceptedSnapshotOrRetry() throws Exception {
-		SetupSession session = session(11);
+		CompactSessionFixture session = session(11);
 		java.lang.reflect.Field failed = SetupSession.class.getDeclaredField("failed");
-		failed.setAccessible(true); failed.setBoolean(session, true);
+		failed.setAccessible(true); failed.setBoolean(session.engine(), true);
 		JsonObject response = session.reply("load", "ACCEPTED", true, "home");
 		assertEquals("SESSION_UNAVAILABLE", response.getString("code", null));
 		assertTrue(response.get("state").isNull());
 		assertEquals(false, response.getBoolean("duplicate", true));
 	}
 	@Test void genuinePrematchAndBothSetupsReachKickoffWithoutFixtureDice() throws Exception {
-		SetupSession session = session(11);
+		CompactSessionFixture session = session(11);
 		JsonObject view = view(session);
 		assertEquals("coin", view.get("prompt").asObject().getString("kind", null));
 		choices(session);
@@ -343,11 +346,11 @@ class SetupSessionTest {
 			assertEquals("ACCEPTED", session.apply(role, request(view(session), "confirm")).getString("code", null));
 		}
 		assertEquals("READY_FOR_KICKOFF", view(session).getString("phase", null));
-		assertEquals(26, view(session).getInt("revision", -1));
+		assertEquals(4, view(session).getInt("revision", -1), "Only coach choices and setup confirmations advance the record");
 	}
 
 	@Test void wrongRoleInvalidPlacementAndStaleRequestsDoNotChangeEngineView() throws Exception {
-		SetupSession session = session(11);
+		CompactSessionFixture session = session(11);
 		JsonObject view = view(session), prompt = view.get("prompt").asObject();
 		JsonObject choice = request(view, "choice").add("promptId", prompt.get("id")).add("optionId", "heads");
 		String role = view.getString("actor", null), before = view.toString();
@@ -366,7 +369,7 @@ class SetupSessionTest {
 	}
 
     @Test void kickoffAndBothParticipantsMoveAcrossMultipleTurns() throws Exception {
-        SetupSession session = readySession();
+        CompactSessionFixture session = readySession();
         JsonObject snapshot = view(session);
         JsonObject kick = snapshot.get("actions").asArray().get(90).asObject();
         submit(session, kick);
@@ -412,7 +415,7 @@ class SetupSessionTest {
     }
     @Test void everyKickoffResultCanProgressToRegularTurn() throws Exception {
         for (int total = 2; total <= 12; total++) {
-            SetupSession session = readySession(true);
+            CompactSessionFixture session = readySession(true);
             JsonObject ready = view(session).get("driveTracker").asObject();
             assertEquals("KICK_TARGET", ready.getString("phase", null));
             String receivingRole = ready.getString("receivingRole", null);
@@ -442,13 +445,8 @@ class SetupSessionTest {
         }
     }
     @Test void selectedSolidDefencePlayerCanBeRedeployedAndConfirmed() throws Exception {
-        SetupSession session = readySession();
-        // Start with two players in the lower wide zone so moving a third there
-        // is an invalid final formation, even though nobody enters reserves now.
+        CompactSessionFixture session = readySession();
         var game = engine(session).getGame();
-        var widePlayer = game.getActingTeam().getPlayers()[9];
-        var wideFrom = game.getFieldModel().getPlayerCoordinate(widePlayer);
-        game.getFieldModel().setPlayerCoordinate(widePlayer, new com.fumbbl.ffb.FieldCoordinate(wideFrom.getX(), 12));
         TestRolls.on(engine(session)).general(1, 1, 2, 2, 3);
         submit(session, view(session).get("actions").asArray().get(82).asObject());
         JsonObject pick = null;
@@ -460,32 +458,19 @@ class SetupSessionTest {
         submit(session, actionEnding(session, ":event-confirm"));
         assertEquals("SOLID_DEFENCE", view(session).getString("turnMode", null));
         assertEquals(original, game.getFieldModel().getPlayerCoordinate(game.getPlayerById(playerId)), "Selected players stay on the pitch");
-        JsonObject intoWideZone = null;
-        for (JsonValue offered : view(session).get("actions").asArray()) {
-            JsonObject option = offered.asObject();
-            if ("kickoffMove".equals(option.getString("kind", null)) && option.get("target").asObject().getInt("y", -1) == 13) {
-                intoWideZone = option; break;
-            }
-        }
-        assertTrue(intoWideZone != null);
-        submit(session, intoWideZone);
-        JsonObject invalid = request(view(session), "action").add("actionId", actionEnding(session, ":confirm-solid-defence").get("id"));
-        String before = serialized(session), role = view(session).getString("actor", null);
+        JsonObject move = findAction(session, "kickoffMove");
+        String role = view(session).getString("actor", null);
         int revision = view(session).getInt("revision", -1);
-        JsonObject rejected = session.apply(role, invalid);
-        assertEquals("ILLEGAL_SETUP", rejected.getString("code", null));
-        assertTrue(rejected.get("setupErrors").asArray().size() > 0);
-        assertEquals(revision, rejected.get("state").asObject().getInt("revision", -1));
-        JsonObject retry = session.apply(role, invalid);
-        assertTrue(retry.getBoolean("duplicate", false));
-        assertEquals(rejected.get("setupErrors"), retry.get("setupErrors"));
-        assertEquals(before, serialized(session));
-        submit(session, actionEnding(session, ":" + original.getX() + ":" + original.getY()));
+        submit(session, move);
+        assertEquals(revision, view(session).getInt("revision", -1));
+        assertEquals(original, game.getFieldModel().getPlayerCoordinate(game.getPlayerById(playerId)),
+            "Staged moves do not alter native placement");
         submit(session, actionEnding(session, ":confirm-solid-defence"));
+        assertEquals(revision + 1, view(session).getInt("revision", -1));
         assertTrue(!"SOLID_DEFENCE".equals(view(session).getString("turnMode", null)));
     }
     @Test void selectedChargePlayerCanTakeNativeKickoffTurn() throws Exception {
-        SetupSession session = readySession();
+        CompactSessionFixture session = readySession();
         TestRolls.on(engine(session)).general(1, 1, 5, 5, 3, 3, 3);
         submit(session, view(session).get("actions").asArray().get(82).asObject());
         JsonObject pick = null;
@@ -495,11 +480,8 @@ class SetupSessionTest {
         String role = pick.getString("actor", null);
         String engineBefore = serialized(session);
         assertEquals("ACCEPTED", session.apply(role, toggle).getString("code", null));
-        JsonObject afterSelection = JsonObject.readFrom(serialized(session));
-        assertEquals(1, afterSelection.get("currentStep").asObject().getInt("kickoffAdjustments", -1));
-        afterSelection.get("currentStep").asObject().remove("kickoffAdjustments");
-        assertEquals(JsonObject.readFrom(engineBefore), afterSelection,
-            "Selection only spends the native stage allowance; positions, commands and step progression do not change");
+        assertEquals(1, view(session).getInt("stageSeq", -1));
+        assertEquals(engineBefore, serialized(session), "Selection stages the choice without changing native state");
         String selected = view(session).toString();
         String engineAfter = serialized(session);
         assertTrue(session.apply(role, toggle).getBoolean("duplicate", false));
@@ -514,7 +496,7 @@ class SetupSessionTest {
     }
 
     @Test void skullChoiceCausesOneTurnoverAndRetryConsumesNoDice() throws Exception {
-        SetupSession session = readySession();
+        CompactSessionFixture session = readySession();
         TestRolls.on(engine(session)).general(1, 1, 3, 3, 3, 3, 3, 3);
         submit(session, view(session).get("actions").asArray().get(82).asObject());
         assertEquals("REGULAR", view(session).getString("turnMode", null));
@@ -534,25 +516,21 @@ class SetupSessionTest {
         assertEquals(queued, engine(session).getDiceRoller().getTestRolls().values().stream().mapToInt(java.util.List::size).sum());
     }
 
-    @Test void combinedReplayAndTranscriptBudgetRejectsBeforeAnyEngineMutation() throws Exception {
-        SetupSession session = session(11, true);
-        java.lang.reflect.Field bytes = SetupSession.class.getDeclaredField("replayBytes");
-        bytes.setAccessible(true); bytes.setInt(session, 40 * 1024 * 1024);
-        java.lang.reflect.Field transcriptField = SetupSession.class.getDeclaredField("transcript");
-        transcriptField.setAccessible(true);
-        Object transcript = transcriptField.get(session);
-        java.lang.reflect.Field transcriptBytes = transcriptField.getType().getDeclaredField("bytes");
-        transcriptBytes.setAccessible(true); transcriptBytes.setInt(transcript, 24 * 1024 * 1024);
-        JsonObject snapshot = view(session), prompt = snapshot.get("prompt").asObject();
-        String before = serialized(session);
-        JsonObject command = request(snapshot, "choice").add("promptId", prompt.get("id")).add("optionId", "heads");
-        assertEquals("REPLAY_LIMIT", assertThrows(MatchService.Failure.class,
-            () -> session.apply(prompt.getString("actor", null), command)).code);
-        assertEquals(before, serialized(session));
+    @Test void acceptedDecisionKeepsOnePrivateCheckpointAndASeparatePublicRecord() throws Exception {
+        var session = session(11);
+        var before = view(session);
+        var prompt = before.get("prompt").asObject();
+        var choice = request(before, "choice").add("promptId", prompt.get("id")).add("optionId", "heads");
+        assertEquals("ACCEPTED", session.apply(prompt.getString("actor", null), choice).getString("code", null));
+        var saved = JsonObject.readFrom(session.snapshot());
+        assertEquals(2, saved.get("historyBoundary").asObject().getInt("recordCount", -1));
+        assertFalse(saved.names().contains("events"));
+        assertFalse(saved.names().contains("transcript"));
+        assertEquals(2, session.transcriptPage(0, 2).get("records").asArray().size());
     }
 
     @Test void fullMatchUsesNativeHalftimeAndCompletesExactlyOnce() throws Exception {
-        SetupSession session = readySession();
+        CompactSessionFixture session = readySession();
         int halves = 0;
         JsonObject lastRequest = null; String lastRole = null;
         for (int action = 0; action < 150 && !session.isComplete(); action++) {
@@ -584,19 +562,23 @@ class SetupSessionTest {
         assertEquals(2, halves, "Both teams set up again at halftime");
         assertEquals("FULL_TIME", view(session).getString("phase", null));
         assertEquals(0, view(session).get("actions").asArray().size());
-        String artifact = session.completedMatch().json();
+        String artifact = session.snapshot();
         assertTrue(session.apply(lastRole, lastRequest).getBoolean("duplicate", false));
-        assertEquals(artifact, session.completedMatch().json(), "Completion retry records no second event");
-        JsonObject replay = JsonObject.readFrom(artifact);
-        assertEquals(view(session).getInt("revision", -1) + 1, replay.get("events").asArray().size());
-        assertEquals(0, replay.getInt("homeScore", -1));
-        assertEquals(0, replay.getInt("awayScore", -1));
+        assertEquals(artifact, session.snapshot(), "Completion retry records no second event");
+        int revision = view(session).getInt("revision", -1);
+        var page = session.transcriptPage(revision, 1);
+        assertEquals(revision + 1, page.getInt("total", -1));
+        var terminal = page.get("records").asArray().get(0).asObject();
+        assertEquals("FULL_TIME", terminal.getString("kind", null));
+        var finalView = terminal.get("state").asObject();
+        assertEquals(0, finalView.getInt("homeScore", -1));
+        assertEquals(0, finalView.getInt("awayScore", -1));
         assertEquals("MATCH_COMPLETED", assertThrows(MatchService.Failure.class,
             () -> session.apply("home", request(view(session), "confirm"))).code);
     }
 
     @Test void nativeTouchdownStartsAnotherDriveAndRetryDoesNotScoreAgain() throws Exception {
-        SetupSession session = readySession();
+        CompactSessionFixture session = readySession();
         TestRolls.on(engine(session)).general(1, 1, 3, 3, 3, 3, 3, 3);
         submit(session, view(session).get("actions").asArray().get(82).asObject());
         com.fumbbl.ffb.model.Game game = engine(session).getGame();
@@ -628,7 +610,7 @@ class SetupSessionTest {
     }
 
     @Test void swelteringHeatExhaustionAfterTouchdownIsNotProjectedAsASetupReserve() throws Exception {
-        SetupSession session = readySession();
+        CompactSessionFixture session = readySession();
         com.fumbbl.ffb.server.GameState engine = engine(session);
         TestRolls.on(engine).general(1, 1, 3, 3, 3, 3, 3, 3);
         submit(session, view(session).get("actions").asArray().get(82).asObject());
@@ -681,7 +663,7 @@ class SetupSessionTest {
         assertEquals(projectionBefore, view(session).toString());
     }
 
-    private void arrangeSetup(SetupSession session) {
+    private void arrangeSetup(CompactSessionFixture session) {
         JsonObject snapshot = view(session); String role = snapshot.getString("actor", null);
         for (JsonValue value : snapshot.get("players").asArray()) {
             JsonObject player = value.asObject();
@@ -702,25 +684,25 @@ class SetupSessionTest {
         assertEquals("ACCEPTED", session.apply(role, request(view(session), "confirm")).getString("code", null));
     }
 
-    private JsonObject actionEnding(SetupSession session, String ending) {
+    private JsonObject actionEnding(CompactSessionFixture session, String ending) {
         for (JsonValue value : view(session).get("actions").asArray()) if (value.asObject().getString("id", "").endsWith(ending)) return value.asObject();
         throw new AssertionError("Missing action ending " + ending + " at " + view(session));
     }
 
-    private boolean hasAction(SetupSession session, String kind) {
+    private boolean hasAction(CompactSessionFixture session, String kind) {
         for (JsonValue value : view(session).get("actions").asArray()) if (kind.equals(value.asObject().getString("kind", null))) return true;
         return false;
     }
-    private JsonObject findAction(SetupSession session, String kind) throws Exception {
+    private JsonObject findAction(CompactSessionFixture session, String kind) throws Exception {
         for (JsonValue value : view(session).get("actions").asArray()) if (kind.equals(value.asObject().getString("kind", null))) return value.asObject();
         throw new AssertionError("Missing " + kind + ": " + serialized(session));
     }
-    private void submit(SetupSession session, JsonObject action) {
+    private void submit(CompactSessionFixture session, JsonObject action) {
         assertEquals("ACCEPTED", session.apply(action.getString("actor", null), request(view(session), "action").add("actionId", action.get("id"))).getString("code", null));
     }
-    private SetupSession readySession() throws Exception { return readySession(false); }
-    private SetupSession readySession(boolean route) throws Exception {
-        SetupSession session = session(11, route); choices(session);
+    private CompactSessionFixture readySession() throws Exception { return readySession(false); }
+    private CompactSessionFixture readySession(boolean route) throws Exception {
+        CompactSessionFixture session = session(11, route); choices(session);
         for (int side = 0; side < 2; side++) {
             JsonObject snapshot = view(session); String role = snapshot.getString("actor", null); int index = 0;
             for (JsonValue value : snapshot.get("players").asArray()) {
@@ -734,7 +716,7 @@ class SetupSessionTest {
         return session;
     }
 
-	private void choices(SetupSession session) {
+	private void choices(CompactSessionFixture session) {
 		for (int i = 0; i < 2; i++) {
 			JsonObject view = view(session), prompt = view.get("prompt").asObject();
 			JsonObject choice = request(view, "choice").add("promptId", prompt.get("id"))
@@ -742,19 +724,19 @@ class SetupSessionTest {
 			assertEquals("ACCEPTED", session.apply(prompt.getString("actor", null), choice).getString("code", null));
 		}
 	}
-	private JsonObject view(SetupSession session) { return SetupSessionFixtureState.actingView(session); }
-	private String serialized(SetupSession session) throws Exception { return engine(session).toJsonValue().toString(); }
-    private com.fumbbl.ffb.server.GameState engine(SetupSession session) throws Exception {
+	private JsonObject view(CompactSessionFixture session) { return SetupSessionFixtureState.actingView(session); }
+	private String serialized(CompactSessionFixture session) throws Exception { return engine(session).toJsonValue().toString(); }
+    private com.fumbbl.ffb.server.GameState engine(CompactSessionFixture session) throws Exception {
 		java.lang.reflect.Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true);
-		return (com.fumbbl.ffb.server.GameState) field.get(session);
+		return (com.fumbbl.ffb.server.GameState) field.get(session.engine());
 	}
 	private JsonObject request(JsonObject view, String operation) {
 		return new JsonObject().add("version", 1).add("type", "setup").add("operation", operation)
 			.add("requestId", UUID.randomUUID().toString()).add("matchId", view.get("matchId"))
 			.add("expectedRevision", view.get("revision"));
 	}
-	SetupSession session(int count) throws Exception { return session(count, false); }
-	SetupSession session(int count, boolean route) throws Exception {
+	CompactSessionFixture session(int count) throws Exception { return session(count, false); }
+	CompactSessionFixture session(int count, boolean route) throws Exception {
 		RosterCatalog catalog = new RosterCatalog(); List<TeamDraft.Player> players = new ArrayList<>();
 		for (int i = 1; i <= count; i++) players.add(new TeamDraft.Player("p" + i, i, "lineman", Collections.emptyList()));
 		Map<String, Integer> resources = new LinkedHashMap<>();
@@ -765,7 +747,7 @@ class SetupSessionTest {
 		FrozenTeam away = new FrozenTeam(UUID.randomUUID().toString(), 1, "home", draft, evaluation.total, evaluation.skillPoints, catalog);
 		MatchDocument document = new MatchDocument(UUID.randomUUID().toString(), 3, "home", MatchDocument.Lifecycle.ACTIVATED,
 			new MatchDocument.Member("home", "away", home), new MatchDocument.Member("away", "home", away));
-		return route ? SetupSession.startRecoverable(new TestServer().getServer(), document, -2, false, false)
-			: new SetupSession(new TestServer().getServer(), document, -2);
+		return route ? new CompactSessionFixture(new TestServer().getServer(), document, -2, false, false)
+			: new CompactSessionFixture(new TestServer().getServer(), document, -2, false, false);
 	}
 }

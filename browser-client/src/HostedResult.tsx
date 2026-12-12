@@ -115,10 +115,10 @@ export function HostedResult({ matchId, result, event, index, pending, connected
           snapshotKey={seekRequest.revision === event.revision ? seekRequest.serial : undefined}
           interactionBlocked={!ready} onBusy={setReplayBusy} onRevision={setDisplayRevision}/>
       </section> : <p>Choose First or Last to view the recorded pitch.</p>}
-      {result.formatVersion >= 2 && <MatchHistory matchId={matchId} records={visibleRecords} logLoading={logLoading} logUnavailable={logUnavailable} logRange={logRange}
+      <MatchHistory matchId={matchId} records={visibleRecords} logLoading={logLoading} logUnavailable={logUnavailable} logRange={logRange}
         homeTeamName={matchTeamName(names, 'home')} awayTeamName={matchTeamName(names, 'away')}
-        messages={chatMessages.filter(message => message.revision <= shownRevision)} chatRange={chatRange && { ...chatRange, resetKey: seekRequest.serial }} chatLoading={chatLoading} chatUnavailable={chatUnavailable || result.formatVersion < 3} retryChat={retryChat}
-        connected={connected} sending={false} canSend={false} onSend={() => {}} sendError="" sent={null}/>}
+        messages={chatMessages.filter(message => message.revision <= shownRevision)} chatRange={chatRange && { ...chatRange, resetKey: seekRequest.serial }} chatLoading={chatLoading} chatUnavailable={chatUnavailable} retryChat={retryChat}
+        connected={connected} sending={false} canSend={false} onSend={() => {}} sendError="" sent={null}/>
     </>}
   </section>;
 }

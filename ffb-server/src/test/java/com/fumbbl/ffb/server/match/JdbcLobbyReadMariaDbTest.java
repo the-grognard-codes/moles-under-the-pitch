@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -42,14 +43,7 @@ class JdbcLobbyReadMariaDbTest {
 		url += "?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1";
 		try (Connection connection = DriverManager.getConnection(url, ContractDatabase.user(), password); var sql = connection.createStatement()) {
 			try (var rows = sql.executeQuery("SHOW TABLES")) { assertFalse(rows.next()); }
-			sql.execute("CREATE TABLE ffb_local_schema(version INT PRIMARY KEY)");
-			sql.execute("INSERT INTO ffb_local_schema VALUES (8)");
-			for (String name : List.of("003-prepared-matches", "005-match-recovery", "009-recovery-journal")) {
-				try (var input = getClass().getResourceAsStream("/local-schema/" + name + ".sql")) {
-					for (String statement : new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)--[^\\r\\n]*", "").split(";"))
-						if (!statement.isBlank()) sql.execute(statement);
-				}
-			}
+			new JdbcMatchTestSeed().initialize(sql, false);
 		}
 		AtomicInteger opens = new AtomicInteger();
 		JsonArray samples = new JsonArray();
@@ -58,20 +52,29 @@ class JdbcLobbyReadMariaDbTest {
 			JdbcMatchRepository prepared = new JdbcMatchRepository(() -> { opens.incrementAndGet(); return connections.open(); });
 			SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
 			List<String> ids = new ArrayList<>();
-			JdbcRecoveryRepository recovery = new JdbcRecoveryRepository(() -> { opens.incrementAndGet(); return connections.open(); }, true);
-			for (int index = 0; index < 100; index++) {
-				String id = String.format("00000000-0000-0000-0001-%012d", index); ids.add(id);
-				Map<String, MatchDocument.Request> history = new LinkedHashMap<>();
-				history.put("home\ncreate", new MatchDocument.Request("create|00000000-0000-0000-0000-000000000011|1|away"));
-				history.put("away\njoin", new MatchDocument.Request("join|" + id + "|1|00000000-0000-0000-0000-000000000012|1"));
-				history.put("home\nactivate", new MatchDocument.Request("activate|" + id + "|2"));
-				MatchDocument document = new MatchDocument(id, 3, "away", MatchDocument.Lifecycle.ACTIVATED, fixture.document.home, fixture.document.away, history);
-				prepared.insert(new MatchRepository.Record(id, 3, new MatchJson().storageText(document)));
-				JsonObject view = new JsonObject().add("matchId", id).add("callerRole", "home").add("phase", "PLAY").add("half", 1).add("turn", 3).add("homeScore", 0).add("awayScore", 1);
-				String artifact = new RecoveryArtifactJson().encode(new JsonObject().add("matchId", id).add("failed", false).add("homeView", view), 10000);
-				recovery.save(new RecoveryRepository.Record(id, 1, artifact), 0);
+			var store = new CompactMatchStore(() -> { opens.incrementAndGet(); return connections.open(); },
+				() -> CompactMatchStore.RESERVATION_BYTES);
+			try (Connection connection = connections.open(); var insert = connection.prepareStatement(
+				"INSERT INTO compact_state VALUES (?,4,1,0,0x00,REPEAT('a',64),REPEAT('b',64),?,0,FALSE,?)")) {
+				for (int index = 0; index < 100; index++) {
+					String id = String.format("00000000-0000-0000-0001-%012d", index); ids.add(id);
+					Map<String, MatchDocument.Request> history = new LinkedHashMap<>();
+					history.put("home\ncreate", new MatchDocument.Request("create|00000000-0000-0000-0000-000000000011|1|away"));
+					history.put("away\njoin", new MatchDocument.Request("join|" + id + "|1|00000000-0000-0000-0000-000000000012|1"));
+					history.put("home\nactivate", new MatchDocument.Request("activate|" + id + "|2"));
+					MatchDocument document = new MatchDocument(id, 3, "away", MatchDocument.Lifecycle.ACTIVATED, fixture.document.home, fixture.document.away, history);
+					prepared.insert(new MatchRepository.Record(id, 3, new MatchJson().storageText(document)));
+					JsonObject board = new JsonObject().add("phase", "PLAY").add("half", 1).add("turn", 3).add("homeScore", 0).add("awayScore", 1);
+					var summary = new MatchRowSummary(id, 0, board, null, "home", null, false, false, null, -1);
+					// None of these private snapshots can be restored. Browse must use only the public summary.
+					insert.setString(1, id);
+					insert.setString(2, summary.encode());
+					insert.setLong(3, Long.MAX_VALUE);
+					assertEquals(1, insert.executeUpdate());
+				}
 			}
-			SetupApplication setup = new SetupApplication(fixture.server, new MatchService(prepared, null, new RosterCatalog()), recovery);
+			SetupApplication setup = SetupApplication.compactForTests(fixture.server,
+				new MatchService(prepared, null, new RosterCatalog()), Clock.systemUTC(), store);
 			for (int count : List.of(1, 100)) for (int repeat = -1; repeat < 20; repeat++) {
 				int before = opens.get(); long started = System.nanoTime();
 				final int iteration = repeat;
@@ -91,12 +94,12 @@ class JdbcLobbyReadMariaDbTest {
 					JsonObject response = new JsonObject().add("type", "browse").add("requestId", request.get("requestId")).add("code", "ACCEPTED").add("matches", entries);
 					budget.response(response); String serialized = response.toString();
 					samples.add(new JsonObject().add("entries", count).add("warmup", iteration < 0).add("documentMs", (stateStart - documentsStart) / 1e6)
-						.add("recoveryParseMs", (serializeStart - stateStart) / 1e6).add("serializationMs", (System.nanoTime() - serializeStart) / 1e6)
+						.add("summaryMs", (serializeStart - stateStart) / 1e6).add("serializationMs", (System.nanoTime() - serializeStart) / 1e6)
 						.add("responseBytes", serialized.getBytes(StandardCharsets.UTF_8).length).add("connections", opens.get() - before));
 					return response;
 				});
 				assertEquals(2, opens.get() - before);
-				samples.get(samples.size() - 1).asObject().add("executionMs", (System.nanoTime() - started) / 1e6).add("queries", 3);
+				samples.get(samples.size() - 1).asObject().add("executionMs", (System.nanoTime() - started) / 1e6).add("queries", 2);
 			}
 			for (boolean foreground : List.of(true, false)) {
 				lanes.add(new CaptureLobbyLaneProbe().measure(foreground, () -> {
@@ -107,16 +110,16 @@ class JdbcLobbyReadMariaDbTest {
 
 			// Real SQL/driver regressions: all three invalid records preserve healthy neighboring entries.
 			try (Connection connection = connections.open(); var update = connection.prepareStatement(
-				"UPDATE ffb_match_recovery SET artifact_json=? WHERE matchid=?")) {
-				update.setString(1, new RecoveryArtifactJson().encode(new JsonObject().add("matchId", ids.get(0)), 10000));
-				update.setString(2, ids.get(0)); update.executeUpdate();
-				update.setString(1, " ".repeat(LobbyReadBudget.RECORD_BYTES + 1));
-				update.setString(2, ids.get(2)); update.executeUpdate();
-				try (var tail = connection.prepareStatement("INSERT INTO ffb_match_recovery_journal(matchid,generation,record_json,decoded_bytes) VALUES (?,2,'{}',2)")) {
-					tail.setString(1, ids.get(1)); tail.executeUpdate();
-				}
-				try (var generation = connection.prepareStatement("UPDATE ffb_match_recovery SET generation=2 WHERE matchid=?")) {
-					generation.setString(1, ids.get(1)); generation.executeUpdate();
+				"UPDATE compact_state SET summary=? WHERE match_id=?")) {
+				update.setString(1, "{}");
+				update.setString(2, ids.get(0));
+				assertEquals(1, update.executeUpdate());
+				update.setString(1, " ".repeat(4097));
+				update.setString(2, ids.get(2));
+				assertEquals(1, update.executeUpdate());
+				try (var unsupported = connection.prepareStatement("UPDATE compact_state SET storage_version=3 WHERE match_id=?")) {
+					unsupported.setString(1, ids.get(1));
+					assertEquals(1, unsupported.executeUpdate());
 				}
 			}
 			Map<String, JsonObject> available = setup.browseStates(ids, new LobbyReadBudget());

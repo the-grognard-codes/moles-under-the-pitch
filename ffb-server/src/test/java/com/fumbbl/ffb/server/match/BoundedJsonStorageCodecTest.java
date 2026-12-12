@@ -17,9 +17,6 @@ class BoundedJsonStorageCodecTest {
 	@Test void documentsRepositoryStorageAndDecodedBudgets() {
 		assertEquals(16 * 1024 * 1024 + 64 * 1024, BoundedJsonStorageCodec.PREPARED_ENCODED_LIMIT);
 		assertEquals(64 * 1024 * 1024 + 64 * 1024, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT);
-		assertEquals(32 * 1024 * 1024, BoundedJsonStorageCodec.RECOVERY_ENCODED_LIMIT);
-		assertEquals(128 * 1024 * 1024, BoundedJsonStorageCodec.RECOVERY_DECODED_LIMIT);
-		assertEquals(32 * 1024 * 1024, MatchTranscript.MAX_BYTES);
 	}
 
 	@Test void readsLegacyRawJsonAndUsesDeterministicCompressionOnlyWhenBeneficial() {

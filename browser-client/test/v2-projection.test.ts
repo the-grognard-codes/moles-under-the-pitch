@@ -78,9 +78,8 @@ for (const type of ['computerJobEnded', 'computerJobSuspended']) {
   });
 }
 
-test('only a ready dispatcher response can request inventory continuation', () => {
-  const message = { version: 2, type: 'computer', requestId: 'register', code: 'READY', inventoryPending: true };
+test('dispatcher readiness carries only the current registration fields', () => {
+  const message = { version: 2, type: 'computer', requestId: 'register', code: 'READY' };
   assert.doesNotThrow(() => assertV2Projection(message));
-  assert.throws(() => assertV2Projection({ ...message, inventoryPending: false }));
-  assert.throws(() => assertV2Projection({ ...message, code: 'NOT_FOUND' }));
+  assert.throws(() => assertV2Projection({ ...message, inventoryPending: true }));
 });

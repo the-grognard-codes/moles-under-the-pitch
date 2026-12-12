@@ -6,7 +6,9 @@ import java.util.Collections;
 import java.util.Set;
 
 /** Sampled by the single match writer, checked inside the seed transaction under the shared guard. */
-record CompactMatchAdmission(long now, Set<String> unresolved, boolean mixed) {
+record CompactMatchAdmission(long now, Set<String> unresolved) {
+    private static final int MAX_PLAYABLE_MATCHES = 1024;
+
     void reserve(Connection db) throws SQLException {
         try (var lock = db.prepareStatement("SELECT version FROM ffb_local_schema FOR UPDATE");
              var row = lock.executeQuery()) {
@@ -21,28 +23,10 @@ record CompactMatchAdmission(long now, Set<String> unresolved, boolean mixed) {
             for (String id : unresolved) count.setString(index++, id);
             try (var row = count.executeQuery()) {
                 if (!row.next()) throw new SQLException("Missing admission count");
-                if (row.getLong(1) + unresolved.size() + legacyCount(db) >= JdbcRecoveryRepository.MAX_RETAINED_RECORDS)
+                if (row.getLong(1) + unresolved.size() >= MAX_PLAYABLE_MATCHES)
                     throw new MatchService.Failure("RETENTION_LIMIT");
             }
         }
     }
 
-    private long legacyCount(Connection db) throws SQLException {
-        if (!mixed) return 0;
-        // Before the summary backfill, a missing projection conservatively retains its slot.
-        try (var query = db.prepareStatement("SELECT COUNT(*) FROM ffb_match_recovery r LEFT JOIN ffb_recovery_summary s "
-            + "ON r.matchid=s.match_id AND r.generation=s.generation WHERE s.match_id IS NULL OR s.playable_until>?")) {
-            query.setLong(1, now);
-            try (var rows = query.executeQuery()) {
-                rows.next();
-                return rows.getLong(1);
-            }
-        } catch (SQLException unavailable) {
-            if (unavailable.getErrorCode() != 1146) throw unavailable;
-            try (var query = db.createStatement(); var rows = query.executeQuery("SELECT COUNT(*) FROM ffb_match_recovery")) {
-                rows.next();
-                return rows.getLong(1);
-            }
-        }
-    }
 }

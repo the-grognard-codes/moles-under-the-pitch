@@ -38,7 +38,6 @@ let watchChangesRetryAt = 0;
 let registerWatchesChanges = false;
 let watchesChanges = false;
 let watchSuspension = true;
-let inventoryContinuation;
 let registeredMatches;
 let activeMatches;
 const queued = new Set();
@@ -57,7 +56,6 @@ function log(message) { console.log(`[computer-daemon] ${message}`); }
 function send(request) { socket.send(JSON.stringify(request)); sentAt = Date.now(); }
 function register() {
   if (stopped || !authenticated || !socket || socket.readyState !== WebSocket.OPEN || registerId) return;
-  clearTimeout(inventoryContinuation);
   registerId = randomUUID();
   registerWatchesChanges = Date.now() >= watchChangesRetryAt;
   registeredMatches = undefined;
@@ -216,9 +214,6 @@ function receive(raw) {
     ready = true;
     watchesChanges = registerWatchesChanges;
     if (registerWatchesChanges) { watchChangesAttempts = 0; watchChangesRetryAt = 0; }
-    if (message.inventoryPending && watchSuspension && watchesChanges) {
-      inventoryContinuation = setTimeout(register, 1000).unref();
-    }
     activeMatches = registeredMatches;
     if (activeMatches) reconcileRegisteredMatches(activeMatches);
     else { trimLegacyEndedMatches(); startQueued(); }
@@ -274,7 +269,6 @@ async function connect() {
   current.addEventListener('close', () => {
     if (socket !== current || stopped) return;
     socket = null; sentAt = 0; registerId = null; ready = false; authenticated = false;
-    clearTimeout(inventoryContinuation);
     connectionGeneration++;
     queued.clear();
     activeMatches = undefined;

@@ -17,10 +17,10 @@ final class CompactRetainedConcession {
 
     CompactRetainedConcession(CompactMatchStore.State state, MatchDocument document) {
         this.document = document;
-        snapshot = new MatchJson().parse(state.snapshot(), CompletedMatch.MAX_BYTES, 96);
+        snapshot = new MatchJson().parse(state.snapshot(), CompactMatchWrite.SNAPSHOT_LIMIT, 96);
         var canonical = new CanonicalJson();
-        if (!canonical.encode(new MatchJson().frozenIdentity(document), CompletedMatch.MAX_BYTES)
-            .equals(canonical.encode(snapshot.get("frozen"), CompletedMatch.MAX_BYTES)))
+        if (!canonical.encode(new MatchJson().frozenIdentity(document), CompactMatchWrite.SNAPSHOT_LIMIT)
+            .equals(canonical.encode(snapshot.get("frozen"), CompactMatchWrite.SNAPSHOT_LIMIT)))
             throw new MatchService.Failure("RECOVERY_CORRUPT");
         before = format.restoreBaseline(snapshot.get("recordedView").asObject(), document.matchId,
             state.revision(), snapshot.get("lastRecordTime"));
@@ -67,7 +67,7 @@ final class CompactRetainedConcession {
 
     String snapshot(CompactMatchWrite.History history) {
         snapshot.set("historyBoundary", history.json());
-        return new CanonicalJson().encode(snapshot, CompletedMatch.MAX_BYTES, 96,
+        return new CanonicalJson().encode(snapshot, CompactMatchWrite.SNAPSHOT_LIMIT, 96,
             () -> new MatchService.Failure("RECOVERY_LIMIT"));
     }
 

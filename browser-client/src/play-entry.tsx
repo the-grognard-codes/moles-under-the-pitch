@@ -159,7 +159,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
     return () => document.removeEventListener('fullscreenchange', updateFullscreen);
   }, []);
   useEffect(() => {
-    let resultRequest: { id: string; indexed: boolean } | null = null;
+    let resultRequest: string | null = null;
     const historyReads = new Map<string, { receive: (message: V2Message) => void; reject: (error: Error) => void }>();
     const logCache = new HistoryCache<TranscriptRecord>(liveHistoryLimit, matchRoute ? validateTranscriptOrder : undefined);
     const playbackCache = new HistoryCache<TranscriptRecord>(liveHistoryLimit, validateTranscriptOrder);
@@ -167,10 +167,10 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
     let historyGeneration = 0;
     let replaySession: ReplaySession | null = null;
     let readingReplay = false;
-    const loadResult = (indexed = true) => {
+    const loadResult = () => {
       if (readingReplay || resultRequest) return;
-      const id = connection.request('matchResult', { operation: 'load', matchId, ...(indexed && { includeHistory: true }) });
-      resultRequest = { id, indexed };
+      const id = connection.request('matchResult', { operation: 'load', matchId, includeHistory: true });
+      resultRequest = id;
       setResultPending(true);
     };
     const readPage = <T,>(type: string, fields: object) => new Promise<T>((resolve, reject) => {
@@ -181,21 +181,15 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
     const readWindow = (session: ReplaySession, from: number, end: number) =>
       logCache.fill(from, end, end - from, async (from, limit) => {
         const records = await readReplayRange({
-          transcript, records: (position, limit) => readPage<MatchRecordPage>('matchRecordPage', { ...position, limit }),
-        }, session.metadata.eventCount, from, from + limit, session.history ?? { turns: [], homeName: '', awayName: '' }, session.metadata.formatVersion === 4);
+          records: (position, limit) => readPage<MatchRecordPage>('matchRecordPage', { ...position, limit }),
+        }, session.metadata.eventCount, from, from + limit, session.history ?? { turns: [], homeName: '', awayName: '' });
         if (replaySession !== session) throw Error('Replay session closed');
         return records;
       });
     const replay = async (index: number, seek = false) => {
       if (readingReplay || resultRequest) return;
       const session = replaySession;
-      if (!session || session.metadata.formatVersion === 1) {
-        try {
-          resultRequest = { id: connection.request('matchResult', { operation: 'replay', matchId, index }), indexed: false };
-          setResultPending(true);
-        } catch (failure) { setError(failure instanceof Error ? failure.message : 'Replay could not be read.'); }
-        return;
-      }
+      if (!session) return;
       readingReplay = true;
       setResultPending(true);
       try {
@@ -216,7 +210,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         setReplayEvent({ revision: index, kind: record.kind, state: record.state });
         setReplayIndex(index);
         setLogUnavailable(false);
-        if (session.metadata.formatVersion >= 3) showReplayChat(index, seek);
+        showReplayChat(index, seek);
       } catch (failure) {
         if (replaySession === session) setError(failure instanceof Error ? failure.message : 'Replay could not be read.');
       } finally {
@@ -644,27 +638,17 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       }
       const failedLaunch = message.type === 'error' && activationWindow.current?.requestId === message.requestId ? activationWindow.current : null;
       if (failedLaunch) { failedLaunch.popup?.close(); activationWindow.current = null; }
-      if (resultRequest && message.requestId === resultRequest.id && (message.type === 'matchResult' || message.type === 'error')) {
-        const request = resultRequest;
+      if (resultRequest && message.requestId === resultRequest && (message.type === 'matchResult' || message.type === 'error')) {
         resultRequest = null;
         setResultPending(false);
-        if (request.indexed && ['INVALID_REQUEST', 'MALFORMED_MESSAGE', 'UNSUPPORTED_MESSAGE'].includes(message.code)) {
-          loadResult(false);
-          return;
-        }
         if (message.type === 'matchResult' && message.code === 'ACCEPTED') {
-          if (message.result.formatVersion < 3) { chatUnavailable = true; setChatUnavailable(true); setChatLoading(false); }
           setResult(message.result);
-          if (message.event) {
-            setReplayEvent(message.event); setReplayIndex(message.event.revision);
-          } else {
-            replaySession = { metadata: message.result, history: message.history, records: [], index: null, browsingLog: false };
-            setReplayHistory(message.history);
-            setReplayRecords([]); setReplayEvent(null); setReplayIndex(null); setLogRecords([]);
-            setChatMessages([]); setChatLatest(0); setChatLoading(false); setChatReadFailed(false);
-            chatInitialized = false;
-            chatRevision = -1; chatSelection = null;
-          }
+          replaySession = { metadata: message.result, history: message.history, records: [], index: null, browsingLog: false };
+          setReplayHistory(message.history);
+          setReplayRecords([]); setReplayEvent(null); setReplayIndex(null); setLogRecords([]);
+          setChatMessages([]); setChatLatest(0); setChatLoading(false); setChatReadFailed(false);
+          chatInitialized = false;
+          chatRevision = -1; chatSelection = null;
           setError('');
         }
       }
@@ -710,7 +694,6 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         && !['READY', 'INVITED', 'UNAVAILABLE', 'ILLEGAL_SETUP'].includes(message.code)) setError(message.code === 'NOT_FOUND' && matchRoute
           ? 'This match is unavailable for this account. Return to game setup and choose one of your current games.'
           : message.code === 'RELOAD_REQUIRED' ? 'Reload this tab to use the current match client.'
-          : message.code === 'MATCH_SIZE_LIMIT' ? 'The safe size limit has been reached for this match. Other matches remain available.'
           : message.code === 'MATCH_QUARANTINED' ? "This match is unavailable after a server memory failure. Reloads are paused for up to 30 minutes; an administrator can clear the pause. Other matches are available."
           : message.code.replaceAll('_', ' '));
       redraw(value => value + 1);

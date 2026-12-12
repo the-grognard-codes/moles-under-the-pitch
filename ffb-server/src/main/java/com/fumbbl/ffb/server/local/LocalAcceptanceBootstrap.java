@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Scanner;
 import java.util.Set;
-/** Explicit marker-5 through marker-13 bootstrap for the isolated acceptance profile. */
+/** Explicit bootstrap for the isolated acceptance profile. */
 public final class LocalAcceptanceBootstrap {
 	private static final Set<String> MARKER5_TABLES = new HashSet<>(Arrays.asList(
 		"ffb_local_schema", "ffb_saved_teams", "ffb_prepared_matches", "ffb_match_recovery"));
@@ -35,6 +35,9 @@ public final class LocalAcceptanceBootstrap {
 	static { MARKER9_TABLES.add("ffb_match_recovery_journal"); }
 	private static final Set<String> MARKER12_TABLES = new HashSet<>(MARKER9_TABLES);
 	static { MARKER12_TABLES.addAll(Set.of("compact_state", "compact_record", "compact_receipt", "compact_chat")); }
+	private static final Set<String> RETIRED_RECOVERY_TABLES = Set.of("ffb_match_recovery", "ffb_match_recovery_journal");
+	private static final Set<String> MARKER14_TABLES = new HashSet<>(MARKER12_TABLES);
+	static { MARKER14_TABLES.removeAll(RETIRED_RECOVERY_TABLES); }
 	private static final String[] V2_MIGRATIONS = {
 		"/local-schema/006-v2-membership.sql", "/local-schema/006-v2-saved-teams.sql", "/local-schema/006-v2-invitations.sql"
 	};
@@ -55,7 +58,7 @@ public final class LocalAcceptanceBootstrap {
 		manager.setDbPassword(password);
 		manager.setDbType("mariadb");
 		bootstrap(manager);
-		System.out.println("Acceptance database schema verified at marker 13; no records were imported.");
+		System.out.println("Acceptance database schema verified at marker " + LocalSchema.CURRENT_VERSION + ".");
 	}
 
 	static void validateBootstrapProfile(Properties properties) {
@@ -160,7 +163,9 @@ public final class LocalAcceptanceBootstrap {
 			Set<String> games = tableNames(manager);
 			try (InputStream source = LocalAcceptanceBootstrap.class.getResourceAsStream("/local-schema/game-tables.txt")) {
 				if (source == null) throw new SQLException("Missing game table inventory");
-				games.retainAll(new String(source.readAllBytes(), StandardCharsets.UTF_8).lines().toList());
+				Set<String> cutoverGameTables = new HashSet<>(new String(source.readAllBytes(), StandardCharsets.UTF_8).lines().toList());
+				cutoverGameTables.addAll(RETIRED_RECOVERY_TABLES);
+				games.retainAll(cutoverGameTables);
 			} catch (IOException failure) { throw new SQLException("Unable to read game table inventory", failure); }
 			requireNoRows(manager, games);
 			try (Connection connection = manager.openDbConnection(); Statement statement = connection.createStatement()) {
@@ -170,8 +175,22 @@ public final class LocalAcceptanceBootstrap {
 			}
 			version = 13;
 		}
-		if (version != 13) throw new SQLException("Acceptance bootstrap accepts only empty or marker-5-through-13 databases");
-		requireInventory(manager, MARKER12_TABLES);
+		if (version == 13) {
+			// The DROP may have committed before the marker update in an interrupted run.
+			Set<String> expected = new HashSet<>(MARKER14_TABLES);
+			Set<String> remaining = tableNames(manager);
+			remaining.retainAll(RETIRED_RECOVERY_TABLES);
+			expected.addAll(remaining);
+			requireInventory(manager, expected);
+			try (Connection connection = manager.openDbConnection(); Statement statement = connection.createStatement()) {
+				new Marker6Schema().verifyCompactTables(connection, true);
+				executeResource(statement, "/local-schema/014-retire-match-recovery.sql");
+				connection.commit();
+			}
+			version = 14;
+		}
+		if (version != LocalSchema.CURRENT_VERSION) throw new SQLException("Unsupported acceptance bootstrap schema marker");
+		requireInventory(manager, MARKER14_TABLES);
 		schema.initialize(manager);
 		try (Connection connection = manager.openDbConnection()) { new Marker6Schema().ensureCurrentMatchIndex(connection); connection.commit(); }
 	}

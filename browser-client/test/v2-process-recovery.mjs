@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { gunzipSync } from 'node:zlib';
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -28,16 +27,6 @@ export function validateRecoveryTarget(container, service) {
   }
 }
 
-export function decodeRecoveryRecord(raw) {
-  const value = JSON.parse(raw);
-  if (!value.$codec) return value;
-  assert.equal(value.$codec, 'ffb-match-gzip-json'); assert.equal(value.version, 1);
-  assert.ok(Number.isSafeInteger(value.decodedBytes) && value.decodedBytes <= 128 * 1024 * 1024);
-  const decoded = gunzipSync(Buffer.from(value.payload, 'base64'), { maxOutputLength: 128 * 1024 * 1024 });
-  assert.equal(decoded.length, value.decodedBytes);
-  return JSON.parse(decoded.toString('utf8'));
-}
-
 export function recoveryComparable(view) {
   // Recipient-specific forecasts and sampled clocks do not alter persisted play.
   const { clock, threats, blockPreview, ...fields } = view;
@@ -45,24 +34,12 @@ export function recoveryComparable(view) {
   return fields;
 }
 
-export function terminalRecoveryViews(payload) {
-  assert.equal(payload.pendingTerminal, true);
-  assert.equal(payload.homeView.phase, 'FULL_TIME');
-  assert.equal(payload.awayView.phase, 'FULL_TIME');
-  const saved = payload.saveResume;
-  assert.ok(saved, 'V2 terminal recovery must retain save/resume metadata');
-  const proposal = saved.proposal;
-  const saveResume = { status: saved.abandoned ? 'ABANDONED' : proposal ? `${proposal.intent}_PENDING`
-    : saved.suspendedAt >= 0 ? 'SUSPENDED' : 'ACTIVE', proposalId: proposal?.id ?? null,
-    proposer: proposal?.proposer ?? null, expiresAt: proposal?.expiresAt ?? null };
-  return [payload.homeView, payload.awayView].map(view => ({ ...view, saveResume }));
-}
-
 export function retainedRecoveryResults(results, matchId) {
   assert.match(matchId, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
   assert.ok(Array.isArray(results) && results.length > 0);
   const points = new Set();
   for (const result of results) {
+    assert.equal(result.formatVersion, 4);
     assert.equal(result.matchId, matchId);
     assert.ok(['pending-decision', 'terminal-pending', 'terminal-committed'].includes(result.point));
     assert.ok(!points.has(result.point)); points.add(result.point);
@@ -94,22 +71,36 @@ export function v2ProcessRecovery({ pages, output, matchId, state, wire, origin,
   }
   async function fingerprint() {
     const value = id();
-    return sql(`SELECT generation,checkpoint_generation,SHA2(artifact_json,256) FROM ffb_match_recovery WHERE matchid='${value}'; SELECT generation,SHA2(record_json,256) FROM ffb_match_recovery_journal WHERE matchid='${value}' ORDER BY generation;`);
+    const rows = await sql(`
+      START TRANSACTION WITH CONSISTENT SNAPSHOT;
+      SELECT 'snapshot', storage_version, generation, revision, checksum, digest, SHA2(snapshot,256),
+        SHA2(summary,256), computer_work_until, terminal, playable_until
+        FROM compact_state WHERE match_id='${value}';
+      SELECT 'record', revision, generation, SHA2(record_json,256), SHA2(keyframe,256)
+        FROM compact_record WHERE match_id='${value}' ORDER BY revision;
+      SELECT 'receipt', actor, request_id, fingerprint, revision, code, SHA2(errors,256)
+        FROM compact_receipt WHERE match_id='${value}' ORDER BY actor, request_id;
+      COMMIT;
+    `);
+    assert.ok(rows.startsWith('snapshot\t') && rows.includes('\nrecord\t'), 'Match has a durable snapshot and records');
+    return rows;
   }
-  async function latestPayload() {
-    const value = id();
-    const journal = await sql(`SELECT record_json FROM ffb_match_recovery_journal WHERE matchid='${value}' ORDER BY generation DESC LIMIT 1;`);
-    return journal ? decodeRecoveryRecord(journal).payload.state
-      : decodeRecoveryRecord(await sql(`SELECT artifact_json FROM ffb_match_recovery WHERE matchid='${value}';`)).payload;
-  }
-  async function restart(point, views) {
+  async function restart(point, views, beforeStorage, outstanding) {
     await inspect('database'); const before = await inspect('server');
     assert.equal(before.State.Running, true);
-    const beforeStorage = await fingerprint(); assert.ok(beforeStorage);
-    const requests = await Promise.all(pages.slice(0, 2).map(page => page.evaluate(() => window.__acceptance.outgoing)));
-    const candidates = requests.flatMap((frames, index) => frames.filter(request => request.type === 'setup'
-      && request.operation !== 'load' && request.expectedRevision === views[index].revision - 1).map(request => ({ request, index })));
-    const last = candidates.at(-1); assert.ok(last, `${point}: accepted request available for exact retry`);
+    beforeStorage ??= await fingerprint();
+    let last = outstanding;
+    if (!last) {
+      const receipts = new Set(beforeStorage.split('\n').filter(row => row.startsWith('receipt\t')).map(row => {
+        const [, , request, , revision, code] = row.split('\t');
+        return code === 'ACCEPTED' ? `${request}/${revision}` : null;
+      }));
+      const requests = await Promise.all(pages.slice(0, 2).map(page => page.evaluate(() => window.__acceptance.outgoing)));
+      const candidates = requests.flatMap((frames, index) => frames.filter(request => request.type === 'setup'
+        && receipts.has(`${request.requestId}/${views[index].revision}`)).map(request => ({ request, index })));
+      last = candidates.at(-1);
+    }
+    assert.ok(last, `${point}: request available for exact retry`);
     assert.match(before.Id, /^[a-f0-9]{64}$/);
     await run('docker', ['kill', '--signal', 'KILL', before.Id], { windowsHide: true });
     let killed;
@@ -138,13 +129,38 @@ export function v2ProcessRecovery({ pages, output, matchId, state, wire, origin,
       await participants[index].waitForFunction(revision => window.__acceptance.incoming.some(message => message.state?.revision === revision), views[index].revision);
       assert.deepEqual(recoveryComparable(await state(participants[index])), recoveryComparable(views[index]), `${point}: participant ${index}`);
     }
-    const response = await wire(participants[last.index], last.request);
-    assert.equal(response.code, 'ACCEPTED'); assert.equal(response.duplicate, true);
+    assert.equal(await fingerprint(), beforeStorage, 'Restart preserves the committed snapshot, records and receipts');
+    const requester = participants[last.index];
+    const revision = views[last.index].revision + (outstanding ? 1 : 0);
+    let response;
+    if (outstanding) {
+      // The request is retained by the production client across reload. Observe
+      // its reply without sending a frame that bypasses client correlation.
+      await requester.getByRole('button', { name: 'Repeat retained request', exact: true }).click();
+      const reply = await requester.waitForFunction(requestId => window.__acceptance.incoming
+        .find(message => message.type === 'coachOffer' && message.requestId === requestId), last.request.requestId);
+      response = await reply.jsonValue();
+    } else {
+      response = await wire(requester, last.request);
+    }
+    assert.equal(response.code, 'ACCEPTED');
+    assert.equal(response.duplicate, !outstanding);
     assert.equal(response.type, 'coachOffer');
-    assert.equal(response.revision, views[last.index].revision);
-    assert.deepEqual(recoveryComparable(await state(participants[last.index])), recoveryComparable(views[last.index]));
-    assert.equal(await fingerprint(), beforeStorage, 'Load and exact retry preserve checkpoint and journal bytes');
-    results.push({ point, matchId: id(), revision: views[0].revision, phase: views[0].phase, exitCode: killed.State.ExitCode,
+    assert.equal(response.revision, revision);
+    let committed = beforeStorage;
+    if (outstanding) {
+      await Promise.all(participants.map(page => page.waitForFunction(revision => window.__acceptance.incoming
+        .some(message => message.type === 'setupState' && message.state?.revision === revision
+          && message.state.phase === 'FULL_TIME'), revision)));
+      committed = await fingerprint();
+      assert.notEqual(committed, beforeStorage, 'Retry commits the previously uncommitted terminal request');
+      const repeat = await wire(requester, last.request);
+      assert.equal(repeat.code, 'ACCEPTED'); assert.equal(repeat.duplicate, true); assert.equal(repeat.revision, revision);
+    } else {
+      assert.deepEqual(recoveryComparable(await state(requester)), recoveryComparable(views[last.index]));
+    }
+    assert.equal(await fingerprint(), committed, 'Exact duplicate preserves snapshot, records and receipts');
+    results.push({ formatVersion: 4, point, matchId: id(), revision: views[0].revision, phase: views[0].phase, exitCode: killed.State.ExitCode,
       image: after.Image, exactRetry: true, participantsRestored: 2, storageUnchanged: true,
       storageFingerprint: createHash('sha256').update(beforeStorage).digest('hex') });
     await writeFile(resolve(output, 'process-recovery.json'), JSON.stringify(results, null, 2));
@@ -160,6 +176,10 @@ export function v2ProcessRecovery({ pages, output, matchId, state, wire, origin,
     async beforeAction(view, action) {
       if (view.half !== 2 || view.homeTurn !== 8 || view.awayTurn !== 8 || action?.kind !== 'endTurn' || done.has('terminal-pending')) return;
       await inspect('server'); await inspect('database'); const value = id();
+      const beforeStorage = await fingerprint();
+      const views = await Promise.all(pages.slice(0, 2).map(state));
+      const index = action.actor === 'home' ? 0 : 1;
+      const sent = await pages[index].evaluate(() => window.__acceptance.outgoing.length);
       const child = spawn('docker', ['exec', '-i', database, 'sh', '-c',
         'exec mariadb -uroot -p"$(cat /run/secrets/db_root_password)" --batch --raw --skip-column-names --unbuffered ffb_local'], { windowsHide: true });
       const connectionId = await new Promise((locked, reject) => {
@@ -172,14 +192,24 @@ export function v2ProcessRecovery({ pages, output, matchId, state, wire, origin,
       release = () => sql(`KILL ${connectionId};`).catch(() => {});
       pending = (async () => {
         try {
-          for (let attempt = 0; attempt < 250; attempt++) {
-            const payload = await latestPayload();
-            if (payload.pendingTerminal) {
-              await restart('terminal-pending', terminalRecoveryViews(payload)); done.add('terminal-pending'); return;
+          const deadline = Date.now() + 15000;
+          while (Date.now() < deadline) {
+            const locked = await sql(`SELECT COUNT(*) FROM information_schema.INNODB_LOCK_WAITS w
+              JOIN information_schema.INNODB_TRX t ON t.trx_id=w.blocking_trx_id
+              WHERE t.trx_mysql_thread_id=${connectionId};`);
+            if (Number(locked) > 0) {
+              const request = await pages[index].evaluate(({ sent, revision, actionId }) =>
+                window.__acceptance.outgoing.slice(sent).find(request => request.type === 'setup'
+                  && request.operation === 'action' && request.expectedRevision === revision && request.actionId === actionId),
+                { sent, revision: view.revision, actionId: action.id });
+              assert.ok(request, 'Terminal request reached the seal lock');
+              await restart('terminal-pending', views, beforeStorage, { request, index });
+              done.add('terminal-pending');
+              return;
             }
-            await delay(200);
+            await delay(100);
           }
-          throw Error('Terminal recovery checkpoint did not reach the locked save boundary');
+          throw Error('Terminal transaction did not reach the locked seal boundary');
         } finally { await release?.(); release = undefined; }
       })();
       pending.catch(() => {});

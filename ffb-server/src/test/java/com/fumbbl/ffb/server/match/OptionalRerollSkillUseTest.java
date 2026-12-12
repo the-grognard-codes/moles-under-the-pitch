@@ -41,7 +41,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class OptionalRerollSkillUseTest {
     private final UseCase[] cases = {UseCase.DODGE_MOVEMENT, UseCase.SURE_FEET, UseCase.SURE_HANDS, UseCase.CATCH};
@@ -151,7 +150,7 @@ class OptionalRerollSkillUseTest {
         }
     }
 
-    @Test void catchRerollRecoversOldThrowerPointerWithoutChangingChoicesOrDeadline() throws Exception {
+    @Test void catchRerollRestoresNativeOwnerWithoutChangingChoicesOrDeadline() throws Exception {
         Fixture fixture = new Fixture(UseCase.CATCH, Mode.ALWAYS_ASK);
         ((RosterPlayer) fixture.player).removeSkill(fixture.skill);
         Player<?> thrower = fixture.game.getTeamHome().getPlayers()[0];
@@ -169,20 +168,12 @@ class OptionalRerollSkillUseTest {
         assertEquals(fixture.player.getId(), ((DialogReRollPropertiesParameter) fixture.game.getDialogParameter()).getPlayerId());
         for (JsonValue value : before.get("actions").asArray())
             assertEquals(fixture.player.getId(), value.asObject().getString("sourcePlayerId", null));
-        JsonObject payload = JsonObject.readFrom(fixture.base.session.recoveryArtifact()).get("payload").asObject();
-        for (String seat : new String[] { "homeView", "awayView" })
-            for (JsonValue value : payload.get(seat).asObject().get("actions").asArray())
-                value.asObject().set("sourcePlayerId", thrower.getId());
-        String legacy = new RecoveryArtifactJson().encode(payload, 128 * 1024 * 1024);
-        SetupSession restored = new SetupSession(fixture.base.server, fixture.base.document, legacy);
+        var restored = fixture.base.session.restart();
         JsonObject after = restored.decorateSaveResume(restored.reply("load", "ACCEPTED", false, "home")).get("state").asObject();
         assertEquals(before.get("actions"), after.get("actions"), "Native choices survive while the graphical owner is corrected");
         assertEquals(before.get("reaction").asObject().get("expiresAt"), after.get("reaction").asObject().get("expiresAt"), "Recovery preserves the authoritative deadline");
         assertEquals(1, fixture.rolls.get(), "Recovery cannot roll again");
-        payload.get("homeView").asObject().get("actions").asArray().get(0).asObject().set("sourcePlayerId", "unrelated-player");
-        MatchService.Failure invalid = assertThrows(MatchService.Failure.class, () -> new SetupSession(fixture.base.server,
-            fixture.base.document, new RecoveryArtifactJson().encode(payload, 128 * 1024 * 1024)));
-        assertEquals("RECOVERY_CORRUPT", invalid.code, "Only the historical thrower mapping is compatible");
+
     }
 
     @Test void openSkillRerollsRecoverWithTheirDeadlineAndTimeoutAcceptsOriginalRollWithoutFallback() throws Exception {
@@ -198,10 +189,10 @@ class OptionalRerollSkillUseTest {
             assertEquals("home", before.getString("actor", null));
             long deadline = before.getLong("expiresAt", -1);
             fixture.configure(Mode.ALWAYS_USE);
-            SetupSession recovered = new SetupSession(fixture.base.server, fixture.base.document, fixture.base.session.recoveryArtifact());
+            CompactSessionFixture recovered = fixture.base.session.restart();
             recovered.configureSkillUsePreferences(SkillUsePreferences.defaults(), SkillUsePreferences.defaults());
             Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true);
-            GameState state = (GameState) field.get(recovered);
+            GameState state = (GameState) field.get(recovered.engine());
             state.getDiceRoller().setRecoveryRoll(sides -> {
                 if (sides == 8 && useCase == UseCase.CATCH) return 6;
                 throw new AssertionError("Timeout cannot reroll the failed skill roll");
@@ -298,7 +289,7 @@ class OptionalRerollSkillUseTest {
             this.useCase = useCase;
             base = new SetupSessionMovementTest.Fixture();
             Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true);
-            state = (GameState) field.get(base.session);
+            state = (GameState) field.get(base.session.engine());
             state.getDiceRoller().setRecoveryRoll(sides -> 1);
             base.advanceToTurn();
             game = state.getGame(); game.setHomePlaying(true); game.setThrowerId(null);

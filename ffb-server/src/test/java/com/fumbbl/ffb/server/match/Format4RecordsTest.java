@@ -182,7 +182,7 @@ class Format4RecordsTest {
     @Test
     void actualSaveAndResumeKeepTheKeyframeRevisionAndSnapshotPatchBaseline() throws Exception {
         try (BogrukEngineFixture fixture = new BogrukEngineFixture("Human", "Orc", 43, true, BogrukEngineFixture.Mode.FORMAT4)) {
-            SetupSession session = fixture.session;
+            SetupSession session = fixture.session.engine();
             CompactMatchWrite.Capture start = session.compactCapture();
             assertNotNull(start.keyframe());
             JsonObject atStart = codec.readKeyframe(start.keyframe()).get("view").asObject();

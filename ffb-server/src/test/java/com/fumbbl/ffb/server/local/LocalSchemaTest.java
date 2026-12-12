@@ -35,7 +35,7 @@ class LocalSchemaTest {
 	}
 
 	@Test
-	void namedTeamStartupVerifiesRetainedAndNewTablesWithoutMigrationWrites() throws Exception {
+	void startupVerifiesCurrentTablesWithoutLegacyRecoveryOrMigrationWrites() throws Exception {
 		DbConnectionManager manager = mock(DbConnectionManager.class);
 		Connection connection = mock(Connection.class); Statement statement = mock(Statement.class);
 		ResultSet version = mock(ResultSet.class);
@@ -44,18 +44,18 @@ class LocalSchemaTest {
 		when(version.next()).thenReturn(true, false); when(version.getInt(1)).thenReturn(LocalSchema.CURRENT_VERSION);
 		LocalSchema schema = spy(new LocalSchema());
 		doNothing().when(schema).verifySavedTeams(connection); doNothing().when(schema).verifyCompletedMatches(connection);
-		doNothing().when(schema).verifyRecovery(connection, true); doNothing().when(schema).verifyMarker6(connection);
+		doNothing().when(schema).verifyMarker6(connection);
 
 		schema.initialize(manager);
 
 		verify(schema).verifySavedTeams(connection); verify(schema).verifyCompletedMatches(connection);
-		verify(schema).verifyRecovery(connection, true); verify(schema).verifyMarker6(connection);
+		verify(schema, never()).verifyRecovery(connection, true); verify(schema).verifyMarker6(connection);
 		verify(statement, never()).executeUpdate(anyString()); verify(connection, never()).commit();
 	}
 
 	@Test
 	void startupRefusesUnsupportedMarkersWithoutMigrationWrites() throws Exception {
-		for (int marker : new int[] {5, 11, 12, LocalSchema.CURRENT_VERSION + 1}) assertStartupRefusesMarker(marker);
+		for (int marker : new int[] {5, 11, 12, 13, LocalSchema.CURRENT_VERSION + 1}) assertStartupRefusesMarker(marker);
 	}
 
 	private void assertStartupRefusesMarker(int marker) throws Exception {

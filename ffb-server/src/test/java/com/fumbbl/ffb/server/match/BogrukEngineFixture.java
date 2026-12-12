@@ -51,7 +51,7 @@ final class BogrukEngineFixture implements AutoCloseable {
 	private final ServerCommunication communication;
 	private final boolean simulation;
 	final MatchDocument document;
-	SetupSession session;
+	CompactSessionFixture session;
 	private final Random dice;
 	private GameState gameState;
 
@@ -102,8 +102,7 @@ final class BogrukEngineFixture implements AutoCloseable {
 		when(server.getDebugLog()).thenReturn(debugLog);
 		when(server.getCommunication()).thenReturn(communication);
 		dice = new Random(seed);
-		session = mode == Mode.FORMAT4 ? SetupSession.startCompact(server, document, -2, true, true)
-			: SetupSession.startRecoverable(server, document, -2, true, true);
+		session = new CompactSessionFixture(server, document, -2, true, true, mode != Mode.FORMAT4);
 		session.recordPlayerActivity("home", System.currentTimeMillis());
 		if (mode.realCommunication()) seedRecoveryDice(seed);
 		else pinDice();
@@ -121,7 +120,7 @@ final class BogrukEngineFixture implements AutoCloseable {
 	}
 
 	void restore() throws Exception {
-		session = new SetupSession(server, document, session.recoveryArtifact());
+		session = session.restart();
 		pinDice();
 	}
 
@@ -236,7 +235,7 @@ final class BogrukEngineFixture implements AutoCloseable {
 	GameState nativeState() throws ReflectiveOperationException {
 		Field field = SetupSession.class.getDeclaredField("state");
 		field.setAccessible(true);
-		return (GameState) field.get(session);
+		return (GameState) field.get(session.engine());
 	}
 
 	void seedRecoveryDice(long seed) throws ReflectiveOperationException {
@@ -246,7 +245,7 @@ final class BogrukEngineFixture implements AutoCloseable {
 		byte[] bytes = ByteBuffer.allocate(32).putLong(seed).array();
 		RecoveryDice recovery = new RecoveryDice(new JsonObject().add("version", 1)
 			.add("seed", Base64.getEncoder().encodeToString(bytes)).add("counter", 0));
-		diceField.set(session, recovery);
+		diceField.set(session.engine(), recovery);
 		gameState.getDiceRoller().setRecoveryRoll(recovery::roll);
 	}
 

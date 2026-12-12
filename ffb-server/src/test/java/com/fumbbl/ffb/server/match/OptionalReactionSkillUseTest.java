@@ -88,7 +88,7 @@ class OptionalReactionSkillUseTest {
 			JsonObject unchanged = fixture.live(fixture.role).get("reaction").asObject();
 			assertEquals(reaction.getString("id", null), unchanged.getString("id", null));
 			assertEquals(deadline, unchanged.getLong("expiresAt", -1));
-			SetupSession restored = new SetupSession(fixture.base.server, fixture.base.document, fixture.session.recoveryArtifact());
+			CompactSessionFixture restored = fixture.session.restart();
 			restored.configureSkillUsePreferences(fixture.homePreferences, fixture.awayPreferences);
 			assertFalse(restored.expireReactiveDecision(deadline - 1));
 			JsonObject recovered = restored.decorateSaveResume(restored.reply("load", "ACCEPTED", false, fixture.role)).get("state").asObject();
@@ -192,13 +192,13 @@ class OptionalReactionSkillUseTest {
 		}
 	}
 
-	private static GameState state(SetupSession session) throws Exception {
-		Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session);
+	private static GameState state(CompactSessionFixture session) throws Exception {
+		Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session.engine());
 	}
 
 	private static final class Fixture {
 		final SetupSessionMovementTest.Fixture base = new SetupSessionMovementTest.Fixture();
-		final SetupSession session = base.session;
+		final CompactSessionFixture session = base.session;
 		final GameState state;
 		final Game game;
 		final Player<?> attacker, defender, owner;

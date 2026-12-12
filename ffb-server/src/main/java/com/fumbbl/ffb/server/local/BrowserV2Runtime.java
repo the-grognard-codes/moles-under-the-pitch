@@ -45,7 +45,7 @@ public final class BrowserV2Runtime {
 		RosterCatalog catalog = new RosterCatalog();
 		SavedTeamService teams = new SavedTeamService(new JdbcSavedTeamRepository(connections::open, true), catalog);
 		MatchMemoryBudget memoryBudget = new MatchMemoryBudget();
-		MatchService matches = new MatchService(new JdbcMatchRepository(connections::open, memoryBudget), teams, catalog);
+		MatchService matches = new MatchService(new JdbcMatchRepository(connections::open), teams, catalog);
 		SetupApplication setup = SetupApplication.forLiveMatches(server, matches, connections, clock, memoryBudget, server.getMatchSafety());
 		SkillUsePreferenceService skillUsePreferences = new SkillUsePreferenceService(
 			new JdbcSkillUsePreferenceRepository(connections::open), new JdbcMatchMembershipRepository(connections::open));
@@ -63,7 +63,7 @@ public final class BrowserV2Runtime {
 			computerTokenHash = System.getenv("FFB_COMPUTER_SERVICE_TOKEN_SHA256");
 		ComputerOpponentService computers = new ComputerOpponentService(computerTokenHash);
 		BrowserV2Adapter adapter = new BrowserV2Adapter(verifier, access,
-			setup, matches, V2PreparationService.forLiveMatches(connections::open, teams, catalog, clock, computers),
+			setup, matches, new V2PreparationService(connections::open, teams, catalog, clock, computers),
 			new BrowserSavedTeamJson(teams, true), computers);
 		adapter.configureSkillUsePreferences(skillUsePreferences);
 		adapter.configureDiagnostics(policy.diagnosticsAllowed());

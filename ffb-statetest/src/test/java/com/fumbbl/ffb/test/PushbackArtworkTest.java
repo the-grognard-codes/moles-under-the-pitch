@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.Weather;
@@ -9,7 +11,6 @@ import com.fumbbl.ffb.server.match.CoreTurnActions;
 import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
 import com.fumbbl.ffb.server.match.FrozenTeam;
 import com.fumbbl.ffb.server.match.MatchDocument;
-import com.fumbbl.ffb.server.match.SetupSession;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 import com.fumbbl.ffb.server.team.bb2025.TeamValidation;
@@ -18,7 +19,6 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -53,7 +53,7 @@ class PushbackArtworkTest {
 			MatchDocument document = new MatchDocument("00000000-0000-0000-0000-000000000113", 3, "home",
 				MatchDocument.Lifecycle.ACTIVATED, new MatchDocument.Member("home", "home", frozen(catalog, "home", "human")),
 				new MatchDocument.Member("away", "away", frozen(catalog, "away", "orc")));
-			SetupSession session = new SetupSession(new TestServer().getServer(), document, -2);
+			CompactSessionFixture session = new CompactSessionFixture(new TestServer().getServer(), document, -2, false, false);
 			state.attachTo(session);
 			TestRolls.on(state).block("pow").armor(2, 2);
 			perform(session, "selectBlock");
@@ -63,17 +63,17 @@ class PushbackArtworkTest {
 				state.getGame().getPlayerById("away:1")).getBase());
 			JsonArray frames = new JsonArray();
 			capture(session, frames, "push-choice");
-			perform(session, "push");
+			perform(session, "push:away:1:12:6");
 			if (chain) {
 				assertTrue(actions(state).stream().anyMatch(action -> action.id.contains("away:2")), "Chain destination belongs to second player");
 				capture(session, frames, "chain-choice");
-				perform(session, "push");
+				perform(session, "push:away:2:13:5");
 			}
 			capture(session, frames, "pushed");
 			Action followUp = actions(state).stream().filter(action -> "follow-up:yes".equals(action.id)).findFirst().get();
 			assertEquals(new FieldCoordinate(11, 7), followUp.targetSquare, "Block initiator follows into the original defender square, including chain pushes");
-			assertLegacyFollowUpView(session);
-			perform(session, "followUp");
+			assertRestoredFollowUpView(session, followUp.targetSquare);
+			perform(session, "follow-up:yes");
 			assertEquals(followUp.targetSquare, state.getGame().getFieldModel().getPlayerCoordinate(state.getGame().getPlayerById("home:1")));
 			assertEquals(PlayerState.PRONE, state.getGame().getFieldModel().getPlayerState(
 				state.getGame().getPlayerById("away:1")).getBase());
@@ -82,21 +82,23 @@ class PushbackArtworkTest {
 		}
 		Files.createDirectories(Paths.get("target"));
 		Files.write(Paths.get("target", "adr0003-push-artwork.json"), journeys.toString().getBytes(StandardCharsets.UTF_8));
-		assertEquals(new String(Files.readAllBytes(Paths.get("..", "browser-client", "test", "fixtures",
-			"adr0003-push-artwork.json")), StandardCharsets.UTF_8), journeys.toString());
+		JsonArray prior = JsonArray.readFrom(Files.readString(
+			Paths.get("..", "browser-client", "test", "fixtures", "adr0003-push-artwork.json"), StandardCharsets.UTF_8));
+		for (JsonValue journey : prior) {
+			for (JsonValue frame : journey.asObject().get("frames").asArray()) {
+				for (String observer : List.of("away", "spectator")) {
+					frame.asObject().get(observer).asObject().remove("actions").remove("prompt");
+				}
+			}
+		}
+		ProjectionFixtureParity.assertFields(prior, journeys, "adr0003-push-artwork.json");
 	}
 
-	private void assertLegacyFollowUpView(SetupSession session) throws Exception {
-		Method matches = SetupSession.class.getDeclaredMethod("matchesRecoveredView", JsonObject.class, String.class);
-		matches.setAccessible(true);
-		Method ordered = SetupSession.class.getDeclaredMethod("ordered", JsonValue.class);
-		ordered.setAccessible(true);
-		JsonObject saved = (JsonObject) ordered.invoke(session, session.reply("load", "ACCEPTED", false, "home").get("state").asObject());
-		JsonObject yes = saved.get("actions").asArray().get(0).asObject();
-		yes.set("target", JsonValue.NULL);
-		assertEquals(true, matches.invoke(session, saved, "home"), "Older checkpoints without the preview still recover");
-		yes.set("target", new JsonObject().add("x", 12).add("y", 6));
-		assertEquals(false, matches.invoke(session, saved, "home"), "Present preview targets must match the engine");
+	private void assertRestoredFollowUpView(CompactSessionFixture session, FieldCoordinate target) {
+		JsonObject view = session.restart().reply("load", "ACCEPTED", false, "home").get("state").asObject();
+		JsonObject followUp = view.get("actions").asArray().values().stream().map(JsonValue::asObject)
+			.filter(action -> action.getString("id", "").endsWith(":follow-up:yes")).findFirst().orElseThrow();
+		assertEquals(new JsonObject().add("x", target.getX()).add("y", target.getY()), followUp.get("target"));
 	}
 
 	private FrozenTeam frozen(RosterCatalog catalog, String role, String roster) {
@@ -111,7 +113,7 @@ class PushbackArtworkTest {
 		return new FrozenTeam(role, 1, role, draft, evaluation.total, evaluation.skillPoints, catalog);
 	}
 
-	private void capture(SetupSession session, JsonArray frames, String checkpoint) {
+	private void capture(CompactSessionFixture session, JsonArray frames, String checkpoint) {
 		JsonObject home = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
 		JsonObject away = session.reply("load", "ACCEPTED", false, "away").get("state").asObject();
 		JsonObject spectator = session.spectatorView();
@@ -119,6 +121,8 @@ class PushbackArtworkTest {
 		assertEquals(home.get("players"), spectator.get("players"));
 		assertEquals(home.get("blockContext"), away.get("blockContext"));
 		assertEquals(home.get("blockContext"), spectator.get("blockContext"));
+		assertTrue(away.get("actions").asArray().isEmpty());
+		assertTrue(spectator.get("actions").asArray().isEmpty());
 		if ("push-choice".equals(checkpoint) || "chain-choice".equals(checkpoint))
 			assertNotNull(home.get("blockContext"), "Committed context remains while the original target waits to move");
 		else assertNull(home.get("blockContext"), "Pushing the target or finishing resolution clears committed context");
@@ -134,11 +138,15 @@ class PushbackArtworkTest {
 		return prompts.isEmpty() ? new CoreTurnActions(state).actions() : prompts;
 	}
 
-	private void perform(SetupSession session, String kind) {
+	private void perform(CompactSessionFixture session, String kind) {
 		JsonObject view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
 		JsonObject action = null;
 		for (JsonValue item : view.get("actions").asArray()) {
-			if (kind.equals(item.asObject().getString("kind", null))) { action = item.asObject(); break; }
+			JsonObject offered = item.asObject();
+			if (kind.equals(offered.getString("kind", null)) || offered.getString("id", "").endsWith(":" + kind)) {
+				action = offered;
+				break;
+			}
 		}
 		assertTrue(action != null, "Missing " + kind);
 		JsonObject request = new JsonObject().add("operation", "action").add("requestId", UUID.randomUUID().toString())

@@ -29,7 +29,8 @@ ffb-server/.../server/match/
   SetupSession                                setup and engine hand-off
   *Actions (CoreTurnActions, KickoffActions…) browser decisions → native commands
   *Presentation / *Projection                 read-only views sent to browsers
-  RecoveryJournal, MatchTranscript            durable checkpoint and transcript
+  CompactMatchWrite, CompactMatchStore        format-4 snapshot, record, receipt and keyframe writes
+  MatchCatchupTail, CompactMatchHistory       recent live changes and paged durable history
   Jdbc*Repository                             persistence
 ffb-server/.../server/
   GameState, StepExecutor                     native engine state and step stack
@@ -69,16 +70,14 @@ canonical art synced into the browser by `npm run assets:sync`.
   have no durable boundary; only their confirming action does
   ([ADR 0014](../adr/0014-match-state-records-and-live-sync.md),
   [ADR 0008](../adr/0008-staged-placements.md)).
-- **Marker 13 selects format 4 at activation.** The live runtime reads compact
-  snapshots, records, receipts and chat. The cutover clears existing matches
-  on the maintainer’s word. Older builds and their matching backups are needed
-  for rollback. [Cutover runbook](../operations/recovery-journal-schema.md#switch-the-shared-stack-to-format-4-680)
+- **Marker 14 uses format 4 for every match.** The live runtime reads compact
+  snapshots, records, receipts and chat. The marker-13 cutover cleared existing
+  matches on dev-local. Marker 14 removes the empty legacy recovery tables.
+  Rollback pairs the older build with its backup. [Migration runbook](../operations/recovery-journal-schema.md#marker-14-and-legacy-recovery-retirement)
 - **Recovery never reruns game commands.** It restores through the native restore
-  path and does not rerun commands, dice, clocks or optional-skill decisions. In
-  the new storage, a match is rebuilt from its compact snapshot alone, after a
-  check of its newest 32 records
-  ([ADR 0014](../adr/0014-match-state-records-and-live-sync.md)). The old storage
-  assembles a base checkpoint plus bounded continuations (`RecoveryJournal`).
+  path and does not rerun commands, dice, clocks or optional-skill decisions. The server rebuilds a match from its compact snapshot after checking its
+  newest 32 records
+  ([ADR 0014](../adr/0014-match-state-records-and-live-sync.md)).
 - **Stored formats stay compatible.** Transcript, recovery, saved-team and
   catalog formats are versioned; V2 replay and recovery must read what earlier
   builds wrote unless an ADR retires a format ([ADR 0008](../adr/0008-staged-placements.md)

@@ -1,10 +1,12 @@
 package com.fumbbl.ffb.test;
 
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SetupSession;
+
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.SetupSession;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -24,7 +26,7 @@ class MatchLogPresentationTest {
         JsonArray cases = new JsonArray();
         for (boolean home : new boolean[] {true, false}) for (boolean separate : new boolean[] {true, false}) {
             GameState state = fixture(home, false);
-            SetupSession session = session(state);
+            CompactSessionFixture session = session(state);
             String role = home ? "home" : "away";
             submit(session, role, "select", null);
             if (separate) for (int x = 11; x <= 14; x++) submit(session, role, "move", point(x, 7));
@@ -52,7 +54,7 @@ class MatchLogPresentationTest {
         for (boolean retry : new boolean[] {false, true}) for (boolean single : new boolean[] {false, true}) {
             GameState state = fixture(true, true);
             state.getGame().getTurnData().setReRolls(retry ? 2 : 0);
-            SetupSession session = session(state);
+            CompactSessionFixture session = session(state);
             TestRolls.on(state).general(1, 6, 3, 3, 3);
             submit(session, "home", "select", null);
             JsonObject beforeMove = view(session, "home");
@@ -97,7 +99,7 @@ class MatchLogPresentationTest {
         JsonArray cases = new JsonArray();
         GameState secure = fixture(true, true);
         secure.getGame().getPlayerById("actor").setAgility(5);
-        SetupSession secureSession = session(secure);
+        CompactSessionFixture secureSession = session(secure);
         TestRolls.on(secure).general(6);
         submit(secureSession, "home", "secureBall", null);
         route(secureSession, "home", new JsonArray().add(point(11, 7)));
@@ -114,7 +116,7 @@ class MatchLogPresentationTest {
             state.getGame().getFieldModel().setBallCoordinate(new FieldCoordinate(10, 7));
             state.getGame().getFieldModel().setBallMoving(false);
             state.getGame().getTurnData().setReRolls(0);
-            SetupSession session = session(state);
+            CompactSessionFixture session = session(state);
             TestRolls.on(state).general(roll, 6, 6, 6, 6, 6, 6, 6);
             submit(session, "home", "declarePass", null);
             submit(session, "home", "pass", point(14, 7));
@@ -141,7 +143,7 @@ class MatchLogPresentationTest {
                 state.getGame().getTurnData().setReRolls(0);
                 if (skill.equals("Really Stupid") && good) state.getGame().getFieldModel().setPlayerCoordinate(state.getGame().getPlayerById("mate"), new FieldCoordinate(11, 8));
                 if (skill.equals("Unchannelled Fury") && good) state.getGame().getFieldModel().setPlayerCoordinate(state.getGame().getPlayerById("opponent"), new FieldCoordinate(11, 7));
-                SetupSession session = session(state); TestRolls.on(state).general(die, 6, 6, 6, 6);
+                CompactSessionFixture session = session(state); TestRolls.on(state).general(die, 6, 6, 6, 6);
                 submit(session, home ? "home" : "away", skill.equals("Unchannelled Fury") && good ? "selectBlock" : "select", null);
                 if (skill.equals("Unchannelled Fury") && good) submit(session, home ? "home" : "away", "block", null);
                 else submit(session, home ? "home" : "away", "move", point(11, 7));
@@ -161,7 +163,7 @@ class MatchLogPresentationTest {
         JsonArray cases = new JsonArray();
         for (boolean home : new boolean[] {true, false}) {
             GameState state = fixture(home, false); addSkill(state, "actor", "Bone Head");
-            state.getGame().getTurnData().setReRolls(1); SetupSession session = session(state);
+            state.getGame().getTurnData().setReRolls(1); CompactSessionFixture session = session(state);
             TestRolls.on(state).general(1, 6); submit(session, home ? "home" : "away", "select", null);
             submit(session, home ? "home" : "away", "move", point(11, 7));
             assertFalse(reportIds(records(session)).contains("turnEnd"), "Pending trait failure is not a finalized turn end");
@@ -179,7 +181,7 @@ class MatchLogPresentationTest {
             state.getGame().getFieldModel().setPlayerCoordinate(state.getGame().getPlayerById("opponent"), new FieldCoordinate(11, 7));
             state.getGame().getFieldModel().setBallCoordinate(new FieldCoordinate(9, 7));
             state.getGame().getFieldModel().setBallInPlay(true);
-            SetupSession session = session(state); TestRolls.on(state).general(1, 6, 6);
+            CompactSessionFixture session = session(state); TestRolls.on(state).general(1, 6, 6);
             submit(session, home ? "home" : "away", "select", null);
             submit(session, home ? "home" : "away", "move", point(9, 7));
             assertEquals(java.util.Arrays.asList("dodgeRoll", "reRoll", "dodgeRoll", "pickUpRoll"), checks(records(session)));
@@ -193,7 +195,7 @@ class MatchLogPresentationTest {
         JsonArray cases = new JsonArray();
         for (boolean home : new boolean[] {true, false}) {
             GameState state = fixture(home, true); addSkill(state, "actor", "Pro"); addSkill(state, "actor", "Loner");
-            state.getGame().getTurnData().setReRolls(1); SetupSession session = session(state); String role = home ? "home" : "away";
+            state.getGame().getTurnData().setReRolls(1); CompactSessionFixture session = session(state); String role = home ? "home" : "away";
             TestRolls.on(state).general(1, 1, 6, 6, 6);
             submit(session, role, "select", null); submit(session, role, "move", point(11, 7));
             submit(session, role, "reroll:pro", null);
@@ -228,7 +230,7 @@ class MatchLogPresentationTest {
             state.getGame().getFieldModel().setPlayerCoordinate(state.getGame().getPlayerById("mate"), new FieldCoordinate(14, 7));
             state.getGame().getFieldModel().setBallCoordinate(new FieldCoordinate(10, 7));
             state.getGame().getFieldModel().setBallInPlay(true); state.getGame().getFieldModel().setBallMoving(false);
-            SetupSession session = session(state); String role = home ? "home" : "away";
+            CompactSessionFixture session = session(state); String role = home ? "home" : "away";
             TestRolls.on(state).general(6, 1, 6, 6, 6); submit(session, role, "declarePass", null); submit(session, role, "pass", point(14, 7));
             JsonObject view = view(session, role);
             if (view.get("actions").asArray().values().stream().map(JsonValue::asObject).anyMatch(value -> value.getString("id", "").endsWith("reroll:catch"))) submit(session, role, "reroll:catch", null);
@@ -273,14 +275,14 @@ class MatchLogPresentationTest {
         StepEngine.start(state);
         return state;
     }
-    SetupSession session(GameState state) throws Exception {
-        SetupSession session = new SetupSessionTest().session(11, true);
-        state.initCommandNrGenerator(JsonObject.readFrom(session.recoveryArtifact()).get("payload").asObject().get("transcript").asObject().getInt("nativeCursor", 0));
-        Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session, state);
+    CompactSessionFixture session(GameState state) throws Exception {
+        CompactSessionFixture session = new SetupSessionTest().session(11, true);
+        state.initCommandNrGenerator(JsonObject.readFrom(session.snapshot()).getInt("lastCapturedCommand", 0));
+        Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session.engine(), state);
         return session;
     }
-    JsonObject view(SetupSession session, String role) { return session.reply("load", "ACCEPTED", false, role).get("state").asObject(); }
-    void submit(SetupSession session, String role, String kind, JsonObject square) {
+    JsonObject view(CompactSessionFixture session, String role) { return session.reply("load", "ACCEPTED", false, role).get("state").asObject(); }
+    void submit(CompactSessionFixture session, String role, String kind, JsonObject square) {
         JsonObject view = view(session, role), selected = null;
         for (JsonValue value : view.get("actions").asArray()) {
             JsonObject action = value.asObject();
@@ -290,12 +292,12 @@ class MatchLogPresentationTest {
         assertEquals("ACCEPTED", session.apply(role, new JsonObject().add("operation", "action").add("requestId", "action-" + view.getInt("revision", 0))
             .add("expectedRevision", view.get("revision")).add("actionId", selected.get("id"))).getString("code", null));
     }
-    private JsonObject route(SetupSession session, String role, JsonArray points) {
+    private JsonObject route(CompactSessionFixture session, String role, JsonArray points) {
         JsonObject view = view(session, role), request = new JsonObject().add("operation", "route").add("requestId", "route-" + view.getInt("revision", 0))
             .add("expectedRevision", view.get("revision")).add("playerId", "actor").add("waypoints", points);
         assertEquals("ACCEPTED", session.apply(role, request).getString("code", null)); return request;
     }
-    JsonArray records(SetupSession session) {
+    JsonArray records(CompactSessionFixture session) {
         JsonArray all = new JsonArray(); int next = 0;
         do { JsonObject page = session.transcriptPage(next, 8); for (JsonValue value : page.get("records").asArray()) all.add(value);
             next = page.getInt("next", 0); if (next == page.getInt("total", 0)) break; } while (true);
