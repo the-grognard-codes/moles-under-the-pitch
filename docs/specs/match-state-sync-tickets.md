@@ -394,5 +394,5 @@ See the [19a cutover decision and reproduction instructions](match-state-sync-19
 
 **Blocked by:** tickets 11c, 17 and 18.
 
-- It uses #597's corrected soak method or equivalent evidence. Any miss has a ticket.
-- It takes at least 100 restore samples and sets the p99 target for restore (decision 29).
+- It uses [#765's format-4 soak harness](integrated-format4-soak-harness.md) or equivalent evidence. Any miss has a ticket.
+- It takes at least 100 successful cold restores of active matches, reports early and late measurements and queue wait separately, and proposes the restore p99 target for maintainer approval (decision 29).

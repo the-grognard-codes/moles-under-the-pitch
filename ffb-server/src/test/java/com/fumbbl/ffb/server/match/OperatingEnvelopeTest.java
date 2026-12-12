@@ -70,15 +70,21 @@ class OperatingEnvelopeTest {
 	private URI endpoint;
 	private final HttpClient http = HttpClient.newHttpClient();
 
-	@Test void captureIntegratedEnvelope() throws Exception { capture(false); }
+	@Test void captureIntegratedEnvelope() throws Exception { capture(false, false); }
 
 	@Test void storageAcceptance() throws Exception {
 		Assumptions.assumeTrue(System.getenv("STORAGE_GATE_OUTPUT") != null);
 		assertEquals(768L * 1024 * 1024, Runtime.getRuntime().maxMemory());
-		capture(true);
+		capture(true, false);
 	}
 
-	private void capture(boolean compact) throws Exception {
+	@Test void coldRestoreSamples() throws Exception {
+		Assumptions.assumeTrue(System.getenv("STORAGE_GATE_OUTPUT") != null);
+		assertEquals(768L * 1024 * 1024, Runtime.getRuntime().maxMemory());
+		capture(true, true);
+	}
+
+	private void capture(boolean compact, boolean restoreSamples) throws Exception {
 		storageGate = compact;
 		String base = System.getenv("ENVELOPE_TEST_URL"), password = System.getenv("ENVELOPE_TEST_PASSWORD");
 		Assumptions.assumeTrue(base != null && password != null, "Explicit isolated envelope schema required");
@@ -112,7 +118,7 @@ class OperatingEnvelopeTest {
 			var seedDigests = new JsonArray();
 			if (!compact) report.add("seedDigests", seedDigests);
 			List<String> ids = new ArrayList<>();
-			int preparedCount = compact ? 33 : 32;
+			int preparedCount = restoreSamples ? 2 : (compact ? 33 : 32);
 			for (int index = 0; index < preparedCount; index++) {
 				String id = "00000000-0000-0000-0000-%012d".formatted(index + 100); ids.add(id);
 				Map<String, MatchDocument.Request> history = new LinkedHashMap<>();
@@ -167,8 +173,9 @@ class OperatingEnvelopeTest {
 				}, 0, 100, TimeUnit.MILLISECONDS);
 				if (compact) {
 					try (var db = DriverManager.getConnection(base, "root", password)) {
-						new StorageAcceptanceWorkload(this, probe)
-							.run(application, ids, report, db, output, spectatorProviderReads);
+						var workload = new StorageAcceptanceWorkload(this, probe);
+						if (restoreSamples) workload.sampleColdRestores(application, ids, report, db);
+						else workload.run(application, ids, report, db, output, spectatorProviderReads);
 					}
 					return;
 				}

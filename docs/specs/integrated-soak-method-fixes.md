@@ -1,6 +1,8 @@
 # Feature: Close the integrated soak's measurement gaps
 
-Issue: #597
+Issue: [#597](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/597), closed as superseded by [#765](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/765).
+
+The [format-4 soak harness spec](integrated-format4-soak-harness.md) carries these measurement fixes forward and covers #682's storage metrics.
 
 ## Abstract
 

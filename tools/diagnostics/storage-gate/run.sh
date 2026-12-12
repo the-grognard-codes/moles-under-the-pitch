@@ -2,6 +2,11 @@
 # From the checkout root. Raw evidence stays under ignored .tools/.
 set -euo pipefail
 umask 077
+mode=storageAcceptance
+if [[ ${1:-} == --restore-samples ]]; then
+  mode=coldRestoreSamples
+  shift
+fi
 mkdir -p .tools
 out=$(mktemp -d "$PWD/.tools/storage-gate-XXXXXXXX")
 # Git Bash does not convert paths inside Maven's argLine, and Windows Java cannot open /c/... paths.
@@ -54,15 +59,19 @@ elif [[ $# == 0 ]]; then
   port=$("${compose[@]}" port database 3306)
   port=${port#127.0.0.1:}
 else
-  echo 'Expected no arguments or --local-mariadb' >&2
+  echo 'Usage: run.sh [--restore-samples] [--local-mariadb]' >&2
   exit 2
 fi
 export ENVELOPE_TEST_URL="jdbc:mariadb://127.0.0.1:$port/ffb_envelope_test"
 echo "Storage gate evidence: $out"
 java_status=0
-mvn -B -pl ffb-server -am test -Dtest=OperatingEnvelopeTest#storageAcceptance -Dsurefire.failIfNoSpecifiedTests=false \
+mvn -B -pl ffb-server -am test "-Dtest=OperatingEnvelopeTest#$mode" -Dsurefire.failIfNoSpecifiedTests=false \
   "-DargLine=-Xmx768m -XX:+UseG1GC -Dffb.browser.timing=true -Xlog:gc:file=$jvm_out/gc.log" 2>&1 | tee "$out/run.log" || java_status=$?
 printf '%s\n' "$java_status" >"$out/java.exit"
+if [[ "$mode" == coldRestoreSamples ]]; then
+  node tools/diagnostics/storage-gate/restore-report.mjs "$out"
+  exit
+fi
 if [[ -f "$out/playback.json" ]]; then
   browser_status=0
   node browser-client/test/storage-gate-playback.mjs "$out" || browser_status=$?
