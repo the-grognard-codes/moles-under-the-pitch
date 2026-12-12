@@ -14,16 +14,27 @@
 !ffb-tools/pom.xml
 !ffb-statetest/
 !ffb-statetest/pom.xml
-!browser-client/
-!browser-client/test/
-!browser-client/test/fixtures/
+# List fixtures individually. Allowing a parent directory includes its entire subtree.
+!browser-client/examples/human-starter-draft.json
 !browser-client/test/fixtures/catalog-v1.json
+!browser-client/test/fixtures/catalog-orc-v1.json
 !browser-client/test/fixtures/diagnostic-contract.json
+!browser-client/test/fixtures/manual-skill-rerolls.json
+!browser-client/test/fixtures/match-splash-events.json
+!browser-client/test/fixtures/match-format-4.json
+!browser-client/test/fixtures/starter-formations.json
+# Server parity tests run the browser protocol and reducer modules in Node.
+!tools/validation/coach-changes-parity.mjs
+!tools/validation/format-4-parity-verifier.mjs
+!browser-client/package.json
+!browser-client/src/**
 !computer-player/
 !computer-player/src/
 !computer-player/src/**
 !computer-player/test/
 !computer-player/test/native-decision.mjs
+# ffb-server's Surefire excludesFile.
+!tools/validation/measurement-suites.txt
 # Parent directory exceptions must never admit generated classes or dependencies.
 **/target
 **/node_modules
