@@ -76,3 +76,39 @@ rendered non-secret configuration with the results.
 Use `node tools/diagnostics/run-operating-envelope-series.mjs <baseline-checkout> <integrated-checkout> <new-output-directory>` for a same-session series. It runs baseline/integrated/integrated/baseline/baseline/integrated/integrated/baseline, records dev-local container stats before and after every run, and requires matching harness hashes and a complete set of format-4 seed digests for each capture. Each run includes one workload warmup repetition followed by three measured repetitions. Warmup tasks and requests remain in the raw capture and full-task accounting. Healthy distributions use phases healthy-0 through healthy-2.
 
 Report every run's full-worker and accepted-action p99, then the median and range of those per-run values for each revision. Include the pre-run server/database CPU samples and explain host variation when interpreting the spread. Historical captures from other sessions provide context for their own workload. The single pair from 8eddbff3f is retained as a descriptive observation while the repeated series supplies the current comparison.
+
+## Focused format-4 cold restores (#765)
+
+Use the same JDK 21, Maven, Node 26, Bash, OpenSSL and Docker Compose
+environment as the storage gate. Run from the repository root.
+
+```sh
+bash tools/diagnostics/storage-gate/run.sh --restore-samples
+```
+
+The runner creates a disposable loopback MariaDB Compose project with marker
+14. In the test JVM, two matches advance through both halves over authenticated
+V2 sockets using the existing Firebase SDK test double. The matches run one
+at a time. Every 12 committed
+revisions in an active half, the workload checks the durable revision, evicts
+the match on the engine worker and checks that an authorized load reconstructs
+that revision. The report joins each attempt to its server timing by request ID.
+
+The runner prints its ignored evidence directory under `.tools/storage-gate-*`.
+Use `summary.md` and `restore-summary.json` for the native restore, entire
+worker task and queue wait distributions. Rebuild both from the retained
+`workload.json`, `run.log`, `revision` and `java.exit` with the same checkout.
+
+```sh
+node tools/diagnostics/storage-gate/restore-report.mjs <evidence-directory>
+```
+
+The report records a budget miss as a measurement result and exits nonzero
+when evidence is incomplete. At least 100 qualifying restores across multiple
+matches are required, with at least 10 per half so the per-half p90 can differ
+from the maximum. The report leaves p99 empty for groups under 100 samples
+and reports their maximum separately. The focused check is one component
+of the [integrated soak tooling](../specs/integrated-format4-soak-harness.md).
+The browser/heap diagnostics and sustained acceptance workload have their own
+requirements in [#765](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/765)
+and [#682](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/682).

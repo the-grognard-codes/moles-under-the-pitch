@@ -12,9 +12,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -22,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Ticket 19a. All coach and spectator commands enter the single worker over real V2 sockets. */
 final class StorageAcceptanceWorkload {
+	private static final int RESTORE_INTERVAL_REVISIONS = 12;
+
 	private final OperatingEnvelopeTest wire;
 	private final EnvelopeTransportProbe probe;
 	private int repairedDeliveries;
@@ -29,6 +34,95 @@ final class StorageAcceptanceWorkload {
 	StorageAcceptanceWorkload(OperatingEnvelopeTest wire, EnvelopeTransportProbe probe) {
 		this.wire = wire;
 		this.probe = probe;
+	}
+
+	/** Exercise real active positions in both halves without rerunning the storage cutover gate. */
+	void sampleColdRestores(SetupApplication application, List<String> ids, JsonObject report, Connection db)
+		throws Exception {
+		try (var statement = db.createStatement(); var rows = statement.executeQuery("SELECT version FROM ffb_local_schema")) {
+			assertTrue(rows.next(), "Missing schema marker");
+			assertEquals(14, rows.getInt(1));
+			assertTrue(!rows.next(), "Expected one schema marker");
+		}
+		report.add("schemaMarker", 14).add("databaseVersion", db.getMetaData().getDatabaseProductVersion())
+			.add("javaVersion", Runtime.version().toString()).add("maxHeapBytes", Runtime.getRuntime().maxMemory());
+		var configuration = new JsonObject().add("restoreIntervalRevisions", RESTORE_INTERVAL_REVISIONS)
+			.add("plannedMatches", ids.size()).add("concurrentMatches", 1)
+			.add("startedAtUtc", Instant.now().toString());
+		var attempts = new JsonArray();
+		var finishedMatches = new JsonArray();
+		report.add("configuration", configuration).add("restoreAttempts", attempts).add("finishedMatches", finishedMatches);
+		try (var durable = db.prepareStatement("SELECT revision, terminal FROM compact_state WHERE match_id=?")) {
+			Client home = wire.connect("home"), away = wire.connect("away");
+			for (int match = 0; match < ids.size(); match++) {
+				String id = ids.get(match);
+				durable.setString(1, id);
+				wire.accepted(away, wire.setup(id, "load"));
+				for (int revision = 0; revision < 8192; revision++) {
+					var view = wire.accepted(home, wire.setup(id, "load")).get("state").asObject();
+					assertEquals(revision, view.getInt("revision", -1));
+					if ("FULL_TIME".equals(view.getString("phase", ""))) {
+						finishedMatches.add(match + 1);
+						break;
+					}
+					Client actor = "away".equals(view.getString("actor", "")) ? away : home;
+					if (actor == away) view = wire.accepted(away, wire.setup(id, "load")).get("state").asObject();
+					int half = view.getInt("half", 0);
+					if ((half == 1 || half == 2) && revision > 0 && revision % RESTORE_INTERVAL_REVISIONS == 0) {
+						try (var rows = durable.executeQuery()) {
+							assertTrue(rows.next() && !rows.getBoolean(2), "Expected a durable active snapshot");
+							assertEquals(revision, rows.getInt(1));
+						}
+						var attempt = new JsonObject().add("match", match + 1).add("half", half).add("expectedRevision", revision);
+						attempts.add(attempt);
+						var restored = sampleColdRestore(application, actor, id, attempt);
+						view = restored == null ? wire.accepted(actor, wire.setup(id, "load")).get("state").asObject() : restored;
+						assertEquals(revision, view.getInt("revision", -1));
+					}
+					String key = "restore-workload-move-" + (match + 1) + "-" + (revision + 1);
+					wire.accepted(actor, longMatchDecision(id, view, key));
+					received(actor == home ? away : home, id, revision + 1, false, key);
+				}
+				assertEquals(match + 1, finishedMatches.size(), "Restore workload did not finish the match");
+			}
+			report.add("completed", true);
+		} finally {
+			configuration.add("endedAtUtc", Instant.now().toString());
+		}
+	}
+
+	private JsonObject sampleColdRestore(SetupApplication application, Client actor, String id, JsonObject attempt) throws Exception {
+		String key = "soak-restore-" + attempt.get("match") + "-" + attempt.get("expectedRevision");
+		var request = wire.setup(id, "load").set("requestId", key);
+		attempt.add("requestId", key).add("requestType", request.get("type")).add("operation", request.get("operation"));
+		long before = probe.control(() -> {
+			var resident = application.lifecycleMetrics();
+			application.release(id);
+			var released = application.lifecycleMetrics();
+			attempt.add("evicted", resident.getInt("residentSessions", -1) - 1 == released.getInt("residentSessions", -1));
+			return released.getLong("restoredSessions", -1);
+		});
+		JsonObject reply;
+		try {
+			reply = actor.send(request).get(10, TimeUnit.SECONDS);
+		} catch (TimeoutException timeout) {
+			attempt.add("outcome", "timeout");
+			return null;
+		} catch (ExecutionException failed) {
+			attempt.add("outcome", "transportFailure");
+			throw failed;
+		}
+		String code = reply.getString("code", "UNKNOWN");
+		if (!"ACCEPTED".equals(code)) {
+			attempt.add("outcome", "rejected").add("code", code);
+			return null;
+		}
+		var state = reply.get("state").asObject();
+		var after = probe.control(application::lifecycleMetrics);
+		attempt.add("outcome", "accepted").add("reconstructed", after.getLong("restoredSessions", -1) == before + 1)
+			.add("revision", state.getInt("revision", -1)).add("restoredHalf", state.getInt("half", 0))
+			.add("active", id.equals(state.getString("matchId", "")) && !"FULL_TIME".equals(state.getString("phase", "FULL_TIME")));
+		return state;
 	}
 
 	void run(SetupApplication application, List<String> ids, JsonObject report, Connection db, Path output,

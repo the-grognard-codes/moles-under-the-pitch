@@ -296,6 +296,14 @@ The internal account ID belongs in the private receipt. See the [implementation 
 - The architecture map, the `CONTEXT.md` terms and the operations guides match.
 - Marker 14 removes the two retired recovery tables after verifying they are empty. It preserves the format-4 rows already on marker 13.
 
+[Follow-up #764](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/764)
+tracks five format-4 regression tests from the PR #762 review. Cover refusal
+under pressure with a pending reaction, terminal-first eviction, checkpoints
+across three active matches within budget, detached probes at the 32-slot
+ceiling, and prepared-document reads that leave resident engines untouched.
+The issue is open for refinement, with implementation planned after the
+match-state workstream.
+
 ### 12. The server fills in ADR 0007's markers
 
 **What it delivers:** Each record carries its ordered phase markers.
@@ -394,5 +402,5 @@ See the [19a cutover decision and reproduction instructions](match-state-sync-19
 
 **Blocked by:** tickets 11c, 17 and 18.
 
-- It uses #597's corrected soak method or equivalent evidence. Any miss has a ticket.
-- It takes at least 100 restore samples and sets the p99 target for restore (decision 29).
+- It uses [#765's format-4 soak harness](integrated-format4-soak-harness.md) or equivalent evidence. Any miss has a ticket.
+- It takes at least 100 successful cold restores of active matches, reports early and late measurements and queue wait separately, and proposes the restore p99 target for maintainer approval (decision 29).
