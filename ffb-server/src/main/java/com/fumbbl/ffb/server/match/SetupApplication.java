@@ -153,7 +153,12 @@ public final class SetupApplication {
 	/** Package-only activation for the format-4 integration harness. */
 	static SetupApplication compactForTests(FantasyFootballServer server, MatchService matches, Clock clock,
 		CompactMatchStore store) {
-		return new SetupApplication(server, matches, clock, new MatchMemoryBudget(),
+		return compactForTests(server, matches, clock, store, new MatchMemoryBudget());
+	}
+
+	static SetupApplication compactForTests(FantasyFootballServer server, MatchService matches, Clock clock,
+		CompactMatchStore store, MatchMemoryBudget budget) {
+		return new SetupApplication(server, matches, clock, budget,
 			new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED), store);
 	}
 

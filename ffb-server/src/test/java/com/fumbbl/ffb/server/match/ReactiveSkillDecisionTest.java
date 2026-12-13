@@ -366,8 +366,7 @@ class ReactiveSkillDecisionTest {
         assertEquals("MATCH_ABANDONED", fixture.application.handle("home", fixture.load).getString("code", null));
     }
 
-    private LateReaction lateReaction(String computerRole) throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true, computerRole);
+    void pendingStandFirm(SetupSessionMovementTest.Fixture fixture) throws Exception {
         state(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
         fixture.advanceToTurn();
         fixture.session.snapshot();
@@ -375,6 +374,11 @@ class ReactiveSkillDecisionTest {
         // Native fixture injection sets a pending dialog without a durable coach request.
         var log = state(fixture.session).getGameLog();
         log.discardCapturedCommands(log.size());
+    }
+
+    private LateReaction lateReaction(String computerRole) throws Exception {
+        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true, computerRole);
+        pendingStandFirm(fixture);
         long started = System.currentTimeMillis();
         assertFalse(fixture.session.expireReactiveDecision(started));
         fixture.session.startSaveResumeRetention(started);
