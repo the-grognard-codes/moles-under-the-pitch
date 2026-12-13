@@ -28,6 +28,9 @@ test('development combines learning content with linked, searchable history and 
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`${origin}/development`);
     await page.getByRole('heading', { name: 'Learning by building a game' }).waitFor();
+    await page.getByRole('link', { name: 'Roadmap', exact: true }).click();
+    assert.equal(new URL(page.url()).hash, '#roadmap');
+    assert.equal(await page.locator('#roadmap ol > li').count(), 7);
     assert.equal(await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Development' }).getAttribute('aria-current'), 'page');
     await page.getByRole('link', { name: 'Merged changes', exact: true }).click();
     assert.equal(new URL(page.url()).hash, '#history');

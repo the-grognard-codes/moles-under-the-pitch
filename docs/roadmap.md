@@ -1,0 +1,151 @@
+# MUTP development roadmap
+
+Date: 2026-12-13. Status: draft for maintainer review.
+
+This roadmap orders the major work after the match state overhaul (#611). It sets direction and order, not dates. Each stage becomes one or more specs and tickets under [the feature template](agents/feature-template.md) when it starts. BB2025 is the only ruleset throughout.
+
+## Principles
+
+- **Three lanes run in parallel.** Engine, presentation and content, and the computer coach touch different parts of the codebase, so they do not wait on each other. Within a lane, stages run in order.
+- **Decide on 3D before drawing perspective art.** The 3D spike comes before the perspective stadium and the team art, because its result decides what that art is.
+- **Server authority does not change.** The 3D work is presentation only. The engine, match records and the browser protocol stay as they are.
+- **The sprite views stay.** The top-down view and the sprite rendering remain available alongside any 3D view.
+
+## Lanes at a glance
+
+| Lane | Order |
+|---|---|
+| Engine | 0. Close #611 → 1. Engine separation (#550) → fixes found by the soak |
+| Presentation and content | 2. 3D spike and ADR → 3. Old World Classic complete → 4. All teams → 5. Inducements and star players → 6. League teams and match summary → 7. Full 3D view |
+| Computer coach | C1. Harness integration → C2. Replay pilot → C3. Imitation baseline → C4. Decision coverage → C5. Reinforcement learning → C6. Tiers and human calibration |
+
+Stages 5 and 6 also need engine work, and they start after stage 1 so the new rules code lands in the separated `bb2025` areas.
+
+## Engine lane
+
+### 0. Close the match state overhaul (#611)
+
+- **Goal:** prove format-4 storage under a sustained soak, then close #611.
+- **Work:**
+  - Run the #682 soak with [the integrated format-4 runbook](operations/integrated-format4-soak.md), with at least 100 restore samples.
+  - Commit the sanitized report.
+  - The maintainer approves the restore p99 target (decision 29).
+  - File a ticket for each budget miss. The 15-minute smoke run in #768 missed healthy worker p99 and five-recipient delivery p99.
+  - Confirm the full-cache memory case carried over from #548.
+- **Exit:** #682, #651 and #611 are closed.
+
+### 1. Engine separation (#550)
+
+- **Goal:** separate the engine core, rules, persistence and presentation into distinct codebase areas with enforced boundaries. A future ruleset can then be added as its own section without editing shared code.
+- **Work:**
+  - Refresh #550 against current `main`. It now builds on ADRs 0013 and 0014, and several hotspots it names were reworked by the format-4 tickets.
+  - Write the engine review report and the ruleset-boundary audit.
+  - Write the overhaul ADR.
+  - Deliver the refactoring slices in the order the ADR sets.
+- **Safety net:** match records and the #765 soak harness serve as golden transcripts, alongside `ffb-statetest`.
+- **Exit:** the ADR is accepted, its slices are merged, and an architecture test rejects `bb2025` references from shared packages.
+- **After it:** fix any soak misses that #682 ticketed, if stage 0 hasn't already done so.
+
+## Presentation and content lane
+
+### 2. 3D feasibility spike and ADR
+
+- **Why now:**
+  - Flat sprites in a panning vanishing-point perspective view stretch, and several attempts have not produced a satisfactory fix.
+  - A 3D scene renders perspective correctly from any camera position.
+  - Deciding first avoids drawing perspective sprites for about 30 teams and then redrawing them in 3D.
+- **Spike scope:**
+  - One player from the existing mockups on a basic pitch, rendered in the browser.
+  - Panning and zooming at 30°, 40° and 50°.
+  - Team colours applied to the model.
+  - The top-down sprite view working alongside the 3D view.
+- **Questions it answers:**
+  - Frame rate and memory on the Android tablet and Windows targets (#330).
+  - Which renderer and model format to use.
+  - Cost per position for model, rig, animation and team colours, compared with a full sprite set.
+  - How assets load and are cached, given the size of the downloads.
+- **Exit:** an accepted ADR records the decision. If it chooses 3D, it supersedes ADR 0003's DOM/SVG renderer decision for the perspective view.
+
+### 3. Old World Classic complete
+
+- **Goal:** one stadium finished in every view, as the template for later stadiums.
+- **Work:**
+  - Finish the overhead view.
+  - Build the perspective view the spike chose: a 3D stadium if it chose 3D, otherwise 2D art at 30°, 40° and 50°.
+  - Include the crowd, the rails, and the stands that move with the camera.
+- **Exit:** a full match is playable and replayable in every view. The [stadium creation skill](specs/stadium-creation-skill.md) (#619) records the method for the next stadium.
+
+### 4. All teams
+
+- **Goal:** about 30 BB2025 rosters available in the team builder and in matches. Today only Human and Orc are in the exhibition catalog.
+- **Work for each roster:**
+  - Add the roster to the versioned team catalog.
+  - Confirm the engine supports its starting skills, traits and special rules.
+  - Create its overhead sprites with the team sprite skill.
+  - Create 3D models for its positions if the spike chose 3D.
+- **Order:** ship in batches, starting with rosters whose skills the engine already covers.
+- **Exit:** every roster can be built, saved, played and replayed. The computer coach plays each one legally.
+
+### 5. Inducements and star players
+
+- **Goal:** coaches buy inducements before a match, including star players.
+- **Work:**
+  - The pre-match buying screen.
+  - The inducement budget. For exhibition matches it comes from the team value difference; league play adds treasury in stage 6. Decide how this budget works without league play before building it.
+  - Star players' BB2025 special rules, in `bb2025` packages.
+  - Star player art in the format stage 2 chose.
+  - Computer coach support for buying inducements.
+- **Note:** much of the inducement rules logic came with the inherited engine, so a lot of the work is product flow, star player rules and art.
+- **Exit:** every BB2025 inducement and star player available to the supported rosters works in live play, recovery and replay.
+
+### 6. League teams and match summary
+
+- **Goal:** coaches play their league fixtures in MUTP.
+- **Work:**
+  - A custom team that matches a coach's league roster: SPP, advancements, niggling injuries, missed games, treasury, and team value calculated from them. At first the coach enters it by hand, and MUTP trusts it.
+  - A post-match summary: result, MVP, SPP each player earned, casualties and winnings, in a form a coach can copy into their league.
+- **Note:** check what the team builder supports today. Progression is outside its current contract.
+- **Exit:** a coach can rebuild a developed league team, play a match with it, and record the summary in their league.
+
+### 7. Full 3D view
+
+- **Goal:** the perspective view becomes a fully rendered 3D scene: players, stadium and crowd.
+- **Work:**
+  - 3D models for every roster and star player.
+  - The 3D stadium and an animated crowd.
+  - Animations for movement, blocks, injuries and the ball.
+  - The sprite views, including top-down, stay selectable.
+- **Exit:** a full match and its replay run in 3D within the frame and memory budgets the spike set, on the supported devices.
+
+If the spike rules out 3D, this stage becomes finishing the 2D perspective art for every roster and stadium.
+
+## Computer coach lane
+
+This lane builds on the #567 harness and [the computer opponent learning roadmap](specs/computer-opponent-learning-roadmap.md), and supersedes that roadmap's note deferring AI work. Its target is four tiers: Bogruk, Improving, Seasoned and Elite. Its method is imitation learning first, then reinforcement learning.
+
+| Stage | Work | Exit |
+|---|---|---|
+| C1. Harness integration | Bring the self-play harness and `/training` viewer into the main project. They run locally only, with explicit resource budgets. Add pacing and a speed setting (#649). | The harness runs against current `main` and the separated engine. |
+| C2. Replay feasibility pilot | Confirm permitted access to FUMBBL replays. For 50–100 BB2025 games, rebuild each decision's state, legal choices and chosen action, and prove they work with the MUTP engine. | Proof that the actions are compatible, or a decision not to use replay data. |
+| C3. Imitation baseline | Train on compatible games. Split training and evaluation data by whole games and coaches. Measure held-out agreement and results against Bogruk. | A learned policy that beats Bogruk on independent seed pairs. |
+| C4. Decision coverage | Let the learned coach make the decisions still left to Bogruk logic: setup, kick-off events, and later inducements and new rosters. | A fully learned coach for the supported rosters. |
+| C5. Reinforcement learning | Self-play against a varied pool: Bogruk, the imitation baseline, earlier versions and newer challengers. Track strength on an Elo ladder. | Measured improvement that is not just exploiting one opponent. |
+| C6. Tiers and calibration | Test each candidate tier with players at its intended level. Keep beginner Bogruk available. | Improving and Seasoned tiers released. Elite remains a research target. |
+
+- **Timing:** C1 and C2 can start at any time. Train at scale (C5) only after stage 1 settles the engine, so training is not repeated after the restructuring.
+- **New teams and inducements:** they widen what the coach must handle. C4 picks them up as stages 4 and 5 land.
+
+## Throughout
+
+- **Operations readiness:** before league coaches depend on the site, finish:
+  - telemetry, storage admission, and failure and rollback boundaries (#38, #40, #45, #46);
+  - accounts and profiles (#43).
+- **Device validation (#330):** this becomes a hard gate for the 3D stages.
+- **Backlog:** work through the `ready-for-agent` backlog between stages.
+
+## Open decisions
+
+1. Which renderer and model format to use, and the frame and memory budgets for 3D (stage 2).
+2. How inducements are budgeted in exhibition matches (stage 5).
+3. Whether league teams are entered by hand only, or later imported from a league site (stage 6).
+4. Whether replay data from FUMBBL is permitted and usable for imitation learning (C2).
