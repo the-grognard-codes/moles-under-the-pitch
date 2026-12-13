@@ -511,6 +511,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				if (!publisher.usesCoachChanges(connection)) throw new MatchService.Failure("RELOAD_REQUIRED");
 				SetupApplication.HandleOutcome outcome = setup.handlePlayerWithOutcome(role, request, principal.accountId());
 				response = outcome.response();
+				timing.soakPosition(response);
 				if ("ACCEPTED".equals(response.getString("code", ""))) {
 					// Retain the socket's original credential identity; publication refreshes scopes locally.
 					publisher.enrollPlayer(connection, principals.get(connection), id);
@@ -529,14 +530,18 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					if ("load".equals(operation) || "concessionStatus".equals(operation)) {
 						publisher.sendCoachSnapshot(connection, id, response, repairBase);
 					} else if (state instanceof JsonObject && "ACCEPTED".equals(response.getString("code", ""))) {
-						publisher.acknowledgeCommit(connection, response, transcript);
+						try (var measurement = timing.soakProjection()) {
+							publisher.acknowledgeCommit(connection, response, transcript);
+						}
 					} else {
 						send(connection, response);
 					}
 					publisher.publishStopped(id, connection, response.getString("code", ""));
 					notifyComputerOfSetupOutcome(id, request, outcome, false);
 					if (outcome.publish()) {
-						publisher.publish(id, connection, state.asObject(), transcript);
+						try (var measurement = timing.soakProjection()) {
+							publisher.publish(id, connection, state.asObject(), transcript);
+						}
 					}
 				}
 				return;

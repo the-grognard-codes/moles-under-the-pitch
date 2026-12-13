@@ -87,6 +87,8 @@ final class CompactMatchStore {
                 return write(db, id, expected, candidate, boundary, receipt, session.rowSummary(), session.compactTurnSummary(),
                     session.computerWorkUntil(), session.isComplete(), admission);
             }, release);
+            if (timing.measuringSoak() && result == CompactMatchWrite.Result.DURABLE && capture != null)
+                timing.soakCommitted(capture.revision(), capture.keyframe() != null);
             return result;
         } catch (SQLException failure) {
             if (result != null) return result;

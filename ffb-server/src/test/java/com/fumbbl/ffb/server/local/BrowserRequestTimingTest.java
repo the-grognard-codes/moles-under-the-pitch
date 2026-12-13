@@ -75,6 +75,46 @@ class BrowserRequestTimingTest {
 		assertEquals(0, event.getInt("firebaseLookups", -1));
 	}
 
+	@Test void soakTimingRecordsSuccessfulPublicationsForOnlyTheCommittedMatchAndRevision() {
+		String prior = System.getProperty("ffb.soak.timing");
+		System.setProperty("ffb.soak.timing", "true");
+		try {
+			String other = "22345678-1234-1234-1234-123456789abc";
+			try (var work = timing.handling(timing.queued())) {
+				timing.selectRequest(action().set("matchId", MATCH).add("bearer", "private-token"));
+				timing.soakCommitted(32, true);
+				timing.soakSnapshot(5000);
+				timing.soakTail(16, 30000);
+				var response = new JsonObject().add("requestId", "timed-action").add("code", "ACCEPTED")
+					.add("state", new JsonObject().add("half", 2).add("revision", 32).add("phase", "PLAY"));
+				try (var projection = timing.soakProjection()) {
+					nanos.addAndGet(1000000);
+					try (var nestedProjection = timing.soakProjection()) { nanos.addAndGet(1000000); }
+					timing.reply(mock(BrowserConnection.class), response, () -> timing.soakDelivery(MATCH, 32, false));
+					timing.soakDelivery(MATCH, 32, false);
+					for (int i = 0; i < 3; i++) timing.soakDelivery(MATCH, 32, true);
+					timing.soakDelivery(MATCH, 31, true);
+					timing.soakDelivery(other, 32, true);
+				}
+			}
+			JsonObject event = JsonObject.readFrom(lines.getFirst().substring("FFB_BROWSER_TIMING ".length()));
+			assertEquals(MATCH, event.getString("matchId", ""));
+			assertEquals("ACCEPTED", event.getString("code", ""));
+			assertEquals(2, event.getInt("half", -1));
+			assertEquals(32, event.getInt("durableRevision", -1));
+			assertTrue(event.getBoolean("keyframe", false));
+			assertEquals(2, event.getInt("coachDeliveries", -1));
+			assertEquals(3, event.getInt("spectatorDeliveries", -1));
+			assertEquals(5000, event.getLong("snapshotBytes", -1));
+			assertEquals(16, event.getInt("tailRecords", -1));
+			assertEquals(30000, event.getLong("tailBytes", -1));
+			assertEquals(2.0, event.getDouble("projectionDeliveryMs", -1));
+			assertFalse(lines.getFirst().contains("private-token"));
+		} finally {
+			if (prior == null) System.clearProperty("ffb.soak.timing"); else System.setProperty("ffb.soak.timing", prior);
+		}
+	}
+
 	@Test void telemetryIsOptInAllowlistedClampedAndSnapshotsActiveNestedPhasesBeforePublication() {
 		System.clearProperty("ffb.browser.timing");
 		List<String> telemetry = new ArrayList<>();

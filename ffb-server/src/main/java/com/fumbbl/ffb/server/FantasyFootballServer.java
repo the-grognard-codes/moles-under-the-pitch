@@ -9,6 +9,7 @@ import com.fumbbl.ffb.factory.INamedObjectFactory;
 import com.fumbbl.ffb.server.commandline.InifileParamFilter;
 import com.fumbbl.ffb.server.commandline.InifileParamFilterResult;
 import com.fumbbl.ffb.server.db.JdbcRequestConnections;
+import com.fumbbl.ffb.server.local.BrowserMatchServlet;
 import com.fumbbl.ffb.server.local.BrowserV2Runtime;
 import com.fumbbl.ffb.server.local.BrowserV2TransportPolicy;
 import com.fumbbl.ffb.server.match.MatchSafetyJournal;
@@ -23,6 +24,7 @@ import org.eclipse.jetty.server.ServerConnector;
 import java.io.File;
 import java.io.FileInputStream;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.Map;
 import java.util.Properties;
 /** Hosts V2 browser matches on a single engine worker. */
@@ -86,10 +88,14 @@ public class FantasyFootballServer implements IFactorySource {
 		ServletContextHandler context = new ServletContextHandler();
 		context.setContextPath("/");
 		JettyWebSocketServletContainerInitializer.configure(context, null);
-		BrowserV2Runtime.mount(this, context, jdbcConnections);
+		mountBrowser(context, jdbcConnections);
 		httpServer.setHandler(context);
 		httpServer.start();
 		System.err.println("Browser V2 running on port " + connector.getLocalPort());
+	}
+
+	protected BrowserMatchServlet mountBrowser(ServletContextHandler context, JdbcRequestConnections connections) throws SQLException {
+		return BrowserV2Runtime.mount(this, context, connections);
 	}
 
 	public static void main(String[] arguments) throws Exception {

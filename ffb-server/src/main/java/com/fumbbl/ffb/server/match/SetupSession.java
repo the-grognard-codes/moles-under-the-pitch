@@ -1163,7 +1163,7 @@ public final class SetupSession {
 	}
 
 	private JsonObject reply(String requestId, String code, boolean duplicate, String role, JsonArray setupErrors) {
-		try (var ignored = TIMING.span(BrowserRequestTiming.Phase.COACH_OFFER)) {
+		try (var ignored = TIMING.span(BrowserRequestTiming.Phase.COACH_OFFER); var measurement = TIMING.soakProjection()) {
 			JsonObject response = new SetupStateReply().create(requestId, failed ? "SESSION_UNAVAILABLE" : code,
 				!failed && duplicate, failed ? JsonValue.NULL : liveView(role));
 			if (!failed && "ILLEGAL_SETUP".equals(code) && setupErrors != null) response.add("setupErrors", setupErrors);

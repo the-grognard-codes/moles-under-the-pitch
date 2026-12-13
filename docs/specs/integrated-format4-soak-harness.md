@@ -2,6 +2,10 @@
 
 Issue: [#765](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/765).
 
+Use the [integrated runbook](../operations/integrated-format4-soak.md) for the
+browser workload and the [outcome report](integrated-format4-soak-outcome.md)
+for validation and remaining acceptance work.
+
 Supersedes #597 and supplies the measurement tooling for #682 (ticket 19b of #651).
 Local mirror: `docs/specs/integrated-format4-soak-harness.md`.
 
