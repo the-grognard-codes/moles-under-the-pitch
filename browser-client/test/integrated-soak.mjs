@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 import { soakView } from './integrated-soak-coach.mjs';
 import { buildTeam, diagnostics, names, openMatch, play, recipient, waitForVerification, wire } from './integrated-soak-match.mjs';
-import { createSoakActionPolicy } from './integrated-soak-policy.mjs';
+import { createSoakActionPolicy, canStartNextMatch } from './integrated-soak-policy.mjs';
 
 const { values } = parseArgs({ options: {
   origin: { type: 'string', default: 'http://127.0.0.1:5173' },
@@ -118,9 +118,11 @@ try {
   step = 'provision teams';
   const teams = await Promise.all([buildTeam(pages[0], 'human'), buildTeam(pages[1], 'orc')]);
   const preflightOnly = values.preflight === true;
-  const deadline = Date.now() + minutes * 60_000;
+  let deadline;
   if (!preflightOnly) {
-    await log('window-start', { minutes });
+    const start = Date.now();
+    deadline = start + minutes * 60_000;
+    await record({ event: 'window-start', wall: new Date(start).toISOString(), minutes });
     running = true;
   }
   // Open and expire the disposable match before subscribing the workload
@@ -153,6 +155,11 @@ try {
       if (view.phase === 'FULL_TIME') {
         step = 'next match';
         await log('completed', { matchId: view.matchId, match, revision: view.revision, half: view.half });
+        if (!canStartNextMatch(deadline, Date.now())) {
+          // Keep all five contexts connected until the full measured interval has elapsed.
+          while (Date.now() < deadline) await delay(Math.max(1, deadline - Date.now()));
+          break;
+        }
         const next = await openMatch(pages, teams, 'gameplay', origin, log);
         await diagnostics(pages, log);
         view = await soakView(pages[0]);

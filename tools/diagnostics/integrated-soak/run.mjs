@@ -1,10 +1,10 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { verifiedAcceptanceAdc } from '../../acceptance-local-server.mjs';
-import { checkContainer, histogram, readTimings, readEvents, save } from './collect.mjs';
+import { checkContainer, histogram, readTimings, readEvents, save, withCleanup } from './collect.mjs';
 import { origin, startProxy } from './proxy.mjs';
 import { report, preflight } from './report.mjs';
 
@@ -20,14 +20,9 @@ const project = 'ffb-soak-' + randomBytes(8).toString('hex');
 const credentials = join(dir, 'credentials');
 const control = join(dir, 'control');
 for (const sub of [credentials, control, join(dir, 'heap'), join(dir, 'backup'), join(dir, 'preflight')]) mkdirSync(sub);
-const secret = name => {
-  const path = join(credentials, name);
-  writeFileSync(path, randomBytes(24).toString('hex'));
-  return path;
-};
 const env = { ...process.env, SOAK_DIR: dir, COMPOSE_PROJECT_NAME: project,
-  M6_ADC_FILE: await verifiedAcceptanceAdc(), M6_DB_PASSWORD_FILE: secret('db'),
-  M6_DB_ROOT_PASSWORD_FILE: secret('root') };
+  M6_ADC_FILE: await verifiedAcceptanceAdc(), M6_DB_PASSWORD_FILE: join(credentials, 'db'),
+  M6_DB_ROOT_PASSWORD_FILE: join(credentials, 'root') };
 const command = (file, args, options = {}) => execFileSync(file, args, {
   encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...options })?.trim();
 const docker = (...args) => command('docker', args);
@@ -65,10 +60,11 @@ function logs(out) {
   finally { closeSync(fd); }
 }
 async function play(out, check) {
-  mint();
   const tokens = join(credentials, 'tokens.json');
-  const fd = openSync(join(out, 'driver.log'), 'w');
-  try {
+  let fd;
+  await withCleanup(metadata, async () => {
+    mint();
+    fd = openSync(join(out, 'driver.log'), 'w');
     const child = spawn(process.execPath, ['browser-client/test/integrated-soak.mjs', '--origin', origin,
       '--proxy', proxy.url, '--output', out, '--control', control, '--tokens', tokens, '--minutes', String(minutes),
       ...(check ? ['--preflight'] : [])], { stdio: ['ignore', fd, fd], windowsHide: true,
@@ -77,11 +73,11 @@ async function play(out, check) {
       child.on('error', fail);
       child.on('close', code => code === 0 ? ok() : fail(Error('Browser workload failed. See local driver.log')));
     });
-  } finally {
-    closeSync(fd);
-    unlinkSync(tokens);
-    logs(out);
-  }
+  }, {
+    driverLog: () => { if (fd !== undefined) closeSync(fd); },
+    tokens: () => rmSync(tokens, { force: true }),
+    serverLog: () => logs(out),
+  });
 }
 
 function census(out, dump) {
@@ -97,7 +93,9 @@ function census(out, dump) {
   metadata.dumpBytes = statSync(join(dir, 'heap/end.hprof')).size;
 }
 
-try {
+await withCleanup(metadata, async () => {
+  for (const file of [env.M6_DB_PASSWORD_FILE, env.M6_DB_ROOT_PASSWORD_FILE])
+    writeFileSync(file, randomBytes(24).toString('hex'), { flag: 'wx' });
   command(process.execPath, ['deployment/firebase/scripts/assemble.mjs', '--environment', 'local-dev'], { stdio: 'inherit' });
   const root = resolve('deployment/firebase/hosting');
   metadata.browserBuild = createHash('sha256').update(readFileSync(join(root, 'assets/game/game.js'))).digest('hex');
@@ -127,23 +125,24 @@ try {
     await sleep(11_000);
     logs(check);
     census(check, false);
-    try {
+    await withCleanup(metadata, async () => {
       await play(dir, false);
       metadata.exited = true;
       const build = readEvents(dir).find(e => e.event === 'browser-build');
       metadata.browserVersion = build.browserVersion;
       metadata.restoreEvery = build.restoreEvery;
-    } finally {
-      await sleep(11_000);
-      logs(dir);
-      metadata.format = Number(format());
-      writeFileSync(join(dir, 'records.tsv'), sql('SELECT match_id, revision, keyframe IS NOT NULL FROM compact_record ORDER BY match_id,revision'));
-      census(dir, true);
-    }
+    }, {
+      quiet: () => sleep(11_000),
+      finalLog: () => logs(dir),
+      format: () => { metadata.format = Number(format()); },
+      records: () => writeFileSync(join(dir, 'records.tsv'),
+        sql('SELECT match_id, revision, keyframe IS NOT NULL FROM compact_record ORDER BY match_id,revision')),
+      census: () => census(dir, true),
+    });
   }
-} finally {
-  proxy?.close();
-  try {
+}, {
+  proxy: () => proxy?.close(),
+  health: () => {
     if (metadata.serverBuild) {
       const state = inspect('server');
       metadata.restarts = state.RestartCount;
@@ -152,10 +151,13 @@ try {
       metadata.healthy = checkContainer(state, project, 'server') === metadata.serverBuild
         && !!checkContainer(inspect('database'), project, 'database');
     }
-  } finally {
-    persist();
-    compose('down', '--volumes', '--rmi', 'local');
-    for (const file of [env.M6_DB_PASSWORD_FILE, env.M6_DB_ROOT_PASSWORD_FILE]) unlinkSync(file);
-    if (mode !== 'preflight' && !report(dir)) process.exitCode = 1;
-  }
-}
+  },
+  teardown: () => compose('down', '--volumes', '--rmi', 'local'),
+  dbPassword: () => rmSync(env.M6_DB_PASSWORD_FILE, { force: true }),
+  rootPassword: () => rmSync(env.M6_DB_ROOT_PASSWORD_FILE, { force: true }),
+  // A failed token-mint can leave either intermediate file behind.
+  players: () => rmSync(join(credentials, 'players.json'), { force: true }),
+  viewers: () => rmSync(join(credentials, 'viewers.json'), { force: true }),
+  persist,
+  report: () => { if (mode !== 'preflight' && !report(dir)) process.exitCode = 1; },
+});

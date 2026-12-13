@@ -4,7 +4,10 @@ import com.eclipsesource.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 class IntegratedSoakMatchControlTest {
 	private static final String MATCH = "12345678-1234-1234-1234-123456789abc";
@@ -27,6 +30,22 @@ class IntegratedSoakMatchControlTest {
 		for (JsonObject request : malformed) {
 			assertThrows(IllegalArgumentException.class, () -> IntegratedSoakMatchControl.Command.parse(request.toString()));
 		}
+	}
+
+	@Test void unconfirmedExpiryDiscardsTheSyntheticRetentionClock() throws Exception {
+		var setup = mock(SetupApplication.class);
+		var session = mock(SetupSession.class);
+		var control = new IntegratedSoakMatchControl(setup, null, () -> {});
+		assertFalse(control.expireProbe(MATCH, session));
+		verify(session).startSaveResumeRetention(0);
+		verify(setup).release(MATCH);
+	}
+
+	@Test void failedMaintenanceAlsoDiscardsTheProbeSession() {
+		var setup = mock(SetupApplication.class);
+		var control = new IntegratedSoakMatchControl(setup, null, () -> { throw new IllegalStateException(); });
+		assertThrows(IllegalStateException.class, () -> control.expireProbe(MATCH, mock(SetupSession.class)));
+		verify(setup).release(MATCH);
 	}
 
 	private JsonObject command(int revision) {

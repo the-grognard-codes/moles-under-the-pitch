@@ -75,10 +75,7 @@ public final class IntegratedSoakMatchControl {
 			if (resident.isComputerMatch() && resident.humanDecisionSince() < 0)
 				return evidence.add("code", "NO_HUMAN_DECISION_CLOCK");
 			// Use only the disposable revision-zero match. The real maintenance path commits and publishes its expiry.
-			resident.startSaveResumeRetention(0);
-			expireDecisions.run();
-			Durable after = durable(id);
-			boolean abandoned = resident.isAbandoned() && after != null && after.playableUntil() == 0;
+			boolean abandoned = expireProbe(id, resident);
 			return evidence.add("abandoned", abandoned).add("code", abandoned ? "ACCEPTED" : "EXPIRY_UNCONFIRMED");
 		}
 
@@ -87,6 +84,21 @@ public final class IntegratedSoakMatchControl {
 		boolean evicted = resident(id) == null;
 		return evidence.add("tailRecords", tail.getInt("records", -1)).add("tailBytes", tail.getLong("bytes", -1))
 			.set("evicted", evicted).add("code", evicted ? "ACCEPTED" : "EVICTION_UNCONFIRMED");
+	}
+
+	boolean expireProbe(String id, SetupSession resident) throws SQLException {
+		boolean confirmed = false;
+		try {
+			resident.startSaveResumeRetention(0);
+			expireDecisions.run();
+			if (!resident.isAbandoned()) return false;
+			Durable after = durable(id);
+			confirmed = after != null && after.playableUntil() == 0;
+			return confirmed;
+		} finally {
+			// Re-read the durable state on the next load, even if a write's outcome is unknown.
+			if (!confirmed) setup.release(id);
+		}
 	}
 
 	private SetupSession resident(String id) throws IllegalAccessException {

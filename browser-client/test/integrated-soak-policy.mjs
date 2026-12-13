@@ -1,3 +1,8 @@
+// Reserve time to join all five pages, advance gameplay and verify the transcript.
+export function canStartNextMatch(deadline, now) {
+  return deadline - now > 30_000;
+}
+
 export function createSoakActionPolicy() {
   let turn, selected, moved;
   const first = (actions, kind) => actions.find(action => action.kind === kind);

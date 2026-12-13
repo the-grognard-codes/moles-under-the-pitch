@@ -1,6 +1,27 @@
 import { closeSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+// Attempt every cleanup step. Retain only step names in the local metadata
+// because subprocess errors can include credentials or invitation URLs.
+export async function withCleanup(metadata, work, steps) {
+  let failure;
+  try {
+    await work();
+  } catch (error) {
+    failure = error;
+  }
+  for (const [name, step] of Object.entries(steps)) {
+    try {
+      await step();
+    } catch (error) {
+      (metadata.cleanupFailures ??= []).push(name);
+      console.error('Soak cleanup failed:', name);
+      failure ??= error;
+    }
+  }
+  if (failure) throw failure;
+}
+
 export function histogram(text) {
   const rows = text.split(/\r?\n/).filter(line => /^\s*\d+:\s+\d+\s+\d+\s+/.test(line)).slice(0, 50);
   if (rows.length !== 50) throw Error('Incomplete heap census');

@@ -111,16 +111,18 @@ public final class IntegratedSoakServerMain extends LocalServerMain {
 	private JsonObject submit(BrowserMatchTransport transport, IntegratedSoakMatchControl matches,
 		IntegratedSoakMatchControl.Command command) throws Exception {
 		var result = new CompletableFuture<JsonObject>();
+		var started = new CompletableFuture<Boolean>().completeOnTimeout(false, 3, TimeUnit.SECONDS);
 		long expires = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
 		transport.submitControl(() -> {
-			if (System.nanoTime() >= expires) {
-				result.completeExceptionally(new IllegalStateException("Soak control expired before the worker started"));
-				return;
-			}
+			if (System.nanoTime() >= expires) started.complete(false);
+			if (!started.complete(true)) return;
 			try { result.complete(matches.handle(command)); }
 			catch (Exception failed) { result.completeExceptionally(failed); }
-		}, () -> result.completeExceptionally(new IllegalStateException("Soak control rejected")));
-		return result.get(6, TimeUnit.SECONDS);
+		}, () -> started.complete(false));
+		if (!started.get()) throw new IllegalStateException("Soak control rejected or expired before starting");
+		// Only queued work expires. Once the worker starts, publish its actual outcome.
+		// The driver independently bounds the file request and records a timeout as unknown.
+		return result.get();
 	}
 
 	private void publish(String name, JsonObject content) throws IOException {

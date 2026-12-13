@@ -59,6 +59,9 @@ node tools/diagnostics/integrated-soak/run.mjs sustained 360
 ```
 
 The driver includes a separate abandonment probe in the measured window.
+If a match ends with 30 seconds or less remaining, all five pages stay
+connected through the deadline. The driver starts no further match because
+a new match needs time to advance and verify delivery to every recipient.
 Two coaches play BB2025 and three spectators watch. Both coaches follow
 the same routine movement policy. Every four eligible gameplay revisions
 and on entering a half, the driver pauses decisions and requests eviction

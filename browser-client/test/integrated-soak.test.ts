@@ -2,6 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { installSoakObserver } from './integrated-soak-observer.mjs';
+import { canStartNextMatch } from './integrated-soak-policy.mjs';
+
+test('a full-time result near cutoff leaves the window open without launching a partial match', () => {
+  const deadline = 900_000;
+  assert.equal(canStartNextMatch(deadline, 869_999), true);
+  for (const now of [870_000, 890_000, deadline, deadline + 1])
+    assert.equal(canStartNextMatch(deadline, now), false);
+});
 
 function probe() {
   let now = 0, nextId = 0;

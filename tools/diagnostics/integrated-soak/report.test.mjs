@@ -1,7 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkContainer, histogram, parseTimings } from './collect.mjs';
+import { checkContainer, histogram, parseTimings, withCleanup } from './collect.mjs';
 import { markdown, preflight, summarize } from './report.mjs';
+
+test('failed census records its stage without masking the original workload failure', async () => {
+  const metadata = {};
+  const original = Error('Browser workload failed');
+  await assert.rejects(withCleanup(metadata, async () => { throw original; }, {
+    census: () => { throw Error('private census detail'); },
+  }), error => error === original);
+  assert.deepEqual(metadata.cleanupFailures, ['census']);
+});
+
+test('teardown and password failures still attempt the other password and reporting', async () => {
+  const metadata = {}, attempted = [];
+  const teardown = Error('compose down failed');
+  await assert.rejects(withCleanup(metadata, async () => {}, {
+    teardown: () => { throw teardown; },
+    dbPassword: () => { attempted.push('db'); throw Error('file locked'); },
+    rootPassword: () => attempted.push('root'),
+    report: () => attempted.push('report'),
+  }), error => error === teardown);
+  assert.deepEqual(attempted, ['db', 'root', 'report']);
+  assert.deepEqual(metadata.cleanupFailures, ['teardown', 'dbPassword']);
+});
 
 function fixture(n = 100) {
   const meta = { mode: 'sustained', minutes: 15, healthy: true, preflight: true, exited: true,
