@@ -244,6 +244,7 @@ final class ActiveMatchPublisher {
 			timing.reply(connection, response, () -> {
 				admission.run();
 				connection.sendWithOptionalPredecessor(record == null ? null : record.text(), mandatory);
+				timing.soakDelivery(state.getString("matchId", ""), state.getInt("revision", -1), false);
 				noteKeyframe(connection, state.getString("matchId", ""), transcript, record);
 			});
 		}
@@ -376,6 +377,7 @@ final class ActiveMatchPublisher {
 							else {
 								access.publicationRole(authorization, target(), slot);
 								recipient.connection.send(change.text());
+								timing.soakDelivery(matchId, transcript.revision(), true);
 								noteKeyframe(recipient.connection, matchId, transcript, change);
 								// A gap in the terminal change can still require an authorized watch repair.
 								recipient.viewer.terminalDelivered = terminal;

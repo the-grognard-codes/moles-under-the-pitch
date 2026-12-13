@@ -5,6 +5,7 @@ import com.eclipsesource.json.JsonValue;
 
 import java.time.Clock;
 import java.util.Arrays;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
@@ -36,6 +37,10 @@ public final class BrowserRequestTiming {
 	}
 	public interface Scope extends AutoCloseable { @Override void close(); }
 	private static final Scope EMPTY = () -> { };
+	private static final Set<String> SOAK_OPERATIONS = Set.of("load", "action", "choice", "place", "formation", "confirm",
+		"route", "movement", "concede", "concessionStatus", "saveRequest", "saveAccept", "saveReject", "saveCancel",
+		"resumeRequest", "resumeAccept", "resumeReject", "resumeCancel", "configure", "probe", "register",
+		"create", "createComputer", "join", "release", "activate", "list", "update", "delete", "import", "send");
 	// Services at the transport, protocol and application boundaries share only the current worker request.
 	private static final ThreadLocal<Request> CURRENT = new ThreadLocal<>();
 	private final LongSupplier nanos;
@@ -97,6 +102,7 @@ public final class BrowserRequestTiming {
 					.add("authorizationChecks", request.entries[Phase.AUTHORIZATION.ordinal()])
 					.add("firebaseLookups", request.entries[Phase.FIREBASE_LOOKUP.ordinal()])
 					.add("handlingMs", millis(finished - request.started)).add("totalMs", millis(finished - request.queued));
+				if (request.soak != null) request.soak.addTo(event);
 				output.accept("FFB_BROWSER_TIMING " + event);
 			}
 			catch (RuntimeException unavailable) { /* Diagnostics must not change the request outcome. */ }
@@ -117,7 +123,14 @@ public final class BrowserRequestTiming {
 		if (idValue == null || !idValue.isString() || typeValue == null || !typeValue.isString()) return;
 		String id = idValue.asString(), type = typeValue.asString(), operation;
 		if (!id.matches("[A-Za-z0-9_-]{1,100}")) return;
-		if ("setup".equals(type)) {
+		if (current.soak != null) {
+			if (BrowserV2RequestType.fromWireName(type) == BrowserV2RequestType.UNKNOWN) return;
+			String candidate = operationValue != null && operationValue.isString() ? operationValue.asString() : null;
+			operation = candidate == null ? "read" : SOAK_OPERATIONS.contains(candidate) ? candidate : "unknown";
+			JsonValue match = request.get("matchId");
+			if (match != null && match.isString() && match.asString().matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
+				current.soak.matchId = match.asString();
+		} else if ("setup".equals(type)) {
 			if (operationValue == null || !operationValue.isString()) return;
 			operation = operationValue.asString();
 			if (!Arrays.asList("load", "action", "choice", "place", "formation", "confirm", "route", "movement",
@@ -167,6 +180,12 @@ public final class BrowserRequestTiming {
 		String telemetry = null;
 		Request current = CURRENT.get();
 		try {
+			if (current != null && current.soak != null && current.requestId != null
+				&& current.requestId.equals(response.getString("requestId", null))) {
+				String code = response.getString("code", "");
+				if (code.matches("[A-Z][A-Z_0-9]{0,63}")) current.soak.code = code;
+				soakPosition(response);
+			}
 			if (current != null && current.recipient == connection && !current.replied && current.requestId != null
 				&& current.requestId.equals(response.getString("requestId", null))
 				&& !Arrays.asList("AUTHENTICATION_REQUIRED", "AUTHORIZATION", "AUTHENTICATION_FAILED").contains(response.getString("code", ""))) {
@@ -226,12 +245,93 @@ public final class BrowserRequestTiming {
 		};
 	}
 
+	private SoakEvidence soak() {
+		Request request = CURRENT.get();
+		return request == null ? null : request.soak;
+	}
+
+	public boolean measuringSoak() { return soak() != null; }
+
+	/** Local soak measurements include projection/encoding/enqueue and exclude checkpoint and computer notification. */
+	public Scope soakProjection() {
+		Request request = CURRENT.get();
+		if (request == null || request.soak == null || request.requestId == null) return EMPTY;
+		SoakEvidence soak = request.soak;
+		if (soak.projectionDepth++ == 0) soak.projectionStart = request.nanos.getAsLong();
+		return () -> {
+			if (--soak.projectionDepth == 0) soak.projectionNanos += request.nanos.getAsLong() - soak.projectionStart;
+		};
+	}
+
+	public void soakPosition(JsonObject response) {
+		SoakEvidence soak = soak();
+		if (soak == null) return;
+		if (response.getBoolean("duplicate", false)) soak.duplicate = true;
+		if (response.get("state") instanceof JsonObject state) {
+			soak.half = state.getInt("half", 0);
+			soak.revision = state.getInt("revision", -1);
+			soak.fullTime = "FULL_TIME".equals(state.getString("phase", ""));
+		}
+	}
+
+	public void soakSnapshot(long bytes) {
+		SoakEvidence soak = soak();
+		if (soak != null) soak.snapshotBytes = bytes;
+	}
+
+	public void soakCommitted(int revision, boolean keyframe) {
+		SoakEvidence soak = soak();
+		if (soak != null) {
+			soak.durableRevision = revision;
+			soak.keyframe = keyframe;
+		}
+	}
+
+	public void soakTail(int records, long bytes) {
+		SoakEvidence soak = soak();
+		if (soak != null) {
+			soak.tailRecords = records;
+			soak.tailBytes = bytes;
+		}
+	}
+
+	public void soakRestored() {
+		SoakEvidence soak = soak();
+		if (soak != null) soak.nativeRestores++;
+	}
+
+	void soakDelivery(String matchId, int revision, boolean spectator) {
+		SoakEvidence soak = soak();
+		// Pending publications for other revisions can be serviced in the same worker task.
+		if (soak == null || soak.durableRevision != revision || !matchId.equals(soak.matchId)) return;
+		if (spectator) soak.spectatorDeliveries++;
+		else soak.coachDeliveries++;
+	}
+
+	private static final class SoakEvidence {
+		String matchId, code;
+		int half, revision = -1, durableRevision = -1, tailRecords = -1, coachDeliveries, spectatorDeliveries, nativeRestores;
+		long snapshotBytes = -1, tailBytes = -1;
+		long projectionStart, projectionNanos;
+		int projectionDepth;
+		boolean fullTime, duplicate, keyframe;
+
+		void addTo(JsonObject event) {
+			event.add("matchId", matchId).add("code", code).add("half", half).add("revision", revision)
+				.add("durableRevision", durableRevision).add("fullTime", fullTime).add("duplicate", duplicate)
+				.add("snapshotBytes", snapshotBytes).add("keyframe", keyframe).add("tailRecords", tailRecords).add("tailBytes", tailBytes)
+				.add("coachDeliveries", coachDeliveries).add("spectatorDeliveries", spectatorDeliveries).add("nativeRestores", nativeRestores)
+				.add("projectionDeliveryMs", projectionNanos / 1_000_000.0);
+		}
+	}
+
 	private double millis(long elapsed) { return elapsed / 1000000.0; }
 
 	static final class Request {
 		final long queued;
 		final LongSupplier nanos;
 		boolean logging;
+		final SoakEvidence soak;
 		final TaskKind kind;
 		Budget budget;
 		BrowserConnection recipient;
@@ -244,6 +344,9 @@ public final class BrowserRequestTiming {
 		final long[] began = new long[Phase.values().length], elapsed = new long[Phase.values().length];
 		final int[] depth = new int[Phase.values().length], entries = new int[Phase.values().length];
 		Request(long queued, LongSupplier nanos, boolean logging) { this(queued, nanos, logging, TaskKind.INGRESS); }
-		Request(long queued, LongSupplier nanos, boolean logging, TaskKind kind) { this.queued = queued; this.nanos = nanos; this.logging = logging; this.kind = kind; }
+		Request(long queued, LongSupplier nanos, boolean logging, TaskKind kind) {
+			this.queued = queued; this.nanos = nanos; this.logging = logging; this.kind = kind;
+			soak = logging && kind == TaskKind.INGRESS && Boolean.getBoolean("ffb.soak.timing") ? new SoakEvidence() : null;
+		}
 	}
 }

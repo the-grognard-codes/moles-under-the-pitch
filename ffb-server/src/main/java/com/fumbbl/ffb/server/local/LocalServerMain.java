@@ -35,7 +35,7 @@ public class LocalServerMain {
 		if (!"true".equals(properties.getProperty("local.browser.v2.enabled", "true")))
 			throw new IllegalArgumentException("Browser V1 is retired; local.browser.v2.enabled must be omitted or true");
 		properties.setProperty("db.password", readSecret(properties, "db.password.file"));
-		FantasyFootballServer server = new FantasyFootballServer(ServerMode.STANDALONE, properties);
+		FantasyFootballServer server = createServer(properties);
 		Class.forName(properties.getProperty("db.driver"));
 		DbConnectionManager manager = new DbConnectionManager(server);
 		manager.setDbUrl(properties.getProperty("db.url"));
@@ -53,6 +53,10 @@ public class LocalServerMain {
 			failure.printStackTrace();
 			server.stop(99);
 		}
+	}
+
+	FantasyFootballServer createServer(Properties properties) {
+		return new FantasyFootballServer(ServerMode.STANDALONE, properties);
 	}
 
 	/** Allows only separately provisioned V2 database profiles. */

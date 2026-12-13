@@ -1,0 +1,43 @@
+# Invoke only through run.mjs, with a fresh project and secrets for every run.
+services:
+  database:
+    extends: { file: ../../../containers/local/compose.v2-acceptance.yaml, service: database }
+  server:
+    extends: { file: ../../../containers/local/compose.v2-acceptance.yaml, service: server }
+    image: ${COMPOSE_PROJECT_NAME:?}:soak
+    build:
+      context: ../../..
+      dockerfile: containers/local/Dockerfile
+      target: build
+      args: { MAVEN_FLAGS: -DskipTests }
+    working_dir: /out
+    user: "10001:10001"
+    entrypoint: [java, -Xmx768m, -Xms128m, -XX:+ExitOnOutOfMemoryError, -cp, "FantasyFootballServer.jar:lib/*:/source/ffb-server/target/test-classes", com.fumbbl.ffb.server.local.IntegratedSoakServerMain, /config/server.ini]
+    environment:
+      JAVA_TOOL_OPTIONS: "-Dffb.browser.timing=true -Dffb.soak.control=/soak-control"
+    volumes:
+      - ${SOAK_DIR:?}/control:/soak-control
+      - ${SOAK_DIR:?}/heap:/heap
+      - ${SOAK_DIR:?}/backup:/data/backup
+    healthcheck:
+      test: [CMD-SHELL, "test -s /soak-control/ready.json && curl -fsS -o /dev/null http://127.0.0.1:22227/health/engine"]
+  schema-bootstrap:
+    extends: { file: ../../../containers/local/compose.v2-acceptance.yaml, service: schema-bootstrap }
+    image: ${COMPOSE_PROJECT_NAME:?}:soak
+    working_dir: /out
+  token-mint:
+    extends: { file: ../../../containers/local/compose.v2-acceptance.yaml, service: token-mint }
+    image: ${COMPOSE_PROJECT_NAME:?}:soak
+    working_dir: /out
+    volumes:
+      - ${SOAK_DIR:?}/credentials:/output
+networks:
+  acceptance:
+volumes:
+  database:
+  backup:
+secrets:
+  db_password:
+    file: ${M6_DB_PASSWORD_FILE:?}
+  db_root_password:
+    file: ${M6_DB_ROOT_PASSWORD_FILE:?}

@@ -204,11 +204,13 @@ public final class SetupApplication {
 		long expected = generations.getOrDefault(id, 0L);
 		var result = compactStore.commit(id, expected, session, receipt, bytes -> {
 			timing.value(BrowserRequestTiming.Value.SNAPSHOT_BYTES, bytes);
+			timing.soakSnapshot(bytes);
 			var size = memoryBudget.snapshotResident(bytes);
 			admitResident(id, size);
 			residentSizes.put(id, size);
 		}, () -> release(id), new CompactMatchAdmission(clock.millis(), compactProbes.keySet()));
 		if (result == CompactMatchWrite.Result.DURABLE) {
+			if (timing.measuringSoak()) timing.soakTail(session.catchupTail.retainedRecords(), session.catchupTail.retainedBytes());
 			sessions.put(id, session);
 			generations.put(id, expected + 1);
 			lastAccess.put(id, clock.millis());
@@ -277,6 +279,7 @@ public final class SetupApplication {
 				if (state != null && state.incompatible())
 					return compactRetainedRequest(document, state, role, actor, request, fingerprint, now);
 				installCompact(id, state);
+				timing.soakRestored();
 			}
 		}
 		CompactMatchStore.Receipt previous = read ? null : compactStore.receipt(id, actor, key);
@@ -356,8 +359,14 @@ public final class SetupApplication {
 		try (var reservation = compactStore.reserve()) {
 			var capture = retained.close(role, request, now);
 			var receipt = new CompactMatchStore.Receipt(actor, key, fingerprint, capture.revision(), "ACCEPTED", null);
-			var result = compactStore.concedeRetained(id, state, retained, capture, receipt, watermark, bytes -> admitResident(id, memoryBudget.snapshotResident(bytes)));
-			if (result != CompactMatchWrite.Result.DURABLE) compactWriteFailure(id, result);
+			try (var ignored = timing.span(BrowserRequestTiming.Phase.CHECKPOINT)) {
+				var result = compactStore.concedeRetained(id, state, retained, capture, receipt, watermark, bytes -> {
+					timing.soakSnapshot(bytes);
+					admitResident(id, memoryBudget.snapshotResident(bytes));
+				});
+				if (result != CompactMatchWrite.Result.DURABLE) compactWriteFailure(id, result);
+				timing.soakCommitted(capture.revision(), capture.keyframe() != null);
+			}
 			return outcome(setupReplies.create(key, "ACCEPTED", false, retained.view(role, watermark))
 				.add("acceptedRevision", capture.revision()), true);
 		}
@@ -389,7 +398,7 @@ public final class SetupApplication {
 	}
 
 	private JsonObject compactReply(String id, SetupSession session, JsonObject reply, long now, boolean currentChat) throws SQLException {
-		try (var ignored = timing.span(BrowserRequestTiming.Phase.PUBLICATION)) {
+		try (var ignored = timing.span(BrowserRequestTiming.Phase.PUBLICATION); var measurement = timing.soakProjection()) {
 			reply.add("status", JsonObject.readFrom(session.format4Status(generations.get(id), now)));
 			if (reply.get("state") instanceof JsonObject state)
 				publicView.withChatWatermark(state, currentChat ? compactStore.chat().watermark(id) : session.compactHistory().chatCount());

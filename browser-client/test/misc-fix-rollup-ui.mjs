@@ -1,3 +1,4 @@
+import { playHitAndRun } from './integrated-soak-coach.mjs';
 import { setCameraMode } from './camera-controls.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -206,7 +207,7 @@ test('Hit and Run uses push-style destination arrows and a Decline Hit and Run o
   await setCameraMode(page, 'perspective');
   await page.getByRole('button', { name: 'Close debug panel', exact: true }).click();
   if (process.env.ROLLUP_EVIDENCE) await page.screenshot({ path: process.env.ROLLUP_EVIDENCE });
-  await arrow.click();
+  assert.equal(await playHitAndRun(page), 'move');
   assert.deepEqual((await intents(page)).map(intent => intent.fields.actionId), [move.id]);
   assert.equal(await page.locator('.live-hit-and-run-choice').count(), 0, 'Pending input removes the destination arrows');
 });
@@ -276,6 +277,11 @@ test('Decline Hit and Run sends only its offered native decline command', async 
   const decline = { ...action('hitAndRunDecline'), label: 'Decline Hit and Run' };
   const page = await journey(t, { ...ready, activePlayerId: 'carrier', turnMode: 'HIT_AND_RUN',
     actions: [action('hitAndRun', 'carrier', { x: 11, y: 7 }), decline] });
-  await page.getByRole('button', { name: 'Decline Hit and Run', exact: true }).click();
+  assert.equal(await playHitAndRun(page, false), 'decline');
   assert.deepEqual((await intents(page)).map(intent => intent.fields.actionId), [decline.id]);
+  await page.evaluate(state => window.publishHud(state), { ...ready, revision: ready.revision + 1 });
+  await page.getByRole('button', { name: 'End Turn', exact: true }).click();
+  await page.keyboard.press('Space');
+  assert.deepEqual((await intents(page)).map(intent => intent.fields.actionId), [decline.id, 'endTurn-null']);
+  assert.equal(await page.getByLabel('Live match pitch').isVisible(), true);
 });
