@@ -84,7 +84,15 @@ public final class CompactSessionFixture {
 
     public JsonObject transcriptPage(int from, int limit) {
         if (engine.compactCapture() != null) snapshot();
-        MatchRecordHistory history = new MatchRecordHistory() {
+        try {
+            return new CompactCoachTranscript(document).page(history(), from, limit, () -> {});
+        } catch (java.sql.SQLException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
+    MatchRecordHistory history() {
+        return new MatchRecordHistory() {
             @Override public MatchRecordHistory.Keyframe keyframeAtOrBefore(int revision) {
                 // The fixture holds each view, so it can start directly at the requested revision.
                 String view = views.get(revision);
@@ -103,11 +111,6 @@ public final class CompactSessionFixture {
                 return new JsonObject().add("total", total).add("records", page);
             }
         };
-        try {
-            return new CompactCoachTranscript(document).page(history, from, limit, () -> {});
-        } catch (java.sql.SQLException impossible) {
-            throw new AssertionError(impossible);
-        }
     }
 
     public CompactSessionFixture restart() {
