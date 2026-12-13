@@ -6,13 +6,16 @@ import com.eclipsesource.json.JsonObject;
 
 import java.time.Clock;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.LongConsumer;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -22,6 +25,8 @@ public final class CompactApplicationFixture {
     private final CompactMatchStore store = mock(CompactMatchStore.class);
     private final Map<String, CompactMatchStore.State> rows = new HashMap<>();
     private final Map<ReceiptKey, CompactMatchStore.Receipt> receipts = new HashMap<>();
+    private final Map<String, Long> reportedBytes = new HashMap<>();
+    private final Set<String> unknownWrites = new HashSet<>();
 
     public CompactApplicationFixture() throws Exception {
         when(store.reserve()).thenReturn(mock(CompactMatchStore.Reservation.class));
@@ -34,9 +39,10 @@ public final class CompactApplicationFixture {
             var row = rows.get(id);
             if (row == null) return null;
             LongConsumer admit = call.getArgument(3);
-            admit.accept(row.snapshotBytes());
+            long bytes = reportedBytes.getOrDefault(id, row.snapshotBytes());
+            admit.accept(bytes);
             var receipt = receipts.get(new ReceiptKey(id, call.getArgument(1), call.getArgument(2)));
-            return new CompactMatchStore.State(row.generation(), row.revision(), row.snapshot(), row.snapshotBytes(),
+            return new CompactMatchStore.State(row.generation(), row.revision(), row.snapshot(), bytes,
                 receipt, row.turns(), row.incompatible(), row.terminal(), row.playableUntil(), row.digest());
         });
         when(store.commit(anyString(), anyLong(), any(), nullable(CompactMatchStore.Receipt.class),
@@ -50,6 +56,27 @@ public final class CompactApplicationFixture {
 
     public SetupApplication application(FantasyFootballServer server, MatchService matches, Clock clock) {
         return SetupApplication.compactForTests(server, matches, clock, store);
+    }
+
+    SetupApplication application(FantasyFootballServer server, MatchService matches, Clock clock, MatchMemoryBudget budget) {
+        return SetupApplication.compactForTests(server, matches, clock, store, budget);
+    }
+
+    void reportSnapshotBytes(String id, long bytes) {
+        reportedBytes.put(id, bytes);
+    }
+
+    void unknownNextWrite(String id) {
+        unknownWrites.add(id);
+    }
+
+    void stubReads(CompactSessionFixture fixture) throws Exception {
+        var summary = fixture.engine().rowSummary();
+        String id = summary.matchId();
+        when(store.summaries(eq(List.of(id)), any()))
+            .thenReturn(Map.of(id, new MatchRowSummary.Stored(row(id).generation(), summary)));
+        when(store.openHistory(id)).thenReturn(fixture.history());
+        when(store.chat().page(id, 0, 1)).thenReturn(new JsonObject().add("total", 0));
     }
 
     void seed(CompactSessionFixture fixture) {
@@ -86,8 +113,10 @@ public final class CompactApplicationFixture {
         var committed = new CompactMatchWrite.History(session.revision() + 1, 0, digest);
         var summary = session.rowSummary();
         return session.writeCompactSnapshot(committed, candidate -> {
-            long bytes = new Utf8Size().bytes(candidate.snapshot());
+            long bytes = reportedBytes.getOrDefault(id, new Utf8Size().bytes(candidate.snapshot()));
+            boolean unknown = unknownWrites.remove(id);
             admit.accept(bytes);
+            if (unknown) return CompactMatchWrite.Result.UNKNOWN;
             rows.put(id, new CompactMatchStore.State(generation + 1, session.revision(), candidate.snapshot(),
                 bytes, receipt, List.of(), false, session.isComplete(), summary.playableUntil(), committed.digest()));
             if (receipt != null) receipts.put(new ReceiptKey(id, receipt.actor(), receipt.requestId()), receipt);

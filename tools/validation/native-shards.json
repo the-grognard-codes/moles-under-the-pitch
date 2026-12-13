@@ -114,6 +114,7 @@
       "com.fumbbl.ffb.server.local.LocalServerMainTest",
       "com.fumbbl.ffb.server.local.NativeMarker6ServerMainTest",
       "com.fumbbl.ffb.server.match.ActionSourceTest",
+      "com.fumbbl.ffb.server.match.CompactResidentAdmissionTest",
       "com.fumbbl.ffb.server.match.ComputerPolicyRecoveryTest",
       "com.fumbbl.ffb.server.match.DecisionLimitTest",
       "com.fumbbl.ffb.server.match.DriveTrackerMatchTest",
