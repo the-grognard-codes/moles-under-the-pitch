@@ -1,13 +1,11 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.Direction;
 import com.fumbbl.ffb.CatchScatterThrowInMode;
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerChoiceMode;
 import com.fumbbl.ffb.PlayerState;
-import com.fumbbl.ffb.PushbackSquare;
 import com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter;
 import com.fumbbl.ffb.dialog.DialogSkillUseParameter;
 import com.fumbbl.ffb.factory.SkillFactory;
@@ -20,7 +18,6 @@ import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
 import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
-import com.fumbbl.ffb.server.step.bb2025.block.StepPushback;
 import com.fumbbl.ffb.server.step.bb2025.move.StepShadowing;
 import com.fumbbl.ffb.server.step.action.block.StepDumpOff;
 import com.fumbbl.ffb.server.step.bb2025.block.StepTrickster;
@@ -40,6 +37,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+
+import static com.fumbbl.ffb.server.match.ReactiveDecisionFixture.place;
+import static com.fumbbl.ffb.server.match.ReactiveDecisionFixture.state;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -366,19 +366,9 @@ class ReactiveSkillDecisionTest {
         assertEquals("MATCH_ABANDONED", fixture.application.handle("home", fixture.load).getString("code", null));
     }
 
-    void pendingStandFirm(SetupSessionMovementTest.Fixture fixture) throws Exception {
-        state(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
-        fixture.advanceToTurn();
-        fixture.session.snapshot();
-        pushback(fixture, "Stand Firm", false);
-        // Native fixture injection sets a pending dialog without a durable coach request.
-        var log = state(fixture.session).getGameLog();
-        log.discardCapturedCommands(log.size());
-    }
-
     private LateReaction lateReaction(String computerRole) throws Exception {
         SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true, computerRole);
-        pendingStandFirm(fixture);
+        ReactiveDecisionFixture.pendingStandFirm(fixture);
         long started = System.currentTimeMillis();
         assertFalse(fixture.session.expireReactiveDecision(started));
         fixture.session.startSaveResumeRetention(started);
@@ -494,31 +484,10 @@ class ReactiveSkillDecisionTest {
 
     private SetupSessionMovementTest.Fixture pushback(String skill, boolean own) throws Exception {
         SetupSessionMovementTest.Fixture fixture = fixture();
-        pushback(fixture, skill, own);
+        ReactiveDecisionFixture.pushback(fixture, skill, own);
         return fixture;
     }
 
-    private void pushback(SetupSessionMovementTest.Fixture fixture, String skill, boolean own) throws Exception {
-        GameState state = state(fixture.session); Game game = state.getGame(); game.setHomePlaying(true);
-        UtilBox.putAllPlayersIntoBox(game);
-        Player<?> attacker = game.getTeamHome().getPlayers()[0], defender = (own ? game.getTeamHome() : game.getTeamAway()).getPlayers()[1];
-        place(game, attacker, 7, 7); place(game, defender, 8, 7);
-        ((RosterPlayer) defender).addSkill(((SkillFactory) game.getFactory(FactoryType.Factory.SKILL)).forName(skill));
-        game.setDefenderId(defender.getId()); game.getActingPlayer().setPlayerId(attacker.getId()); game.getActingPlayer().setPlayerAction(PlayerAction.BLOCK);
-        game.getFieldModel().setBallCoordinate(new FieldCoordinate(20, 7)); game.getFieldModel().setBallMoving(true);
-        state.pushCurrentStepOnStack(); StepPushback pushback = new StepPushback(state);
-        pushback.setParameter(StepParameter.from(StepParameterKey.STARTING_PUSHBACK_SQUARE, new PushbackSquare(new FieldCoordinate(8, 7), Direction.EAST, true)));
-        pushback.setParameter(StepParameter.from(StepParameterKey.OLD_DEFENDER_STATE, new PlayerState(PlayerState.STANDING)));
-        state.getStepStack().push(pushback); state.startNextStep();
-    }
-
-    private void place(Game game, Player<?> player, int x, int y) {
-        game.getFieldModel().setPlayerCoordinate(player, new FieldCoordinate(x, y));
-        game.getFieldModel().setPlayerState(player, new PlayerState(PlayerState.STANDING));
-    }
-    private GameState state(CompactSessionFixture session) throws Exception {
-        Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session.engine());
-    }
     private JsonObject live(CompactSessionFixture session, String role) {
         JsonObject view = session.decorateSaveResume(session.reply("load", "ACCEPTED", false, role)).get("state").asObject();
         String export = System.getProperty("reactive.fixture");

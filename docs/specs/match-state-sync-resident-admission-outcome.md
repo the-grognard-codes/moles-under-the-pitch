@@ -1,7 +1,7 @@
 # Format-4 resident admission outcome
 
 [Issue #764](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/764)
-follows [ticket 11c](match-state-sync-11c-outcome.md). Nine application tests
+follows [ticket 11c](match-state-sync-11c-outcome.md). Ten application tests
 exercise the real checkpoint, admission and deadline paths. The fixture supplies
 reported sizes and a one-shot unknown write that leaves the committed row intact.
 A package-private factory overload supplies a fixed heap budget. The tests infer
@@ -15,11 +15,13 @@ application fields.
   one pending clock check, prevent eviction. The concession stays unpublished
   and the next load restores the committed revision. With no pins it commits
   after one eviction.
-- A newer completed engine goes before an older active engine. At the exact
-  30-minute cutoff a recovery probe runs before idle cleanup. A refresh keeps
-  the first engine active. Adding a newer completed engine distinguishes idle
-  priority from plain access order and from a policy that prioritizes only
-  completed engines. The idle engine alone leaves through memory eviction.
+- A refused write consumes the fixture’s one-shot unknown outcome. The next
+  save request for the same match commits successfully.
+- Evicting a newer completed engine before an older active engine rules out
+  plain least-recently-used eviction. A separate case tests the 30-minute
+  idle cutoff. A recovery probe runs before idle cleanup and evicts the idle
+  engine ahead of a newer completed engine. This rules out a policy that
+  prioritizes only completed engines.
 - Twelve save requests and cancellations across three 25 MiB matches advance
   each generation four times. With a 768 MiB heap, the working reserve stays
   at 100 MiB and all three engines remain resident.
@@ -52,7 +54,7 @@ isolated compiled copies. All twelve produced assertion failures.
 
 ## Validation
 
-Temurin 21.0.11 and Maven 3.9.9 passed all 18 focused tests in
+Temurin 21.0.11 and Maven 3.9.9 passed all 19 focused tests in
 `CompactResidentAdmissionTest` and `MatchMemoryIsolationTest`.
 Both classes belong to native shard 3 of 4 under the required
 `Java 21 target verification` check. Neither is in the measurement exclusions.

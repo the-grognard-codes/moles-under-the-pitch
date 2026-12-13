@@ -114,8 +114,9 @@ public final class CompactApplicationFixture {
         var summary = session.rowSummary();
         return session.writeCompactSnapshot(committed, candidate -> {
             long bytes = reportedBytes.getOrDefault(id, new Utf8Size().bytes(candidate.snapshot()));
+            boolean unknown = unknownWrites.remove(id);
             admit.accept(bytes);
-            if (unknownWrites.remove(id)) return CompactMatchWrite.Result.UNKNOWN;
+            if (unknown) return CompactMatchWrite.Result.UNKNOWN;
             rows.put(id, new CompactMatchStore.State(generation + 1, session.revision(), candidate.snapshot(),
                 bytes, receipt, List.of(), false, session.isComplete(), summary.playableUntil(), committed.digest()));
             if (receipt != null) receipts.put(new ReceiptKey(id, receipt.actor(), receipt.requestId()), receipt);

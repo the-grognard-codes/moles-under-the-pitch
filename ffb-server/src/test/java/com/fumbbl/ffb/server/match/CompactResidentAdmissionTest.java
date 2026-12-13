@@ -63,6 +63,18 @@ class CompactResidentAdmissionTest {
         assertEquals(restores + 1, metric("restoredSessions"));
     }
 
+    @Test void admissionRefusalConsumesTheInjectedUnknownWrite() throws Exception {
+        String id = resident(5);
+        storage.reportSnapshotBytes(id, 13 * MIB);
+        storage.unknownNextWrite(id);
+        assertEquals("ACTIVATION_LIMIT", concede(id).response().getString("code", null));
+
+        storage.reportSnapshotBytes(id, 5 * MIB);
+        var next = app.handle("home", request(id, "saveRequest"));
+        assertEquals("ACCEPTED", next.getString("code", null));
+        assertEquals(2, storage.row(id).generation());
+    }
+
     @Test void sameCheckpointSucceedsWithoutPins() throws Exception {
         resident(5);
         resident(5);
@@ -206,7 +218,7 @@ class CompactResidentAdmissionTest {
 
     private String reaction() throws Exception {
         var fixture = new SetupSessionMovementTest.Fixture(0, true, null, nextId());
-        new ReactiveSkillDecisionTest().pendingStandFirm(fixture);
+        ReactiveDecisionFixture.pendingStandFirm(fixture);
         assertFalse(fixture.session.expireReactiveDecision(now));
         fixture.session.startSaveResumeRetention(now);
         assertTrue(fixture.session.hasPendingReactiveDecision());
