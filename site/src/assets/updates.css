@@ -8,6 +8,8 @@
 .development-links a { padding-block: .5rem; }
 .development-background { padding-bottom: 1.5rem; margin-block: 2rem; border-bottom: 1px solid #40637e; }
 .development-background p, .development-history > p { max-width: 68ch; }
+.development-roadmap ol { max-width: 68ch; padding-left: 1.5rem; }
+.development-roadmap li { margin-block: .5rem; }
 .development-background h2, .development-history > h2 { margin: 0 0 1rem; }
 .development-background, .development-history { scroll-margin-top: 1.5rem; }
 .updates-tools { display: grid; grid-template-columns: minmax(0, 1fr) 12rem; gap: 1rem; padding: 1.25rem; margin: 1.75rem 0 1rem; background: #101c2b; border: 2px solid #40637e; box-shadow: 4px 4px 0 #03070c; }
