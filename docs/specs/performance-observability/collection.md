@@ -11,7 +11,7 @@ across comparisons. These additions collect evidence; they do not fix slowness.
 | Browser input → feedback / authoritative presentation | Existing pending, provisional, RTT, transcript and presentation samples | Includes scheduling and intentional playback; presentation ends at a browser rAF opportunity, not physical display |
 | Engine admission → worker start | Server `queueMs` | Engine queue wait, separate from execution |
 | Worker start → worker exit | Detail `handlingMs` | Includes later publication; legacy `timing.handlingMs` ends at response enqueue |
-| Authorization | `AUTHORIZATION`, `LOCAL_AUTHORIZATION`, `FIREBASE_LOOKUP`, `FIREBASE_REUSE` totals/counts | Local rechecks and provider lookups/reuse stay distinct |
+| Authorization | `AUTHORIZATION`, `LOCAL_AUTHORIZATION`, `FIREBASE_LOOKUP`, `FIREBASE_REUSE` totals/counts | Local checks run on requests. Lookups are authentication-only. The legacy reuse counter stays zero. |
 | Recovery preparation | `RECOVERY_SERIALIZE`, `RECOVERY_CURSOR`, `RECOVERY_FINGERPRINT`, `CHECKPOINT`, `CHECKPOINT_STORE` | Separates growing-history work from persistence |
 | Recovery connection acquisition | `DB_CONNECT` | Includes connection creation/acquisition; does not identify database-internal waits |
 | Recovery queries / mutations / transaction completion | `DB_READ`, `DB_WRITE`, `DB_COMMIT`, `DB_ROLLBACK` | Driver round trips and possible lock/durability waits. Read spans include row consumption and nested decoding; statement prepare/bind and connection close are outside these fine spans |

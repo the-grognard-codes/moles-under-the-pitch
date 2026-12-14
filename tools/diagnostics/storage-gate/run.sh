@@ -6,6 +6,9 @@ mode=storageAcceptance
 if [[ ${1:-} == --restore-samples ]]; then
   mode=coldRestoreSamples
   shift
+elif [[ ${1:-} == --firebase-worker-latency ]]; then
+  mode=firebaseAuthenticationOnlyWorkerLatency
+  shift
 fi
 mkdir -p .tools
 out=$(mktemp -d "$PWD/.tools/storage-gate-XXXXXXXX")
@@ -59,7 +62,7 @@ elif [[ $# == 0 ]]; then
   port=$("${compose[@]}" port database 3306)
   port=${port#127.0.0.1:}
 else
-  echo 'Usage: run.sh [--restore-samples] [--local-mariadb]' >&2
+  echo 'Usage: run.sh [--restore-samples|--firebase-worker-latency] [--local-mariadb]' >&2
   exit 2
 fi
 export ENVELOPE_TEST_URL="jdbc:mariadb://127.0.0.1:$port/ffb_envelope_test"
@@ -68,6 +71,13 @@ java_status=0
 mvn -B -pl ffb-server -am test "-Dtest=OperatingEnvelopeTest#$mode" -Dsurefire.failIfNoSpecifiedTests=false \
   "-DargLine=-Xmx768m -XX:+UseG1GC -Dffb.browser.timing=true -Xlog:gc:file=$jvm_out/gc.log" 2>&1 | tee "$out/run.log" || java_status=$?
 printf '%s\n' "$java_status" >"$out/java.exit"
+if [[ "$mode" == firebaseAuthenticationOnlyWorkerLatency ]]; then
+  if [[ $java_status == 0 && ! -s "$out/workload.json" ]]; then
+    echo "Missing Firebase worker latency measurements" >&2
+    exit 1
+  fi
+  exit "$java_status"
+fi
 if [[ "$mode" == coldRestoreSamples ]]; then
   node tools/diagnostics/storage-gate/restore-report.mjs "$out"
   exit

@@ -19,8 +19,8 @@ an additive end-to-end budget.
 - [#336](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/336): compact
   durable recovery records with periodic full checkpoints. Restore by assembling
   recorded native continuation and history tails, never rerunning dice or actions.
-- [#337](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/337): positive
-  Firebase lifecycle verification valid for at most five seconds from check start.
+- [#337](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/337): introduced a
+  Firebase lifecycle cache, since removed by #772.
   Initial authentication checks revocation; token expiry and local account,
   identity and scopes remain checked on every operation. Refresh fails closed.
 - [#338](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/338): mutations
@@ -63,8 +63,8 @@ regression also failed with reads before actions instead of actions before reads
 (`.tools/advisory-queue-red.log`).
 
 Design decisions: [durable journal](../adr/0004-durable-recovery-journal.md) and
-[fixed provider window](../adr/0005-bounded-provider-revalidation.md). The latter
-explicitly permits up to five seconds before observing Firebase-only revocation.
+[fixed provider window](../adr/0005-bounded-provider-revalidation.md). That historical
+policy was superseded by #772.
 
 Focused verification:
 

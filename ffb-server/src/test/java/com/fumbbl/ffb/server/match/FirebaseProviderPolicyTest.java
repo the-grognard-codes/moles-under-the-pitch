@@ -4,13 +4,14 @@ import com.google.firebase.ErrorCode;
 import com.google.firebase.auth.AuthErrorCode;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseAuthException;
-import com.google.firebase.auth.UserRecord;
+import com.google.firebase.auth.FirebaseToken;
 
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.URI;
 import java.time.Clock;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.Test;
@@ -21,7 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -29,23 +32,24 @@ import static org.mockito.Mockito.when;
 class FirebaseProviderPolicyTest {
 	@Test void outageAcrossIdentitiesOpensDependencyBreakerAndAllowsOneMonotonicProbe() throws Exception {
 		AtomicLong nanos = new AtomicLong(); FirebaseAuth auth = mock(FirebaseAuth.class);
-		when(auth.getUser(anyString())).thenThrow(new IllegalStateException(new ConnectException("synthetic")));
+		FirebaseToken healthy = verifiedToken(auth);
+		when(auth.verifyIdToken(anyString(), eq(true))).thenThrow(new IllegalStateException(new ConnectException("synthetic")));
 		FirebaseV2PrincipalAuthenticator verifier = new FirebaseV2PrincipalAuthenticator(auth, "project", directory(), Clock.systemUTC(), nanos::get);
 		for (int index = 0; index < 128; index++) {
-			AuthenticatedPrincipal principal = principal("subject-" + index);
-			assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.reauthorize(principal));
+			String bearer = "subject-" + index;
+			assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate(bearer));
 		}
-		verify(auth, times(3)).getUser(anyString());
+		verify(auth, times(3)).verifyIdToken(anyString(), eq(true));
 		nanos.set(4_999_999_999L);
-		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.reauthorize(principal("early")));
-		verify(auth, times(3)).getUser(anyString());
+		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate("early"));
+		verify(auth, times(3)).verifyIdToken(anyString(), eq(true));
 		nanos.incrementAndGet();
-		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.reauthorize(principal("failed-probe")));
-		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.reauthorize(principal("blocked")));
-		verify(auth, times(4)).getUser(anyString());
-		nanos.addAndGet(5_000_000_000L); doReturn(mock(UserRecord.class)).when(auth).getUser(anyString());
-		verifier.reauthorize(principal("recovery")); verifier.reauthorize(principal("other"));
-		verify(auth, times(6)).getUser(anyString());
+		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate("failed-probe"));
+		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate("blocked"));
+		verify(auth, times(4)).verifyIdToken(anyString(), eq(true));
+		nanos.addAndGet(5_000_000_000L); doReturn(healthy).when(auth).verifyIdToken(anyString(), eq(true));
+		verifier.authenticate("recovery"); verifier.authenticate("other");
+		verify(auth, times(6)).verifyIdToken(anyString(), eq(true));
 	}
 
 	@Test void ordinaryDenialsNeverOpenOrHealAndOnlyOneRecoveryProbeIsAdmitted() throws Exception {
@@ -65,47 +69,36 @@ class FirebaseProviderPolicyTest {
 	}
 	@Test void revokedProbeDoesNotDelayTheNextValidIdentityOrCacheTheDeniedIdentity() throws Exception {
 		AtomicLong nanos = new AtomicLong(); FirebaseAuth auth = mock(FirebaseAuth.class);
-		when(auth.getUser(anyString())).thenThrow(new IllegalStateException(new ConnectException("synthetic")));
+		FirebaseToken healthy = verifiedToken(auth);
+		when(auth.verifyIdToken(anyString(), eq(true))).thenThrow(new IllegalStateException(new ConnectException("synthetic")));
 		FirebaseV2PrincipalAuthenticator verifier = new FirebaseV2PrincipalAuthenticator(auth, "project", directory(), Clock.systemUTC(), nanos::get);
-		for (int index = 0; index < 3; index++) assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.reauthorize(principal("outage")));
+		for (int index = 0; index < 3; index++) assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate("outage"));
 		nanos.addAndGet(5_000_000_000L);
-		UserRecord disabled = mock(UserRecord.class); when(disabled.isDisabled()).thenReturn(true);
-		doReturn(disabled).when(auth).getUser("disabled");
-		doReturn(mock(UserRecord.class)).when(auth).getUser("valid");
-		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.reauthorize(principal("disabled")));
-		verifier.reauthorize(principal("valid")); // Same monotonic instant, without another cooldown.
-		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.reauthorize(principal("disabled")));
-		verify(auth, times(2)).getUser("disabled"); verify(auth).getUser("valid");
+		FirebaseAuthException disabled = mock(FirebaseAuthException.class);
+		when(disabled.getAuthErrorCode()).thenReturn(AuthErrorCode.USER_DISABLED);
+		doThrow(disabled).when(auth).verifyIdToken("disabled", true);
+		doReturn(healthy).when(auth).verifyIdToken("valid", true);
+		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate("disabled"));
+		verifier.authenticate("valid"); // Same monotonic instant, without another cooldown.
+		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate("disabled"));
+		verify(auth, times(2)).verifyIdToken("disabled", true); verify(auth).verifyIdToken("valid", true);
 	}
 
 	@Test void successfulProviderCheckResetsOutageStreakEvenWhenTheLocalDatabaseRejects() throws Exception {
-		FirebaseAuth auth = mock(FirebaseAuth.class); UserRecord healthy = mock(UserRecord.class);
+		FirebaseAuth auth = mock(FirebaseAuth.class);
+		FirebaseToken healthy = verifiedToken(auth);
 		IllegalStateException unavailable = new IllegalStateException(new ConnectException());
-		when(auth.getUser(anyString())).thenThrow(unavailable).thenThrow(unavailable).thenReturn(healthy).thenThrow(unavailable).thenReturn(healthy);
+		when(auth.verifyIdToken(anyString(), eq(true))).thenThrow(unavailable).thenThrow(unavailable).thenReturn(healthy).thenThrow(unavailable).thenReturn(healthy);
 		V2PrincipalDirectory localDenied = new V2PrincipalDirectory() {
-			@Override public AuthenticatedPrincipal authenticate(VerifiedIdentity identity) throws V2PrincipalAuthenticator.Rejected { throw new V2PrincipalAuthenticator.Rejected(); }
+			@Override public AuthenticatedPrincipal authenticate(VerifiedIdentity identity) throws java.sql.SQLException { throw new java.sql.SQLException("synthetic local database failure"); }
 			@Override public AuthenticatedPrincipal reauthorize(AuthenticatedPrincipal principal) throws java.sql.SQLException { throw new java.sql.SQLException("synthetic local database failure"); }
 		};
 		FirebaseV2PrincipalAuthenticator verifier = new FirebaseV2PrincipalAuthenticator(auth, "project", localDenied);
 		for (int index = 0; index < 5; index++) {
-			AuthenticatedPrincipal principal = principal("subject-" + index);
-			assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.reauthorize(principal));
+			String bearer = "subject-" + index;
+			assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate(bearer));
 		}
-		verify(auth, times(5)).getUser(anyString());
-	}
-
-	@Test void positiveSessionReuseSurvivesOtherIdentitiesOutageButNeverExtendsItsWindow() throws Exception {
-		AtomicLong nanos = new AtomicLong(); FirebaseAuth auth = mock(FirebaseAuth.class);
-		when(auth.getUser("healthy")).thenReturn(mock(UserRecord.class));
-		FirebaseV2PrincipalAuthenticator verifier = new FirebaseV2PrincipalAuthenticator(auth, "project", directory(), Clock.systemUTC(), nanos::get);
-		verifier.reauthorize(principal("healthy"));
-		when(auth.getUser("outage")).thenThrow(new IllegalStateException(new IOException()));
-		for (int index = 0; index < 3; index++) assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.reauthorize(principal("outage")));
-		nanos.set(4_999_999_999L); verifier.reauthorize(principal("healthy"));
-		nanos.incrementAndGet(); // Breaker cooldown began at zero too; failed probe invalidates this identity.
-		when(auth.getUser("healthy")).thenThrow(new IllegalStateException(new IOException()));
-		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.reauthorize(principal("healthy")));
-		verify(auth, times(2)).getUser("healthy");
+		verify(auth, times(5)).verifyIdToken(anyString(), eq(true));
 	}
 
 	@Test void typedHttpFailuresTakePrecedenceOverSdkWrappingAndIdentityErrorsAreNotOutages() {
@@ -147,9 +140,18 @@ class FirebaseProviderPolicyTest {
 		});
 	}
 
+	private FirebaseToken verifiedToken(FirebaseAuth auth) throws Exception {
+		FirebaseToken token = mock(FirebaseToken.class);
+		when(token.getUid()).thenReturn("synthetic");
+		when(token.getClaims()).thenReturn(Map.of("aud", "project", "iss", "https://securetoken.google.com/project",
+			"auth_time", 1_800_000_000L, "exp", 1_900_000_000L));
+		when(auth.verifyIdToken(anyString(), eq(false))).thenReturn(token);
+		return token;
+	}
+
 	private AuthenticatedPrincipal principal(String subject) { return new AuthenticatedPrincipal("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", EnumSet.of(ApplicationScope.PLAYER), 1_900_000_000_000L, "https://securetoken.google.com/project", subject, 1_800_000_000_000L); }
 	private V2PrincipalDirectory directory() { return new V2PrincipalDirectory() {
-		@Override public AuthenticatedPrincipal authenticate(VerifiedIdentity identity) { throw new UnsupportedOperationException(); }
+		@Override public AuthenticatedPrincipal authenticate(VerifiedIdentity identity) { return principal(identity.subject); }
 		@Override public AuthenticatedPrincipal reauthorize(AuthenticatedPrincipal principal) { return principal; }
 	}; }
 }

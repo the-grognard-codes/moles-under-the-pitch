@@ -10,10 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ProviderSessionRejectionTest {
-	@Test void revocationRetiresOlderSessionsButPreservesNewerAuthenticationAndOtherIdentities() {
-		ProviderSessionRejection observation = new ProviderSessionRejection("issuer", "subject", 200);
+	@Test void revocationRetiresAllAuthenticationTimesForOnlyTheRejectedIdentity() {
+		ProviderSessionRejection observation = new ProviderSessionRejection("issuer", "subject");
 		assertTrue(observation.rejects(principal("subject", 100)));
-		assertFalse(observation.rejects(principal("subject", 200))); assertFalse(observation.rejects(principal("subject", 300)));
+		assertTrue(observation.rejects(principal("subject", 200)));
+		assertTrue(observation.rejects(principal("subject", 300)));
 		assertFalse(observation.rejects(principal("other", 100)));
 		assertFalse(observation.rejects(null));
 	}

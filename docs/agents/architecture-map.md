@@ -87,9 +87,8 @@ canonical art synced into the browser by `npm run assets:sync`.
 - **BB2025 only.** Rules code sits in `bb2025` packages, shared infrastructure
   in `common`; unsupported ruleset input is rejected explicitly.
 - **Identity and scope are server-owned.** Every operation checks token expiry
-  and refreshes local account, identity and scopes. Incoming requests reuse
-  successful Firebase provider checks for at most five seconds; passive pushes
-  use local checks and existing token expiry under the accepted option A amendment
+  and refreshes local account, identity and scopes. Firebase checks revocation at connection
+  and token renewal. Requests and pushes use local authorization only
   ([ADR 0005](../adr/0005-bounded-provider-revalidation.md)).
 - **Accepted ADRs stand.** Flag a conflict with any file in `docs/adr/` rather
   than letting the change override it silently.

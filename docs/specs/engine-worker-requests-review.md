@@ -243,7 +243,7 @@ and the "fits at the limit" proof has nothing to measure against.
 The request correctly refuses to choose between (a) and (b). It would help the decision
 to state the expected exposure under option (a). For a Firebase-only disablement, the
 worst case is roughly the remaining ID-token lifetime: up to about one hour for standard
-Firebase ID tokens, set against the five-second reuse window today. The local
+Firebase ID tokens, set against the former reuse window (superseded by #772). The local
 lifecycle/scope checks remain immediate under either option.
 
 ## #508 Lobby read bounds

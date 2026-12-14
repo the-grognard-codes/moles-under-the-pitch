@@ -22,9 +22,9 @@ Make provider failure return control to the worker within the request's remainin
 ## Context / Existing Behavior
 
 [FirebaseV2PrincipalAuthenticator](../../ffb-server/src/main/java/com/fumbbl/ffb/server/match/FirebaseV2PrincipalAuthenticator.java)
-builds Firebase options without explicit HTTP timeouts. Authentication calls
-`verifyIdToken(bearer, true)`; reauthorization can call `getUser` when its successful
-provider check is outside ADR 0005's fixed five-second reuse window. All browser
+checks revocation with `verifyIdToken(bearer, true)` at authentication.
+Under [#772](../adr/0005-bounded-provider-revalidation.md), reauthorization
+uses only local checks and token expiry. All browser
 requests share one worker; provider delay also delays decision expiry and queued
 disconnect cleanup.
 
@@ -51,12 +51,12 @@ proof of whole-operation control.
 - A pinned-SDK spike proving supported transport/credential deadline and retry
   controls before implementing the provider fix.
 - A provider circuit breaker across affected requests/principals and connections.
-- Fail-closed error mapping, session-cache invalidation and focused regressions.
+- Fail-closed error mapping, session retirement and focused regressions.
 
 ## Out of Scope
 
 - Moving provider work off the worker or introducing parallel engine execution.
-- Changing ADR 0005's success-cache lifetime or #507's push authorization policy.
+- Changing ADR 0005's revocation policy or #507's push authorization policy.
 - JDBC implementation, connection pooling, or changes to client-visible error codes.
 
 ## Functional Requirements
@@ -74,7 +74,7 @@ proof of whole-operation control.
   verified allocation and required remaining work. Do not pretend per-app
   `FirebaseOptions` can be changed per call. Later JDBC calls use deadline-clamped
   connect/network limits from #505 rather than a requirement that all configured
-  per-call caps add to ≤ 2,000 ms. A join with verification, a cache miss and
+  per-call caps add to ≤ 2,000 ms. Authentication with verification, a signing-key miss and
   several queries still shares the same absolute deadline. A 500/750 ms
   connect/read pair can consume 1,250 ms;
   do not present it as a 1,000 ms cap without a verified total-deadline mechanism.
@@ -121,15 +121,11 @@ proof of whole-operation control.
   without renewing cooldown; the next identity may probe immediately, while the
   breaker remains open until validated success. Test at least refusal/DNS or fast 5xx in
   addition to stalled I/O.
-- Initial authentication still verifies revocation. An expired/missing provider
-  success cannot authorize while the breaker is open. Existing unexpired positive
-  checks may be reused only under the unchanged
-  [ADR 0005](../adr/0005-bounded-provider-revalidation.md) rules, with current token
-  expiry and local lifecycle/scopes checked on every operation.
-- Timeout/rejection must use existing authentication failure responses
-  (`AUTHENTICATION_FAILED` / `AUTHENTICATION_REQUIRED` as appropriate), forget
-  affected cached sessions, and never cache failure as successful authorization.
-  Breaker availability state is distinct from the identity success cache.
+- Check revocation at connection and renewal. An open breaker denies authentication
+  without interrupting existing sessions. Each request checks expiry and refreshes
+  local permissions under [ADR 0005](../adr/0005-bounded-provider-revalidation.md).
+- Preserve authentication error responses. Explicit identity rejection retires
+  every matching session. Availability failures alone do not retire sessions.
 - Preserve worker ownership and native/durable ordering. Record ordinary logging
   cost in timing, keeping queue wait separate from execution. Healthy p99 target
   is ≤ 100 ms; investigate repeated execution above about 250 ms rather than
@@ -157,7 +153,7 @@ proof of whole-operation control.
   provider calls for rejected work while open, exactly one recovery probe, failed
   probe reopening and successful recovery. It does not spend 128 full timeouts.
 - Another queued request, expiry scheduling and disconnect/permit cleanup progress
-  after failure; no stale authorization, cache-window extension or bearer logging.
+  after failure; no stale authorization, token lifetime extension or bearer logging.
 - Invalid configuration and no-worker-retry behavior have regression coverage;
   implementation notes identify effective defaults and the pinned controls used.
 - Cold public-key/OAuth/revocation paths, Firebase allocation admission rejection
@@ -190,7 +186,7 @@ or relax the shared deadline.
 
 ## Validation
 
-Run focused authentication, cache, circuit-breaker and engine-queue regressions
+Run focused authentication, revocation, circuit-breaker and engine-queue regressions
 first with stalled transport coverage, then combined request tests with #505.
 Capture execution/queue-wait timing using existing #497/#501 traces. After code
 changes, run browser unit tests/build and pinned server unit/build verification

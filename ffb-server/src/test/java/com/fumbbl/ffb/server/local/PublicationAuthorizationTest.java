@@ -276,7 +276,7 @@ class PublicationAuthorizationTest {
 			Fixture fixture = new Fixture();
 			if (family == V2PublicationAuthorization.Family.STATE) fixture.enrollAdapterPlayers(); else fixture.enroll(family, 2);
 			fixture.reset();
-			fixture.authenticator.observer.accept(new FirebaseProviderProbe(null).rejection("synthetic-publication", "subject-1", Long.MAX_VALUE));
+			fixture.authenticator.observer.accept(new FirebaseProviderProbe(null).rejection("synthetic-publication", "subject-1"));
 			assertEquals("VIEW_UNAVAILABLE", fixture.connections.get(1).last().getString("code", null));
 			fixture.reset();
 			fixture.adapter.receive(fixture.connections.getFirst(), new JsonObject().add("version", 2).add("type", family == V2PublicationAuthorization.Family.STATE ? "setup" : "preparedMatch")

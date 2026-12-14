@@ -164,7 +164,6 @@
       "com.fumbbl.ffb.server.local.PublicationDeliveryTest",
       "com.fumbbl.ffb.server.match.BlockHighlightJsonTest",
       "com.fumbbl.ffb.server.match.BlockVisibilityTest",
-      "com.fumbbl.ffb.server.match.FirebaseSessionVerificationTest",
       "com.fumbbl.ffb.server.match.FirebaseV2PrincipalAuthenticatorTest",
       "com.fumbbl.ffb.server.match.FrozenTeamEngineConverterTest",
       "com.fumbbl.ffb.server.match.JdbcAuthorizationMariaDbTest",

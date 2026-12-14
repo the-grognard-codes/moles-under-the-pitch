@@ -62,16 +62,15 @@ class BrowserRequestTimingTest {
 		assertTrue(lines.isEmpty());
 	}
 
-	@Test void serverLogSeparatesLocalAuthorizationAndReuse() {
+	@Test void serverLogReportsLocalAuthorizationWithoutProviderActivity() {
 		try (BrowserRequestTiming.Scope handling = timing.handling(timing.queued())) {
 			timing.selectRequest(action());
 			try (BrowserRequestTiming.Scope local = timing.span(BrowserRequestTiming.Phase.LOCAL_AUTHORIZATION)) { nanos.addAndGet(3000000); }
-			try (BrowserRequestTiming.Scope reuse = timing.span(BrowserRequestTiming.Phase.FIREBASE_REUSE)) { }
 		}
 		JsonObject event = JsonObject.readFrom(lines.get(0).substring("FFB_BROWSER_TIMING ".length()));
 		assertEquals(3, event.getDouble("localAuthorizationMs", -1));
 		assertEquals(1, event.getInt("localAuthorizationChecks", -1));
-		assertEquals(1, event.getInt("firebaseReuseHits", -1));
+		assertEquals(0, event.getInt("firebaseReuseHits", -1));
 		assertEquals(0, event.getInt("firebaseLookups", -1));
 	}
 

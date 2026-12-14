@@ -797,11 +797,12 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		principals.remove(connection); connectionPurposes.remove(connection); preparationCompletedAt.remove(connection); publisher.disconnect(connection); preparationSubscriptions.remove(connection);
 	}
 	private synchronized void providerRejected(ProviderSessionRejection observation) {
-		for (Map.Entry<BrowserConnection, AuthenticatedPrincipal> entry : principals.entrySet()) {
-			if (!observation.rejects(entry.getValue())) continue;
-			BrowserConnection connection = entry.getKey();
-			publisher.remove(connection); preparationSubscriptions.remove(connection);
-			try { fail(connection, null, "VIEW_UNAVAILABLE"); } catch (RuntimeException disconnected) { /* Continue retiring matching subscriptions. */ }
+		for (BrowserConnection connection : new ArrayList<>(principals.keySet())) {
+			if (!observation.rejects(principals.get(connection))) continue;
+			retired.add(connection);
+			disconnect(connection);
+			try { fail(connection, null, "VIEW_UNAVAILABLE"); } catch (RuntimeException ignored) { /* Already disconnected. */ }
+			try { connection.close(1008, "Authentication rejected"); } catch (RuntimeException ignored) { /* Continue retiring peers. */ }
 		}
 	}
 	private void retire(BrowserConnection connection) {

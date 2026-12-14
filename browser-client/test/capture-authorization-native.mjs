@@ -68,13 +68,13 @@ try {
         state = await saveStatus(canceled.reply); proposal = null; record(`warm-cancel-${repeat}`, canceled);
         if (!checkpointPairs) {
           await new Promise(resolve => setTimeout(resolve, 5100));
-          record(`expired-advisory-${repeat}`, accepted(await advisory()));
+          record(`after-idle-advisory-${repeat}`, accepted(await advisory()));
         }
       }
       return { version: 1, samples, finalStatus: state.saveResume.status,
         limitations: ['Real authenticated native requests and durable save/cancel pairs on a synthetic retained match',
-          checkpointPairs ? `${checkpointPairs} checkpoint save/cancel pairs; no advisory freshness comparison` : 'Three repetitions per scenario; insufficient for stable tail claims',
-          'No baseline server artifact comparison; provider freshness security is covered by controlled-clock regressions'] };
+          checkpointPairs ? `${checkpointPairs} checkpoint save/cancel pairs; no idle advisory comparison` : 'Three repetitions per scenario; insufficient for stable tail claims',
+          'No baseline server artifact comparison; token expiry is covered by controlled-clock regressions'] };
     } finally {
       if (proposal) await send({ type: 'setup', operation: 'saveCancel', matchId, expectedRevision: state.revision, proposalId: proposal });
       socket.close();
@@ -83,5 +83,5 @@ try {
   assert.equal(report.finalStatus, 'ACTIVE'); assert.equal(report.samples.length, checkpointPairs ? checkpointPairs * 2 : 12);
   await writeFile(resolve(output, 'report.json'), JSON.stringify(report, null, 2));
   console.log(checkpointPairs ? `PASS ${checkpointPairs * 2} durable synthetic checkpoint mutations; match remains ACTIVE`
-    : 'PASS real authenticated native mutation/advisory requests inside and outside the provider reuse window; synthetic match remains ACTIVE');
+    : 'PASS real authenticated native mutation/advisory requests before and after idle time; synthetic match remains ACTIVE');
 } finally { await browser.close(); }

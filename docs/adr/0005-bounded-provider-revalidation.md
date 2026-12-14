@@ -1,4 +1,31 @@
-# Reuse provider checks for five seconds on requests; authorize pushes locally
+# Check Firebase revocation at authentication
+
+## Accepted amendment: provider checks at authentication only
+
+The maintainer accepted [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772)
+on 2026-12-13 following the [#682 soak](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/682#issuecomment-7681426637).
+A Firebase lookup alone exceeded 100 ms in 1,546 of 1,550 slow worker
+tasks. While it ran, every queued request waited.
+
+Every connection and token renewal must authenticate with Firebase and check
+revocation. Authentication fails closed if Firebase is unavailable. An explicit
+identity rejection for a verified token retires every session for that issuer
+and subject, including play and preparation sessions. A provider outage alone
+does not retire existing sessions. Retain neither bearer tokens nor provider
+user records.
+
+Incoming requests make no provider calls. Each checks token expiry and refreshes
+local account, identity, scopes and applicable membership. This supersedes the
+five-second reuse rule for incoming requests. Push authorization stays local
+under #507. Neither path extends the original token's lifetime.
+
+Firebase-only disablement or revocation can therefore take effect as late as
+the next authentication or token expiry, whichever comes first. That permits
+continued play and viewing for up to about one hour with standard Firebase ID
+tokens, the exposure already accepted for pushes. Use local account and scope
+controls for prompt moderation or emergency cutoff.
+
+## Original decision (superseded)
 
 Accepted for [#337](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/337)
 on 2026-10-22. Remote Firebase account checks contribute about 102 ms to each
@@ -23,9 +50,8 @@ loses positive checks and requires fresh verification.
 Accepted on 2026-11-09 for
 [#507](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/507).
 Approval: [maintainer's option A decision](../specs/engine-worker-publication-authorization.md#maintainer-approval).
-This explicitly amends the original per-operation provider rule for unsolicited
-server pushes. Incoming requests retain the original authentication, revocation,
-five-second success reuse and failure behavior described above.
+This amendment covered unsolicited pushes. The later #772 decision extends
+local authorization to incoming requests.
 
 State publication, chat publication and preparation-change notifications refresh
 local account, identity, scopes and relevant membership/role state and check the
@@ -36,20 +62,15 @@ stops subsequent pushes. Enrollment alone never grants lasting authority.
 
 An already authenticated, still-locally-authorized recipient may therefore keep
 receiving pushes after Firebase-only disablement or token revocation until its
-existing ID token expires, unless an earlier incoming request detects the
+existing ID token expires, unless an earlier authentication detects the
 revocation. The maximum passive exposure is the token's remaining lifetime,
 roughly up to one hour for standard Firebase ID tokens
 ([Firebase session documentation](https://firebase.google.com/docs/auth/admin/manage-sessions)).
-Push delivery cannot refresh the token, extend its expiry or extend the provider
-success cache. An observed explicit provider disablement/revocation must not
-leave the rejected session subscribed.
+Push delivery cannot refresh the token or extend its expiry. An explicit
+provider rejection must not leave matching sessions subscribed.
 
 Provider outages alone do not stop eligible passive pushes while local checks
-and token expiry still pass. Requests that need provider verification continue
-to fail closed on lookup failure and invalidate the provider success cache as
-before; this exception never authorizes an incoming command, chat message, team
-edit, state read, reconnect or token refresh from expired provider verification.
-Restart/reconnect still requires normal initial authentication.
+and token expiry still pass. Restart and reconnect require authentication.
 
 This accepts delayed passive viewing cutoff for a game service to avoid a
 background refresher, extra provider traffic and refresher failure/lifecycle

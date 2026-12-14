@@ -17,7 +17,7 @@ The table records the #621 review. Issue #578 subsequently moved the measurement
 | `HistoryScalingWorkloadTest` | `measureFixtures` | Runs the history-scaling workload against those fixtures when `HISTORY_SCALING_RUN=1`. |
 | `HistoryScalingWorkloadTest` | `verifyFixtures` | Validates those generated diagnostic fixtures when `HISTORY_SCALING_RUN=1`. |
 | `JdbcAuthorizationMariaDbTest` | `joinedRefreshPreservesImmediatePermissionsAndReducesRoundTrips` | Exercises real authorization queries in an empty capture authorization schema. |
-| `JdbcHealthyWorkerMariaDbTest` | `successfulHealthyAndColdProviderPathsMeasureFreshConnectionsAndFullWorkerOccupancy` | Measures workers using the synthetic JDBC bounds database. |
+| `JdbcHealthyWorkerMariaDbTest` | `healthyWorkerMeasuresFreshConnectionsAndFullWorkerOccupancy` | Measures workers using the synthetic JDBC bounds database. |
 | `JdbcHealthyWorkerMariaDbTest` | `actualFirebaseAndJdbcMeasureNativeCheckpointAndMatchedPublicationWithinOneWorkerBudget` | Uses a DEV Firebase acceptance token and the synthetic JDBC bounds database. The allowance covers the missing token reason. |
 | `JdbcLobbyReadMariaDbTest` | `maximumNonresidentPageHasFixedQueriesAndPreservesPublicContent` | Populates a synthetic lobby schema to measure real paginated queries. |
 | `MatchMemoryWorkloadTest` | `longHistoryRestoresAndSerializesWithinTheDeploymentHeap` | Runs a diagnostic heap workload and writes measurements to the path set by `MATCH_MEMORY_WORKLOAD`. |
