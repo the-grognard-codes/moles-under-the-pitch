@@ -1,5 +1,7 @@
 # Capture-driven gameplay performance outcome
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Parent: [#496](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/496).
 Working branch: `feature/496-capture-performance`.
 Base: `601fbec14288adc718acceec8f0616036986ef3d`.
@@ -15,7 +17,7 @@ The completed feature is recorded in [the internal archive](../../../.notes/comp
 
 ## Delivered behavior
 
-Local gameplay reauthorization reads identity ownership, account/identity lifecycle and current scopes with one joined SQL query instead of four queries. Every operation still refreshes local permissions. Firebase's fixed five-second positive verification window, token expiry checks, initial revocation verification, failure eviction and fail-closed behavior remain unchanged.
+Local gameplay reauthorization reads identity ownership, account/identity lifecycle and current scopes with one joined SQL query instead of four queries. Every operation still refreshes local permissions. That work preserved the provider policy then in force. #772 subsequently removed request-time provider checks.
 
 The diagnostics presentation hook now subscribes to collection enablement rather than all metric notifications. Overlay counters/graphs still refresh, while those refreshes no longer force gameplay presentation renders. The deterministic regression observed eight extra renders for eight notifications before the change, and zero afterwards; enable/disable still causes the required presentation update.
 

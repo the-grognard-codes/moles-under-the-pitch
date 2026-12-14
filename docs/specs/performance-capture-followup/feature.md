@@ -1,5 +1,7 @@
 # Feature: reduce capture-observed gameplay delays with reproducible validation
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 GitHub: [#496](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/496)
 Triage: `ready-for-agent`
 Children: #489, #490, #491, #492, #493 (native GitHub sub-issues).
@@ -35,14 +37,14 @@ These tickets already use the standard feature template and remain the implement
 ## Out of Scope
 
 - Speculative persistence, authentication or rendering rewrites; game-rule changes; predicted authoritative outcomes.
-- Acknowledgment before durable commit, longer provider-verification reuse, cross-request permission caching or multiple unacknowledged mutations.
+- Acknowledgment before durable commit, changes to the provider policy, cross-request permission caching or multiple unacknowledged mutations.
 - Full-match recording, public deployment, unrelated HUD redesign or replacing physical Android acceptance with emulation.
 
 ## Functional Requirements
 
 - **FR1 — Baseline and provenance:** Each investigation retains an agent-runnable workload and sanitized baseline before changing its behavior. Record source commit and local changes, served-artifact identity, runtime/device/browser, viewport, action sequence/count, history size, warm-up policy and diagnostics mode. A later fixed build must use comparable conditions.
 - **FR2 — Checkpoint path (#489):** Exercise real native actions across cold/warm execution and journal append/compaction. Attribute checkpoint preparation, serialization, cursor/fingerprint, encoding and SQL costs. Preserve replay/recovery parity, duplicate retries, generation conflicts and persistence-failure behavior.
-- **FR3 — Authorization path (#490):** Exercise mutations and advisory reads inside/outside the existing five-second provider reuse window. Measure provider versus local/repeated checks. Preserve expiry, initial revocation checks, per-operation local permission checks, identity/authentication-time isolation, bounded capacity, failure eviction and fail-closed behavior.
+- **FR3 — Authorization path (#490):** Exercise mutations and advisory reads across idle periods. Keep local authorization immediate and verify revocation at authentication under ADR 0005 as amended by #772.
 - **FR4 — Pending feedback (#491):** Show visible pending state before a deliberately held authoritative response. Reconcile success, rejection, disconnect and reconnect; enforce one pending mutation. Preserve mouse, keyboard, touch, reduced motion and MUTP presentation. Measure feedback separately from authoritative presentation and total input latency.
 - **FR5 — Browser response path (#492):** Reproduce representative native responses and distinguish parsing/validation, state projection, React/layout, playback and diagnostics overhead. Compare Off/Counters/Graph under equivalent conditions. Preserve event order, dice/mandatory decisions, replay and recovery.
 - **FR6 — Matched validation (#493):** Collect at least three matched repetitions per applicable scenario with the same planned action count. Report sample counts, median/p95/max, slow traces, frame-gap counts at 50/100 ms and missing/omitted evidence. Declare workload gates before evaluating changes; use the existing pending-feedback p95 ceiling of 100 ms for the documented foreground, unthrottled reference workload. Other improvement gates must follow the reproduced baseline rather than invented universal budgets.
@@ -62,7 +64,7 @@ These tickets already use the standard feature template and remain the implement
 ## Constraints
 
 - Preserve BB2025-only rules, server authority, checkpoint-before-ack durability, shared replay/recovery formats and bounded request/queue behavior.
-- Preserve the current five-second provider-revalidation policy and fail-closed authorization. Do not publish tokens, private account/match identifiers or gameplay payloads in issues or reports.
+- Preserve ADR 0005 as amended by #772 and fail-closed authorization. Do not publish tokens, private account/match identifiers or gameplay payloads in issues or reports.
 - Keep diagnostics optional, bounded and DEV/dev-local only; PROD Debug remains hidden. Identify instrumentation overhead and retain independent sliding-window captures.
 - Preserve MUTP colors, typography, themes, accessibility and Android/Windows/Linux compatibility where affected. Physical-device performance acceptance requires physical-device evidence.
 - For implementation, create an isolated working branch from current main, preserve unrelated changes and follow repository conventions. Record user-visible changes under Unreleased in CHANGELOG.md; update site/updates.json only after merge.

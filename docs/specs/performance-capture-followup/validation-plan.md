@@ -1,5 +1,7 @@
 # Capture follow-up validation plan
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Updated the test selectors after removal of request-time provider caching.
+
 Parent: [#496](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/496).
 Branch: `feature/496-capture-performance`, based on `601fbec14288adc718acceec8f0616036986ef3d`.
 
@@ -18,7 +20,7 @@ Self-review found that the source capture used a 1267×682 viewport at DPR 2 and
 
 ## Affected-test manifest
 
-- Authorization: `JdbcV2PrincipalDirectoryTest`, `JdbcAuthorizationMariaDbTest`, `FirebaseV2PrincipalAuthenticatorTest`, `FirebaseSessionVerificationTest`, `V2MatchAccessTest`, `BrowserV2RouteTest`, `BrowserV2AdapterTest`.
+- Authorization: `JdbcV2PrincipalDirectoryTest`, `JdbcAuthorizationMariaDbTest`, `FirebaseV2PrincipalAuthenticatorTest`, `FirebaseProviderPolicyTest`, `V2MatchAccessTest`, `BrowserV2RouteTest`, `BrowserV2AdapterTest`.
 - Native checkpoint/diagnostics: `ProtocolIdLookupTest`, `CaptureCheckpointWorkloadTest`, `RecoveryJournalTest`, `RecoveryJournalMariaDbTest`, `SetupApplicationJournalTest`, `SetupApplicationCheckpointTest`, `SetupApplicationRecoveryFailureTest`, `BrowserRequestTimingTest`.
 - Browser: `diagnostic-presentation-ui.mjs`, `performance-diagnostics-ui.mjs`, existing pending/reconnect/provisional/playback/replay journeys, browser unit suite and production build. The new interaction test belongs in the browser shard manifest.
 - Delivery: complete the standard dev-local browser preflight, tested Docker game-server build, local proxy smoke, Firebase ADC health and computer-coach readiness. Run the required Java reactor validation separately from the local Docker build as appropriate.

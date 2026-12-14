@@ -18,7 +18,6 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
-import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -49,24 +48,25 @@ class FirebaseJdbcBudgetMariaDbTest {
 				}
 				sql.execute("CREATE TABLE budget_lock(id INT PRIMARY KEY, value INT NOT NULL) ENGINE=InnoDB"); sql.executeUpdate("INSERT INTO budget_lock VALUES(1,0)");
 			}
-			AtomicLong nanos = new AtomicLong(); CaptureRequestProbe requests = new CaptureRequestProbe();
+			CaptureRequestProbe requests = new CaptureRequestProbe();
 			try (JdbcRequestConnections connections = new JdbcRequestConnections(url, "root", password, true);
 				FirebaseV2PrincipalAuthenticator verifier = new FirebaseV2PrincipalAuthenticator(new FirebaseProviderRuntime("dev-moles-under-the-pitch-org"), "dev-moles-under-the-pitch-org",
-					new JdbcV2PrincipalDirectory(connections::open, Clock.systemUTC()), Clock.systemUTC(), nanos::get)) {
+					new JdbcV2PrincipalDirectory(connections::open, Clock.systemUTC()), Clock.systemUTC())) {
 				long coldStart = System.nanoTime();
 				AuthenticatedPrincipal principal = requests.within(() -> verifier.authenticate(bearer));
 				long coldMillis = (System.nanoTime() - coldStart) / 1_000_000;
 				assertTrue(coldMillis < 2_000, "Cold provider plus first local account creation exceeded request deadline");
-				nanos.set(FirebaseSessionVerification.VALIDITY_NANOS);
-				long refreshStart = System.nanoTime(); requests.within(() -> verifier.reauthorize(principal));
+				long refreshStart = System.nanoTime();
+				var refresh = requests.measureChecked(new JsonObject().add("type", "browse").add("requestId", "local-refresh"),
+					() -> { verifier.reauthorize(principal); return new JsonObject(); });
 				long refreshMillis = (System.nanoTime() - refreshStart) / 1_000_000;
 				assertTrue(refreshMillis < 2_000);
+				assertEquals(0, refresh.timing().getInt("firebaseLookups", -1));
 				try (Connection blocker = DriverManager.getConnection(url, "root", password); Statement lock = blocker.createStatement()) {
 					blocker.setAutoCommit(false); lock.executeUpdate("UPDATE budget_lock SET value=value+1 WHERE id=1");
 					long started = System.nanoTime(); int[] jdbcAllowance = {0};
-					nanos.addAndGet(FirebaseSessionVerification.VALIDITY_NANOS);
 					assertThrows(JdbcConnections.DeadlineExpired.class, () -> requests.within(() -> {
-						verifier.reauthorize(principal); // Actual Firebase lifecycle lookup and local SQL precede the lock.
+						verifier.reauthorize(principal); // The local authorization query precedes the lock.
 						while (new BrowserRequestTiming().budget().remainingNanos() > 850_000_000L) Thread.sleep(1);
 						try (Connection connection = connections.open(); Statement sql = connection.createStatement()) {
 							jdbcAllowance[0] = connection.getNetworkTimeout();
@@ -76,7 +76,7 @@ class FirebaseJdbcBudgetMariaDbTest {
 					}));
 					long lateMillis = (System.nanoTime() - started) / 1_000_000;
 					assertTrue(jdbcAllowance[0] > 0 && jdbcAllowance[0] < 750);
-					assertTrue(lateMillis < 2_000, "Real provider/JDBC late lock path returned in " + lateMillis);
+					assertTrue(lateMillis < 2_000, "Local authorization/JDBC late lock path returned in " + lateMillis);
 					blocker.rollback();
 					requests.within(() -> { try (Connection connection = connections.open(); Statement sql = connection.createStatement(); var row = sql.executeQuery("SELECT 1")) { assertTrue(row.next()); assertEquals(1, row.getInt(1)); } return null; });
 					System.out.println("FIREBASE_JDBC_REAL coldMs=" + coldMillis + " refreshMs=" + refreshMillis + " lateLockMs=" + lateMillis + " jdbcAllowanceMs=" + jdbcAllowance[0]);

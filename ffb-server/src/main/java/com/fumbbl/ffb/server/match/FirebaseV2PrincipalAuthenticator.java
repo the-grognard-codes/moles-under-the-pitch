@@ -13,15 +13,9 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
-/**
- * Firebase Admin token verifier for the marker-6 authority. Revocation is checked while a bearer
- * first enters this boundary. Operation-time checks retain only expiry, provider identifiers and auth_time,
- * then reuse a positive provider lifecycle check for at most five seconds without retaining a bearer.
- * Expiration and local account/identity/scopes are checked on every operation.
- */
+/** Firebase verifies revocation at authentication. Requests check expiry and local permissions. */
 public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthenticator, AutoCloseable {
 	private final BrowserRequestTiming timing = new BrowserRequestTiming();
-	private final FirebaseSessionVerification verification;
 	private final Clock clock;
 	private final FirebaseAuth auth;
 	private final String projectId;
@@ -32,7 +26,7 @@ public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthen
 	public FirebaseV2PrincipalAuthenticator(String projectId, V2PrincipalDirectory principals) {
 		if (projectId == null || projectId.isEmpty() || principals == null) throw new IllegalArgumentException("project and principal directory are required");
 		this.projectId = projectId; this.principals = principals;
-		this.clock = Clock.systemUTC(); this.verification = new FirebaseSessionVerification(System::nanoTime);
+		this.clock = Clock.systemUTC();
 		this.provider = new FirebaseProviderRuntime(projectId); this.auth = provider.auth;
 	}
 
@@ -41,20 +35,20 @@ public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthen
 	}
 
 	FirebaseV2PrincipalAuthenticator(FirebaseAuth auth, String projectId, V2PrincipalDirectory principals, Clock clock, LongSupplier nanos) {
-		this(new FirebaseProviderRuntime(auth, nanos), projectId, principals, clock, nanos);
+		this(new FirebaseProviderRuntime(auth, nanos), projectId, principals, clock);
 	}
 
-	FirebaseV2PrincipalAuthenticator(FirebaseProviderRuntime provider, String projectId, V2PrincipalDirectory principals, Clock clock, LongSupplier nanos) {
+	FirebaseV2PrincipalAuthenticator(FirebaseProviderRuntime provider, String projectId, V2PrincipalDirectory principals, Clock clock) {
 		if (provider == null || provider.auth == null || projectId == null || projectId.isEmpty() || principals == null) throw new IllegalArgumentException("auth, project and principal directory are required");
 		this.provider = provider; this.auth = provider.auth; this.projectId = projectId; this.principals = principals;
-		this.clock = clock; this.verification = new FirebaseSessionVerification(nanos);
+		this.clock = clock;
 	}
 
 	@Override public AuthenticatedPrincipal authenticate(String bearer) throws Rejected {
-		long started = verification.begin();
 		FirebaseProviderCircuitBreaker.Lease lease = null;
 		FirebaseProviderTransport.Operation operation = null;
 		VerifiedIdentity verified = null;
+		long revokedBefore = 0;
 		try {
 			lease = provider.breaker.acquire();
 			operation = provider.transport.begin();
@@ -64,7 +58,14 @@ public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthen
 				// Retain only trusted metadata before revocation can reject. A later key-cache
 				// refresh must not prevent retirement of an explicitly rejected session.
 				verified = identity(auth.verifyIdToken(bearer, false));
-				token = auth.verifyIdToken(bearer, true);
+				try {
+					token = auth.verifyIdToken(bearer, true);
+				} catch (Exception failure) {
+					if (provider.errors.identityRejection(failure) == FirebaseProviderFailure.IdentityRejection.TOKEN_REVOKED) {
+						revokedBefore = revocationCutoff(verified, lease);
+					}
+					throw failure;
+				}
 			} catch (Exception failure) {
 				provider.failedCredential(failure);
 				if (provider.errors.isAvailabilityFailure(failure)) lease.unavailable();
@@ -73,7 +74,7 @@ public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthen
 			try { operation.requireCompleted(); } catch (FirebaseProviderFailure failure) { lease.unavailable(); throw failure; }
 			VerifiedIdentity identity = identity(token);
 			lease.success();
-			return authenticateIdentity(identity, started);
+			return authenticateIdentity(identity);
 		} catch (Exception failure) {
 			if (operation != null) diagnostic("provider_operation", "http_" + operation.attempts() + "_responses_" + operation.statuses().size() + "_ms_" + operation.elapsedMillis());
 			FirebaseProviderFailure transportFailure = provider.errors.transportFailure(failure);
@@ -85,9 +86,8 @@ public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthen
 			// verification is local-only: without an active transport scope no key I/O can start.
 			try {
 				VerifiedIdentity known = verified == null ? identity(auth.verifyIdToken(bearer, false)) : verified;
-				verification.forget(known);
-				observe(known, provider.errors.identityRejection(failure));
-			} catch (Exception ignored) { /* Untrusted input supplies no cache key or rejection observation. */ }
+				observe(known, provider.errors.identityRejection(failure), revokedBefore);
+			} catch (Exception ignored) { /* Untrusted input supplies no rejection observation. */ }
 			diagnostic("provider", failure instanceof FirebaseAuthException firebase && firebase.getErrorCode() != null
 				? firebase.getErrorCode().name() : failure.getClass().getSimpleName());
 			throw new Rejected();
@@ -120,11 +120,10 @@ public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthen
 		}
 	}
 
-	private AuthenticatedPrincipal authenticateIdentity(VerifiedIdentity identity, long started) throws Rejected {
+	private AuthenticatedPrincipal authenticateIdentity(VerifiedIdentity identity) throws Rejected {
 		try {
 			AuthenticatedPrincipal principal = principals.authenticate(identity);
 			if (principal == null || principal.expiresAtMillis() <= clock.millis()) throw new Rejected();
-			verification.remember(principal, started);
 			return principal;
 		} catch (SQLException failure) {
 			diagnostic("principal_directory_sql", "state_" + failure.getSQLState() + "_" + failure.getClass().getSimpleName());
@@ -146,50 +145,20 @@ public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthen
 	}
 
 	@Override public AuthenticatedPrincipal reauthorize(AuthenticatedPrincipal principal) throws Rejected {
-		FirebaseProviderCircuitBreaker.Lease lease = null;
-		FirebaseProviderTransport.Operation operation = null;
 		try {
-			if (principal == null || !(("https://securetoken.google.com/" + projectId).equals(principal.issuer())) || principal.subject() == null || principal.authenticationTimeMillis() < 1
+			if (principal == null || !("https://securetoken.google.com/" + projectId).equals(principal.issuer())
+				|| principal.subject() == null || principal.authenticationTimeMillis() < 1
 				|| principal.expiresAtMillis() <= clock.millis()) throw new Rejected();
-			long started = verification.begin();
-			boolean cached = verification.verified(principal);
-			if (cached) {
-				try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.FIREBASE_REUSE)) { /* Bounded count only. */ }
-			}
-			if (!cached) {
-				lease = provider.breaker.acquire();
-				operation = provider.transport.begin();
-				UserRecord user;
-				try (FirebaseProviderTransport.Operation scope = operation;
-					BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.FIREBASE_LOOKUP)) {
-					user = auth.getUser(principal.subject());
-				} catch (Exception failure) {
-					provider.failedCredential(failure);
-					if (provider.errors.isAvailabilityFailure(failure)) lease.unavailable();
-					observe(new VerifiedIdentity(principal.issuer(), principal.subject(), principal.expiresAtMillis(), principal.authenticationTimeMillis()), provider.errors.identityRejection(failure));
-					throw failure;
-				}
-				try { operation.requireCompleted(); } catch (FirebaseProviderFailure failure) { lease.unavailable(); throw failure; }
-				if (user == null || user.isDisabled() || user.getTokensValidAfterTimestamp() > principal.authenticationTimeMillis()) {
-					if (user != null) rejectionObserver.accept(new ProviderSessionRejection(principal.issuer(), principal.subject(),
-						user.isDisabled() ? Long.MAX_VALUE : user.getTokensValidAfterTimestamp()));
-					throw new Rejected();
-				}
-				lease.success();
-			}
-			// Local account/identity lifecycle and scopes are still refreshed on every authorization call.
 			AuthenticatedPrincipal current;
 			try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.LOCAL_AUTHORIZATION)) {
 				current = principals.reauthorize(principal);
 			}
 			if (current == null || principal.expiresAtMillis() <= clock.millis()) throw new Rejected();
-			if (!cached) verification.remember(principal, started);
 			return current;
-		} catch (Rejected rejected) { verification.forget(principal); throw rejected;
-		} catch (Exception failure) { verification.forget(principal); throw new Rejected();
-		} finally {
-			if (operation != null) operation.close();
-			if (lease != null) lease.close();
+		} catch (Rejected rejected) {
+			throw rejected;
+		} catch (Exception failure) {
+			throw new Rejected();
 		}
 	}
 
@@ -198,14 +167,32 @@ public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthen
 		if (observer == null) throw new IllegalArgumentException("Provider rejection observer required");
 		rejectionObserver = observer;
 	}
-	private void observe(VerifiedIdentity identity, FirebaseProviderFailure.IdentityRejection reason) {
+
+	// The SDK reports revocation without its timestamp. Use the same operation, deadline and breaker lease.
+	private long revocationCutoff(VerifiedIdentity identity, FirebaseProviderCircuitBreaker.Lease lease) {
+		try {
+			UserRecord user = auth.getUser(identity.subject);
+			if (user == null) return 0;
+			if (user.isDisabled()) return Long.MAX_VALUE;
+			return user.getTokensValidAfterTimestamp();
+		} catch (Exception failure) {
+			provider.failedCredential(failure);
+			if (provider.errors.isAvailabilityFailure(failure)) lease.unavailable();
+			return switch (provider.errors.identityRejection(failure)) {
+				case USER_DISABLED, USER_NOT_FOUND -> Long.MAX_VALUE;
+				default -> 0;
+			};
+		}
+	}
+
+	private void observe(VerifiedIdentity identity, FirebaseProviderFailure.IdentityRejection reason, long revokedBefore) {
 		if (reason == FirebaseProviderFailure.IdentityRejection.NONE) return;
 		long before = reason == FirebaseProviderFailure.IdentityRejection.TOKEN_REVOKED
-			? identity.authenticationTimeMillis + 1 : Long.MAX_VALUE;
+			? Math.max(identity.authenticationTimeMillis + 1, revokedBefore) : Long.MAX_VALUE;
 		rejectionObserver.accept(new ProviderSessionRejection(identity.issuer, identity.subject, before));
 	}
 
-	/** Supplies a directory whose refresh checks Firebase lifecycle before local lifecycle and scope state. */
+	/** Refreshes local lifecycle and scope state without provider I/O. */
 	public V2PrincipalDirectory liveDirectory() {
 		return new V2PrincipalDirectory() {
 			@Override public Snapshot authorizePublication(String matchId, Family family, List<Target> targets) throws SQLException {

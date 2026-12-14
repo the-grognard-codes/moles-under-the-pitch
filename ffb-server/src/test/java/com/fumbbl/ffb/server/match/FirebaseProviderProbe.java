@@ -26,8 +26,8 @@ public final class FirebaseProviderProbe {
 		return new AuthenticatedPrincipal(account, EnumSet.of(ApplicationScope.PLAYER, ApplicationScope.SPECTATOR), expires,
 			"https://securetoken.google.com/" + project, subject, authenticatedAt);
 	}
-	public ProviderSessionRejection rejection(String project, String subject, long before) {
-		return new ProviderSessionRejection("https://securetoken.google.com/" + project, subject, before);
+	public ProviderSessionRejection rejection(String project, String subject) {
+		return new ProviderSessionRejection("https://securetoken.google.com/" + project, subject, Long.MAX_VALUE);
 	}
 	public FirebaseV2PrincipalAuthenticator verifier(FirebaseAuth auth, String project) {
 		V2PrincipalDirectory directory = new V2PrincipalDirectory() {
@@ -36,6 +36,6 @@ public final class FirebaseProviderProbe {
 			}
 			@Override public AuthenticatedPrincipal reauthorize(AuthenticatedPrincipal principal) { return principal; }
 		};
-		return new FirebaseV2PrincipalAuthenticator(new FirebaseProviderRuntime(auth, transport, bounds, credentials, System::nanoTime), project, directory, Clock.systemUTC(), System::nanoTime);
+		return new FirebaseV2PrincipalAuthenticator(new FirebaseProviderRuntime(auth, transport, bounds, credentials, System::nanoTime), project, directory, Clock.systemUTC());
 	}
 }

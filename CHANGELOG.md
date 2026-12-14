@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Gameplay requests no longer wait for Firebase. Firebase checks revocation at sign-in and token renewal. Local account and permission changes still apply on the next request.
+
 - The Development page shows the project roadmap.
 
 - Game Log pages support matches beyond 8,192 decisions for all viewers.

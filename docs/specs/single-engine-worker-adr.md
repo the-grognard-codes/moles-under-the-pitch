@@ -1,5 +1,7 @@
 # ADR request: single engine worker and bounded blocking I/O
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Status: ADR accepted on 2026-11-09; gap implementation remains pending.
 Source: [issue #509](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/509)
 and [the maintainer's sequencing requirement](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/509#issuecomment-6742840786).
@@ -395,7 +397,7 @@ No implementation, feasibility spike or tracker write is claimed by these edits.
 | J1 | Preserve `MATCH_OUTCOME_UNKNOWN`, `SAVE_OUTCOME_UNKNOWN` and `DELETE_OUTCOME_UNKNOWN`. Source verification found preparation already handles `CommitUnknown`; preserve it, while assessing missing standalone membership, principal-creation and preference-write acknowledgement handling |
 | J2 / J3 | `db.url` is the one option source; startup rejects missing/invalid/duplicate/conflicting settings. Use `sessionVariables` for lock waits, avoiding an extra session query. Ordinary lock-wait errors do not open the shared availability breaker |
 | P1 | One local-authorization batch query per nonempty publication; test 0/1/16 targets and 16 total transport sockets (origin plus up to 15 others) |
-| P2 | Maintainer explicitly approved option A after the passive-viewing risk discussion. ADR 0005 now permits local-only pushes until existing token expiry, with incoming-request provider checks unchanged; no background refresher. See the publication request's approval record |
+| P2 | Maintainer explicitly approved option A after the passive-viewing risk discussion. ADR 0005 now permits local-only pushes until existing token expiry, without a background refresher. #772 later extended local checks to incoming requests. See the publication request's approval record |
 | L1 / L2 | Shared two-token bucket, one refill per 2,000 ms; unsupported/malformed requests do not consume expensive-work tokens. Initial/reconnect/fallback tests are explicit. Budget exhaustion uses `RATE_LIMITED`; actual persistence errors retain their codes |
 | R1 / R2 | Preserved the reviewer's existing local-name edits and recorded maintainer approval of placeholders; deletion of shared endpoint code belongs to existing #513 after the rookie change |
 | E2 | #39 states at most eight two-coach or sixteen one-coach matches at 16 sockets, reduced by other socket consumers, distinct from 32 resident matches |

@@ -1,6 +1,6 @@
 # Keep one engine worker and bound its blocking dependencies
 
-Status: accepted on 2026-11-09.
+Status: accepted on 2026-11-09. See [Changes](#changes).
 Approval: [maintainer acceptance in this conversation](../specs/single-engine-worker-adr.md#maintainer-acceptance).
 Date: 2026-11-09
 Issue: [#509](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/509)
@@ -71,17 +71,14 @@ The stricter alternative of prohibiting all per-recipient network calls,
 including JDBC, is deferred because it requires a separate authorization/batching
 design; the maintainer's ADR approval includes this interpretation.
 
-Incoming-request provider freshness remains governed by
-[ADR 0005](0005-bounded-provider-revalidation.md): token expiry, immediate local
-refresh and successful provider checks reused for at most five seconds without
-extending the window on hits. Its [accepted amendment](0005-bounded-provider-revalidation.md#accepted-amendment-local-authorization-for-passive-pushes)
-selects option A for passive pushes: local checks and token expiry, no provider
-call or fresh-provider-cache prerequisite. Firebase-only revocation may therefore
-take effect at existing token expiry or on an earlier incoming request that
-detects it; local suspension/scopes stop subsequent pushes. No background
-refresher is required. The policy decision is approved; #507 implementation and
-validation remain a gap. This exception does not authorize incoming requests
-without the existing provider verification.
+Under [ADR 0005](0005-bounded-provider-revalidation.md#accepted-amendment-provider-checks-at-authentication-only),
+Firebase checks revocation at connection and token renewal. These operations
+fail closed on provider failure. Requests and pushes check token expiry,
+local account, identity, scopes and applicable membership without provider I/O.
+Firebase-only revocation takes effect at the next authentication or expiry.
+Disablement and deletion retire all sessions for that identity. Revocation
+retires only sessions covered by the cutoff in ADR 0005. Local controls
+provide immediate cutoff. No background refresher is required.
 
 ### Local-logging allowance
 
@@ -209,7 +206,7 @@ and driver, not independent allowances that can be added beyond 2,000 ms:
   a shorter network deadline may cut it off first. Preserve definite versus
   unknown-outcome handling, especially at commit, without assuming rollback.
 
-For example, a `join` that performs token verification, a provider cache miss and
+For example, an authentication that performs token verification, revocation and
 several JDBC calls shares one 2,000 ms budget. Neither a 1,000 ms allocation to
 each provider call nor a 1,500 ms timeout on each query makes that path compliant.
 Enforce the remaining aggregate budget and prove it on the full request path.
@@ -255,7 +252,7 @@ acceptance and uncertain-commit handling below.
 ### Failures preserve security and durable acceptance
 
 Provider timeouts fail closed through existing rejection handling and never
-become cached successes or extend the ADR 0005 freshness window. Database
+extend an existing token’s lifetime. Database
 failures retain existing persistence error behavior: definite failures may use
 `PERSISTENCE_FAILED`; uncertain match/preparation outcomes retain
 `MATCH_OUTCOME_UNKNOWN`, and saved-team uncertainty retains `SAVE_OUTCOME_UNKNOWN`
@@ -314,7 +311,7 @@ runtime wiring, native Steps, or I/O call sites change.
 
 | Family and source | Worker reachability / current behavior | Policy application / tracking |
 | --- | --- | --- |
-| [FirebaseV2PrincipalAuthenticator](../../ffb-server/src/main/java/com/fumbbl/ffb/server/match/FirebaseV2PrincipalAuthenticator.java) | `verifyIdToken(bearer, true)` and cache-miss `getUser` run synchronously; builder sets no explicit HTTP timeouts | #504 must include all transitive provider/credential/key calls and retries |
+| [FirebaseV2PrincipalAuthenticator](../../ffb-server/src/main/java/com/fumbbl/ffb/server/match/FirebaseV2PrincipalAuthenticator.java) | `verifyIdToken(bearer, true)` and the revoked-token cutoff lookup (`getUser`) share one authentication deadline (#772) | #504 must include all transitive provider/credential/key calls and retries |
 | [BrowserV2Runtime](../../ffb-server/src/main/java/com/fumbbl/ffb/server/local/BrowserV2Runtime.java) repository wiring | Match, membership, recovery, principal directory, saved-team, preparation, and skill-preference operations use injected JDBC connections on request paths | #505 covers every injected runtime repository, transaction and cleanup; #508 bounds repeated browse loads |
 | [StepRiotousRookies](../../ffb-server/src/main/java/com/fumbbl/ffb/server/step/phase/inducement/StepRiotousRookies.java) | Resolved in slice 1: names are assigned locally as `RiotousRookie #n`; the Step makes no name-generator request. The former `UtilServerHttpClient` and FUMBBL endpoint configuration/tools are removed | [#514](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/514), [#513](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/513); [native, no-network and recovery evidence](../specs/engine-worker-rookie-local-names-outcome.md). This resolves this dependency only, not the aggregate request budget |
 | [StepExecutor](../../ffb-server/src/main/java/com/fumbbl/ffb/server/StepExecutor.java) / worker error handler → [DebugLog.logInternal](../../ffb-server/src/main/java/com/fumbbl/ffb/server/DebugLog.java) | Synchronous file open/write/flush/close under a monitor. Auth diagnostics and exception reporting can write to stderr. No explicit worker occupancy bound | Permitted by the local-logging allowance at the configured level; local-disk/stderr stalls are residual risks, not a ticket or acceptance gate |
@@ -426,3 +423,32 @@ multiple owners are introduced, at minimum resolve:
 
 These are minimum prerequisites, not a complete shared-state audit. Any successor
 must preserve or explicitly supersede the affected accepted ADRs.
+
+## Changes
+
+### 2026-12-14T05:31:13Z — Provider policy, worker budget and dependency table
+
+- Requests previously reused provider success for five seconds. Only passive
+  pushes used local checks, and the text listed #507 implementation as pending.
+  [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) applies local checks and expiry to both paths
+  because the [#682 soak](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/682#issuecomment-7681426637)
+  showed that request lookups blocked the worker. Earlier detection moves
+  from an incoming request to authentication. No background refresh is needed.
+- The budget example now charges verification and revocation to authentication
+  instead of a join with a cache miss. Failure handling now forbids extending
+  token lifetime instead of caching a failed check or extending its window.
+  The synchronous Firebase row previously listed unbounded verification and
+  cache-miss user reads. It now identifies bounded authentication as the only
+  provider path. The worker budget and local authorization duties are unchanged.
+
+### 2026-12-14T06:00:35Z — Scope of explicit rejection
+
+The initial #772 edit disconnected every session for a verified identity.
+As the [review](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/774#discussion_r4908820059)
+showed, replaying a stale token could then disconnect a valid later sign-in.
+Revocation now uses the Firebase cutoff or, if unavailable, the rejected
+authentication time as the last known revoked time. Disablement and deletion
+still apply to the whole identity. This entry follows the
+[maintainer's revision instructions](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/774#issuecomment-7689126651).
+The Firebase dependency row includes the extra user read only after a revoked
+token, within the original authentication deadline.

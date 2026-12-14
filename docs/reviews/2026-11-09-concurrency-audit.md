@@ -1,5 +1,7 @@
 # Concurrency and lock audit (2026-11-09)
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Follow-up to lead 1 of the [risk map](2026-11-08-risk-map.md). Scope: how
 browser V2 work is threaded and serialised in `ffb-server` (`server/local`,
 `server/match`, `net/ServerCommunication`), and which blocking work runs where.
@@ -61,8 +63,9 @@ blocking call run there without a bound: Firebase HTTP, JDBC, and heavy reads.
 - Remote calls on the worker:
   - `auth.verifyIdToken(bearer, true)` at `:55`, which checks revocation on
     every `authenticate`.
-  - `auth.getUser(...)` at `:120`, on every `reauthorize` that misses the
-    5-second cache from ADR 0005.
+  - At audit time, `auth.getUser(...)` at `:120` ran on request cache misses.
+    [#772](../adr/0005-bounded-provider-revalidation.md) removed that path.
+    Only a revoked token at authentication can trigger a cutoff lookup.
 
 **Failure scenario.** A half-open TCP connection to Google, or a stalled
 response, blocks `browser-engine` indefinitely. The cascade:
@@ -120,7 +123,7 @@ authentication handshakes in series.
 `BrowserV2Adapter.preparationChanged` (`:509`) call `access.require` or
 `access.playerRole` for every recipient. Both go through
 `FirebaseV2PrincipalAuthenticator.reauthorize`. A spectator who only watches
-sends no requests, so their 5-second provider check has almost always expired.
+sends no requests, so the former provider cache usually expired (removed by #772).
 Every publication then costs one `getUser` round trip per spectator, plus JDBC.
 
 **Failure scenario.** A match with four spectators: ADR 0005 measures about
@@ -131,8 +134,8 @@ spectators × actions, and opponents who are thinking also miss the cache.
 
 **Fix (needs an ADR 0005 amendment; pick one).**
 - (a) For server-initiated pushes, refresh only local lifecycle and scopes
-  (JDBC). Leave provider revalidation to the recipient's next own request,
-  bounded by token expiry.
+  (JDBC). The subsequent #772 amendment moved provider revalidation
+  to authentication, bounded by token expiry.
 - (b) Have a background refresher keep provider checks for connected principals
   fresh off the worker. The worker then only reads the cache, and still rejects
   on expiry.

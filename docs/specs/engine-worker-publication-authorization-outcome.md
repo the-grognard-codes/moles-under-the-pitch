@@ -1,5 +1,7 @@
 # #507 option A outcome
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Follow-up: [automatic publication catch-up and the eight inline review dispositions](../reviews/2026-11-10-pr518-catch-up-review.md) supersede the earlier skip-until-next-publication behavior.
 
 Tracking: [#507](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/507).
@@ -72,26 +74,15 @@ remove subscriptions. No provider work or mutation is replayed.
 
 Accepted option A deliberately permits passive viewing after Firebase-only
 revocation until the **existing** token expires—potentially roughly its remaining
-hour. Publication neither refreshes that token nor extends its expiry or the
-five-second provider-success window. An unavailable provider or expired/missing
-provider-success entry alone does not prevent an otherwise locally authorized
-push. Every incoming action/read/chat/edit and reconnect retains ordinary
-provider checks and ADR 0005's fixed five-second reuse.
+hour. Publication cannot refresh tokens or extend expiry. Under #772, requests
+also use local checks and token expiry. Firebase checks revocation on connection
+and renewal.
 
-Retirement after SDK `TOKEN_REVOKED` during initial authentication is intentionally
-limited to matching sessions whose authentication time is at or before the
-rejected token's. The SDK rejection supplies no revocation timestamp. Later
-sessions, including any that might also be revoked, retain option A's existing
-token-expiry bound until their own incoming check observes rejection. When
-`getUser` supplies `tokensValidAfterTimestamp`, retirement uses that actual cutoff;
-disablement/not-found retires all matching identity subscriptions. Guessing a
-broader cutoff could remove valid sessions authenticated after revocation.
-
-Explicit incoming provider disablement/not-found/revocation emits a transient
-trusted observation that removes matching live/chat and preparation subscriptions.
-Its provider identifiers have no transport getters or serialization. Disabled/
-missing users retire identity sessions; timestamp revocation preserves newer
-authentication. Credential/key failures, throttling and availability failures
+The original #507 implementation retired subscriptions only. Under #772,
+disablement or deletion closes all play and preparation sessions for the
+verified issuer and subject. Revocation closes only those covered by the
+ADR 0005 cutoff, preserving later sign-ins.
+Credential/key failures, throttling and availability failures
 cannot impersonate a lifecycle rejection. HTTP lifecycle codes are accepted only
 from the identity lookup endpoint's expected denial statuses; other provider
 responses are not retirement observations.

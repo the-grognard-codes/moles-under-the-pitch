@@ -1,5 +1,7 @@
 # Review: ADR 0006 engine-worker fix requests
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Reviewer: Claude (planner/reviewer role). Date: 2026-11-09.
 Decision under review: [ADR 0006](../adr/0006-single-engine-worker.md), accepted.
 Basis: the checkout at `main` 53edb476a (#502). Source references were checked in that
@@ -243,7 +245,7 @@ and the "fits at the limit" proof has nothing to measure against.
 The request correctly refuses to choose between (a) and (b). It would help the decision
 to state the expected exposure under option (a). For a Firebase-only disablement, the
 worst case is roughly the remaining ID-token lifetime: up to about one hour for standard
-Firebase ID tokens, set against the five-second reuse window today. The local
+Firebase ID tokens, set against the former reuse window (superseded by #772). The local
 lifecycle/scope checks remain immediate under either option.
 
 ## #508 Lobby read bounds

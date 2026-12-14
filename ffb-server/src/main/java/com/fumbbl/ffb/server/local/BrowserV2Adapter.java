@@ -170,7 +170,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				for (BrowserConnection prior : new ArrayList<>(principals.keySet())) {
 					if (principals.get(prior).accountId().equals(principal.accountId())
 						&& purpose.equals(connectionPurposes.get(prior))) {
-						retire(prior);
+						retire(prior, "CONNECTION_REPLACED", "Connection replaced by a newer authenticated session");
 					}
 				}
 				principals.put(connection, principal);
@@ -797,28 +797,17 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		principals.remove(connection); connectionPurposes.remove(connection); preparationCompletedAt.remove(connection); publisher.disconnect(connection); preparationSubscriptions.remove(connection);
 	}
 	private synchronized void providerRejected(ProviderSessionRejection observation) {
-		for (Map.Entry<BrowserConnection, AuthenticatedPrincipal> entry : principals.entrySet()) {
-			if (!observation.rejects(entry.getValue())) continue;
-			BrowserConnection connection = entry.getKey();
-			publisher.remove(connection); preparationSubscriptions.remove(connection);
-			try { fail(connection, null, "VIEW_UNAVAILABLE"); } catch (RuntimeException disconnected) { /* Continue retiring matching subscriptions. */ }
+		for (BrowserConnection connection : new ArrayList<>(principals.keySet())) {
+			if (!observation.rejects(principals.get(connection))) continue;
+			retire(connection, "AUTHENTICATION_REQUIRED", "Authentication rejected");
 		}
 	}
-	private void retire(BrowserConnection connection) {
-		diagnostics.remove(connection);
-		diagnosticProbeAt.remove(connection);
-		lobbyReads.remove(connection);
-		connection.diagnosticsEnabled(false);
-		dispatcher.disconnect(connection);
-		computerConnections.remove(connection);
-		principals.remove(connection);
-		connectionPurposes.remove(connection);
-		preparationCompletedAt.remove(connection);
-		publisher.disconnect(connection);
-		preparationSubscriptions.remove(connection);
+
+	private void retire(BrowserConnection connection, String code, String reason) {
 		retired.add(connection);
-		fail(connection, null, "CONNECTION_REPLACED");
-		connection.close(1008, "Connection replaced by a newer authenticated session");
+		disconnect(connection);
+		try { fail(connection, null, code); } catch (RuntimeException ignored) { /* Already disconnected. */ }
+		try { connection.close(1008, reason); } catch (RuntimeException ignored) { /* Continue retiring peers. */ }
 	}
 
 	/** The preparation inventory poll also supplies liveness; active matches have no elapsed-time limit. */

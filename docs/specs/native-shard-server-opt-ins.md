@@ -1,5 +1,7 @@
 # Native shard server opt-in allowance review
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Updated the test selectors after removal of request-time provider caching.
+
 For issue #621, the server test sources and Surefire reports were checked against the 19 method allowances and four class allowances added to [the native shard manifest](../../tools/validation/native-shards.json). These prerequisites were already part of the tests. Checks provides neither the isolated MariaDB fixtures and DEV credentials nor the diagnostic workload opt-ins. The validator compares method names and observed skip reasons to the manifest exactly. [Issue #621](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/621) · [PR #625](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/625)
 
 The table records the #621 review. Issue #578 subsequently moved the measurement suites behind explicit selectors and added a required database job for the persistence contracts. [Current contract coverage](persistence-contracts-outcome.md)
@@ -17,7 +19,7 @@ The table records the #621 review. Issue #578 subsequently moved the measurement
 | `HistoryScalingWorkloadTest` | `measureFixtures` | Runs the history-scaling workload against those fixtures when `HISTORY_SCALING_RUN=1`. |
 | `HistoryScalingWorkloadTest` | `verifyFixtures` | Validates those generated diagnostic fixtures when `HISTORY_SCALING_RUN=1`. |
 | `JdbcAuthorizationMariaDbTest` | `joinedRefreshPreservesImmediatePermissionsAndReducesRoundTrips` | Exercises real authorization queries in an empty capture authorization schema. |
-| `JdbcHealthyWorkerMariaDbTest` | `successfulHealthyAndColdProviderPathsMeasureFreshConnectionsAndFullWorkerOccupancy` | Measures workers using the synthetic JDBC bounds database. |
+| `JdbcHealthyWorkerMariaDbTest` | `healthyWorkerMeasuresFreshConnectionsAndFullWorkerOccupancy` | Measures workers using the synthetic JDBC bounds database. |
 | `JdbcHealthyWorkerMariaDbTest` | `actualFirebaseAndJdbcMeasureNativeCheckpointAndMatchedPublicationWithinOneWorkerBudget` | Uses a DEV Firebase acceptance token and the synthetic JDBC bounds database. The allowance covers the missing token reason. |
 | `JdbcLobbyReadMariaDbTest` | `maximumNonresidentPageHasFixedQueriesAndPreservesPublicContent` | Populates a synthetic lobby schema to measure real paginated queries. |
 | `MatchMemoryWorkloadTest` | `longHistoryRestoresAndSerializesWithinTheDeploymentHeap` | Runs a diagnostic heap workload and writes measurements to the path set by `MATCH_MEMORY_WORKLOAD`. |

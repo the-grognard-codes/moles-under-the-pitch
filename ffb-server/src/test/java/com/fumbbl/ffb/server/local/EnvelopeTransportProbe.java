@@ -23,6 +23,7 @@ import static org.mockito.Mockito.when;
 
 /** Test-only observation/control seam; all work still uses production transport ownership. */
 public final class EnvelopeTransportProbe {
+	public record IngressMeasurement(JsonObject response, long executionNanos) { }
 	private final BrowserMatchTransport transport;
 	private final Map<Long, JsonObject> samples = new LinkedHashMap<>();
 	public EnvelopeTransportProbe(BrowserMatchServlet servlet) throws Exception {
@@ -34,6 +35,27 @@ public final class EnvelopeTransportProbe {
 		transport.submitControl(() -> { try { result.complete(action.call()); } catch (Throwable failure) { result.completeExceptionally(failure); } },
 			() -> result.completeExceptionally(new IllegalStateException("Control rejected")));
 		return result.get(30, TimeUnit.SECONDS);
+	}
+	/** The caller submits exactly one request with no concurrent ingress. */
+	public IngressMeasurement measureIngress(Callable<JsonObject> request) throws Exception {
+		JsonObject previous = ingressSampleAfter(-1, false);
+		JsonObject response = request.call();
+		control(() -> null);
+		JsonObject sample = ingressSampleAfter(previous == null ? -1 : previous.getLong("sequence", -1), true);
+		long executionNanos = sample == null ? -1 : sample.getLong("executionNanos", -1);
+		if (executionNanos < 0) throw new AssertionError("Missing ingress sample for correlated reply");
+		return new IngressMeasurement(response, executionNanos);
+	}
+	private JsonObject ingressSampleAfter(long sequence, boolean requireSingle) {
+		int ingress = BrowserRequestTiming.TaskKind.INGRESS.ordinal();
+		JsonObject latest = null;
+		for (var value : transport.getMetrics().toJson().get("workerTaskSamples").asArray()) {
+			JsonObject sample = value.asObject();
+			if (sample.getInt("kind", -1) != ingress || sample.getLong("sequence", -1) <= sequence) continue;
+			if (requireSingle && latest != null) throw new AssertionError("Expected exactly one ingress sample");
+			latest = sample;
+		}
+		return latest;
 	}
 	public synchronized void collect() {
 		for (var value : transport.getMetrics().toJson().get("workerTaskSamples").asArray()) {

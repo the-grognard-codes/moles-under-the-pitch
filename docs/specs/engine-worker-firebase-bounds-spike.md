@@ -1,5 +1,7 @@
 # Slice 3: Firebase transport feasibility gate
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Historical initial candidate result. The maintainer authorized continuation on
 2026-11-10; see the [owned DNS/TCP follow-up](engine-worker-firebase-bounds-spike-2.md)
 for current feasibility and validation status. The evidence below is retained.
@@ -122,8 +124,8 @@ contract. The candidate cannot count a timed-out promise as completed DNS I/O.
 
 ## Security review and remaining deliverables
 
-Incoming revocation verification, fixed five-second positive reuse, token expiry,
-local lifecycle/scopes and failure invalidation remain unchanged. No passive-push
+The spike left the then-current provider policy (superseded by #772), token expiry,
+local lifecycle/scopes and failure invalidation unchanged. No passive-push
 exception has been implemented. No bearer or real identity is retained/logged;
 the fixture key has no real identity/provider permissions. Production's existing
 unbounded provider dependency remains a known gap, not improved by these tests.
@@ -198,7 +200,7 @@ changelog were removed while retaining every entry from both sides.
 2. **Split #507 onto a new branch from slice 2/current main.** Explicitly waive
    its #504 dependency for independent acceptance. Use merged JDBC/budget controls
    for batched local authorization and the already-approved option A, retaining
-   the existing incoming-request provider path and five-second freshness. Test
+   the provider policy in effect at the time (since superseded by #772). Test
    local revocation/expiry and observed provider rejection; record the unresolved
    incoming-provider bound. Do not claim whole-runtime two-second compliance or
    close #504 in that PR.

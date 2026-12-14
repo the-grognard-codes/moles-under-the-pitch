@@ -1,5 +1,7 @@
 # #504 production outcome
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Tracking: [#504](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/504).
 Branch: `fix/firebase-bounds-publication-authorization`, from main `031495c72`.
 Status: provider implementation, integration, clean verification and dev-local startup passed.
@@ -84,12 +86,10 @@ and SDK retry suppression. Test trust material is confined to loopback test
 clients; production constructs its normal trusted TLS context. Maven test sources
 and test resources do not become runtime classes/resources in the server JAR.
 
-Initial authentication still uses `verifyIdToken(bearer, true)`. Five-second
-positive reuse stays fixed from lookup start, with token expiry and current
-local lifecycle/scopes checked on every incoming operation. Failed checks forget
-affected sessions. On failed initial authentication, only a locally verified
-signature/claims result can identify entries to forget; no active transport
-scope exists for that best-effort local verification. No raw bearer or provider
+Authentication uses `verifyIdToken(bearer, true)`. #772 supersedes the
+original request cache. Each request checks token expiry and current local
+permissions. Only trusted identity metadata can identify sessions for retirement.
+No raw bearer or provider
 response body is cached or logged. Diagnostics expose bounded classes, numeric
 status/count/timing, and existing fixed error codes. Runtime destruction closes
 the owned client and app. No request protocol or durable ordering changed.
@@ -126,9 +126,9 @@ the owned client and app. No request protocol or durable ordering changed.
   and the measured 1,200 ms allocation, with no remaining actionable findings.
 
 Fresh remote lifecycle checks of 155–208 ms do not establish the 100 ms healthy
-p99 target. They retain a fresh TLS connection and internet round trip; ordinary
-requests reuse an eligible five-second positive result. Final integrated timing
-must report provider misses separately from cache hits and passive publication.
+p99 target. They retain a fresh TLS connection and internet round trip; #772 removes that round
+trip from ordinary requests. Measure authentication separately from requests
+and passive publication.
 
 ## Full validation and startup
 

@@ -1,5 +1,7 @@
 # Feature: Remove provider calls from engine-worker publication fan-out
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Tracking: [#507](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/507).
 Status: option A implemented after [validated #504 controls](engine-worker-firebase-bounds-outcome.md);
 [focused/matched integration, clean verification, complete browser gate and rebuilt dev-local smoke passed](engine-worker-publication-authorization-outcome.md).
@@ -12,8 +14,8 @@ Review: [combined findings C3/C5 and P1/P2](engine-worker-requests-review.md).
 
 Stop publication, chat and preparation-notification loops from issuing a remote
 provider request for each recipient. Apply approved option A: check local
-authorization and token expiry on pushes, retaining provider checks for incoming
-requests and accepting passive viewing until the existing token expires.
+authorization and token expiry on pushes. [ADR 0005](../adr/0005-bounded-provider-revalidation.md)
+now applies the same local checks to requests under #772.
 
 ## Objective
 
@@ -24,12 +26,9 @@ authorization/projection work inside the complete request's 2,000 ms budget.
 
 [ActiveMatchPublisher.publish / publishChat](../../ffb-server/src/main/java/com/fumbbl/ffb/server/local/ActiveMatchPublisher.java)
 and [BrowserV2Adapter.preparationChanged](../../ffb-server/src/main/java/com/fumbbl/ffb/server/local/BrowserV2Adapter.java)
-reauthorize recipients individually. Provider-cache misses may call Firebase
-`getUser` on the shared worker. More passive recipients can therefore add remote
-round trips to an action and delay every match.
+originally reauthorized recipients individually. Provider-cache misses could
+add a remote round trip per recipient and delay every match.
 
-[ADR 0005](../adr/0005-bounded-provider-revalidation.md) bounds provider-success
-reuse on incoming requests to five seconds and keeps local checks immediate.
 ADR 0006 permits bounded JDBC-backed local refresh in fan-out but prohibits
 per-recipient external provider/service calls. The maintainer separately approved
 option A after discussing its passive-viewing exposure; ADR 0005 now records that
@@ -56,31 +55,25 @@ request-path cost; that request's authorization semantics stay unchanged.
 
 - Implement approved **option A**: pushes refresh local lifecycle/scopes and
   token expiry without a provider lookup or a fresh-provider-cache prerequisite.
-  Provider revalidation remains on the recipient's own incoming requests under
-  the existing five-second reuse rule. No background refresher is required.
+  Only authentication checks the provider under #772. No background refresher is required.
 - Standard Firebase ID tokens last one hour according to
   [Firebase's session documentation](https://firebase.google.com/docs/auth/admin/manage-sessions).
   A newly issued token could therefore permit passive pushes for roughly its
-  remaining hour after Firebase-only disablement, versus the original five-second
-  provider reuse window, unless its own request detects revocation sooner.
+  remaining hour after Firebase-only disablement, unless an earlier authentication detects it.
   This changes provider-only revocation exposure; local lifecycle/scopes still
   take effect on the next push. Do not confuse ID-token
   lifetime with the much longer refresh-token lifetime.
 - Bound passive exposure by the existing token's remaining lifetime, never by a
-  newly granted hour. Pushes do not refresh tokens, extend expiry or update the
-  provider-success cache. Once an explicit provider rejection is observed on an
-  incoming request, remove/deny that rejected session's subscriptions. The
-  local-only push path never authorizes an incoming action/read/chat/team edit
-  or reconnect from expired provider verification.
+  newly granted hour. Pushes never refresh tokens or extend expiry. Explicit
+  disablement or deletion retires all connections for the verified identity.
+  Token revocation retires only connections covered by the ADR 0005 cutoff.
 - For every push in `publish`, `publishChat` and `preparationChanged`, enforce
   token expiry and current local account, identity, scope and relevant membership
   state before delivery. Revocation/removal takes effect on the next push; errors
   fail closed using existing unavailable/removal behavior.
 - Publication triggers zero external provider/service calls, including deferred
-  calls initiated to satisfy a push. Provider outage or provider-success cache
-  expiry alone does not stop eligible passive pushes, but a local authorization/
-  database failure or expired token does. Incoming provider failures still fail
-  closed and invalidate successful-check cache entries under ADR 0005.
+  calls initiated to satisfy a push. A provider outage alone does not prevent
+  delivery. Failed local authorization, database errors and expired tokens do.
 - Exhaustion of the originating request's budget skips that best-effort push
   without retiring otherwise valid subscriptions. This includes typed JDBC
   request-allowance/deadline refusals. Undelivered recipients enter a bounded
@@ -117,7 +110,7 @@ request-path cost; that request's authorization semantics stay unchanged.
   The browser keeps its current board and coalesces fresh setup-load/watch or
   preparation reads; delayed chat loads the next missing page. The computer
   client likewise requests a fresh setup read. These are ordinary incoming
-  requests with existing provider/local checks, never mutation replay. The notice
+  requests with fresh local checks, never mutation replay. The notice
   contains no state or authorization grant, but still reveals match activity.
   Before emitting it, obtain a separate fresh local batch for the remaining
   recipients and enforce its roles plus original-token expiry again immediately
@@ -168,16 +161,13 @@ request-path cost; that request's authorization semantics stay unchanged.
   satisfied; implementation and the dependency prerequisites remain outstanding.
 - With multiple coaches, spectators and preparation subscribers, tests count
   zero provider calls on the worker across state, chat and preparation fan-out,
-  including provider-cache misses and expired provider results.
+  including during provider outages.
 - Local disablement, identity/scope/membership removal and token expiry deny the
   next push, including during provider outage and reconnect. No recipient gets
   another role's private projection.
-- Tests prove passive pushes continue with an expired/missing provider-success
-  entry or unavailable provider when local checks/token expiry pass, and stop at
-  token expiry or local revocation. Incoming requests still observe five-second
-  provider freshness, fail closed on required verification failure, and retire
-  the rejected session on observed explicit disablement/revocation. Restart and
-  reconnect require ordinary authentication; pushes never extend expiry/cache age.
+- Tests prove passive pushes continue during provider outages when local checks
+  and token expiry pass. They stop at expiry, local revocation or explicit
+  identity rejection. Reconnect requires authentication.
 - A matched spectator capture and query-count/timing evidence show publication
   does not grow with provider latency and fits the complete request ceiling at
   the defined 16-target upper bound. Unit/query-count tests cover 0, 1 and 16
@@ -204,7 +194,7 @@ where appropriate and #505's batched query/budget controls. Follow #505 A and
 #504's validated provider controls, with #505 B available for bounded local SQL.
 The ADR 0005 policy prerequisite is satisfied. This request does not authorize
 duplicate identity caches or a second engine owner. Keep the local push path
-separate from incoming-request provider verification. See the
+separate from provider verification at authentication. See the
 [handoff order](../adr/0006-single-engine-worker.md#implementation-order).
 
 ## Validation
@@ -234,7 +224,7 @@ diagnose failures until resolved or a concrete blocker is recorded.
 On 2026-11-09 the maintainer replied, "I approve." to the recommendation:
 "A: local checks on pushes, provider checks on incoming requests." The discussion
 explicitly covered up to roughly one hour of continued passive viewing after
-Firebase-only revocation, unchanged five-second provider verification reuse on
-incoming requests, and local account/scope controls for prompt cutoff. This is
+Firebase-only revocation and local controls for prompt cutoff. The request
+policy in that historical approval was superseded by #772. This is
 the acceptance evidence for the ADR 0005 amendment and resolves review finding P2.
 It does not authorize implementation, tracker writes or publication.
