@@ -25,15 +25,15 @@ they help a reviewer assess the trade-off.
   has taken it, update the number and references and have the revised head
   reviewed and checked. Merge the accepted decision and close its request
   when the issue's acceptance criteria are met.
-- Amend a decision when its governing choice still holds. Preserve its original
-  text. Add a short notice near
-  the status identifying which part has changed and linking to the amendments
-  section at the end. Append dated entries there in chronological order and link
-  each to the approval or outcome that supports it.
-- When the governing decision changes, use a replacement ADR. On acceptance,
-  mark a wholly replaced record `superseded` and link both records. For a
-  partial replacement, identify the specific rule and the parts still in force.
-  A retired decision without a successor may be marked `deprecated`.
+- You may edit an accepted ADR in place, even when the governing decision
+  changes. Keep its number, original acceptance date and approval evidence.
+  A change does not require a replacement ADR.
+- Track every edit. Link to `[Changes](#changes)` near the decision's status
+  and append a chronological entry at the end of the ADR. Give each entry an
+  ISO 8601 timestamp with a time zone and cite the approval or evidence with
+  a link. Identify each affected passage, its previous decision, what changed
+  and why. Keep earlier entries intact.
+- A retired decision without a successor may be marked `deprecated`.
 - When promoting a previously accepted decision, retain its original body,
   acceptance date and evidence. Label the promotion issue and request separately.
   Follow [the domain documentation layout](domain.md).
@@ -130,8 +130,16 @@ which controls already exist and which remain to be implemented.>
 ## Revisit conditions
 
 <Evidence or preconditions that would justify changing the decision.>
+
+## Changes
+
+### <YYYY-MM-DDTHH:MM:SSZ> — <affected sections>
+
+Previously, <previous decision>. We changed <specific rule or text> because
+<reason>. See [approval or evidence](<URL>).
 ```
 
+Omit Changes until the first edit to an accepted decision.
 Upon acceptance, replace the proposed status with the approval date and link to
 the maintainer's acceptance. Omit optional sections if the opening paragraph
 fully explains a small decision.

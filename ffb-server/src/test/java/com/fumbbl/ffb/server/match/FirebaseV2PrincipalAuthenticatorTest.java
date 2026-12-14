@@ -4,11 +4,12 @@ import com.fumbbl.ffb.server.local.BrowserConnection;
 import com.fumbbl.ffb.server.local.BrowserSavedTeamJson;
 import com.fumbbl.ffb.server.local.BrowserV2Adapter;
 
+import com.eclipsesource.json.JsonObject;
 import com.google.firebase.auth.AuthErrorCode;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseAuthException;
 import com.google.firebase.auth.FirebaseToken;
-import com.eclipsesource.json.JsonObject;
+import com.google.firebase.auth.UserRecord;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -16,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.EnumSet;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -27,12 +29,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class FirebaseV2PrincipalAuthenticatorTest {
@@ -61,9 +63,13 @@ class FirebaseV2PrincipalAuthenticatorTest {
 		directory.disabled = true;
 		assertEquals("AUTHENTICATION_REQUIRED", session.configure(adapter, 1000));
 		directory.disabled = false;
+		VerifiedIdentity original = directory.identity;
+		directory.identity = null;
+		assertEquals("AUTHENTICATION_REQUIRED", session.configure(adapter, 1001));
+		directory.identity = original;
 		directory.removeSpectator = true;
-		assertEquals("AUTHORIZATION", session.configure(adapter, 1001));
-		assertEquals(1002, directory.reauthorizeCalls);
+		assertEquals("AUTHORIZATION", session.configure(adapter, 1002));
+		assertEquals(1003, directory.reauthorizeCalls);
 		verifyNoInteractions(auth);
 	}
 
@@ -71,8 +77,9 @@ class FirebaseV2PrincipalAuthenticatorTest {
 		FirebaseAuth auth = mock(FirebaseAuth.class);
 		Clock clock = mock(Clock.class);
 		when(clock.millis()).thenReturn(9999L, 10000L);
-		var verifier = new FirebaseV2PrincipalAuthenticator(auth, PROJECT, new Directory(), clock, System::nanoTime);
-		var session = new FirebaseProviderProbe(null).principal(PROJECT, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "subject", 100, 10000);
+		Directory directory = new Directory();
+		var verifier = new FirebaseV2PrincipalAuthenticator(auth, PROJECT, directory, clock, System::nanoTime);
+		var session = directory.authenticate(new VerifiedIdentity("https://securetoken.google.com/" + PROJECT, "subject", 10000, 100));
 		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.reauthorize(session));
 		verifyNoInteractions(auth);
 	}
@@ -110,6 +117,9 @@ class FirebaseV2PrincipalAuthenticatorTest {
 		var verifier = new FirebaseV2PrincipalAuthenticator(auth, PROJECT, new Directory());
 		var adapter = new BrowserV2Adapter(verifier, new V2MatchAccess(null, verifier.liveDirectory(), Clock.systemUTC()),
 			mock(SetupApplication.class), mock(MatchService.class), mock(V2PreparationService.class), mock(BrowserSavedTeamJson.class));
+		UserRecord user = mock(UserRecord.class);
+		when(user.getTokensValidAfterTimestamp()).thenReturn(1_800_000_010_000L);
+		when(auth.getUser("firebase-subject")).thenReturn(user);
 		Session play = new Session(), preparation = new Session(), renewal = new Session();
 		play.authenticate(adapter, "play", "first");
 		preparation.authenticate(adapter, "preparation", "second");
@@ -122,11 +132,87 @@ class FirebaseV2PrincipalAuthenticatorTest {
 		assertEquals("AUTHENTICATION_FAILED", renewal.code);
 		verify(auth, times(3)).verifyIdToken(anyString(), eq(true));
 		for (Session peer : new Session[] {play, preparation}) {
-			assertEquals("VIEW_UNAVAILABLE", peer.code);
+			assertEquals("AUTHENTICATION_REQUIRED", peer.code);
 			assertEquals(1008, peer.closed);
 			peer.authenticate(adapter, "play", "retry");
-			assertEquals("VIEW_UNAVAILABLE", peer.code);
+			assertEquals("AUTHENTICATION_REQUIRED", peer.code);
 		}
+	}
+
+	@Test void repeatedStaleSignInRetiresIntermediateSessionsButPreservesFreshSignIn() throws Exception {
+		FirebaseAuth auth = mock(FirebaseAuth.class);
+		FirebaseToken stale = token("firebase-subject", 1900000000L);
+		when(auth.verifyIdToken(anyString(), eq(false))).thenReturn(stale);
+		when(auth.verifyIdToken(anyString(), eq(true))).thenReturn(stale);
+		var verifier = new FirebaseV2PrincipalAuthenticator(auth, PROJECT, new Directory());
+		var adapter = new BrowserV2Adapter(verifier, new V2MatchAccess(null, verifier.liveDirectory(), Clock.systemUTC()),
+			mock(SetupApplication.class), mock(MatchService.class), mock(V2PreparationService.class), mock(BrowserSavedTeamJson.class));
+		Session intermediate = new Session(), fresh = new Session();
+		for (String bearer : new String[] {"intermediate", "fresh"}) {
+			FirebaseToken valid = token("firebase-subject", 1900000000L);
+			valid.getClaims().put("auth_time", bearer.equals("fresh") ? 1800000010L : 1800000005L);
+			when(auth.verifyIdToken(bearer, false)).thenReturn(valid);
+			when(auth.verifyIdToken(bearer, true)).thenReturn(valid);
+		}
+		intermediate.authenticate(adapter, "preparation", "intermediate");
+		fresh.authenticate(adapter, "play", "fresh");
+		assertEquals("ACCEPTED", intermediate.code);
+		assertEquals("ACCEPTED", fresh.code);
+		FirebaseAuthException revoked = mock(FirebaseAuthException.class);
+		when(revoked.getAuthErrorCode()).thenReturn(AuthErrorCode.REVOKED_ID_TOKEN);
+		doThrow(revoked).when(auth).verifyIdToken("stale", true);
+		UserRecord user = mock(UserRecord.class);
+		when(user.getTokensValidAfterTimestamp()).thenReturn(1_800_000_010_000L);
+		when(auth.getUser("firebase-subject")).thenReturn(user);
+		for (int attempt = 0; attempt < 2; attempt++) {
+			Session rejected = new Session();
+			rejected.authenticate(adapter, "play", "stale");
+			assertEquals("AUTHENTICATION_FAILED", rejected.code);
+			assertEquals("AUTHENTICATION_REQUIRED", intermediate.code);
+			assertEquals(1008, intermediate.closed);
+			assertEquals(0, fresh.closed);
+			assertEquals("ACCEPTED", fresh.configure(adapter, attempt));
+		}
+		verify(auth, times(2)).getUser("firebase-subject");
+	}
+
+	@Test void disabledAndDeletedAccountsRetireEvenLaterSessionsWithoutACutoffRead() throws Exception {
+		for (AuthErrorCode code : new AuthErrorCode[] {AuthErrorCode.USER_DISABLED, AuthErrorCode.USER_NOT_FOUND}) {
+			FirebaseAuth auth = mock(FirebaseAuth.class);
+			FirebaseToken stale = token("firebase-subject", 1900000000L);
+			when(auth.verifyIdToken("stale", false)).thenReturn(stale);
+			FirebaseAuthException failure = mock(FirebaseAuthException.class);
+			when(failure.getAuthErrorCode()).thenReturn(code);
+			when(auth.verifyIdToken("stale", true)).thenThrow(failure);
+			var verifier = new FirebaseV2PrincipalAuthenticator(auth, PROJECT, new Directory());
+			var observations = new ArrayList<ProviderSessionRejection>();
+			verifier.observeProviderRejection(observations::add);
+			assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate("stale"));
+			assertEquals(1, observations.size());
+			var later = new FirebaseProviderProbe(null).principal(PROJECT, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+				"firebase-subject", 1800000001000L, 1900000000000L);
+			assertTrue(observations.getFirst().rejects(later));
+			verify(auth, times(0)).getUser(anyString());
+		}
+	}
+
+	@Test void failedCutoffLookupStillRejectsKnownRevokedSessionsAndProtectsLaterSignIns() throws Exception {
+		FirebaseAuth auth = mock(FirebaseAuth.class);
+		FirebaseToken stale = token("firebase-subject", 1900000000L);
+		when(auth.verifyIdToken("stale", false)).thenReturn(stale);
+		FirebaseAuthException revoked = mock(FirebaseAuthException.class);
+		when(revoked.getAuthErrorCode()).thenReturn(AuthErrorCode.REVOKED_ID_TOKEN);
+		when(auth.verifyIdToken("stale", true)).thenThrow(revoked);
+		when(auth.getUser("firebase-subject")).thenThrow(new IllegalStateException(new java.io.IOException()));
+		var verifier = new FirebaseV2PrincipalAuthenticator(auth, PROJECT, new Directory());
+		var observations = new ArrayList<ProviderSessionRejection>();
+		verifier.observeProviderRejection(observations::add);
+		assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate("stale"));
+		assertEquals(1, observations.size());
+		var probe = new FirebaseProviderProbe(null);
+		String account = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+		assertTrue(observations.getFirst().rejects(probe.principal(PROJECT, account, "firebase-subject", 1800000000000L, 1900000000000L)));
+		assertFalse(observations.getFirst().rejects(probe.principal(PROJECT, account, "firebase-subject", 1800000001000L, 1900000000000L)));
 	}
 
 	private static final class Session implements BrowserConnection {
@@ -284,7 +370,7 @@ class FirebaseV2PrincipalAuthenticatorTest {
 
 		@Override public AuthenticatedPrincipal reauthorize(AuthenticatedPrincipal principal) throws SQLException, V2PrincipalAuthenticator.Rejected {
 			reauthorizeCalls++;
-			if (disabled) throw new V2PrincipalAuthenticator.Rejected();
+			if (disabled || identity == null) throw new V2PrincipalAuthenticator.Rejected();
 			if (removeSpectator) return new AuthenticatedPrincipal(principal.accountId(), EnumSet.of(ApplicationScope.PLAYER),
 				principal.expiresAtMillis(), principal.issuer(), principal.subject(), principal.authenticationTimeMillis());
 			return principal;

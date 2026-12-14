@@ -62,8 +62,23 @@ class OperatingEnvelopeTest {
 	@TempDir Path logs;
 	private static final String PROJECT = "synthetic-envelope", ISSUER = "https://securetoken.google.com/" + PROJECT;
 	private static final String HOME = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", AWAY = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
-	private static final int FIREBASE_LATENCY_MILLIS = 170;
-	private enum Workload { INTEGRATED, STORAGE, COLD_RESTORES, FIREBASE_WORKER_LATENCY }
+	private enum Workload {
+		INTEGRATED(false, 32, 0),
+		STORAGE(true, 33, 0),
+		COLD_RESTORES(true, 2, 0),
+		// At least five observations in each one-percent tail, even with only 16 turns per half.
+		FIREBASE_WORKER_LATENCY(true, 33, 170);
+
+		private final boolean compact;
+		private final int preparedMatches;
+		private final int firebaseDelayMillis;
+
+		Workload(boolean compact, int preparedMatches, int firebaseDelayMillis) {
+			this.compact = compact;
+			this.preparedMatches = preparedMatches;
+			this.firebaseDelayMillis = firebaseDelayMillis;
+		}
+	}
 	private final JsonArray requests = new JsonArray(), resources = new JsonArray(), boundaries = new JsonArray();
 	private int sequence;
 	private boolean storageGate;
@@ -92,8 +107,7 @@ class OperatingEnvelopeTest {
 	}
 
 	private void capture(Workload mode) throws Exception {
-		boolean compact = mode != Workload.INTEGRATED;
-		boolean measureFirebaseLatency = mode == Workload.FIREBASE_WORKER_LATENCY;
+		boolean compact = mode.compact;
 		storageGate = compact;
 		String base = System.getenv("ENVELOPE_TEST_URL"), password = System.getenv("ENVELOPE_TEST_PASSWORD");
 		Assumptions.assumeTrue(base != null && password != null, "Explicit isolated envelope schema required");
@@ -127,14 +141,7 @@ class OperatingEnvelopeTest {
 			var seedDigests = new JsonArray();
 			if (!compact) report.add("seedDigests", seedDigests);
 			List<String> ids = new ArrayList<>();
-			int preparedCount = switch (mode) {
-				case INTEGRATED -> 32;
-				case STORAGE -> 33;
-				case COLD_RESTORES -> 2;
-				// At least five observations in each one-percent tail, even with only 16 turns per half.
-				case FIREBASE_WORKER_LATENCY -> 33;
-			};
-			for (int index = 0; index < preparedCount; index++) {
+			for (int index = 0; index < mode.preparedMatches; index++) {
 				String id = "00000000-0000-0000-0000-%012d".formatted(index + 100); ids.add(id);
 				Map<String, MatchDocument.Request> history = new LinkedHashMap<>();
 				history.put("home\ncreate", new MatchDocument.Request("create|00000000-0000-0000-0000-000000000011|1|away"));
@@ -154,24 +161,8 @@ class OperatingEnvelopeTest {
 			MatchService matches = new MatchService(documents, null, new RosterCatalog());
 			SetupApplication application = SetupApplication.forLiveMatches(nativeServer, matches, connections, Clock.systemUTC(),
 				new MatchMemoryBudget(), new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED));
-			AtomicInteger spectatorProviderReads = new AtomicInteger();
-			AtomicBoolean providerOutage = new AtomicBoolean(); AtomicInteger providerCalls = new AtomicInteger();
-			int providerDelayMillis = measureFirebaseLatency ? FIREBASE_LATENCY_MILLIS : 0;
-			FirebaseAuth auth = mock(FirebaseAuth.class);
-			when(auth.verifyIdToken(anyString(), anyBoolean())).thenAnswer(call -> {
-				String role = call.getArgument(0);
-				if (call.<Boolean>getArgument(1)) {
-					providerLookup(role, providerDelayMillis, providerOutage, providerCalls, spectatorProviderReads);
-				}
-				FirebaseToken token = mock(FirebaseToken.class);
-				when(token.getUid()).thenReturn(role); when(token.getClaims()).thenReturn(Map.of("aud", PROJECT, "iss", ISSUER,
-					"exp", System.currentTimeMillis() / 1000 + 3600, "auth_time", System.currentTimeMillis() / 1000 - 10)); return token;
-			});
-			when(auth.getUser(anyString())).thenAnswer(call -> {
-				providerLookup(call.getArgument(0), providerDelayMillis, providerOutage, providerCalls, spectatorProviderReads);
-				return mock(UserRecord.class);
-			});
-			try (FirebaseV2PrincipalAuthenticator verifier = new FirebaseV2PrincipalAuthenticator(auth, PROJECT,
+			FirebaseProviderDouble provider = new FirebaseProviderDouble(mode.firebaseDelayMillis);
+			try (FirebaseV2PrincipalAuthenticator verifier = new FirebaseV2PrincipalAuthenticator(provider.auth, PROJECT,
 				new JdbcV2PrincipalDirectory(connections::open, Clock.systemUTC()))) {
 				V2MatchAccess access = new V2MatchAccess(membership, verifier.liveDirectory(), Clock.systemUTC());
 				BrowserV2Adapter adapter = new BrowserV2Adapter(verifier, access, application, matches, mock(V2PreparationService.class), mock(BrowserSavedTeamJson.class));
@@ -188,15 +179,15 @@ class OperatingEnvelopeTest {
 						.add("heapBytes", ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed())
 						.add("processCpuNanos", os.getProcessCpuTime()).add("processCpuLoad", os.getProcessCpuLoad())); }
 				}, 0, 100, TimeUnit.MILLISECONDS);
-				if (measureFirebaseLatency) {
-					new FirebaseWorkerLatencyWorkload(this, probe).run(application, ids, report, providerCalls, providerDelayMillis);
+				if (mode == Workload.FIREBASE_WORKER_LATENCY) {
+					new FirebaseWorkerLatencyWorkload(this, probe).run(application, ids, report, provider);
 					return;
 				}
 				if (compact) {
 					try (var db = DriverManager.getConnection(base, "root", password)) {
 						var workload = new StorageAcceptanceWorkload(this, probe);
 						if (mode == Workload.COLD_RESTORES) workload.sampleColdRestores(application, ids, report, db);
-						else workload.run(application, ids, report, db, output, spectatorProviderReads);
+						else workload.run(application, ids, report, db, output, provider.spectatorReads);
 					}
 					return;
 				}
@@ -282,19 +273,19 @@ class OperatingEnvelopeTest {
                 Thread.sleep(200); accepted(home, setup(ids.get(0), "load"));
                 report.add("slowRecipient", slow.get(10, TimeUnit.SECONDS));
 				beginPhase(probe, "provider-outage");
-				providerOutage.set(true);
+				provider.setOutage(true);
 				Client signIn = clients.get(4);
-				int callsBefore = providerCalls.get();
+				int callsBefore = provider.calls();
 				for (int index = 0; index < 20; index++) {
 					accepted(home, setup(ids.get(0), "load"));
 					assertEquals("AUTHENTICATION_FAILED", call(signIn, request("authenticate").add("bearer", "home")).getString("code", ""));
 					Thread.sleep(100);
 				}
-				report.add("providerOutageAttempts", providerCalls.get() - callsBefore);
-				providerOutage.set(false); Thread.sleep(5100); callsBefore = providerCalls.get();
+				report.add("providerOutageAttempts", provider.calls() - callsBefore);
+				provider.setOutage(false); Thread.sleep(5100); callsBefore = provider.calls();
 				accepted(signIn, request("authenticate").add("bearer", "home").add("purpose", "preparation"));
 				signIn.close();
-				report.add("providerRecoveryAttempts", providerCalls.get() - callsBefore);
+				report.add("providerRecoveryAttempts", provider.calls() - callsBefore);
 				beginPhase(probe, "database-outage"); proxy.unavailable = true; clients.get(5).close(); int databaseBefore = proxy.attempts.get();
 				for (int index = 0; index < 20; index++) { call(home, setup(ids.get(0), "load")); Thread.sleep(100); }
 				report.add("databaseOutageAttempts", proxy.attempts.get() - databaseBefore);
@@ -354,15 +345,43 @@ class OperatingEnvelopeTest {
 			jetty.stop(); worker.shutdown(); engine.join(25000); nativeServer.shutdownResources();
 		}
 	}
-	private void providerLookup(String uid, int delayMillis, AtomicBoolean outage, AtomicInteger calls, AtomicInteger spectatorReads)
-		throws Exception {
-		calls.incrementAndGet();
-		if (List.of("spectator", "viewer2", "viewer3").contains(uid)) spectatorReads.incrementAndGet();
-		if (outage.get()) {
-			Thread.sleep(250);
-			throw new FirebaseProviderFailure(FirebaseProviderFailure.Kind.AVAILABILITY);
+	static final class FirebaseProviderDouble {
+		private final FirebaseAuth auth = mock(FirebaseAuth.class);
+		private final AtomicInteger spectatorReads = new AtomicInteger();
+		private final AtomicBoolean outage = new AtomicBoolean();
+		private final AtomicInteger calls = new AtomicInteger();
+		private final int delayMillis;
+
+		private FirebaseProviderDouble(int delayMillis) throws Exception {
+			this.delayMillis = delayMillis;
+			when(auth.verifyIdToken(anyString(), anyBoolean())).thenAnswer(call -> {
+				String role = call.getArgument(0);
+				if (call.<Boolean>getArgument(1)) lookup(role);
+				FirebaseToken token = mock(FirebaseToken.class);
+				when(token.getUid()).thenReturn(role);
+				when(token.getClaims()).thenReturn(Map.of("aud", PROJECT, "iss", ISSUER,
+					"exp", System.currentTimeMillis() / 1000 + 3600, "auth_time", System.currentTimeMillis() / 1000 - 10));
+				return token;
+			});
+			when(auth.getUser(anyString())).thenAnswer(call -> {
+				lookup(call.getArgument(0));
+				return mock(UserRecord.class);
+			});
 		}
-		if (delayMillis > 0) Thread.sleep(delayMillis);
+
+		int delayMillis() { return delayMillis; }
+		int calls() { return calls.get(); }
+		private void setOutage(boolean unavailable) { outage.set(unavailable); }
+
+		private void lookup(String uid) throws InterruptedException, FirebaseProviderFailure {
+			calls.incrementAndGet();
+			if (List.of("spectator", "viewer2", "viewer3").contains(uid)) spectatorReads.incrementAndGet();
+			if (outage.get()) {
+				Thread.sleep(250);
+				throw new FirebaseProviderFailure(FirebaseProviderFailure.Kind.AVAILABILITY);
+			}
+			if (delayMillis > 0) Thread.sleep(delayMillis);
+		}
 	}
 	private void beginPhase(EnvelopeTransportProbe probe, String next) throws Exception {
         probe.control(() -> null); probe.collect();

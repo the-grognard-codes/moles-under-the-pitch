@@ -1,5 +1,7 @@
 # ADR request: single engine worker and bounded blocking I/O
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Status: ADR accepted on 2026-11-09; gap implementation remains pending.
 Source: [issue #509](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/509)
 and [the maintainer's sequencing requirement](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/509#issuecomment-6742840786).

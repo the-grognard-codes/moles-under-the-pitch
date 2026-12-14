@@ -1,5 +1,7 @@
 # Gameplay confirmation latency follow-up
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Approved on 2026-10-22. Parent: [#324](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/324).
 Working branch: `feat/gameplay-latency-journal`, continuing the uncommitted
 `feat/smooth-gameplay` work without discarding or committing it.

@@ -1,5 +1,7 @@
 # #507 option A outcome
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Follow-up: [automatic publication catch-up and the eight inline review dispositions](../reviews/2026-11-10-pr518-catch-up-review.md) supersede the earlier skip-until-next-publication behavior.
 
 Tracking: [#507](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/507).
@@ -76,9 +78,10 @@ hour. Publication cannot refresh tokens or extend expiry. Under #772, requests
 also use local checks and token expiry. Firebase checks revocation on connection
 and renewal.
 
-The original #507 implementation retired subscriptions using a timestamp
-cutoff. #772 supersedes that behavior. An explicit rejection during authentication
-retires every play and preparation session for that verified issuer and subject.
+The original #507 implementation retired subscriptions only. Under #772,
+disablement or deletion closes all play and preparation sessions for the
+verified issuer and subject. Revocation closes only those covered by the
+ADR 0005 cutoff, preserving later sign-ins.
 Credential/key failures, throttling and availability failures
 cannot impersonate a lifecycle rejection. HTTP lifecycle codes are accepted only
 from the identity lookup endpoint's expected denial statuses; other provider

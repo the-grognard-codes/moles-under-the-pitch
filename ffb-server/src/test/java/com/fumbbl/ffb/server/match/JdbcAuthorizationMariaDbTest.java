@@ -87,12 +87,14 @@ class JdbcAuthorizationMariaDbTest {
 				}
 				runs.add(new JsonObject().add("repeat", repeat).add("fourQueryMs", before).add("oneQueryMs", after));
 			}
+			assertEquals(ACCOUNT, directory.reauthorize(principal).accountId());
+			update(connections, "DELETE FROM ffb_v2_identity");
+			assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> directory.reauthorize(principal));
 			String output = System.getenv("CAPTURE_AUTH_TEST_OUTPUT");
 			if (output != null) Files.writeString(Path.of(output), new JsonObject().add("version", 1)
-				.add("securityChecks", "account disablement, identity revocation/ownership, scope removal and empty scopes passed")
+				.add("securityChecks", "account disablement, identity revocation/ownership/removal, scope removal and empty scopes passed")
 				.add("limitations", "Real loopback MariaDB local directory only; existing-account authenticate supplies the legacy four-query baseline; excludes Firebase and transport")
 				.add("runs", runs).toString());
-			assertEquals(ACCOUNT, directory.reauthorize(principal).accountId());
 		} finally {
 			try (Connection connection = connections.open(); Statement sql = connection.createStatement()) {
 				for (String table : new String[] { "ffb_v2_account_scope", "ffb_v2_identity", "ffb_v2_account", "ffb_v2_match_members" })

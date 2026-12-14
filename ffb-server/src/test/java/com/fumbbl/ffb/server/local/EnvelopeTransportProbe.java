@@ -38,23 +38,24 @@ public final class EnvelopeTransportProbe {
 	}
 	/** The caller submits exactly one request with no concurrent ingress. */
 	public IngressMeasurement measureIngress(Callable<JsonObject> request) throws Exception {
-		int ingress = BrowserRequestTiming.TaskKind.INGRESS.ordinal();
-		long previous = -1;
-		for (var value : transport.getMetrics().toJson().get("workerTaskSamples").asArray()) {
-			JsonObject sample = value.asObject();
-			if (sample.getInt("kind", -1) == ingress) previous = sample.getLong("sequence", -1);
-		}
+		JsonObject previous = ingressSampleAfter(-1, false);
 		JsonObject response = request.call();
 		control(() -> null);
-		long executionNanos = -1;
-		for (var value : transport.getMetrics().toJson().get("workerTaskSamples").asArray()) {
-			JsonObject sample = value.asObject();
-			if (sample.getInt("kind", -1) != ingress || sample.getLong("sequence", -1) <= previous) continue;
-			if (executionNanos >= 0) throw new AssertionError("Expected exactly one ingress sample");
-			executionNanos = sample.getLong("executionNanos", -1);
-		}
+		JsonObject sample = ingressSampleAfter(previous == null ? -1 : previous.getLong("sequence", -1), true);
+		long executionNanos = sample == null ? -1 : sample.getLong("executionNanos", -1);
 		if (executionNanos < 0) throw new AssertionError("Missing ingress sample for correlated reply");
 		return new IngressMeasurement(response, executionNanos);
+	}
+	private JsonObject ingressSampleAfter(long sequence, boolean requireSingle) {
+		int ingress = BrowserRequestTiming.TaskKind.INGRESS.ordinal();
+		JsonObject latest = null;
+		for (var value : transport.getMetrics().toJson().get("workerTaskSamples").asArray()) {
+			JsonObject sample = value.asObject();
+			if (sample.getInt("kind", -1) != ingress || sample.getLong("sequence", -1) <= sequence) continue;
+			if (requireSingle && latest != null) throw new AssertionError("Expected exactly one ingress sample");
+			latest = sample;
+		}
+		return latest;
 	}
 	public synchronized void collect() {
 		for (var value : transport.getMetrics().toJson().get("workerTaskSamples").asArray()) {

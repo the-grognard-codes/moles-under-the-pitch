@@ -1,5 +1,7 @@
 # Collecting a complete game-latency investigation
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — The timing schema retains the reuse counter at zero after removal of request-time provider caching.
+
 Tracking: [#499](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/499).
 Use the same source artifact, ruleset, roster, devices and database configuration
 across comparisons. These additions collect evidence; they do not fix slowness.

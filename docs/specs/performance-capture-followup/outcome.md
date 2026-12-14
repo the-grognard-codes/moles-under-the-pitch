@@ -1,5 +1,7 @@
 # Capture-driven gameplay performance outcome
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Parent: [#496](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/496).
 Working branch: `feature/496-capture-performance`.
 Base: `601fbec14288adc718acceec8f0616036986ef3d`.

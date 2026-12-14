@@ -1,5 +1,7 @@
 # Feature: Remove provider calls from engine-worker publication fan-out
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Tracking: [#507](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/507).
 Status: option A implemented after [validated #504 controls](engine-worker-firebase-bounds-outcome.md);
 [focused/matched integration, clean verification, complete browser gate and rebuilt dev-local smoke passed](engine-worker-publication-authorization-outcome.md).
@@ -63,7 +65,8 @@ request-path cost; that request's authorization semantics stay unchanged.
   lifetime with the much longer refresh-token lifetime.
 - Bound passive exposure by the existing token's remaining lifetime, never by a
   newly granted hour. Pushes never refresh tokens or extend expiry. Explicit
-  identity rejection at authentication retires all matching connections.
+  disablement or deletion retires all connections for the verified identity.
+  Token revocation retires only connections covered by the ADR 0005 cutoff.
 - For every push in `publish`, `publishChat` and `preparationChanged`, enforce
   token expiry and current local account, identity, scope and relevant membership
   state before delivery. Revocation/removal takes effect on the next push; errors

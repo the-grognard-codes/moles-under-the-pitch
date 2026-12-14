@@ -1,5 +1,7 @@
 # #504 production outcome
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Tracking: [#504](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/504).
 Branch: `fix/firebase-bounds-publication-authorization`, from main `031495c72`.
 Status: provider implementation, integration, clean verification and dev-local startup passed.

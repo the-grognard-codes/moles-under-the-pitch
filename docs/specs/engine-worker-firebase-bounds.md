@@ -1,5 +1,7 @@
 # Feature: Bound engine-worker Firebase calls and fail fast during outages
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Tracking: [#504](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/504).
 Status: [continued feasibility gate passed](engine-worker-firebase-bounds-spike-2.md);
 [production controls, clean verification and dev-local startup passed](engine-worker-firebase-bounds-outcome.md).
@@ -124,8 +126,9 @@ proof of whole-operation control.
 - Check revocation at connection and renewal. An open breaker denies authentication
   without interrupting existing sessions. Each request checks expiry and refreshes
   local permissions under [ADR 0005](../adr/0005-bounded-provider-revalidation.md).
-- Preserve authentication error responses. Explicit identity rejection retires
-  every matching session. Availability failures alone do not retire sessions.
+- Send `AUTHENTICATION_REQUIRED` to affected sessions. Disablement and deletion
+  apply to the whole identity. Revocation uses the ADR 0005 cutoff. Availability
+  failures alone do not retire sessions.
 - Preserve worker ownership and native/durable ordering. Record ordinary logging
   cost in timing, keeping queue wait separate from execution. Healthy p99 target
   is ≤ 100 ms; investigate repeated execution above about 250 ms rather than

@@ -1,5 +1,7 @@
 # Running the capture follow-up workloads
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — The timing schema retains the reuse counter at zero after removal of request-time provider caching.
+
 These commands run from the repository root on the Windows development host. Use Node 26 and the pinned Java/Maven setup. Keep builds and other browser suites stopped during performance measurements. Artifacts under `.tools/performance-followup` are private local evidence; do not publish raw checkpoints, credentials or account/match data.
 
 ## Native application, authorization and durability

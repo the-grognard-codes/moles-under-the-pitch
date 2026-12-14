@@ -1,5 +1,7 @@
 # Review: ADR 0006 engine-worker fix requests
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Reviewer: Claude (planner/reviewer role). Date: 2026-11-09.
 Decision under review: [ADR 0006](../adr/0006-single-engine-worker.md), accepted.
 Basis: the checkout at `main` 53edb476a (#502). Source references were checked in that

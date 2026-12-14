@@ -2,13 +2,13 @@ package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.local.EnvelopeTransportProbe;
 import com.fumbbl.ffb.server.match.OperatingEnvelopeTest.Client;
+import com.fumbbl.ffb.server.match.OperatingEnvelopeTest.FirebaseProviderDouble;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class FirebaseWorkerLatencyWorkload {
 	private static final double WORKER_P99_BUDGET_MS = 100;
 	private static final int MINIMUM_SAMPLES_PER_GROUP = 500;
+	private static final long FORMER_PROVIDER_REVALIDATION_MILLIS = 5_000;
 	private enum Kind { LOAD, COLD_LOAD, DECISION, FINAL_DECISION }
 	private record Sample(int half, Kind kind, long executionNanos) { }
 
@@ -28,17 +29,16 @@ final class FirebaseWorkerLatencyWorkload {
 		this.probe = probe;
 	}
 
-	void run(SetupApplication application, List<String> ids, JsonObject report, AtomicInteger providerCalls, int providerDelayMillis)
-		throws Exception {
+	void run(SetupApplication application, List<String> ids, JsonObject report, FirebaseProviderDouble provider) throws Exception {
 		Client home = wire.connect("home"), away = wire.connect("away");
-		int authenticatedCalls = providerCalls.get();
+		int authenticatedCalls = provider.calls();
 		assertEquals(2, authenticatedCalls, "Expected the provider to check revocation for both sign-ins");
-		report.add("providerLatencyMillis", providerDelayMillis).add("signInProviderCalls", authenticatedCalls)
+		report.add("providerLatencyMillis", provider.delayMillis()).add("signInProviderCalls", authenticatedCalls)
 			.add("warmupMatches", 1).add("measuredMatches", ids.size() - 1).add("workerP99BudgetMs", WORKER_P99_BUDGET_MS);
 		List<Sample> samples = new ArrayList<>();
 
 		// Let the former five-second provider reuse window elapse before exercising the sessions.
-		Thread.sleep(5100);
+		Thread.sleep(FORMER_PROVIDER_REVALIDATION_MILLIS + 100);
 		for (int match = 0; match < ids.size(); match++) {
 			boolean measured = match > 0;
 			String id = ids.get(match);
@@ -95,7 +95,7 @@ final class FirebaseWorkerLatencyWorkload {
 			if (!measured) probe.control(() -> { application.release(id); return null; });
 		}
 
-		int requestProviderCalls = providerCalls.get() - authenticatedCalls;
+		int requestProviderCalls = provider.calls() - authenticatedCalls;
 		JsonArray workerLatency = new JsonArray();
 		report.add("requestProviderCalls", requestProviderCalls).add("workerLatency", workerLatency);
 		for (int half : List.of(1, 2)) {

@@ -1,5 +1,7 @@
 # Slice 3: Firebase transport feasibility gate
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Historical initial candidate result. The maintainer authorized continuation on
 2026-11-10; see the [owned DNS/TCP follow-up](engine-worker-firebase-bounds-spike-2.md)
 for current feasibility and validation status. The evidence below is retained.

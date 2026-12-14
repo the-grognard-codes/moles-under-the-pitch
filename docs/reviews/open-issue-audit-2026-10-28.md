@@ -1,5 +1,7 @@
 # Open issue audit — 2026-10-28
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 Reviewed all **60 initially open issues** in `the-grognard-codes/fumbbl-rebuild`: **29 completed, 6 superseded, 12 implemented issues awaiting acceptance, and 13 issues with remaining implementation, investigation, or operational work**.
 
 At the owner's subsequent request on **2026-10-28**, all **35 completed or superseded issues were closed**, each with a dated review comment and its supporting evidence. The 29 completed issues use GitHub's `completed` reason; the six superseded issues use `not_planned`. A fresh GitHub inventory verified that **exactly the intended 25 issues remain open** for the owner's manual review. Their states, labels and discussions were left unchanged. Closing the old stadium iteration #211 does not cancel future stadium work; retained provisional/recovery acceptance from #328 remains under #324/#330.

@@ -1,5 +1,7 @@
 # Feature: isolate recurring authorization cost after bounded session revalidation
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 GitHub: [#490](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/490)
 Triage: `ready-for-agent`
 Blocked by: None (can start immediately).

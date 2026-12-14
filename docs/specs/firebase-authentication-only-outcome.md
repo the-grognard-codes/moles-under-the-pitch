@@ -16,11 +16,14 @@ exposure and [ADR 0006](../adr/0006-single-engine-worker.md) sets the worker bud
   or call Firebase. The local directory refreshes account status, identity
   ownership and scopes. Match access still enforces membership. Expiry is
   checked before and after local refresh. No bearer or Firebase user is cached.
-- The previous rejection observer removed subscriptions but left principals
-  usable for commands. It also limited token revocation to sessions no newer
-  than the rejected token. Explicit identity rejection now retires every matching
-  play and preparation connection, regardless of authentication time. A valid
-  newer session may have to authenticate again. An outage alone never does this.
+- The old observer removed subscriptions but left principals usable for
+  commands. Affected play and preparation connections now receive
+  `AUTHENTICATION_REQUIRED` and close. Disablement and deletion apply to the
+  entire verified identity. Only a revoked token prompts a `getUser` read
+  within the same authentication deadline. Retire sessions authenticated
+  before Firebase's valid-after time. If that read fails, the rejected token
+  still establishes revocation through its own authentication time. Later
+  sign-ins survive repeated stale attempts.
 - Firebase-only revocation can take up to the remaining ID-token lifetime,
   typically at most an hour. Use local account or scope controls for immediate
   cutoff. Push authorization, client renewal (#773), membership, storage and
@@ -47,15 +50,21 @@ the healthy group. Each group needs at least 500 samples and p99 at most 100 ms.
 
 ## Validation on 2026-12-14
 
+- After review, 143 focused tests and the integrated outage scenario passed.
+  The repeat with 32 matches made zero gameplay provider calls. First
+  and second half p99 were 38.39 and 37.68 ms for healthy requests (2,088 and
+  1,945 samples), 42.56 and 43.00 ms for decisions (664 and 627), and 35.64
+  and 35.05 ms for cold loads (696 and 627). Repeated stale authentication,
+  cutoff lookup failure and fresh sign-in survival are covered separately.
 - JDK 21.0.11 and Maven 3.9.9 packaged all modules. The full reactor reported
   1,201 tests, nine skips and three fixture class-loading errors in
   `V2RuntimeIntegrationTest` during overlapping Maven runs. A separate run
   bootstrapped a disposable MariaDB schema at marker 14 and passed all three
   integration cases with no skips, including rollback, uncertain commit,
   recovery and final publication.
-- All ten authenticator tests passed, including 1,000 accepted V2 requests on
-  one connected session with zero further SDK interactions, immediate account
-  and scope rejection, expiry during local refresh, outage and revoked renewal
+- Authenticator tests passed, including 1,000 accepted V2 requests on
+  one connected session with zero further SDK interactions, immediate rejection after
+  account disablement, identity removal or scope loss, expiry during local refresh, outage and revoked renewal
   across play and preparation. Breaker, timing, transport and publication tests
   passed. One repeat of the loopback TLS test timed out and passed in isolation.
 - The integrated envelope passed with three outage calls, one recovery probe,
@@ -78,7 +87,7 @@ the healthy group. Each group needs at least 500 samples and p99 at most 100 ms.
   tracks this layout defect. All 23 hosted tests after that failure ran separately.
 - All 76 interaction suites passed across four shards, including live play,
   replay and recovery. The separate MariaDB authorization test passed for
-  disabled accounts, revoked and reassigned identities and removed scopes.
+  disabled accounts, revoked, reassigned and deleted identities, and removed scopes.
 
 ## Worker timing results
 

@@ -1,5 +1,7 @@
 # Feature: reduce capture-observed gameplay delays with reproducible validation
 
+> 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Request checks now use local authorization and expiry. The prior provider cache applied at the time of the original work.
+
 GitHub: [#496](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/496)
 Triage: `ready-for-agent`
 Children: #489, #490, #491, #492, #493 (native GitHub sub-issues).

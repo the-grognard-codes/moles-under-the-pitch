@@ -27,7 +27,7 @@ public final class FirebaseProviderProbe {
 			"https://securetoken.google.com/" + project, subject, authenticatedAt);
 	}
 	public ProviderSessionRejection rejection(String project, String subject) {
-		return new ProviderSessionRejection("https://securetoken.google.com/" + project, subject);
+		return new ProviderSessionRejection("https://securetoken.google.com/" + project, subject, Long.MAX_VALUE);
 	}
 	public FirebaseV2PrincipalAuthenticator verifier(FirebaseAuth auth, String project) {
 		V2PrincipalDirectory directory = new V2PrincipalDirectory() {
