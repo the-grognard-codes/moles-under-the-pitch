@@ -30,6 +30,7 @@ function fixture(n = 100) {
     schemaMarker: 14, format: 4, restarts: 0, oom: false, dumpBytes: 42 };
   const events = [], timings = [], records = [];
   const event = (event, fields, t = 100) => events.push({ event, wall: new Date(t).toISOString(), ...fields });
+  event('browser-build', { clientRecoveryTracking: true }, -1);
   event('window-start', {}, 0);
   event('abandonment', { confirmed: true, purpose: 'measured-abandonment', code: 'MATCH_ABANDONED' });
   for (const match of [1, 2]) {
@@ -80,6 +81,7 @@ test('complete evidence keeps budget misses, insufficient groups and private det
   const result = summarize(...args);
   assert.equal(result.complete, true);
   assert.equal(result.restores.qualified, 100);
+  assert.equal(result.clientRecoveries, 0);
   assert.equal(result.metrics[0].status, 'miss');
   assert.equal(result.metrics.at(-1).status, 'insufficient');
   assert.equal(result.cadence, 'pass');
@@ -110,10 +112,39 @@ test('one lost delivery or a truncated record export invalidates the run', () =>
   assert.equal(result.cadence, 'insufficient');
 });
 
+test('reports client recovery and harness reloads separately without qualifying delayed delivery', () => {
+  const args = fixture();
+  const rows = args[1];
+  const events = [['client-recovered', 20], ['harness-reload', 21], ['harness-reload-restored', 21], ['harness-reload', 22]];
+  for (const [event, revision] of events)
+    rows.push({ event, revision, matchId: 'private-1', recipient: 'away', wall: new Date(200).toISOString() });
+  rows.push({ event: 'client-recovered', wall: new Date(900001).toISOString() });
+
+  const result = summarize(...args);
+  assert.equal(result.clientRecoveries, 1);
+  assert.equal(result.reloads, 2);
+  assert.equal(result.reloadsRestored, 1);
+  assert.equal(result.missingDelivery, 2);
+  assert.equal(result.missingApplication, 0);
+  assert.match(markdown(result, args[0]), /Client recoveries 1\. Harness reloads 2, restored delivery 1\./);
+});
+
+test('historical evidence still reports harness reloads and marks client recovery untracked', () => {
+  const args = fixture();
+  args[1].shift();
+  for (const event of ['delivery-timeout', 'reconnected'])
+    args[1].push({ event, revision: 21, matchId: 'private-1', recipient: 'away', wall: new Date(200).toISOString() });
+
+  const result = summarize(...args);
+  assert.equal(result.clientRecoveries, null);
+  assert.equal(result.missingDelivery, 1);
+  assert.match(markdown(result, args[0]), /Client recoveries untracked\. Harness reloads 1, restored delivery 1\./);
+});
+
 test('partial runs expose missing delivery, early abandonment, bad cadence, oversized tail and failures', () => {
   const args = fixture();
   args[1] = args[1].filter(e => e.recipient !== 'spectator-3' || e.matchId === 'private-1');
-  args[1][1].wall = new Date(-1).toISOString();
+  args[1].find(e => e.event === 'abandonment').wall = new Date(-1).toISOString();
   args[1].push({ event: 'rate-limited', wall: new Date(80).toISOString() });
   args[2][1].tailBytes++;
   args[2].push({ serverStartUtcMs: 10, serverEndUtcMs: 2500, code: 'FAILURE', handlingMs: 2490 });

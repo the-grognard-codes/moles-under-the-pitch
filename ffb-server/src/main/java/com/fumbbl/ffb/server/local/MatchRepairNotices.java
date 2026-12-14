@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.local;
 
 import com.fumbbl.ffb.server.match.V2MatchAccess;
+import com.fumbbl.ffb.server.match.V2MatchAccess.PublicationDenial;
 import com.fumbbl.ffb.server.match.V2PublicationAuthorization;
 
 import java.sql.SQLException;
@@ -10,11 +11,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /** One pending snapshot notification per enrolled socket, authorized in match batches on the worker. */
 final class MatchRepairNotices {
 	record Notice(String matchId, BrowserConnection connection, V2PublicationAuthorization.Target target,
-		BooleanSupplier enrolled, BiConsumer<V2PublicationAuthorization.Snapshot, Integer> deliver, Runnable unavailable) { }
+		BooleanSupplier enrolled, BiConsumer<V2PublicationAuthorization.Snapshot, Integer> deliver,
+		Consumer<PublicationDenial> unavailable) { }
 
 	private final V2MatchAccess access;
 	private final Map<BrowserConnection, Notice> pending = new LinkedHashMap<>();
@@ -49,7 +52,9 @@ final class MatchRepairNotices {
 					Notice notice = notices.get(slot);
 					try { notice.deliver.accept(grant, slot); }
 					catch (V2MatchAccess.PublicationDeferred spent) { return; }
-					catch (RuntimeException deniedOrDisconnected) { notice.unavailable.run(); }
+					catch (RuntimeException deniedOrDisconnected) {
+						notice.unavailable.accept(PublicationDenial.reasonFor(deniedOrDisconnected));
+					}
 					remove(notice.connection);
 				}
 			} catch (SQLException unavailable) {

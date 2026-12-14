@@ -71,9 +71,8 @@ class BrowserV2RouteTest {
 
 	@AfterEach void stopJetty() throws Exception { if (jetty != null) jetty.stop(); }
 
-	@Test
-	@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "MUTP_VIEWER_EXPIRY", matches = "1")
-	void liveViewerExpiry() throws Exception {
+	@Test void liveViewerExpiry() throws Exception {
+		assumeTrue("1".equals(System.getenv("MUTP_VIEWER_EXPIRY")), "Opt-in Chromium viewer expiry test");
 		ViewerExpiryFixture fixture = new ViewerExpiryFixture();
 		doAnswer(call -> {
 			fixture.receive(call.getArgument(0), call.getArgument(1));

@@ -21,7 +21,8 @@ try {
       await new Promise((resolve, reject) => { driver.onopen = resolve; driver.onerror = () => reject(Error('Driver failed')); });
       const expires = Math.ceil(Date.now() / 1000) + 3;
       const auth = [], errors = [], revisions = [], bases = [];
-      const client = new viewer.V2Client({ url, purpose: 'play', browseOnly: true,
+      let actions = 0;
+      const client = new viewer.V2Client({ url, purpose: 'play', browseOnly: true, storage: sessionStorage,
         getToken: async () => {
           const initial = auth.length === 0;
           const claims = { initial, [proactive ? 'exp' : 'opaqueExpiry']: expires + (initial ? 0 : 3600) };
@@ -32,6 +33,7 @@ try {
           const send = socket.send.bind(socket);
           socket.send = text => {
             const request = JSON.parse(text);
+            if (request.operation === 'action') actions++;
             if (request.repairBase !== undefined) bases.push(request.repairBase);
             send(text);
           };
@@ -43,25 +45,31 @@ try {
         },
         onChange(message) {
           if (message.type === 'authentication') auth.push(Date.now() - expires * 1000);
-          if (message.type === 'setupState' && message.state) revisions.push(message.state.revision);
+          if (message.type === 'matchTranscript') revisions.push(...message.page.records.map(record => record.revision));
         }
       });
       client.connect();
       while (!client.accountId && Date.now() < expires * 1000) await sleep(10);
       client.open('12345678-1234-1234-1234-123456789abc', watch);
+      while (!client.appliedRecord && Date.now() < expires * 1000) await sleep(10);
+      const action = watch ? null : client.request('setup', { operation: 'action', actionId: 'uncertain',
+        matchId: client.state.matchId, expectedRevision: 1 }, true);
       await sleep(expires * 1000 + 50 - Date.now());
-      const idle = client.requests.size === 0 && client.appliedRecord?.revision === 1;
+      const idle = (!watch || client.requests.size === 0) && client.appliedRecord?.revision === 1;
       for (const revision of [2, 3]) {
         driver.send(JSON.stringify({ type: 'advance', revision }));
         while (client.appliedRecord?.revision !== revision && Date.now() < expires * 1000 + 5000) await sleep(10);
         if (client.appliedRecord?.revision !== revision) break;
       }
+      const retained = !watch && client.recoveryPending && client.pending?.request.requestId === action;
       client.disconnect();
       driver.close();
-      return { watch, proactive, idle, auth, errors, revisions, bases, elapsed: Date.now() - expires * 1000 };
+      return { watch, proactive, idle, auth, errors, revisions, bases, retained, actions, elapsed: Date.now() - expires * 1000 };
     }, { watch, proactive, url: 'ws://127.0.0.1:' + process.argv[2] + '/browser/v2' });
     console.error(JSON.stringify(result));
     assert.ok(result.idle);
+    assert.equal(result.actions, watch ? 0 : 1);
+    assert.equal(result.retained, !watch);
     assert.deepEqual(result.revisions, [1, 2, 3]);
     assert.equal(result.auth.length, 2);
     assert.equal(result.auth[1] < 0, proactive);

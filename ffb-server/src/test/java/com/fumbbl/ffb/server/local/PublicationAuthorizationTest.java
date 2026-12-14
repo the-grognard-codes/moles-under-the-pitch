@@ -17,6 +17,7 @@ import com.fumbbl.ffb.server.match.MatchMembership;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
 import java.sql.SQLException;
@@ -78,9 +79,25 @@ class PublicationAuthorizationTest {
 		when(fixture.setup.residentPublication(anyString(), anyString(), anyBoolean())).thenAnswer(call -> { fixture.millis.set(10_000); return state(call.getArgument(1)); });
 		fixture.publish(V2PublicationAuthorization.Family.STATE);
 		assertEquals(1, fixture.connections.getFirst().messages.size());
-		assertEquals("VIEW_UNAVAILABLE", fixture.connections.getFirst().last().getString("code", null));
+		assertDenial(fixture.connections.getFirst(), "AUTHENTICATION_REQUIRED");
 		assertEquals(0, fixture.connections.getFirst().predecessors);
 		assertEquals(1, fixture.directory.batches); assertEquals(0, fixture.directory.providerCalls);
+	}
+	@Test void commitAdmissionExpiryKeepsTheReceiptAndRemovesTheActorFromLaterPushes() throws Exception {
+		Fixture fixture = new Fixture();
+		fixture.enroll(V2PublicationAuthorization.Family.STATE, 1);
+		Connection actor = fixture.connections.getFirst();
+		JsonObject response = state("home").add("requestId", "committed");
+		fixture.directory.afterBatch = () -> fixture.millis.set(10_000);
+		fixture.publisher.acknowledgeCommit(actor, response, fixture.publisher.transcript(MATCH, response.get("state").asObject()));
+
+		assertEquals(List.of(new JsonObject().add("type", "coachReceipt").add("requestId", "committed")
+			.add("code", "ACCEPTED").add("version", 2)), actor.messages);
+		assertEquals(0, actor.predecessors);
+		fixture.reset();
+		fixture.publish(V2PublicationAuthorization.Family.STATE);
+		assertTrue(actor.messages.isEmpty());
+		assertEquals(0, fixture.directory.batches);
 	}
 	@Test void exhaustedActorBudgetSkipsEveryFamilyWithoutQueryingOrRetiringViewers() throws Exception {
 		for (V2PublicationAuthorization.Family family : V2PublicationAuthorization.Family.values()) {
@@ -247,11 +264,11 @@ class PublicationAuthorizationTest {
 				for (Connection connection : fixture.connections) assertEquals("PUBLICATION_DELAYED", connection.last().getString("code", ""));
 				continue;
 			}
-			for (Connection connection : fixture.connections) {
-				assertEquals(1, connection.messages.size());
-				assertEquals("VIEW_UNAVAILABLE", connection.last().getString("code", ""));
-				assertEquals(4, connection.last().size(), "No match or activity metadata after access ends");
-			}
+			String code = switch (denial) {
+				case "expiry", "enqueue" -> "AUTHENTICATION_REQUIRED";
+				default -> "VIEW_UNAVAILABLE";
+			};
+			for (Connection connection : fixture.connections) assertDenial(connection, code);
 			fixture.reset(); fixture.directory.requestRefusal = null; fixture.withBudget(() -> fixture.publish(family));
 			assertEquals(0, fixture.directory.batches, "The rejected recipients were retired");
 		}
@@ -260,7 +277,7 @@ class PublicationAuthorizationTest {
 	@Test void expiryAtTheOriginalTokenDeadlineStopsEveryFamilyAndNeverRefreshesProviderState() throws Exception {
 		for (V2PublicationAuthorization.Family family : V2PublicationAuthorization.Family.values()) {
 			Fixture fixture = new Fixture(); fixture.enroll(family, 1); fixture.reset(); fixture.millis.set(10_000); fixture.publish(family);
-			assertEquals("VIEW_UNAVAILABLE", fixture.connections.getFirst().last().getString("code", null));
+			assertDenial(fixture.connections.getFirst(), "AUTHENTICATION_REQUIRED");
 			fixture.reset(); fixture.publish(family); assertEquals(0, fixture.directory.batches); assertEquals(0, fixture.directory.providerCalls);
 		}
 	}
@@ -434,7 +451,11 @@ class PublicationAuthorizationTest {
 			if ("replaced".equals(change)) for (int index = 0; index < 2; index++) fixture.publisher.enrollPlayer(fixture.connections.get(index), fixture.principals.get(index), MATCH);
 			if ("disconnected".equals(change)) fixture.connections.forEach(fixture.publisher::disconnect);
 			fixture.withBudget(fixture.publisher::retryPublications);
-			for (Connection connection : fixture.connections) assertTrue(connection.messages.stream().allMatch(message -> "VIEW_UNAVAILABLE".equals(message.getString("code", ""))));
+			for (Connection connection : fixture.connections) switch (change) {
+				case "revoked" -> assertDenial(connection, "VIEW_UNAVAILABLE");
+				case "expired" -> assertDenial(connection, "AUTHENTICATION_REQUIRED");
+				default -> assertTrue(connection.messages.isEmpty());
+			}
 			assertEquals(0, fixture.directory.providerCalls);
 		}
 	}
@@ -513,6 +534,27 @@ class PublicationAuthorizationTest {
 		assertEquals("PUBLICATION_DELAYED", connection.last().getString("code", ""));
 	}
 
+	@Test void expiredViewerReceivesAnAuthenticationErrorInPlaceOfAQueuedRepairNotice() throws Exception {
+		Fixture fixture = new Fixture();
+		fixture.enroll(V2PublicationAuthorization.Family.STATE, 1);
+		Connection coach = fixture.connections.getFirst();
+		coach.afterSend = () -> fixture.millis.set(10_000);
+		fixture.withBudget(() -> {
+			fixture.nanos.addAndGet(BrowserRequestTiming.REQUEST_BUDGET_NANOS);
+			fixture.publish(V2PublicationAuthorization.Family.STATE);
+			fixture.publish(V2PublicationAuthorization.Family.STATE);
+		});
+		fixture.withBudget(fixture.publisher::retryPublications);
+		assertEquals(List.of("ACCEPTED", "AUTHENTICATION_REQUIRED"),
+			coach.messages.stream().map(message -> message.getString("code", "")).toList());
+		coach.messages.removeFirst();
+		assertDenial(coach, "AUTHENTICATION_REQUIRED");
+		assertFalse(fixture.publisher.hasPending());
+		fixture.reset();
+		fixture.publish(V2PublicationAuthorization.Family.STATE);
+		assertEquals(0, fixture.directory.batches);
+	}
+
 	@Test void terminalBatchKeepsTheCoachEnrolledUntilAuthorizationCanBeReadAgain() throws Exception {
 		for (boolean revoked : List.of(false, true)) {
 			Fixture fixture = new Fixture();
@@ -538,6 +580,11 @@ class PublicationAuthorizationTest {
 
 	private void enableCoachChanges(Fixture fixture, Connection connection) {
 		fixture.publisher.enableCoachChanges(connection);
+	}
+
+	private void assertDenial(Connection connection, String code) {
+		assertEquals(List.of(new JsonObject().add("type", "error").add("requestId", JsonValue.NULL).add("code", code)
+			.add("version", 2)), connection.messages);
 	}
 
 	private static JsonObject state(String role) { return new JsonObject().add("type", "setupState").add("code", "ACCEPTED").add("state", new JsonObject().add("matchId", MATCH).add("revision", 1).add("phase", "PLAY").add("callerRole", role)); }

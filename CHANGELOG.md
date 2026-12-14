@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Coaches and spectators can keep watching live matches when their sign-in token expires. Pending decisions still require explicit retry.
+
 - Gameplay requests no longer wait for Firebase. Firebase checks revocation at sign-in and token renewal. Local account and permission changes still apply on the next request.
 
 - The Development page shows the project roadmap.

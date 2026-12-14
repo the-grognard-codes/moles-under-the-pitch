@@ -579,7 +579,8 @@ class ActiveMatchPublisherTest {
 		verify(player, times(2)).send(frames.capture());
 		List<String> messages = frames.getAllValues();
 		assertEquals(frame.toString(), messages.getFirst());
-		assertEquals("VIEW_UNAVAILABLE", JsonObject.readFrom(messages.getLast()).getString("code", null));
+		assertEquals(new JsonObject().add("type", "error").add("requestId", JsonValue.NULL)
+			.add("code", "AUTHENTICATION_REQUIRED").add("version", 2), JsonObject.readFrom(messages.getLast()));
 		verifyNoInteractions(setup, directory, memberships);
 	}
 

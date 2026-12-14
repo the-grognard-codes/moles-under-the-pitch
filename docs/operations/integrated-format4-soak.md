@@ -70,7 +70,7 @@ revision and active status, releases resident state on the engine worker and
 sends a correlated authorized setup/load through a coach socket. A request
 is counted once only when the eviction, active reply, durable revision, half,
 match, single native reconstruction and timing agree. A load with no reconstruction and a zero restore timer
-is warm. Other reconnects are reported separately. Failed attempts stay in
+is warm. Failed attempts stay in
 the event stream with their stage. No control endpoint ships in the server.
 
 Let the window finish. Budget misses remain valid measurements. The report
@@ -110,7 +110,12 @@ node tools/diagnostics/integrated-soak/report.mjs .tools/soak-EXAMPLE
   hashes, runtime versions, schema, configuration and container outcome.
   `browser.jsonl` contains the UTC window, applied and verified revisions,
   request IDs, request types, operations, errors, browser durations and attempts.
-  Each page paces transcript checks and sends a diagnostic probe at match start.
+  A client recovery means the same page re-authenticated, rejoined its live
+  match and applied the previous or a newer revision. The summary counts these
+  recoveries and the harness's page reloads separately. It also shows how many
+  reloads restored delivery and marks client recoveries as untracked in older
+  evidence. Each page paces transcript checks and sends a diagnostic probe at
+  match start.
 - `server.log` retains per-request timing. Use the worker interval within the
   window. Queue wait precedes worker handling. Native restore stops at native
   reconstruction. Durable decision time uses the checkpoint span. The

@@ -55,16 +55,20 @@ final class ViewerExpiryFixture {
 				long expiry = claims.getLong("exp", claims.getLong("opaqueExpiry", 0)) * 1000;
 				if (claims.getBoolean("initial", false)) revision = 1;
 				principal = new AuthenticatedPrincipal(ACCOUNT, EnumSet.allOf(ApplicationScope.class), expiry);
-				reply.add("type", "authentication").add("accountId", ACCOUNT).add("liveTranscript", true)
-					.add("coachChanges", request.getBoolean("coachChanges", false));
+				reply.add("type", "authentication").add("accountId", ACCOUNT).add("liveTranscript", true);
+				if (request.getBoolean("coachChanges", false)) reply.add("coachChanges", true);
 			}
 			case "browse" -> reply.add("type", "browse").add("matches", new JsonArray());
 			case "watch", "setup" -> {
+				if ("action".equals(request.getString("operation", ""))) return; // Lost acknowledgement.
 				boolean watch = "watch".equals(request.getString("type", ""));
 				role = watch ? "spectator" : "home";
 				if (watch) publisher.watch(connection, principal, MATCH, "watch");
 				else publisher.enrollPlayer(connection, principal, MATCH);
-				reply.add("type", "setupState").add("state", state(role)).add("duplicate", false)
+				int base = request.getInt("repairBase", -1);
+				if (base < 0) reply.add("type", "setupState").add("state", state(role));
+				else reply.add("type", "matchRepair").add("page", repair(base));
+				reply.add("duplicate", false)
 					.add(watch ? "spectatorChanges" : "coachChanges", true).add("chatTotal", 0);
 			}
 			case "matchTranscript" -> {
@@ -83,6 +87,22 @@ final class ViewerExpiryFixture {
 			default -> throw new IllegalArgumentException("Unexpected request");
 		}
 		connection.send(reply.toString());
+	}
+
+	private JsonObject repair(int base) {
+		var records = new JsonArray();
+		for (int index = base + 1; index <= revision; index++) {
+			records.add(new JsonObject().add("revision", index).add("index", index).add("actor", "home")
+				.add("at", index).add("decision", new JsonObject().add("operation", "action")).add("kind", "ACTION")
+				.add("native", new JsonArray()).add("patch", patch(index - 1, new JsonObject())));
+		}
+		return new JsonObject().add("matchId", MATCH).add("base", base).add("revision", revision).add("records", records)
+			.add("offer", patch(revision, new JsonObject().add("callerRole", role)));
+	}
+
+	private JsonObject patch(int base, JsonObject sections) {
+		return new JsonObject().add("baseRevision", base).add("sections", sections).add("players", new JsonArray())
+			.add("removeSections", new JsonArray()).add("removePlayers", new JsonArray());
 	}
 
 	private JsonObject state(String recipient) {

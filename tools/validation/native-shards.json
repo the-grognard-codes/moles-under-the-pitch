@@ -199,6 +199,9 @@
     ]
   ],
   "allowedSkips": {
+    "com.fumbbl.ffb.server.local.BrowserV2RouteTest": {
+      "liveViewerExpiry": "org.opentest4j.TestAbortedException: Assumption failed: Opt-in Chromium viewer expiry test"
+    },
     "com.fumbbl.ffb.server.local.BrowserSchemaMariaDbTest": {
       "freshBootstrapCreatesAndVerifiesOnlyBrowserTables": "org.opentest4j.TestAbortedException: Assumption failed: Dedicated empty browser schema required"
     },

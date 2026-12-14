@@ -15,6 +15,14 @@ public final class V2MatchAccess {
 	public static final class PublicationDeferred extends RuntimeException {
 		private PublicationDeferred() { super("Publication request budget exhausted"); }
 	}
+	public enum PublicationDenial {
+		AUTHENTICATION_REQUIRED, VIEW_UNAVAILABLE;
+
+		public static PublicationDenial reasonFor(Exception failure) {
+			return failure instanceof MatchService.Failure denied && AUTHENTICATION_REQUIRED.name().equals(denied.code)
+				? AUTHENTICATION_REQUIRED : VIEW_UNAVAILABLE;
+		}
+	}
 	private final BrowserRequestTiming timing = new BrowserRequestTiming();
 	private final MatchMembershipRepository memberships;
 	private final V2PrincipalDirectory directory;
@@ -63,7 +71,7 @@ public final class V2MatchAccess {
 
 	private void requirePublicationToken(V2PublicationAuthorization.Target target) {
 		if (target.principal() != null && target.principal().expiresAtMillis() <= clock.millis()) {
-			throw new MatchService.Failure("VIEW_UNAVAILABLE");
+			throw new MatchService.Failure(PublicationDenial.AUTHENTICATION_REQUIRED.name());
 		}
 	}
 
