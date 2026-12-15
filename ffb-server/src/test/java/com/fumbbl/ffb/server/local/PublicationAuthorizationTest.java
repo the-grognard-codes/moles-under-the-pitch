@@ -62,11 +62,12 @@ class PublicationAuthorizationTest {
 			assertEquals("VIEW_UNAVAILABLE", fixture.connections.get(0).last().getString("code", null));
 			assertEquals("ACCEPTED", fixture.connections.get(1).last().getString("code", null));
 			fixture.directory.sqlFailure = true; fixture.publish(family);
-			if (family == V2PublicationAuthorization.Family.STATE) {
+			if (family != V2PublicationAuthorization.Family.PREPARATION) {
 				assertEquals(1, fixture.connections.get(1).messages.size());
 				fixture.directory.sqlFailure = false;
 				fixture.withBudget(() -> fixture.retry(family));
-				assertEquals("ACCEPTED", fixture.connections.get(1).last().getString("code", ""));
+				assertEquals(family == V2PublicationAuthorization.Family.STATE ? "ACCEPTED" : "PUBLICATION_DELAYED",
+					fixture.connections.get(1).last().getString("code", ""));
 				continue;
 			}
 			assertEquals(1, fixture.connections.get(0).messages.size()); assertEquals("VIEW_UNAVAILABLE", fixture.connections.get(1).last().getString("code", null));
@@ -257,7 +258,7 @@ class PublicationAuthorizationTest {
 			fixture.withBudget(() -> fixture.retry(family));
 			assertEquals(1, fixture.directory.batches, "A separate control task authorizes only the notice");
 			assertEquals(0, fixture.directory.providerCalls);
-			if (family == V2PublicationAuthorization.Family.STATE && "database".equals(denial)) {
+			if (family != V2PublicationAuthorization.Family.PREPARATION && "database".equals(denial)) {
 				assertTrue(fixture.connections.stream().allMatch(connection -> connection.messages.isEmpty()));
 				fixture.directory.sqlFailure = false;
 				fixture.withBudget(() -> fixture.retry(family));
@@ -459,15 +460,18 @@ class PublicationAuthorizationTest {
 			assertEquals(0, fixture.directory.providerCalls);
 		}
 	}
-	@Test void transientDatabaseUnavailableStillFailsClosedRatherThanRetryingUnverifiedRecipients() throws Exception {
+	@Test void transientDatabaseUnavailablePreventsPushesUntilTheNextAuthorizationDecision() throws Exception {
 		for (V2PublicationAuthorization.Family family : V2PublicationAuthorization.Family.values()) {
 			Fixture fixture = new Fixture(); fixture.enroll(family, 2); fixture.reset(); fixture.directory.requestRefusal = new JdbcConnections.Unavailable();
 			fixture.publish(family);
-			if (family == V2PublicationAuthorization.Family.STATE) {
+			if (family != V2PublicationAuthorization.Family.PREPARATION) {
 				assertTrue(fixture.connections.stream().allMatch(connection -> connection.messages.isEmpty()));
 				fixture.directory.requestRefusal = null;
 				fixture.withBudget(() -> fixture.retry(family));
-				for (Connection connection : fixture.connections) assertEquals("ACCEPTED", connection.last().getString("code", ""));
+				for (Connection connection : fixture.connections) {
+					assertEquals(family == V2PublicationAuthorization.Family.STATE ? "ACCEPTED" : "PUBLICATION_DELAYED",
+						connection.last().getString("code", ""));
+				}
 				continue;
 			}
 			for (Connection connection : fixture.connections) assertEquals("VIEW_UNAVAILABLE", connection.last().getString("code", ""));
@@ -476,15 +480,25 @@ class PublicationAuthorizationTest {
 		}
 	}
 
-	@Test void pendingQueueIsBoundedAndOverflowIsExplicitlyUnavailable() throws Exception {
+	@Test void pendingChatQueueIsBoundedAndOverflowCoalescesAnAuthorizedRepair() throws Exception {
 		Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.CHAT, 1); fixture.reset();
+		Connection connection = fixture.connections.getFirst();
 		fixture.withBudget(() -> {
 			fixture.nanos.addAndGet(BrowserRequestTiming.REQUEST_BUDGET_NANOS);
-			for (int index = 0; index <= PublicationDelivery.MAX_PENDING; index++) fixture.publisher.publishChat(MATCH, null, new JsonObject().add("index", index));
+			for (int index = 0; index < PublicationDelivery.MAX_PENDING + 3; index++) {
+				fixture.publisher.publishChat(MATCH, null, new JsonObject().add("index", index));
+			}
 		});
-		assertEquals("VIEW_UNAVAILABLE", fixture.connections.getFirst().last().getString("code", ""));
-		fixture.reset(); fixture.withBudget(fixture.publisher::retryPublications);
-		assertEquals(0, fixture.directory.batches); assertTrue(fixture.connections.getFirst().messages.isEmpty());
+		assertTrue(connection.messages.isEmpty());
+		assertEquals(0, fixture.directory.batches);
+		fixture.withBudget(fixture.publisher::retryPublications);
+		assertEquals(PublicationDelivery.MAX_PENDING + 1, fixture.directory.batches);
+		assertEquals(PublicationDelivery.MAX_PENDING + 1, connection.messages.size());
+		for (int index = 0; index < PublicationDelivery.MAX_PENDING; index++) {
+			assertEquals(index, connection.messages.get(index).get("page").asObject().getInt("index", -1));
+		}
+		assertEquals(chatRepairNotice(), connection.last());
+		assertFalse(fixture.publisher.hasPending());
 	}
 	@Test void oversizedDeferredPayloadDoesNotEnterTheQueue() throws Exception {
 		Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.CHAT, 1); fixture.reset();
@@ -492,8 +506,69 @@ class PublicationAuthorizationTest {
 			fixture.nanos.addAndGet(BrowserRequestTiming.REQUEST_BUDGET_NANOS);
 			fixture.publisher.publishChat(MATCH, null, new JsonObject().add("large", "x".repeat(PublicationDelivery.MAX_RETAINED_CHARACTERS)));
 		});
-		assertEquals("VIEW_UNAVAILABLE", fixture.connections.getFirst().last().getString("code", ""));
-		fixture.reset(); fixture.withBudget(fixture.publisher::retryPublications); assertEquals(0, fixture.directory.batches);
+		assertTrue(fixture.connections.getFirst().messages.isEmpty());
+		fixture.withBudget(fixture.publisher::retryPublications);
+		assertEquals(1, fixture.directory.batches);
+		assertEquals(List.of(chatRepairNotice()), fixture.connections.getFirst().messages);
+		assertFalse(fixture.publisher.hasPending());
+	}
+
+	@Test void reauthorizingAChatRepairPreservesEnrollmentOnlyForCurrentViewers() throws Exception {
+		for (String outcome : List.of("allowed", "revoked", "expired", "left")) {
+			Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.CHAT, 1); fixture.reset();
+			Connection coach = fixture.connections.getFirst();
+			fixture.directory.sqlFailure = true;
+			for (int index = 0; index < 3; index++) fixture.publish(V2PublicationAuthorization.Family.CHAT);
+			fixture.withBudget(fixture.publisher::retryPublications);
+			assertTrue(coach.messages.isEmpty());
+			assertTrue(fixture.publisher.hasPending());
+
+			fixture.reset(); fixture.directory.sqlFailure = false;
+			switch (outcome) {
+				case "revoked" -> fixture.directory.denied.add(fixture.principals.getFirst().accountId());
+				case "expired" -> fixture.millis.set(10_000);
+				case "left" -> {
+					fixture.publisher.remove(coach);
+					fixture.publisher.enrollPlayer(coach, fixture.principals.getFirst(), MATCH);
+				}
+			}
+			fixture.withBudget(fixture.publisher::retryPublications);
+			switch (outcome) {
+				case "allowed" -> assertEquals(List.of(chatRepairNotice()), coach.messages);
+				case "revoked" -> assertDenial(coach, "VIEW_UNAVAILABLE");
+				case "expired" -> assertDenial(coach, "AUTHENTICATION_REQUIRED");
+				case "left" -> assertTrue(coach.messages.isEmpty());
+			}
+			assertFalse(fixture.publisher.hasPending());
+			assertEquals("left".equals(outcome) ? 0 : 1, fixture.directory.batches);
+			assertEquals(0, fixture.directory.providerCalls);
+			fixture.reset();
+			fixture.publish(V2PublicationAuthorization.Family.STATE);
+			fixture.publish(V2PublicationAuthorization.Family.CHAT);
+			if (List.of("allowed", "left").contains(outcome)) {
+				assertEquals(List.of("coachOffer", "matchChat"),
+					coach.messages.stream().map(message -> message.getString("type", "")).toList());
+			} else assertTrue(coach.messages.isEmpty());
+		}
+	}
+
+	@Test void stateAndChatRetainIndependentRepairNoticesForTheSameViewer() throws Exception {
+		Fixture fixture = new Fixture(); fixture.enroll(V2PublicationAuthorization.Family.STATE, 1); fixture.reset();
+		Connection coach = fixture.connections.getFirst();
+		fixture.directory.sqlFailure = true;
+		fixture.publish(V2PublicationAuthorization.Family.CHAT);
+		fixture.directory.sqlFailure = false;
+		fixture.withBudget(() -> {
+			fixture.nanos.addAndGet(BrowserRequestTiming.REQUEST_BUDGET_NANOS);
+			fixture.publish(V2PublicationAuthorization.Family.STATE);
+			fixture.publish(V2PublicationAuthorization.Family.STATE);
+		});
+		fixture.withBudget(fixture.publisher::retryPublications);
+		assertEquals(List.of("coachOffer", "publicationDelayed", "publicationDelayed"),
+			coach.messages.stream().map(message -> message.getString("type", "")).toList());
+		assertEquals(chatRepairNotice(), coach.messages.get(1));
+		assertEquals("STATE", coach.last().getString("family", ""));
+		assertFalse(fixture.publisher.hasPending());
 	}
 
 	@Test void supersededCoachRecordLeavesOneAuthorizedRepairNotice() throws Exception {
@@ -585,6 +660,11 @@ class PublicationAuthorizationTest {
 	private void assertDenial(Connection connection, String code) {
 		assertEquals(List.of(new JsonObject().add("type", "error").add("requestId", JsonValue.NULL).add("code", code)
 			.add("version", 2)), connection.messages);
+	}
+
+	private JsonObject chatRepairNotice() {
+		return new JsonObject().add("type", "publicationDelayed").add("requestId", JsonValue.NULL).add("code", "PUBLICATION_DELAYED")
+			.add("matchId", MATCH).add("family", "CHAT").add("version", 2);
 	}
 
 	private static JsonObject state(String role) { return new JsonObject().add("type", "setupState").add("code", "ACCEPTED").add("state", new JsonObject().add("matchId", MATCH).add("revision", 1).add("phase", "PLAY").add("callerRole", role)); }

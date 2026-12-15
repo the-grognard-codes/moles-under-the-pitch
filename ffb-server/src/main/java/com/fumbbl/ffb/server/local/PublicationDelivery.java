@@ -24,7 +24,7 @@ final class PublicationDelivery {
 		V2PublicationAuthorization.Target target();
 		void send(V2PublicationAuthorization.Snapshot authorization, int slot) throws SQLException;
 		void unavailable(PublicationDenial reason);
-		default boolean repairOnReadFailure() { return false; }
+		default boolean retainOnReadFailure() { return false; }
 		default void discarded(boolean replaced) {
 			if (!replaced) unavailable(PublicationDenial.VIEW_UNAVAILABLE);
 		}
@@ -144,7 +144,7 @@ final class PublicationDelivery {
 			try { if (recipient.enrolled()) recipient.delayed(authorization, slot, publication.family); }
 			catch (RuntimeException failure) {
 				if (deferred(failure)) return false;
-				unavailable(recipient, PublicationDenial.reasonFor(failure));
+				unavailable(recipient, access.publicationDenial(failure));
 			}
 			publication.recipients.removeFirst(); slot++;
 		}
@@ -164,8 +164,11 @@ final class PublicationDelivery {
 			Recipient recipient = publication.recipients.getFirst();
 			try { recipient.send(authorization, slot); }
 			catch (SQLException | RuntimeException failure) {
-				if (deferred(failure) || failure instanceof SQLException && recipient.repairOnReadFailure()) return false;
-				unavailable(recipient, PublicationDenial.reasonFor(failure));
+				if (deferred(failure)) return false;
+				if (failure instanceof SQLException) {
+					if (recipient.retainOnReadFailure()) return false;
+					discard(recipient, false);
+				} else unavailable(recipient, access.publicationDenial(failure));
 			}
 			publication.recipients.removeFirst(); slot++;
 		}
@@ -174,14 +177,14 @@ final class PublicationDelivery {
 	private boolean handleAuthorizationFailure(Pending publication, Exception failure) {
 		if (deferred(failure)) return false;
 		if (!(failure instanceof SQLException)) {
-			retire(publication, PublicationDenial.reasonFor(failure));
+			retire(publication, access.publicationDenial(failure));
 			return true;
 		}
-		// A read failed before there was an authorization decision. Keep only recipients
-		// whose playback needs a later grant and repair, and send no data without that grant.
+		// A read failed before there was an authorization decision. Recipients can retain
+		// the payload for another attempt or handle its discard without the payload.
 		publication.recipients.removeIf(recipient -> {
-			if (recipient.repairOnReadFailure()) return false;
-			unavailable(recipient, PublicationDenial.VIEW_UNAVAILABLE);
+			if (recipient.retainOnReadFailure()) return false;
+			discard(recipient, false);
 			return true;
 		});
 		return publication.recipients.isEmpty();
@@ -192,11 +195,12 @@ final class PublicationDelivery {
 			|| failure instanceof JdbcConnections.DeadlineExpired;
 	}
 	private void discard(Pending publication, boolean replaced) {
-		for (Recipient recipient : publication.recipients) {
-			try { if (recipient.enrolled()) recipient.discarded(replaced); }
-			catch (RuntimeException disconnected) { /* Other viewers still need their notices. */ }
-		}
+		for (Recipient recipient : publication.recipients) discard(recipient, replaced);
 		publication.recipients.clear();
+	}
+	private void discard(Recipient recipient, boolean replaced) {
+		try { if (recipient.enrolled()) recipient.discarded(replaced); }
+		catch (RuntimeException disconnected) { /* Other viewers still need their notices. */ }
 	}
 	private void retire(Pending publication, PublicationDenial reason) {
 		publication.recipients.forEach(recipient -> unavailable(recipient, reason));

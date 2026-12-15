@@ -14,21 +14,23 @@ applied and no outstanding requests, the next publication produced
 `VIEW_UNAVAILABLE`. At five seconds after expiry the page was still at revision 1
 with no second authentication or repair. The draft PR recorded this result first.
 
-The same loopback test on `260ee5128` used a real Chromium WebSocket, Jetty,
+The loopback test after review used a real Chromium WebSocket, Jetty,
 the Java publisher, its expiry check and the browser V2 client. The fixture
 supplies synthetic sign-in, membership, snapshots and repair pages. It exposes
 expiry to the client only for the proactive cases. The driver advances play
 50 ms after the original deadline, then advances again after the first repair.
+For the deferred case the driver also waits for the second authentication.
 
 | Role | Renewal | Authentication relative to expiry | Revision 3 applied by | Expiry refusals |
 | --- | --- | ---: | ---: | ---: |
-| Spectator | Reactive | +83 ms | +105 ms | 1 |
-| Coach | Reactive | +61 ms | +86 ms | 1 |
-| Spectator | Proactive | -1,215 ms | +82 ms | 0 |
-| Coach | Proactive | -1,206 ms | +87 ms | 0 |
+| Spectator | Reactive | +81 ms | +98 ms | 1 |
+| Coach | Reactive | +68 ms | +92 ms | 1 |
+| Spectator | Proactive | -1,210 ms | +92 ms | 0 |
+| Coach | Proactive | -1,225 ms | +77 ms | 0 |
+| Coach with pending action | Deferred until expiry | +10 ms | +76 ms | 0 |
 
-Each page applied records 1, 2 and 3 exactly once with no reload. Each coach
-sent one action, received no acknowledgement and retained that action for
+Each page applied records 1, 2 and 3 exactly once with no reload. The reactive and deferred
+coach cases each sent one unanswered action and retained it for
 explicit retry. The spectator was idle before publication. These measurements
 describe local loopback, without a remote provider or network latency.
 
@@ -48,9 +50,19 @@ $env:MUTP_VIEWER_EXPIRY = '1'
 - The client uses JWT expiry only to schedule renewal, leaving one third of
   the remaining lifetime up to one minute. It opens a new socket and uses
   the existing forced token fetch and initial authentication. A different
-  account cannot inherit the retained board. A rejected sign-in ends the session.
+  account cannot inherit the retained board. An in-flight decision gets until
+  expiry to receive its acknowledgement. If the reply never arrives, the
+  client keeps the decision for explicit retry.
+- During early replacement, a failed token fetch, socket failure or failed
+  sign-in triggers backoff up to the original expiry. Each attempt uses a
+  fresh socket and token fetch with a five-second handshake timeout. Initial
+  and reactive sign-in failures remain terminal.
+- A transient chat authorization read failure or full delivery queue leaves
+  the board enrolled. One pending chat notice per viewer waits for a fresh
+  authorization check independently of state repair. No chat payload is
+  retained by the notice.
 - A second automatic refresh waits for the 30-second window to end. This
-  deliberate throttle can exceed five seconds for repeated short expiries.
+  wait displays a connecting status. The delay can exceed five seconds for repeated short expiries.
   Two rapid attempts without progress exhaust the retry allowance. Successful
   re-enrollment with a later expiry resets it. Disconnect and terminal view
   denial cancel renewal.
@@ -65,7 +77,7 @@ $env:MUTP_VIEWER_EXPIRY = '1'
 
 ## Verification
 
-The 118 focused Java tests and 657 browser unit tests passed. The production
+Before review, 118 focused Java tests and 657 browser unit tests passed. The production
 build, asset checks after normal asset sync, BB2025 audit, site checks, site
 unit tests, environment verification and local DEV and PROD Hosting assembly
 and verification passed. On Windows the initial asset check found a line-ending
@@ -75,6 +87,10 @@ difference in the generated stadium catalog. No generated change is included.
 The restored chat height assertion in `site/test/play-browser.test.mjs`
 also failed on an isolated pre-fix checkout. The chat layout and assertion
 are unchanged. The live catch-up, pending recovery and reconnect suites passed, including desktop and mobile denial handling.
+
+After review, 133 focused Java tests, 668 browser unit tests, the production
+build, all five loopback cases and the reconnect, pending recovery, live
+transcript, lobby read bounds and preparation lifecycle browser suites passed.
 
 The maintainer's remaining measurement is the six-hour DEV soak on the
 configured host after merge, using Firebase DEV credentials and Compose.
