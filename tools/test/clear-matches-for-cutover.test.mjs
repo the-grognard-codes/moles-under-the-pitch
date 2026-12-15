@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { clearMatchesForCutover } from '../clear-matches-for-cutover.mjs';
+import { cutover, requireEmpty } from '../hosted-cutover.mjs';
+
+test('unknown targets fail before even invoking the operator guard', async () => {
+  await assert.rejects(cutover({ operation: 'prepare', database: 'ffb_m6_staging',
+    guard: () => assert.fail('guard reached') }), /Invalid target/);
+});
+
+for (const operation of ['prepare', 'promote', 'rollback']) {
+  test(operation + ' refuses a running service before contacting MariaDB', async () => {
+    await assert.rejects(cutover({ operation, database: 'ffb_m6_dev',
+      guard: () => { throw Error('service active'); } }), /service active/);
+  });
+}
+
+test('013 is blocked even if only the last game table contains a row', () => {
+  assert.throws(() => requireEmpty(['compact_state', 'ffb_games_info'],
+    table => table === 'ffb_games_info' ? '1' : '0'), /Game data remains/);
+});
 
 const selected = ['compact_chat', 'compact_receipt', 'compact_record', 'compact_state',
   'ffb_match_recovery_journal', 'ffb_match_recovery', 'ffb_v2_preparation_requests',

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline whole-database backup for markers 11 through 14.
+# Offline whole-database backup for markers 6 through 14.
 set -euo pipefail
 umask 077
 if [[ $# != 4 || ! $1 =~ ^(backup|restore|verify)$ || ! $3 =~ ^[A-Za-z0-9_]+$ ]]; then
@@ -20,6 +20,18 @@ check_marker() {
     AND TABLE_NAME IN ('compact_chat','compact_record','compact_receipt','compact_state')")
   admission=$(query "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
     AND TABLE_NAME='compact_state' AND INDEX_NAME='playable_until' AND COLUMN_NAME='playable_until'")
+  if [[ $marker =~ ^(6|7|8|9|10)$ && $tables == 0/0 && $admission == 0 ]]; then
+    local features
+    features=$(query "SELECT CONCAT(
+      EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ffb_v2_skill_use_preferences'),
+      EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ffb_match_recovery_journal'),
+      EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ffb_match_recovery' AND COLUMN_NAME='checkpoint_generation'),
+      EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ffb_match_recovery' AND COLUMN_NAME='computer_work_until_epoch_ms'),
+      EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ffb_v2_match_members' AND COLUMN_NAME='acknowledged_at_epoch_ms'))")
+    case "$marker:$features" in
+      6:00000|7:00000|8:10000|9:11100|10:11110) return ;;
+    esac
+  fi
   if [[ "$marker" == 13 || "$marker" == 14 ]]; then
     legacy=$(query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
       AND TABLE_NAME IN ('ffb_match_recovery', 'ffb_match_recovery_journal')")

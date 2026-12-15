@@ -155,3 +155,44 @@ health 11
 [[ $(sql ffb_local -e 'SELECT value FROM ffb_user_settings') == retained ]]
 [[ $(sql upgraded -e 'SELECT value FROM ffb_user_settings') == after-backup ]]
 stamp "Rollback parity and recovery point verified"
+
+# Use the same throwaway instance and real JVMs for the hosted release path.
+hosted() {
+  node --input-type=module - "$1" "$dir/client.cnf" "$dir/$2" <<'JS'
+import { cutover } from './tools/hosted-cutover.mjs';
+const [operation, connection, directory] = process.argv.slice(2);
+await cutover({ operation, connection, directory, database: 'ffb_local', guard: () => {} });
+JS
+}
+for start in 11 9 6; do
+  stamp "Hosted rehearsal from marker $start"
+  mkdir "$dir/$start-run"
+  if [[ $start == 9 ]]; then
+    sql ffb_local <<'SQL'
+ALTER TABLE ffb_v2_match_members DROP INDEX ffb_v2_match_members_visible, DROP COLUMN acknowledged_at_epoch_ms;
+ALTER TABLE ffb_match_recovery DROP COLUMN computer_work_until_epoch_ms;
+UPDATE ffb_local_schema SET version=9;
+SQL
+  elif [[ $start == 6 ]]; then
+    sql ffb_local <<'SQL'
+DROP TABLE ffb_v2_skill_use_preferences, ffb_match_recovery_journal;
+ALTER TABLE ffb_match_recovery DROP CONSTRAINT recovery_checkpoint_generation, DROP COLUMN checkpoint_generation;
+UPDATE ffb_local_schema SET version=6;
+SQL
+  fi
+  hosted inventory "$start-run"
+  hosted prepare "$start-run"
+  hosted promote "$start-run"
+  hosted promote "$start-run" # retry after a committed rename
+  health 14
+  sql ffb_local -e "UPDATE ffb_user_settings SET value='new-setting'"
+  if hosted rollback "$start-run" 2>"$dir/drift.log"; then exit 1; fi
+  [[ $(sql ffb_local -e 'SELECT version FROM ffb_local_schema') == 14 ]]
+  sql ffb_local -e "UPDATE ffb_user_settings SET value='retained'"
+  hosted rollback "$start-run"
+  hosted rollback "$start-run"
+  [[ $(sql ffb_local -e 'SELECT version FROM ffb_local_schema') == "$start" ]]
+  if [[ $start == 11 ]]; then health 11; fi
+  sql -e 'DROP DATABASE ffb_local_candidate; DROP DATABASE ffb_local_previous'
+done
+stamp "Hosted restore, promotion and rollback verified"

@@ -1,5 +1,6 @@
 # DEV nginx-to-JVM handoff
 
+Follow the [hosted upgrade procedure](../hosted-upgrade.md) for existing hosts.
 Current builds require separately provisioned schema marker 14 for format-4
 match storage. Upgrade through marker 13 after the authorized game-only clear.
 Migration 014 preserves format-4 matches and requires empty legacy recovery
@@ -28,7 +29,7 @@ port 443, and restarts Java on certificate renewal.
 
 The intended hosted path is:
 
-`browser --WSS:443--> nginx --WS on 127.0.0.1:22231--> marker-6 Java /browser/v2`
+`browser --WSS:443--> nginx --WS on 127.0.0.1:22231--> Java /browser/v2`
 
 The existing VM IP and `game-dev.molesunderthepitch.org` DNS can remain unchanged.
 Firebase Hosting at `dev.molesunderthepitch.org` remains separate. If the existing
@@ -98,7 +99,7 @@ state. Test long idle sessions and reconnect through the Linux proxy before
 activation. Graceful reloads can retain old workers for live sockets; account for
 temporary worker overlap when measuring memory.
 
-## Cutover and renewal checklist (not executed)
+## Historical nginx installation and renewal checklist
 
 1. Inspect the actual VM service, certificate hostname/renewal config, listeners,
    firewall, resource headroom and storage. Preserve all retained artifacts.
@@ -151,10 +152,9 @@ not forward this endpoint.
 | Private JVM heap dumps | `/var/lib/moles-game-v2-dev/heap-dumps/java-<invocation-id>.hprof` |
 | Logs | `/var/log/moles-game-v2-dev` |
 
-These are reviewed candidate namespace choices, not claims that those resources
-exist on the VM. No database, user or credentials were created. The target must
-already contain a separately provisioned/copied marker-6 schema. Startup runs
-the existing read-only marker-6 verification; it never initializes/migrates an
+Check these paths against the exact native profile in the release. The target must
+already contain a separately provisioned schema at marker 14. Startup runs
+read-only verification and never initializes or migrates an
 empty or older database. Admin/coach secret fields support the retained bootstrap
 only; they do not grant application roles or expose legacy routes.
 
