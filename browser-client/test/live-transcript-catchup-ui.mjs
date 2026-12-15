@@ -11,10 +11,10 @@ await server.listen();
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
   || (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : undefined) });
 try {
-  for (const delivery of ['reload desktop', 'reload mobile', 'coach offer without record', 'spectator change after a gap', 'spectator tail repair']) {
+  for (const delivery of ['reload desktop', 'reload mobile', 'coach offer without record', 'spectator change after a gap', 'spectator tail repair', 'renewal snapshot']) {
     const coachChanges = delivery === 'coach offer without record';
     const tailRepair = delivery === 'spectator tail repair';
-    const spectator = tailRepair || delivery === 'spectator change after a gap';
+    const spectator = delivery === 'renewal snapshot' || tailRepair || delivery === 'spectator change after a gap';
     const needsRepair = coachChanges || spectator;
     const reload = delivery.startsWith('reload');
     const page = await browser.newPage({ viewport: delivery === 'reload mobile' ? { width: 390, height: 844 } : { width: 1440, height: 900 }, colorScheme: delivery === 'reload mobile' ? 'dark' : 'light' });
@@ -104,6 +104,32 @@ try {
     }
     const log = page.getByRole('log', { name: 'Authoritative match events' }); await log.waitFor();
     await page.waitForFunction(() => document.querySelector('[role="log"] [data-revision="2"]'));
+    if (delivery === 'renewal snapshot') {
+      await page.evaluate(() => {
+        const transport = window.testTransport;
+        const records = transport.frame.records.slice();
+        for (let revision = 3; revision <= 12; revision++) {
+          const last = records.at(-1);
+          records.push({ revision, index: revision, at: last.at + 1, kind: 'ACTION', actor: 'home',
+            decision: { operation: 'action', actionId: 'next' },
+            native: [{ commandNr: last.native.at(-1).commandNr + 1, reportList: { reports: [{ reportId: 'goForItRoll', roll: 3, minimumRoll: 2, successful: true }] } }],
+            state: { ...last.state, revision } });
+        }
+        transport.frame = { state: records.at(-1).state, records };
+        transport.holdLoad = true;
+        window.testSocket.emit({ version: 2, type: 'error', requestId: null, code: 'AUTHENTICATION_REQUIRED' });
+      });
+      await page.waitForFunction(() => !!window.testTransport.releaseLoad);
+      await page.getByLabel('Live match pitch').waitFor();
+      await page.evaluate(() => window.testTransport.releaseLoad());
+      await page.waitForFunction(() => document.querySelector('[role="log"] [data-revision="12"]'));
+      const reads = await page.evaluate(() => window.testTransport.reads);
+      for (let revision = 3; revision <= 12; revision++)
+        assert.ok(reads.some(({ from, next }) => from <= revision && revision < next), 'Missing revision ' + revision);
+      assert.deepEqual(errors, []);
+      await page.close();
+      continue;
+    }
     await page.evaluate(() => window.flushCoalesced());
     await page.waitForFunction(() => document.querySelector('[role="log"] [data-revision="5"]'));
     const reads = await page.evaluate(() => window.testTransport.reads);

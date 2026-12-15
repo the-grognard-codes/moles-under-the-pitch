@@ -16,6 +16,7 @@ import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.ProviderSessionRejection;
 import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
+import com.fumbbl.ffb.server.match.V2MatchAccess.PublicationDenial;
 import com.fumbbl.ffb.server.match.V2PreparationService;
 import com.fumbbl.ffb.server.match.V2PrincipalAuthenticator;
 import com.fumbbl.ffb.server.match.V2PublicationAuthorization;
@@ -761,7 +762,10 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					BrowserV2Adapter.this.send(connection, new JsonObject().add("type", "preparationChanged").add("requestId", JsonValue.NULL)
 						.add("code", "ACCEPTED").add("matchId", matchId), () -> access.publicationRole(authorization, target(), slot));
 				}
-				@Override public void unavailable() { preparationSubscriptions.remove(connection); fail(connection, null, "VIEW_UNAVAILABLE"); }
+				@Override public void unavailable(PublicationDenial reason) {
+					preparationSubscriptions.remove(connection);
+					fail(connection, null, reason.name());
+				}
 				@Override public void delayed(V2PublicationAuthorization.Snapshot authorization, int slot, V2PublicationAuthorization.Family family) {
 					access.publicationRole(authorization, target(), slot);
 					BrowserV2Adapter.this.send(connection, new JsonObject().add("type", "publicationDelayed").add("requestId", JsonValue.NULL)

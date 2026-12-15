@@ -63,7 +63,11 @@ export function summarize(meta, events, timings, records, census) {
     if (!deliveries.has(key)) deliveries.set(key, new Set());
     deliveries.get(key).add(event.recipient);
   }
-  const timeouts = new Set(rows.filter(e => e.event === 'delivery-timeout').map(revisionKey));
+  const reloads = rows.filter(e => e.event === 'harness-reload' || e.event === 'delivery-timeout');
+  const reloadsRestored = rows.filter(e => e.event === 'harness-reload-restored' || e.event === 'reconnected').length;
+  const clientRecoveryTracking = events.find(e => e.event === 'browser-build')?.clientRecoveryTracking === true;
+  const clientRecoveries = clientRecoveryTracking ? count(rows, 'client-recovered') : null;
+  const timeouts = new Set(reloads.map(revisionKey));
   const applied = t => deliveries.get(revisionKey(t))?.size === roles.length;
   const confirmed = t => delivered(t) && applied(t) && !timeouts.has(revisionKey(t));
   const missingDelivery = decisions.filter(t => !t.fullTime && !confirmed(t)).length;
@@ -150,7 +154,7 @@ export function summarize(meta, events, timings, records, census) {
     && !(t.requestType === 'computer' && ['READY', 'UNAVAILABLE'].includes(t.code)));
   limit('Failed worker ms', failed.map(t => t.handlingMs).filter(positive), 2000);
   const breaches = failed.filter(t => t.handlingMs > 2000).length;
-  const counts = Object.fromEntries(['gap', 'disconnect', 'drift', 'rate-limited', 'failure', 'hit-and-run', 'page-crash', 'driver-error', 'delivery-timeout', 'reconnected'].map(k => [k, count(rows, k)]));
+  const counts = Object.fromEntries(['gap', 'disconnect', 'drift', 'rate-limited', 'failure', 'hit-and-run', 'page-crash', 'driver-error'].map(k => [k, count(rows, k)]));
   counts.failure = failures.length - rates.length;
   const throttles = {};
   for (const e of rates) {
@@ -181,7 +185,7 @@ export function summarize(meta, events, timings, records, census) {
   return { complete: Object.values(checks).every(Boolean), checks, start, end, metrics, limits, restores,
     recipients: Math.max(0, ...recipients.values()), counts, matches: matches.size, finished: finishedMatches.length,
     throttles, missingDelivery, missingApplication, stalePreviews, quarantines, unattributed, breaches, warmReconnects, failures: stats(failures.map(e => e.durationMs).filter(positive)),
-    cadence, violations, records: selected.length };
+    reloads: reloads.length, reloadsRestored, clientRecoveries, cadence, violations, records: selected.length };
 }
 
 const number = x => Number.isFinite(x) ? Number(x.toFixed(4)) : '—';
@@ -205,6 +209,8 @@ export function markdown(result, meta) {
     '- Measured abandonment ' + (result.checks.abandonment ? 'confirmed' : 'missing') + '. Heap census and dump ' + (result.checks.heap ? 'captured' : 'incomplete') + '.',
     '- Cold restores ' + r.qualified + ' across ' + r.matches + ' matches. Pooled native p99 ' + number(r.pooled.p99) + ' ms.',
     '- Other warm setup loads ' + result.warmReconnects + '.',
+    '- Client recoveries ' + (result.clientRecoveries ?? 'untracked') + '. Harness reloads ' + result.reloads
+      + ', restored delivery ' + result.reloadsRestored + '.',
     '- Rejected ' + r.rejected + ', timeout ' + r.timeout + ', transport failure ' + r.transportFailure + ', warm ' + r.warm + ', invalid ' + r.invalid + '.', '',
     '## Measurements', '',
     '| Half | Metric | n | p50 ms | p90 ms | p99 ms | Max ms | Target ms | Verdict |',

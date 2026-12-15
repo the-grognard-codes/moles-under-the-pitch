@@ -112,7 +112,8 @@ try {
     args: ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'],
     ...(proxy ? { proxy: { server: proxy, bypass: '<-loopback>;*.googleapis.com;*.gstatic.com;*.firebaseapp.com;*.google.com' } } : {}),
   });
-  await log('browser-build', { browserVersion: browser.version(), nodeVersion: process.version, recipients: names, minutes, restoreEvery });
+  await log('browser-build', { browserVersion: browser.version(), nodeVersion: process.version, recipients: names, minutes, restoreEvery,
+    clientRecoveryTracking: true });
   step = 'sign in';
   const pages = await Promise.all(identities.map((identity, index) => recipient(browser, origin, identity.token, index, record, log)));
   step = 'provision teams';

@@ -61,10 +61,10 @@ async function waitForDelivery(pages, matchId, revision, log) {
     catch (error) {
       if (!log || error.name !== 'TimeoutError') throw error;
       // The decision already committed. Never submit it a second time.
-      await log('delivery-timeout', { matchId, revision, recipient });
+      await log('harness-reload', { matchId, revision, recipient });
       await page.reload();
       await wait();
-      await log('reconnected', { matchId, revision, recipient });
+      await log('harness-reload-restored', { matchId, revision, recipient });
     }
   }));
 }

@@ -481,7 +481,9 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         includeResumeDetails = true;
         shownMatches = []; window.clearTimeout(countdownTimer);
         setCurrentMatches([]); setCurrentMatchesLoading(false);
-        liveRead = null; liveCursor = null; emptyLiveRead = false; readingOlderLog = false; setLogLoading(false);
+        // Renewal retains the board. A snapshot fallback can be more than one page ahead.
+        if (!connection.state) liveCursor = null;
+        liveRead = null; emptyLiveRead = false; readingOlderLog = false; setLogLoading(false);
         chatBusy = false; refreshChat = false; probeChat = false; chatSnapshotSeen = false; chatUnavailable = false; setChatUnavailable(false); chatSendRef.current = null; setChatLoading(false);
         chatInitialized = false; setChatReadFailed(false);
         routeRequestRef.current = null; setRoutePreview(null); setRouteError('');

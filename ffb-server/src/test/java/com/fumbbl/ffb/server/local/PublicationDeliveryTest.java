@@ -174,7 +174,7 @@ class PublicationDeliveryTest {
 						}
 						sent.add(message);
 					}
-					public void unavailable() { retired++; }
+					public void unavailable(V2MatchAccess.PublicationDenial reason) { retired++; }
 					public void delayed(V2PublicationAuthorization.Snapshot authorization, int slot, V2PublicationAuthorization.Family family) { delayed.add(message); }
 				}), state ? 300_000 : message.length());
 		}

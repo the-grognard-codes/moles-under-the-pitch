@@ -105,10 +105,16 @@ try {
     let revision = 0;
     const queuedLoad = Promise.withResolvers();
     if (corruptBaseline) await page.addInitScript(() => {
-      window.matchStateObserver = new EventTarget();
-      window.matchStateObserver.addEventListener('applied', ({ detail }) => {
-        if (detail.message.type === 'setupState' && detail.state === null) window.staleLoadReceived = true;
-      });
+      // A denial retires the queued repair. Wait for its late wire reply without
+      // requiring the client to deliver a stale snapshot to the UI.
+      window.observeRepair = url => {
+        const socket = new WebSocket(url);
+        let loads = 0;
+        socket.addEventListener('message', event => {
+          if (JSON.parse(event.data).type === 'setupState' && ++loads === 2) window.staleLoadReceived = true;
+        });
+        return socket;
+      };
     });
     await page.routeWebSocket('**/unused', socket => {
       connections++;
@@ -136,7 +142,7 @@ try {
       });
     });
     await page.route('**/play/match?*', route => route.fulfill({ contentType: 'text/html', body:
-      '<div id="app"></div><script type="module">import { mountPlay } from "/src/play-entry.tsx"; mountPlay(document.getElementById("app"), { environment: "dev", url: "ws://127.0.0.1/unused", getToken: async () => "test-token" });</script>' }));
+      '<div id="app"></div><script type="module">import { mountPlay } from "/src/play-entry.tsx"; mountPlay(document.getElementById("app"), { environment: "dev", makeSocket: window.observeRepair, url: "ws://127.0.0.1/unused", getToken: async () => "test-token" });</script>' }));
     if (retained) await page.addInitScript(pending => sessionStorage.setItem('ffb.intent.v2', JSON.stringify(pending)), pending);
     await page.goto(`http://127.0.0.1:${address.port}/play/match?matchId=${matchId}`);
     await page.getByLabel('Live match pitch').waitFor();

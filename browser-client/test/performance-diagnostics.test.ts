@@ -115,7 +115,7 @@ async function clientFixture(notificationDuration = 0) {
   // Complete the initial lobby read before measuring a subsequent refresh. Pending reads now coalesce.
   const initialBrowse = socket.sent.find(request => request.type === 'browse')!;
   socket.reply({ type: 'browse', requestId: initialBrowse.requestId, code: 'ACCEPTED', matches: [] });
-  return { client, service, advance, socket, events };
+  return { client, service, advance, socket, sockets, events };
 }
 test('detailed negotiation preserves legacy timing and isolates optional trace failures', async () => {
   const { service, client, socket, advance } = await clientFixture();
@@ -230,4 +230,15 @@ test('optional diagnostic envelopes enforce V2 without breaking the ordinary con
   service.server = 'enabled'; service.sent('timed', 'browse', null, false);
   socket.reply({ version: 1, type: 'diagnosticsTiming', requestId: 'timed', code: 'ACCEPTED', timing: { queueWaitMs: 2, handlingMs: 8, authorizationMs: 1, sessionApplyMs: 1, checkpointMs: 2, dbWriteMs: 1, dbCommitMs: 1 } });
   assert.equal(service.snapshot().samples.length, 0); assert.equal(socket.closed, false);
+});
+
+test('expired credentials on a diagnostics request still renew the session', async () => {
+  const { service, client, socket, sockets } = await clientFixture();
+  service.setMode('counters');
+  const configure = socket.sent.at(-1)!;
+  assert.equal(configure.type, 'diagnostics');
+  socket.reply({ type: 'error', requestId: configure.requestId, code: 'AUTHENTICATION_REQUIRED' });
+  assert.equal(sockets.length, 2);
+  assert.equal(socket.closed, true);
+  client.disconnect();
 });

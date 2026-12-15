@@ -71,6 +71,23 @@ class BrowserV2RouteTest {
 
 	@AfterEach void stopJetty() throws Exception { if (jetty != null) jetty.stop(); }
 
+	@Test void liveViewerExpiry() throws Exception {
+		assumeTrue("1".equals(System.getenv("MUTP_VIEWER_EXPIRY")), "Opt-in Chromium viewer expiry test");
+		ViewerExpiryFixture fixture = new ViewerExpiryFixture();
+		doAnswer(call -> {
+			fixture.receive(call.getArgument(0), call.getArgument(1));
+			return null;
+		}).when(adapter).receive(any(BrowserConnection.class), anyString());
+		Process probe = new ProcessBuilder("node", "../browser-client/test/viewer-expiry.mjs", Integer.toString(port))
+			.inheritIO().start();
+		try {
+			assertTrue(probe.waitFor(60, TimeUnit.SECONDS));
+			assertEquals(0, probe.exitValue());
+		} finally {
+			probe.destroyForcibly();
+		}
+	}
+
 	@Test void localHealthReportsEngineStatus() throws Exception {
 		when(communication.isHealthy()).thenReturn(true, false);
 		assertTrue(http("/health/engine").startsWith("HTTP/1.1 204"));

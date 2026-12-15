@@ -36,6 +36,18 @@ export const v2PendingKey = 'ffb.intent.v2';
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const uncertain = new Set(['PERSISTENCE_FAILED', 'MATCH_OUTCOME_UNKNOWN', 'SAVE_OUTCOME_UNKNOWN', 'DELETE_OUTCOME_UNKNOWN']);
 
+// Unverified JWT metadata is only a scheduling hint. Authentication stays on the server.
+function credentialExpiry(bearer: string) {
+  try {
+    const [header, payload] = bearer.split('.');
+    if (!header || !payload) return;
+    const { exp } = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    const remaining = exp * 1000 - Date.now();
+    if (Number.isSafeInteger(exp) && remaining > 0 && remaining <= 2_147_483_647)
+      return exp * 1000;
+  } catch { /* Opaque credentials rely on the server's expiry reply. */ }
+}
+
 const lobbyReadInterval = 2000;
 const isLobbyRead = (type: string) => type === 'browse' || type === 'currentMatches';
 const lobbyRequestKey = (request: V2Message) => JSON.stringify(Object.keys(request)
@@ -57,7 +69,15 @@ export class V2Client {
   private offeredCoachChanges = false;
   private coachChangesNegotiated = false;
   private authenticationOfferedLiveTranscript = false;
-  private lastAutomaticRefresh = 0;
+  private lastAutomaticRefresh = -Infinity;
+  private rapidRefreshes = 0;
+  private refreshTimer?: ReturnType<typeof setTimeout>;
+  private earlyTimer?: ReturnType<typeof setTimeout>;
+  private expiresAt?: number;
+  private previousExpiry?: number;
+  private renewingAccount?: string;
+  private proactiveDeadline?: number;
+  private readonly renewalBackoff = new ReadBackoff();
   private includeBrowseDetails = true;
   private lobbyReadUntil = 0;
   private lobbyReadDelay = lobbyReadInterval;
@@ -132,15 +152,87 @@ export class V2Client {
   }
 
   connect() {
-    this.lastAutomaticRefresh = 0;
-    this.connectSocket();
+    this.lastAutomaticRefresh = -Infinity;
+    this.rapidRefreshes = 0;
+    this.closeSocket(false);
+    this.openSocket();
   }
 
-  private connectSocket() {
-    this.disconnect();
+  private scheduleRenewal(reactive = false) {
+    if (this.baselineUnavailable || !this.accountId || !this.socket) return;
+    if (!reactive && (!this.selection || this.selection.concessionOnly || this.expiresAt === undefined)) return;
+    clearTimeout(this.earlyTimer);
+    if (this.refreshTimer !== undefined) return;
+    const socket = this.socket;
+    const now = Date.now();
+    const remaining = reactive ? 0 : this.expiresAt! - now;
+    // Leave up to a minute for initial authentication, even on a busy connection.
+    const delay = Math.max(this.lastAutomaticRefresh + 30_000 - now, remaining - Math.min(60_000, remaining / 3));
+    const renew = () => {
+      if (this.socket !== socket || this.baselineUnavailable) return;
+      const time = Date.now();
+      // Let a healthy socket deliver its acknowledgement. An unanswered decision
+      // must not hold renewal past expiry or be replayed on the new socket.
+      if (!reactive && this.pending && !this.recoveryPending && this.expiresAt! > time) {
+        this.earlyTimer = setTimeout(renew, Math.min(250, this.expiresAt! - time));
+        return;
+      }
+      if (time - this.lastAutomaticRefresh >= 60_000) this.rapidRefreshes = 0;
+      if (++this.rapidRefreshes > 2) {
+        this.disconnect();
+        this.options.onChange({ type: 'error', code: 'AUTHENTICATION_REQUIRED' });
+        return;
+      }
+      this.lastAutomaticRefresh = time;
+      this.closeSocket(true);
+      if (!reactive) this.proactiveDeadline = this.previousExpiry;
+      this.openSocket();
+    };
+    if (!reactive) this.earlyTimer = setTimeout(renew, Math.max(0, delay));
+    else if (delay <= 0) renew();
+    else {
+      this.refreshTimer = setTimeout(renew, delay);
+      this.options.onChange({ type: 'status', code: 'CONNECTING' });
+    }
+  }
+
+  // Retry only an early replacement, never an initial sign-in or a denied view.
+  // Every attempt opens a fresh connection and obtains a new bearer.
+  private retryProactiveRenewal() {
+    const deadline = this.proactiveDeadline;
+    if (deadline === undefined || Date.now() >= deadline) return false;
+    const socket = this.socket;
+    this.socket = null;
+    socket?.close();
+    clearTimeout(this.refreshTimer);
+    this.refreshTimer = setTimeout(() => this.openSocket(),
+      Math.min(this.renewalBackoff.nextDelay(), deadline - Date.now()));
+    return true;
+  }
+
+  private openSocket() {
+    this.refreshTimer = undefined;
     this.detailSupported = undefined;
-    const socket = (this.options.makeSocket ?? (url => new WebSocket(url)))(this.options.url);
+    let socket: WebSocket;
+    try {
+      socket = (this.options.makeSocket ?? (url => new WebSocket(url)))(this.options.url);
+    } catch {
+      if (!this.retryProactiveRenewal()) {
+        this.disconnect();
+        this.options.onChange({ type: 'error', code: 'TRANSPORT_UNAVAILABLE' });
+      }
+      return;
+    }
     this.socket = socket;
+    if (this.proactiveDeadline !== undefined) {
+      // A stalled token fetch or handshake must not strand a retained board.
+      this.refreshTimer = setTimeout(() => {
+        if (this.socket === socket && !this.retryProactiveRenewal()) {
+          this.disconnect();
+          this.options.onChange({ type: 'error', code: 'TRANSPORT_UNAVAILABLE' });
+        }
+      }, 5000);
+    }
     this.options.onChange({ type: 'status', code: 'CONNECTING' });
     socket.onopen = () => this.authenticate(socket);
     socket.onmessage = event => {
@@ -148,9 +240,9 @@ export class V2Client {
       try { this.receive(String(event.data)); }
       catch { this.disconnect(); this.options.onChange({ type: 'error', code: 'INVALID_RESPONSE' }); }
     };
-    socket.onclose = () => { if (this.socket === socket) this.disconnect(); };
+    socket.onclose = () => { if (this.socket === socket && !this.retryProactiveRenewal()) this.disconnect(); };
     socket.onerror = () => {
-      if (this.socket === socket) {
+      if (this.socket === socket && !this.retryProactiveRenewal()) {
         this.options.onChange({ type: 'error', code: 'TRANSPORT_UNAVAILABLE' });
         this.disconnect();
       }
@@ -161,6 +253,7 @@ export class V2Client {
     try {
       const bearer = await this.options.getToken();
       if (this.socket !== socket) return;
+      this.expiresAt = credentialExpiry(bearer);
       this.authenticationId = crypto.randomUUID();
       this.authenticationOfferedLiveTranscript = !!this.options.purpose && this.offerLiveTranscript;
       this.offeredCoachChanges = this.authenticationOfferedLiveTranscript && this.offerCoachChanges && !this.selection?.watch;
@@ -170,7 +263,7 @@ export class V2Client {
         ...(this.options.purpose === 'play' && this.authenticationOfferedLiveTranscript && this.offerLiveKeyframes ? { liveKeyframes: true } : {}),
         ...(this.offeredCoachChanges ? { coachChanges: true } : {}) });
     } catch {
-      if (this.socket === socket) {
+      if (this.socket === socket && !this.retryProactiveRenewal()) {
         this.options.onChange({ type: 'error', code: 'AUTHENTICATION_TOKEN_UNAVAILABLE' });
         this.disconnect();
       }
@@ -178,6 +271,18 @@ export class V2Client {
   }
 
   disconnect() {
+    this.closeSocket(false);
+  }
+
+  private closeSocket(renewing: boolean) {
+    clearTimeout(this.refreshTimer);
+    clearTimeout(this.earlyTimer);
+    this.refreshTimer = undefined;
+    this.proactiveDeadline = undefined;
+    this.renewalBackoff.reset();
+    this.previousExpiry = renewing ? this.expiresAt : undefined;
+    this.expiresAt = undefined;
+    this.renewingAccount = renewing ? this.accountId : undefined;
     for (const timer of this.lobbyReadTimers.values()) clearTimeout(timer);
     this.lobbyReadTimers.clear(); this.lobbyReadInFlight.clear(); this.queuedLobbyReads.clear(); this.lobbyReadUntil = 0; this.lobbyReadDelay = lobbyReadInterval;
     this.diagnosticRequests.clear(); this.options.diagnostics?.connection(false);
@@ -189,8 +294,9 @@ export class V2Client {
         attempt.error = 'ACKNOWLEDGEMENT_OUTCOME_UNKNOWN';
       }
     }
-    const socket = this.socket; this.socket = null; this.accountId = ''; this.state = null; this.requests.clear();
-    this.resetMatchRepair();
+    const socket = this.socket; this.socket = null; this.accountId = ''; this.requests.clear();
+    if (!renewing) this.state = null;
+    this.resetMatchRepair(renewing);
     this.coachChangesNegotiated = false;
     this.liveTranscript = false;
     this.liveKeyframes = false;
@@ -306,6 +412,7 @@ export class V2Client {
       if (request.type === 'preparedMatch' && request.operation === 'load') this.requests.delete(id);
     this.resetMatchRepair();
     this.selection = { matchId, watch, concessionOnly }; this.state = null; this.expiredMatchId = null;
+    this.scheduleRenewal();
     this.preparationMatchId = null;
     return this.request(watch ? 'watch' : 'setup', watch ? { matchId } : { matchId, operation: concessionOnly ? 'concessionStatus' : 'load' });
   }
@@ -317,7 +424,7 @@ export class V2Client {
     this.finishRequest(request.requestId);
   }
 
-  private resetMatchRepair() {
+  private resetMatchRepair(preserveBase = false) {
     if (this.repairTimer !== null) clearTimeout(this.repairTimer);
     this.repairTimer = null;
     if (this.repairRequest) this.requests.delete(this.repairRequest);
@@ -326,6 +433,7 @@ export class V2Client {
     this.repairRevision = -1;
     for (const id of this.baselineRequests) this.requests.delete(id);
     this.baselineRequests.clear();
+    if (preserveBase) return;
     this.baselineUnavailable = false;
     this.coachChanges = false;
     this.spectatorChanges = false;
@@ -367,6 +475,7 @@ export class V2Client {
   restorePreparation(matchId: string) {
     if (!uuid.test(matchId)) throw Error('Enter a valid match ID.');
     this.resetMatchRepair();
+    clearTimeout(this.earlyTimer);
     this.selection = null; this.state = null; this.preparationMatchId = matchId;
     return this.request('preparedMatch', { operation: 'load', matchId });
   }
@@ -485,7 +594,10 @@ export class V2Client {
       return;
     }
     const diagnosticRequest = this.diagnosticRequests.get(message.requestId);
-    if (diagnosticRequest && (message.type === 'diagnostics' || message.type === 'error')) {
+    if (diagnosticRequest && message.type === 'error' && message.code === 'AUTHENTICATION_REQUIRED') {
+      this.diagnosticRequests.delete(message.requestId);
+      diagnostics?.discardDiagnostic(message.requestId);
+    } else if (diagnosticRequest && (message.type === 'diagnostics' || message.type === 'error')) {
       this.diagnosticRequests.delete(message.requestId);
       if (diagnosticRequest.details && message.type === 'error' && ['MALFORMED_MESSAGE','UNSUPPORTED_MESSAGE'].includes(message.code) && diagnostics?.enabled) {
         diagnostics.discardDiagnostic(message.requestId); this.detailSupported = false; this.sendDiagnostic('configure', true); return;
@@ -522,11 +634,25 @@ export class V2Client {
         this.acknowledgementAccountId = message.accountId;
         this.expiryAcknowledgements.clear();
       }
+      const renewing = this.renewingAccount !== undefined;
+      if (renewing && this.renewingAccount !== message.accountId) {
+        this.disconnect();
+        this.options.onChange({ type: 'error', code: 'AUTHENTICATION_FAILED' });
+        return;
+      }
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = undefined;
+      this.proactiveDeadline = undefined;
+      this.renewingAccount = undefined;
       this.accountId = message.accountId; this.options.onChange(message);
       diagnostics?.connection(true);
       this.request('browse');
       if (!this.options.browseOnly) { this.request('savedTeam', { operation: 'list' }); this.request('catalog'); }
-      if (this.selection) this.open(this.selection.matchId, this.selection.watch, this.selection.concessionOnly);
+      if (renewing && this.selection && this.state && this.liveTranscript
+        && (this.selection.watch ? this.spectatorChanges : this.coachChanges && this.coachChangesNegotiated)) {
+        this.scheduleRenewal();
+        this.repairMatch(this.selection.matchId);
+      } else if (this.selection) this.open(this.selection.matchId, this.selection.watch, this.selection.concessionOnly);
       else if (this.preparationMatchId) this.request('preparedMatch', { operation: 'load', matchId: this.preparationMatchId });
       return;
     }
@@ -538,6 +664,7 @@ export class V2Client {
         if (this.socket) void this.authenticate(this.socket);
         return;
       }
+      if (message.code === 'AUTHENTICATION_FAILED' && this.retryProactiveRenewal()) return;
       this.disconnect(); this.options.onChange(message); return;
     }
     if (message.type === 'stagedPlacement') {
@@ -579,7 +706,8 @@ export class V2Client {
       }
       return;
     }
-    if (message.requestId !== null && !request) return;
+    // A session rejection also applies when an observer initiated the read on this socket.
+    if (message.requestId !== null && !request && !(message.type === 'error' && message.code === 'AUTHENTICATION_REQUIRED')) return;
     if (message.type === 'error' && request?.type === 'browse' && request.includeDetails === true
       && ['MALFORMED_MESSAGE', 'UNSUPPORTED_MESSAGE'].includes(message.code)) {
       this.finishRequest(message.requestId);
@@ -597,12 +725,11 @@ export class V2Client {
         if (this.queuedLobbyReads.size === 0) this.lobbyReadUntil = 0;
       }
     }
-    if (message.type === 'error' && message.code === 'AUTHENTICATION_REQUIRED' && this.accountId
-      && Date.now() - this.lastAutomaticRefresh > 30_000) {
-      // A match can outlive its socket credential. Fetch a fresh token and reload the
-      // authorized view; retained mutations still require an explicit exact retry.
-      this.lastAutomaticRefresh = Date.now();
-      this.connectSocket(); return;
+    if (message.type === 'error' && message.code === 'AUTHENTICATION_REQUIRED' && this.accountId && !this.baselineUnavailable) {
+      // Keep uncertain mutations in storage. Only the authorized read is repeated.
+      if (request) this.finishRequest(request.requestId);
+      this.scheduleRenewal(true);
+      return;
     }
     if (message.type === 'error' && ['AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'CONNECTION_REPLACED'].includes(message.code)) {
       this.disconnect(); this.options.onChange(message); return;
@@ -646,6 +773,7 @@ export class V2Client {
       return;
     }
     if (message.type === 'spectatorChange') {
+      if (this.baselineUnavailable && message.requestId === null) return;
       if (!this.spectatorChanges || !this.selection?.watch || message.matchId !== this.selection.matchId
         || message.requestId !== null || message.code !== 'ACCEPTED') throw Error('Foreign spectator update');
       const revision = message.record?.revision;
@@ -678,6 +806,7 @@ export class V2Client {
       return;
     }
     if (message.type === 'coachRecord' || message.type === 'coachOffer') {
+      if (this.baselineUnavailable && message.requestId === null) return;
       // A reconnect can acknowledge an exact retry before the selected match has a playback baseline.
       if (this.coachChangesNegotiated && !this.coachChanges && message.requestId === null
         && (message.type === 'coachRecord' || this.selection?.concessionOnly)) return;
@@ -779,6 +908,8 @@ export class V2Client {
       if (invitationCode !== undefined && invitationCode !== null && !/^[A-Za-z0-9_-]{22}$/.test(invitationCode)) throw Error('Invalid invitation');
       if (invitationCode != null && message.callerRole !== 'home') throw Error('Foreign invitation');
       if (request?.matchId && request.matchId !== message.document.matchId) throw Error('Foreign match');
+      clearTimeout(this.earlyTimer);
+      this.resetMatchRepair();
       this.preparationMatchId = message.document.matchId;
       this.selection = null; this.state = null;
     }
@@ -893,6 +1024,11 @@ export class V2Client {
           throw Error('Unrequested spectator changes');
         this.spectatorChanges = message.spectatorChanges === true;
       }
+      if ((request?.type === 'watch' || request?.operation === 'load') && message.code === 'ACCEPTED'
+        && this.previousExpiry !== undefined && this.expiresAt !== undefined && this.expiresAt > this.previousExpiry) {
+        this.rapidRefreshes = 0;
+        this.previousExpiry = undefined;
+      }
       const snapshot = this.spectatorChanges && request?.type === 'watch' || this.coachChanges && request?.operation === 'load';
       if (snapshot && message.chatTotal === undefined) message.repairChat = true;
       if (!this.baselineUnavailable && snapshot && request
@@ -919,10 +1055,23 @@ export class V2Client {
         this.options.storage?.removeItem(v2PendingKey);
       }
     }
-    if (message.requestId === null && message.code === 'VIEW_UNAVAILABLE' && this.coachChanges && this.selection && !this.selection.watch) {
-      this.repairMatch(this.selection.matchId);
+    if (['NOT_FOUND', 'VIEW_UNAVAILABLE', 'AUTHORIZATION'].includes(message.code)
+      && (message.requestId === null || request?.type === 'setup' || request?.type === 'watch' || baselineRead)) {
+      clearTimeout(this.earlyTimer);
+      this.resetMatchRepair();
+      if (this.selection?.concessionOnly) this.selection = null;
+      this.baselineUnavailable = this.selection !== null;
+      if (this.baselineUnavailable && this.refreshTimer !== undefined) {
+        clearTimeout(this.refreshTimer);
+        this.refreshTimer = undefined;
+        this.disconnect();
+      }
+      this.state = null;
+      this.preparationMatchId = null;
+    } else if (message.code === 'NOT_FOUND' || message.code === 'VIEW_UNAVAILABLE') {
+      this.state = null;
+      this.preparationMatchId = null;
     }
-    if (message.code === 'NOT_FOUND' || message.code === 'VIEW_UNAVAILABLE' || message.code === 'AUTHORIZATION' && (request?.type === 'setup' || request?.type === 'watch')) { this.state = null; this.preparationMatchId = null; }
     if (request?.type === 'setup' && request.operation === 'action' && message.code === 'ACCEPTED'
       && typeof request.actionId === 'string' && (message.state?.revision > request.expectedRevision
         || message.state?.stageSeq > 0))

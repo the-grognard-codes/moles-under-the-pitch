@@ -354,7 +354,8 @@ test('an expired credential during path preview refreshes the connection and res
   assert.equal(events.some(message => message.code === 'AUTHENTICATION_REQUIRED'), false);
 });
 
-test('credential refresh stops after a second rejection and preserves an uncertain action', async () => {
+test('a second expiry waits for the throttle and a continuing rejection loop stops without replaying intent', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
   const { client, connect, sockets, events, storageData } = fixture(new Map(), { matchId: match, watch: false });
   const first = await connect();
   const requestId = client.request('setup', { matchId: match, operation: 'action', expectedRevision: 2,
@@ -369,7 +370,22 @@ test('credential refresh stops after a second rejection and preserves an uncerta
   const browse = renewed.sent.find(request => request.type === 'browse');
   renewed.reply({ type: 'error', requestId: browse.requestId, code: 'AUTHENTICATION_REQUIRED' });
   assert.equal(sockets.length, 2, 'Repeated rejection must not cause an authentication loop');
-  assert.equal(renewed.closed, true);
+  assert.equal(renewed.closed, false);
+  assert.deepEqual(events.at(-1), { type: 'status', code: 'CONNECTING' });
+  t.mock.timers.tick(29_999);
+  assert.equal(sockets.length, 2);
+  t.mock.timers.tick(1);
+  assert.equal(sockets.length, 3);
+  const last = sockets[2];
+  await last.onopen!();
+  last.reply({ type: 'authentication', code: 'ACCEPTED', requestId: last.sent[0].requestId, accountId: account });
+  assert.equal(last.sent.at(-1).operation, 'load');
+  assert.equal(sockets.flatMap(socket => socket.sent).filter(r => r.operation === 'action').length, 1);
+  assert.equal(client.recoveryPending, true);
+  last.reply({ type: 'error', requestId: null, code: 'AUTHENTICATION_REQUIRED' });
+  t.mock.timers.tick(30_000);
+  assert.equal(last.closed, true);
+  assert.equal(sockets.length, 3);
   assert.equal(client.pending?.request.requestId, requestId);
   assert.equal(events.at(-1).code, 'AUTHENTICATION_REQUIRED');
 });
@@ -493,10 +509,10 @@ test('preactivation Blitz previews bind origin, target, revision and waypoints t
   reply(message: any) { this.onmessage?.({ data: JSON.stringify({ version: 2, ...message }) }); }
 }
 function fixture(storageData = new Map<string, string>(), initialMatch?: { matchId: string; watch: boolean }, browseOnly = false,
-  purpose?: 'preparation' | 'play') {
+  purpose?: 'preparation' | 'play', token: string | (() => string) = 'secret-bearer') {
   const sockets: Socket[] = []; const events: any[] = [];
   const storage = { getItem: (key: string) => storageData.get(key) ?? null, setItem: (key: string, value: string) => { storageData.set(key, value); }, removeItem: (key: string) => storageData.delete(key) } as Storage;
-  const client = new V2Client({ url: 'ws://127.0.0.1/browser/v2', getToken: async () => 'secret-bearer',
+  const client = new V2Client({ url: 'ws://127.0.0.1/browser/v2', getToken: async () => typeof token === 'string' ? token : token(),
     makeSocket: () => { const socket = new Socket(); sockets.push(socket); return socket as unknown as WebSocket; }, onChange: message => events.push(message), storage, initialMatch, browseOnly, purpose });
   async function connect(liveTranscript = false, accountId = account, coachChanges = false, liveKeyframes = false) {
     client.connect(); const socket = sockets.at(-1)!; await socket.onopen!();
@@ -1442,5 +1458,224 @@ test('a spectator catches up through a missed move and adopts the keyframe recei
   assert.deepEqual(socket.sent.find(request => request.type === 'matchDrift')?.paths, ['homeScore']);
   assert.deepEqual(events.filter(event => event.type === 'matchTranscript').map(event => event.page.from),
     [revision - 2, revision - 1, revision]);
+  client.disconnect();
+});
+
+
+for (const watch of [false, true]) test('renewal retains the board only for the same signed-in account, watch=' + watch, async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const token = 'test.' + btoa(JSON.stringify({ exp: 160 })) + '.test';
+  const { client, connect, sockets, events } = fixture(new Map(), { matchId: match, watch }, false, 'play', token);
+  const first = await connect(true, account, !watch);
+  first.reply({ type: 'setupState', code: 'ACCEPTED', requestId: first.sent.at(-1).requestId, duplicate: false,
+    state: { ...state, callerRole: watch ? 'spectator' : 'home' }, ...(watch ? { spectatorChanges: true } : { coachChanges: true }) });
+  const board = client.state;
+  t.mock.timers.tick(40_000);
+  assert.equal(sockets.length, 2);
+  assert.ok(board);
+  assert.equal(client.state, board);
+  const next = sockets[1];
+  await next.onopen!();
+  next.reply({ type: 'authentication', code: 'ACCEPTED', requestId: next.sent[0].requestId, accountId: match });
+  assert.equal(client.state, null);
+  assert.equal(next.sent.length, 1);
+  assert.equal(events.at(-1).code, 'AUTHENTICATION_FAILED');
+});
+
+for (const code of ['VIEW_UNAVAILABLE', 'AUTHORIZATION', 'NOT_FOUND', 'disconnect']) {
+  test('cancel scheduled renewal on ' + code, async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+    const token = 'test.' + btoa(JSON.stringify({ exp: 160 })) + '.test';
+    const { client, connect, sockets } = fixture(new Map(), { matchId: match, watch: false }, false, 'play', token);
+    const socket = await connect(true, account, true);
+    socket.reply({ type: 'setupState', code: 'ACCEPTED', requestId: socket.sent.at(-1).requestId, duplicate: false,
+      state: { ...state, callerRole: 'home' }, coachChanges: true });
+    const count = socket.sent.length;
+    if (code === 'disconnect') client.disconnect();
+    else socket.reply({ type: 'error', code, requestId: null });
+    t.mock.timers.tick(120_000);
+    assert.equal(client.state, null);
+    assert.equal(socket.sent.length, count);
+    assert.equal(sockets.length, 1);
+  });
+}
+
+test('successful short-lived renewals with advancing expiry do not exhaust the rejection limit', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const token = () => 'test.' + btoa(JSON.stringify({ exp: Date.now() / 1000 + 60 })) + '.test';
+  const { client, connect, sockets } = fixture(new Map(), { matchId: match, watch: true }, false, 'play', token);
+  let socket = await connect(true);
+  for (let index = 1; index <= 4; index++) {
+    socket.reply({ type: 'setupState', code: 'ACCEPTED', requestId: socket.sent.at(-1).requestId, duplicate: false,
+      state, spectatorChanges: true });
+    t.mock.timers.tick(40_000);
+    assert.equal(sockets.length, index + 1);
+    socket = sockets[index];
+    await socket.onopen!();
+    socket.reply({ type: 'authentication', code: 'ACCEPTED', requestId: socket.sent[0].requestId,
+      accountId: account, liveTranscript: true });
+    assert.equal(socket.sent.at(-1).type, 'watch');
+  }
+  client.disconnect();
+});
+
+function shortCredential(exp = 160) {
+  return 'test.' + btoa(JSON.stringify({ exp })) + '.test';
+}
+
+for (const acknowledged of [true, false]) test('proactive renewal waits for a decision until expiry, acknowledged=' + acknowledged, async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const { client, connect, sockets } = fixture(new Map(), { matchId: match, watch: false }, false, 'play', shortCredential());
+  const socket = await connect(true, account, true);
+  const id = client.request('setup', { matchId: match, operation: 'action', expectedRevision: 2, actionId: 'move' }, true);
+  t.mock.timers.tick(40_000);
+  assert.equal(socket.closed, false);
+  assert.equal(client.recoveryPending, false);
+  if (acknowledged) {
+    socket.reply({ type: 'coachReceipt', requestId: id, code: 'ACCEPTED' });
+    t.mock.timers.tick(250);
+    assert.equal(client.pending, null);
+  } else {
+    t.mock.timers.tick(19_999);
+    assert.equal(socket.closed, false);
+    t.mock.timers.tick(1);
+    assert.equal(client.pending?.request.requestId, id);
+    assert.equal(client.recoveryPending, true);
+  }
+  assert.equal(sockets.length, 2);
+  const next = sockets[1];
+  await next.onopen!();
+  next.reply({ type: 'authentication', code: 'ACCEPTED', requestId: next.sent[0].requestId, accountId: account });
+  assert.equal(sockets.flatMap(s => s.sent).filter(r => r.operation === 'action').length, 1);
+  client.disconnect();
+});
+
+test('early replacement retries token, network and sign-in failures with backoff and keeps the board', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  let calls = 0;
+  const { client, connect, sockets, events } = fixture(new Map(), { matchId: match, watch: true }, false, 'play', () => {
+    if (++calls === 2) throw Error('provider offline');
+    return shortCredential(calls === 1 ? 160 : 300);
+  });
+  const socket = await connect(true);
+  socket.reply({ type: 'setupState', requestId: socket.sent.at(-1).requestId, code: 'ACCEPTED', duplicate: false,
+    state, spectatorChanges: true });
+  const board = client.state;
+  assert.ok(board);
+  t.mock.timers.tick(40_000);
+  await sockets[1].onopen!();
+  t.mock.timers.tick(249);
+  assert.equal(sockets.length, 2);
+  t.mock.timers.tick(1);
+  sockets[2].onerror!();
+  sockets[2].onclose!();
+  t.mock.timers.tick(500);
+  await sockets[3].onopen!();
+  sockets[3].reply({ type: 'error', requestId: sockets[3].sent[0].requestId, code: 'AUTHENTICATION_FAILED' });
+  t.mock.timers.tick(1000);
+  assert.equal(sockets.length, 5);
+  assert.equal(client.state, board);
+  assert.ok(!events.some(event => event.type === 'error'));
+  const next = sockets[4];
+  await next.onopen!();
+  next.reply({ type: 'authentication', requestId: next.sent[0].requestId, code: 'ACCEPTED', accountId: account, liveTranscript: true });
+  assert.equal(next.sent.at(-1).type, 'watch');
+  assert.equal(client.state, board);
+  client.disconnect();
+});
+
+for (const cancel of [false, true]) test('early sign-in retries end at the old expiry or on disconnect, cancel=' + cancel, async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const { client, connect, sockets } = fixture(new Map(), { matchId: match, watch: true }, false, 'play', shortCredential(103));
+  await connect(true);
+  t.mock.timers.tick(2000);
+  sockets[1].onclose!();
+  if (cancel) client.disconnect();
+  else {
+    t.mock.timers.tick(250);
+    sockets[2].onclose!();
+    t.mock.timers.tick(500);
+    sockets[3].onclose!();
+    t.mock.timers.tick(250);
+    sockets[4].onclose!();
+  }
+  t.mock.timers.tick(60_000);
+  assert.equal(sockets.length, cancel ? 2 : 5);
+});
+
+for (const denial of ['concession', 'preparation', 'new preparation']) test('lobby renews after denied ' + denial, async () => {
+  const { client, connect, sockets } = fixture(new Map(), undefined, false, 'preparation');
+  const socket = await connect();
+  if (denial === 'concession') {
+    socket.reply({ type: 'error', requestId: client.open(match, false, true), code: 'NOT_FOUND' });
+  } else {
+    socket.reply({ ...prepared, requestId: client.request('preparedMatch', { operation: 'create' }, true) });
+    socket.reply({ type: 'error', requestId: null, code: 'VIEW_UNAVAILABLE' });
+    if (denial === 'new preparation')
+      socket.reply({ ...prepared, requestId: client.request('preparedMatch', { operation: 'create' }, true) });
+  }
+  socket.reply({ type: 'error', requestId: client.request('currentMatches'), code: 'AUTHENTICATION_REQUIRED' });
+  const next = sockets[1];
+  await next.onopen!();
+  next.reply({ type: 'authentication', requestId: next.sent[0].requestId, code: 'ACCEPTED', accountId: account });
+  assert.ok(next.sent.some(r => r.type === 'browse'));
+  assert.ok(!next.sent.some(r => r.type === 'setup'));
+  assert.equal(next.sent.some(r => r.type === 'preparedMatch'), denial === 'new preparation');
+  client.disconnect();
+});
+
+test('a corrupt spectator baseline stays unavailable when the next change arrives', async () => {
+  const { client, connect, events } = fixture(new Map(), { matchId: match, watch: true }, false, 'play');
+  const socket = await connect(true);
+  socket.reply({ type: 'setupState', code: 'ACCEPTED', duplicate: false, requestId: socket.sent.at(-1).requestId,
+    spectatorChanges: true, state });
+  const baseline = socket.sent.at(-1);
+  assert.equal(baseline.type, 'matchTranscript');
+  socket.reply({ type: 'error', requestId: baseline.requestId, code: 'RECOVERY_CORRUPT' });
+  const count = socket.sent.length;
+  socket.reply({ type: 'spectatorChange', requestId: null, code: 'ACCEPTED', matchId: match,
+    record: { revision: 3 }, status: null });
+  assert.equal(events.at(-1).code, 'VIEW_UNAVAILABLE');
+  assert.equal(client.state, null);
+  assert.equal(socket.closed, false);
+  assert.equal(socket.sent.length, count);
+  client.disconnect();
+});
+
+test('a stalled early handshake times out and a late reply cannot replace its successor', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const { client, connect, sockets } = fixture(new Map(), { matchId: match, watch: true }, false, 'play', shortCredential());
+  await connect(true);
+  t.mock.timers.tick(40_000);
+  const stalled = sockets[1];
+  await stalled.onopen!();
+  t.mock.timers.tick(5000);
+  assert.equal(stalled.closed, true);
+  t.mock.timers.tick(250);
+  const next = sockets[2];
+  await next.onopen!();
+  next.reply({ type: 'authentication', requestId: next.sent[0].requestId, code: 'ACCEPTED', accountId: account });
+  stalled.reply({ type: 'error', requestId: stalled.sent[0].requestId, code: 'AUTHENTICATION_FAILED' });
+  t.mock.timers.tick(5000);
+  assert.equal(next.closed, false);
+  assert.equal(sockets.length, 3);
+  assert.equal(client.accountId, account);
+  client.disconnect();
+});
+
+test('a lobby denial and later preparation cannot cancel a throttled session renewal', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const { client, connect, sockets } = fixture(new Map(), undefined, false, 'preparation');
+  const first = await connect();
+  first.reply({ type: 'error', requestId: null, code: 'AUTHENTICATION_REQUIRED' });
+  const next = sockets[1];
+  await next.onopen!();
+  next.reply({ type: 'authentication', requestId: next.sent[0].requestId, code: 'ACCEPTED', accountId: account });
+  const load = client.request('preparedMatch', { operation: 'load', matchId: match });
+  next.reply({ type: 'error', requestId: null, code: 'AUTHENTICATION_REQUIRED' });
+  next.reply({ type: 'error', requestId: null, code: 'VIEW_UNAVAILABLE' });
+  next.reply({ ...prepared, requestId: load });
+  t.mock.timers.tick(30_000);
+  assert.equal(sockets.length, 3);
   client.disconnect();
 });

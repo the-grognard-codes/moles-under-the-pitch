@@ -5,6 +5,7 @@ import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.PublicMatchView;
 import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
+import com.fumbbl.ffb.server.match.V2MatchAccess.PublicationDenial;
 import com.fumbbl.ffb.server.match.V2PublicationAuthorization;
 
 import com.eclipsesource.json.JsonArray;
@@ -106,7 +107,7 @@ final class ActiveMatchPublisher {
 		try {
 			var grant = access.publication(matchId, V2PublicationAuthorization.Family.STATE, List.of(target));
 			boolean current = sendRepairOrState(connection, repairBase, response, () -> access.publicationRole(grant, target, 0));
-			repairs.remove(connection);
+			repairs.remove(connection, V2PublicationAuthorization.Family.STATE);
 			if (current && viewer.terminalRevision >= 0) remove(connection);
 		} catch (MatchService.Failure denied) {
 			remove(connection);
@@ -175,7 +176,7 @@ final class ActiveMatchPublisher {
 			}
 		}
 		sendRepairOrState(connection, repairBase, response, () -> { });
-		if ("ACCEPTED".equals(response.getString("code", ""))) repairs.remove(connection);
+		if ("ACCEPTED".equals(response.getString("code", ""))) repairs.remove(connection, V2PublicationAuthorization.Family.STATE);
 	}
 
 	/** A partial repair keeps a terminal spectator enrolled until the current status is delivered. */
@@ -225,6 +226,7 @@ final class ActiveMatchPublisher {
 			admission.run();
 			sendCoachChange(connection, response, transcript, admission);
 		} catch (SQLException | V2MatchAccess.PublicationDeferred | MatchService.Failure unavailable) {
+			if (access.publicationDenial(unavailable) == PublicationDenial.AUTHENTICATION_REQUIRED) remove(connection);
 			// The move is durable. Its receipt can settle the intent without disclosing the board or role.
 			send(connection, new JsonObject().add("type", "coachReceipt").add("requestId", response.get("requestId"))
 				.add("code", "ACCEPTED"));
@@ -263,8 +265,10 @@ final class ActiveMatchPublisher {
 	boolean hasPending() { return delivery.hasPending() || repairs.hasPending(); }
 
 	void retryPublications() {
+		// A repair scheduled during this attempt needs a fresh control task.
+		var pendingRepairs = repairs.pendingNotices();
 		delivery.retry();
-		repairs.retry();
+		repairs.retry(pendingRepairs);
 	}
 
 	/** Publish a match-local stop through the same bounded, locally authorized delivery path. */
@@ -299,7 +303,7 @@ final class ActiveMatchPublisher {
 					// The next stage message, confirm or reload repairs a missed placement.
 					return;
 				} catch (MatchService.Failure unauthorized) {
-					unavailable(recipient);
+					unavailable(recipient, access.publicationDenial(unauthorized));
 				} catch (RuntimeException disconnected) {
 					disconnect(recipient.connection);
 				}
@@ -314,6 +318,9 @@ final class ActiveMatchPublisher {
 			@Override public boolean enrolled() {
 				Viewer current = viewers.get(recipient.connection);
 				return current != null && current.enrollment == recipient.viewer.enrollment;
+			}
+			@Override public void discarded(boolean replaced) {
+				scheduleRepair(recipient, V2PublicationAuthorization.Family.CHAT);
 			}
 			@Override public void send(V2PublicationAuthorization.Snapshot authorization, int slot) {
 				access.publicationRole(authorization, target(), slot);
@@ -359,13 +366,13 @@ final class ActiveMatchPublisher {
 		for (Recipient recipient : recipients) {
 			if (terminal && recipient.viewer.spectator) recipient.viewer.terminalRevision = publicState.getInt("revision", -1);
 			targets.add(new DeliveryRecipient(recipient) {
-				@Override public boolean repairOnReadFailure() { return recipient.viewer.principal != null; }
+				@Override public boolean retainOnReadFailure() { return recipient.viewer.principal != null; }
 				@Override public void discarded(boolean replaced) {
-					if (!repairOnReadFailure()) {
-						if (!replaced) unavailable();
+					if (!retainOnReadFailure()) {
+						if (!replaced) unavailable(PublicationDenial.VIEW_UNAVAILABLE);
 						return;
 					}
-					scheduleRepair(recipient);
+					scheduleRepair(recipient, V2PublicationAuthorization.Family.STATE);
 				}
 				@Override public void send(V2PublicationAuthorization.Snapshot authorization, int slot) throws SQLException {
 					String role = access.publicationRole(authorization, target(), slot);
@@ -467,18 +474,18 @@ final class ActiveMatchPublisher {
 		DeliveryRecipient(Recipient recipient) { this.recipient = recipient; }
 		@Override public boolean enrolled() { return viewers.get(recipient.connection) == recipient.viewer; }
 		@Override public V2PublicationAuthorization.Target target() { return recipient.target; }
-		@Override public void unavailable() { ActiveMatchPublisher.this.unavailable(recipient); }
+		@Override public void unavailable(PublicationDenial reason) { ActiveMatchPublisher.this.unavailable(recipient, reason); }
 		@Override public void delayed(V2PublicationAuthorization.Snapshot authorization, int slot, V2PublicationAuthorization.Family family) {
 			sendDelayed(recipient, authorization, slot, family);
 		}
 	}
 
-	private void scheduleRepair(Recipient recipient) {
-		repairs.schedule(new MatchRepairNotices.Notice(recipient.viewer.matchId, recipient.connection, recipient.target, () -> {
+	private void scheduleRepair(Recipient recipient, V2PublicationAuthorization.Family family) {
+		repairs.schedule(new MatchRepairNotices.Notice(recipient.viewer.matchId, family, recipient.connection, recipient.target, () -> {
 			Viewer current = viewers.get(recipient.connection);
 			return current != null && current.enrollment == recipient.viewer.enrollment;
-		}, (grant, slot) -> sendDelayed(recipient, grant, slot, V2PublicationAuthorization.Family.STATE),
-			() -> unavailable(recipient)));
+		}, (grant, slot) -> sendDelayed(recipient, grant, slot, family),
+			reason -> unavailable(recipient, reason)));
 	}
 
 	private void sendDelayed(Recipient recipient, V2PublicationAuthorization.Snapshot grant, int slot, V2PublicationAuthorization.Family family) {
@@ -498,9 +505,9 @@ final class ActiveMatchPublisher {
 		}
 		return recipients;
 	}
-	private void unavailable(Recipient recipient) {
+	private void unavailable(Recipient recipient, PublicationDenial reason) {
 		remove(recipient.connection);
-		try { send(recipient.connection, new JsonObject().add("type", "error").add("requestId", JsonValue.NULL).add("code", "VIEW_UNAVAILABLE")); }
+		try { send(recipient.connection, new JsonObject().add("type", "error").add("requestId", JsonValue.NULL).add("code", reason.name())); }
 		catch (RuntimeException disconnected) { /* One disconnected recipient cannot undo delivery to its peers. */ }
 	}
 

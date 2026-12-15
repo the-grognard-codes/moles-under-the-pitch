@@ -1,5 +1,7 @@
 # Native shard server opt-in allowance review
 
+> 2026-12-14 · [#773](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/773) — `BrowserV2RouteTest#liveViewerExpiry` requires Node, browser-client dependencies and Chromium. Set `MUTP_VIEWER_EXPIRY=1` to include it outside the Java-only shards.
+
 > 2026-12-14 · [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772) — Updated the test selectors after removal of request-time provider caching.
 
 For issue #621, the server test sources and Surefire reports were checked against the 19 method allowances and four class allowances added to [the native shard manifest](../../tools/validation/native-shards.json). These prerequisites were already part of the tests. Checks provides neither the isolated MariaDB fixtures and DEV credentials nor the diagnostic workload opt-ins. The validator compares method names and observed skip reasons to the manifest exactly. [Issue #621](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/621) · [PR #625](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/625)

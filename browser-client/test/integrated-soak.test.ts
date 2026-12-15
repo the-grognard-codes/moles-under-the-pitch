@@ -11,7 +11,7 @@ test('a full-time result near cutoff leaves the window open without launching a 
     assert.equal(canStartNextMatch(deadline, now), false);
 });
 
-function probe() {
+function probe(recipient = 'spectator-1') {
   let now = 0, nextId = 0;
   let tick;
   const evidence = [], sent = [];
@@ -33,14 +33,15 @@ function probe() {
     setInterval: callback => { tick = callback; },
   };
   Object.defineProperty(sandbox, 'WebSocket', { get: () => window.WebSocket });
-  runInNewContext(`(${installSoakObserver.toString()})({ recipient: 'spectator-1' })`, sandbox);
+  runInNewContext(`(${installSoakObserver.toString()})({ recipient: ${JSON.stringify(recipient)} })`, sandbox);
   const socket = new window.WebSocket();
   return {
     socket, evidence, sent, state: window.__integratedSoak,
+    openSocket: () => new window.WebSocket(),
     elapsed(ms) { now += ms; tick(); },
-    apply(view, recorded = view) {
+    apply(view, recorded = view, requestId = null) {
       window.matchStateObserver.dispatchEvent(new CustomEvent('applied', {
-        detail: { state: view, recorded, message: { type: 'setupState' } },
+        detail: { state: view, recorded, message: { type: 'setupState', requestId } },
       }));
     },
   };
@@ -74,6 +75,57 @@ test('observer replies leave authentication recovery to the real browser client'
   }
   assert.deepEqual(visible, ['AUTHENTICATION_REQUIRED']);
 });
+
+for (const recipient of ['home', 'spectator-1']) {
+  test(`counts ${recipient} recovery after renewed authentication and applied catch-up`, async () => {
+    const { socket, openSocket, evidence, sent, state, apply } = probe(recipient);
+    const view = { matchId: 'synthetic-match', revision: 5, phase: 'PLAY', half: 1 };
+    const enrollment = recipient === 'home'
+      ? { type: 'setup', operation: 'load', matchId: view.matchId }
+      : { type: 'watch', matchId: view.matchId };
+    const authentication = (socket, requestId) => {
+      socket.send(JSON.stringify({ type: 'authenticate', requestId, bearer: 'private-bearer' }));
+      socket.receive({ type: 'authentication', code: 'ACCEPTED', requestId, accountId: 'private-account' });
+    };
+    const accepted = (socket, requestId) => socket.receive({
+      type: 'setupState', code: 'ACCEPTED', requestId,
+      [recipient === 'home' ? 'coachChanges' : 'spectatorChanges']: true,
+    });
+    const load = (socket, requestId) => {
+      socket.send(JSON.stringify({ ...enrollment, requestId }));
+      accepted(socket, requestId);
+    };
+    const recovered = () => evidence.filter(row => row.event === 'client-recovered');
+
+    // Fresh documents, including reloads, start with their initial enrollment.
+    authentication(socket, 'initial-auth');
+    load(socket, 'initial-load');
+    apply(view, null, 'initial-load');
+    load(socket, 'routine-load');
+    apply(view, null, 'routine-load');
+    assert.equal(recovered().length, 0);
+
+    const connection = recipient === 'home' ? openSocket() : socket;
+    authentication(connection, 'renewed-auth');
+    const harnessProbe = state.request(enrollment);
+    accepted(connection, sent.at(-1).requestId);
+    await harnessProbe;
+    apply(view, null);
+    assert.equal(recovered().length, 0);
+
+    connection.send(JSON.stringify({ ...enrollment, requestId: 'recovered-load', repairBase: 4 }));
+    connection.receive({ type: 'matchRepair', code: 'ACCEPTED', requestId: 'recovered-load',
+      [recipient === 'home' ? 'coachChanges' : 'spectatorChanges']: true, page: { revision: 5, records: [] } });
+    assert.equal(recovered().length, 0);
+    apply({ ...view, revision: 4 }, null, 'recovered-load');
+    assert.equal(recovered().length, 0);
+    apply(view, null);
+    apply({ ...view, revision: 6 }, null);
+    assert.deepEqual(recovered().map(({ recipient, matchId, revision }) => [recipient, matchId, revision]),
+      [[recipient, view.matchId, 5]]);
+    assert.doesNotMatch(JSON.stringify(evidence), /private-bearer|private-account/);
+  });
+}
 
 test('verifies the newest applied projection and respects the per-connection pacing interval', async () => {
   const { socket, evidence, sent, state, elapsed, apply } = probe();

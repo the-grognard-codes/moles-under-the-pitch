@@ -8,6 +8,8 @@ export function installSoakObserver({ recipient }) {
   let lastApplied = -1;
   let lastCheck = -Infinity;
   let candidate;
+  let lastLive;
+  let recovery;
   const emit = (event, fields = {}) => {
     void window.recordSoakEvent({ event, recipient, wall: new Date().toISOString(), ...fields });
   };
@@ -35,6 +37,17 @@ export function installSoakObserver({ recipient }) {
     const { state: view, recorded, message } = detail;
     if (!view) return;
     state.view = view;
+    if (state.live && message.type === 'setupState') {
+      if (recovery && recovery.matchId === view.matchId) {
+        if (recovery.requestId && message.requestId === recovery.requestId) recovery.enrolled = true;
+        if (recovery.enrolled && view.revision >= recovery.revision) {
+          emit('client-recovered', describe(view));
+          recovery = undefined;
+        }
+      }
+      if (lastLive?.matchId !== view.matchId || view.revision > lastLive.revision)
+        lastLive = { matchId: view.matchId, revision: view.revision };
+    }
     if (view.revision > lastApplied && message.type === 'setupState') {
       if (lastApplied >= 0 && view.revision !== lastApplied + 1)
         emit('gap', { ...describe(view), previousRevision: lastApplied });
@@ -52,14 +65,24 @@ export function installSoakObserver({ recipient }) {
   const NativeWebSocket = window.WebSocket;
   window.WebSocket = class extends NativeWebSocket {
     #requests = new Map();
+    #authenticationRequestId;
     constructor(...args) {
       super(...args);
       if (new URL(this.url).pathname !== '/browser/v2') return;
       state.socket = this;
       state.live = false;
+      recovery = undefined;
       this.addEventListener('message', event => {
         let reply;
         try { reply = JSON.parse(event.data); } catch { return; }
+        if (state.socket === this && this.#authenticationRequestId && reply.requestId === this.#authenticationRequestId) {
+          this.#authenticationRequestId = undefined;
+          // A new document starts without a live baseline, including after a harness reload.
+          if (reply.type === 'authentication' && reply.code === 'ACCEPTED' && lastLive) {
+            state.live = false;
+            recovery = { matchId: lastLive.matchId, revision: lastLive.revision };
+          }
+        }
         const request = this.#requests.get(reply.requestId);
         if (request) {
           this.#requests.delete(reply.requestId);
@@ -86,8 +109,14 @@ export function installSoakObserver({ recipient }) {
         }
         if (reply.type === 'catalog' && Array.isArray(reply.positions)) state.catalog = reply;
         if (reply.type === 'savedTeam' && reply.code === 'OK' && reply.document) state.preparedTeamId = reply.document.teamId;
-        if (reply.type === 'setupState' && reply.code === 'ACCEPTED' && reply.requestId
-          && (reply.coachChanges === true || reply.spectatorChanges === true)) state.live = true;
+        if (state.socket === this && (reply.type === 'setupState' || reply.type === 'matchRepair') && reply.code === 'ACCEPTED' && reply.requestId
+          && (reply.coachChanges === true || reply.spectatorChanges === true)) {
+          state.live = true;
+          const matchLoad = request?.type === 'watch' || request?.type === 'setup' && request.operation === 'load';
+          if (recovery && matchLoad && !request.purpose && request.matchId === recovery.matchId) {
+            recovery.requestId = reply.requestId;
+          }
+        }
         if (request?.repairBase !== undefined && reply.code === 'ACCEPTED') {
           emit('repair', { requestId: reply.requestId, matchId: request.matchId,
             revision: reply.page?.revision ?? reply.state?.revision,
@@ -117,7 +146,10 @@ export function installSoakObserver({ recipient }) {
     send(raw) {
       try {
         const request = JSON.parse(raw);
-        if (state.socket === this && request.requestId && request.type !== 'authenticate') {
+        if (state.socket === this && request.type === 'authenticate') {
+          this.#authenticationRequestId = request.requestId;
+          recovery = undefined;
+        } else if (state.socket === this && request.requestId) {
           this.#requests.set(request.requestId, {
             type: request.type, operation: request.operation, matchId: request.matchId,
             at: performance.now(), seq: ++state.outgoing, repairBase: request.repairBase,
