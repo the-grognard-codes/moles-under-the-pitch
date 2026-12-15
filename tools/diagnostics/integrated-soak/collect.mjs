@@ -39,7 +39,7 @@ export function parseTimings(text) {
 
 // A sustained trace can exceed Node's maximum string size. Discard the detailed
 // phase traces as we read and retain only the bounded worker records.
-export function readTimings(dir) {
+export function readTimings(dir, { live = false } = {}) {
   const fd = openSync(join(dir, 'server.log'), 'r');
   const buffer = Buffer.alloc(1024 * 1024);
   const decoder = new TextDecoder();
@@ -54,7 +54,8 @@ export function readTimings(dir) {
       result.push(...parseTimings(chunk.slice(0, boundary)));
       carry = chunk.slice(boundary);
     }
-    result.push(...parseTimings(carry + decoder.decode()));
+    // A live writer may still be appending the last JSON line. Final reads stay strict.
+    if (!live) result.push(...parseTimings(carry + decoder.decode()));
     return result;
   } finally {
     closeSync(fd);

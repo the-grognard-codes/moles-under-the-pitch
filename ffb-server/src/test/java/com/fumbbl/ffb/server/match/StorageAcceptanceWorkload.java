@@ -25,7 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Ticket 19a. All coach and spectator commands enter the single worker over real V2 sockets. */
 final class StorageAcceptanceWorkload {
-	private static final int RESTORE_INTERVAL_REVISIONS = 12;
+	// The focused two-match workload needs at least 100 active restores in each half for D29.
+	private static final int RESTORE_INTERVAL_REVISIONS = 6;
 
 	private final OperatingEnvelopeTest wire;
 	private final EnvelopeTransportProbe probe;

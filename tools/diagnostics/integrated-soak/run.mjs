@@ -1,12 +1,12 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { verifiedAcceptanceAdc } from '../../acceptance-local-server.mjs';
 import { checkContainer, histogram, readTimings, readEvents, save, withCleanup } from './collect.mjs';
 import { origin, startProxy } from './proxy.mjs';
-import { report, preflight } from './report.mjs';
+import { report, preflight, preflightLoad } from './report.mjs';
 
 const [mode, duration] = process.argv.slice(2);
 const minutes = mode === 'sustained' ? Number(duration) : 15;
@@ -19,6 +19,8 @@ console.log('Local evidence', dir);
 const project = 'ffb-soak-' + randomBytes(8).toString('hex');
 const credentials = join(dir, 'credentials');
 const control = join(dir, 'control');
+const serverLog = join(dir, 'server.log');
+writeFileSync(serverLog, '', { flag: 'wx' });
 for (const sub of [credentials, control, join(dir, 'heap'), join(dir, 'backup'), join(dir, 'preflight')]) mkdirSync(sub);
 const env = { ...process.env, SOAK_DIR: dir, COMPOSE_PROJECT_NAME: project,
   M6_ADC_FILE: await verifiedAcceptanceAdc(), M6_DB_PASSWORD_FILE: join(credentials, 'db'),
@@ -54,11 +56,6 @@ function mint() {
   save(credentials, 'tokens.json', { ...players, spectator2: extra.home, spectator3: extra.away });
 }
 
-function logs(out) {
-  const fd = openSync(join(out, 'server.log'), 'w');
-  try { command('docker', ['logs', name('server')], { stdio: ['ignore', fd, fd] }); }
-  finally { closeSync(fd); }
-}
 async function play(out, check) {
   const tokens = join(credentials, 'tokens.json');
   let fd;
@@ -67,16 +64,31 @@ async function play(out, check) {
     fd = openSync(join(out, 'driver.log'), 'w');
     const child = spawn(process.execPath, ['browser-client/test/integrated-soak.mjs', '--origin', origin,
       '--proxy', proxy.url, '--output', out, '--control', control, '--tokens', tokens, '--minutes', String(minutes),
-      ...(check ? ['--preflight'] : [])], { stdio: ['ignore', fd, fd], windowsHide: true,
+      ...(check ? ['--preflight'] : [])], { stdio: check ? ['ignore', fd, fd, 'ipc'] : ['ignore', fd, fd], windowsHide: true,
         timeout: (check ? 5 : minutes + 5) * 60_000 });
     await new Promise((ok, fail) => {
+      // The reply may precede the worker's timing line on the shared mount.
+      if (check) child.on('message', async attempt => {
+        try {
+          let verdict;
+          for (let read = 0; read < 3; read++) {
+            if (read) await sleep(250);
+            verdict = preflightLoad(attempt, readTimings(dir, { live: true }));
+            if (verdict !== 'missing') break;
+          }
+          if (child.connected) child.send({ requestId: attempt.requestId, verdict });
+        } catch {
+          child.kill();
+          fail(Error('Unable to verify preflight load telemetry'));
+        }
+      });
       child.on('error', fail);
       child.on('close', code => code === 0 ? ok() : fail(Error('Browser workload failed. See local driver.log')));
     });
   }, {
     driverLog: () => { if (fd !== undefined) closeSync(fd); },
     tokens: () => rmSync(tokens, { force: true }),
-    serverLog: () => logs(out),
+    serverLog: () => { if (check) copyFileSync(serverLog, join(out, 'server.log')); },
   });
 }
 
@@ -123,7 +135,7 @@ await withCleanup(metadata, async () => {
   console.log('Preflight passed');
   if (mode !== 'preflight') {
     await sleep(11_000);
-    logs(check);
+    copyFileSync(serverLog, join(check, 'server.log'));
     census(check, false);
     await withCleanup(metadata, async () => {
       await play(dir, false);
@@ -133,7 +145,6 @@ await withCleanup(metadata, async () => {
       metadata.restoreEvery = build.restoreEvery;
     }, {
       quiet: () => sleep(11_000),
-      finalLog: () => logs(dir),
       format: () => { metadata.format = Number(format()); },
       records: () => writeFileSync(join(dir, 'records.tsv'),
         sql('SELECT match_id, revision, keyframe IS NOT NULL FROM compact_record ORDER BY match_id,revision')),

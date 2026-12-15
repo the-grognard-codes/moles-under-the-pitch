@@ -1,13 +1,14 @@
 // Authenticated Browser V2 workload for the dedicated format-4 Compose project.
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 import { soakView } from './integrated-soak-coach.mjs';
-import { buildTeam, diagnostics, names, openMatch, play, recipient, waitForVerification, wire } from './integrated-soak-match.mjs';
-import { createSoakActionPolicy, canStartNextMatch } from './integrated-soak-policy.mjs';
+import { buildTeam, diagnostics, names, openMatch, play, recipient, waitForMovementIdle, waitForVerification, wire } from './integrated-soak-match.mjs';
+import { createSoakActionPolicy, canStartNextMatch, preflightRestore } from './integrated-soak-policy.mjs';
 
 const { values } = parseArgs({ options: {
   origin: { type: 'string', default: 'http://127.0.0.1:5173' },
@@ -78,11 +79,21 @@ async function abandon(pages, teams, purpose) {
   if (!abandoned) throw Error('Dedicated probe did not return the authoritative abandonment reply');
 }
 
-async function restore(page, view, match, preflight = false) {
+async function classifyLoad(attempt) {
+  const response = once(process, 'message', { signal: AbortSignal.timeout(15_000) });
+  process.send(attempt);
+  const [reply] = await response;
+  if (reply.requestId !== attempt.requestId) throw Error('Mismatched preflight telemetry');
+  return reply.verdict;
+}
+
+async function restore(pages, view, match, preflight = false) {
   const { matchId, revision: expectedRevision, half } = view;
   const requestId = preflight ? 'soak-preflight-' + randomUUID() : `soak-restore-${match}-${expectedRevision}`;
-  const attempt = { match, matchId, half, expectedRevision, requestId, preflight, stage: 'control' };
+  const attempt = { match, matchId, half, expectedRevision, requestId, preflight, stage: 'movement' };
   try {
+    await waitForMovementIdle(pages);
+    attempt.stage = 'control';
     const control = await controlRequest({ requestId, matchId, expectedRevision });
     Object.assign(attempt, {
       evicted: control.evicted === true, durableRevision: control.durableRevision,
@@ -92,7 +103,7 @@ async function restore(page, view, match, preflight = false) {
       Object.assign(attempt, { outcome: 'rejected', code: control.code });
     } else {
       attempt.stage = 'load';
-      const reply = await wire(page, { type: 'setup', operation: 'load', matchId, requestId });
+      const reply = await wire(pages[0], { type: 'setup', operation: 'load', matchId, requestId });
       Object.assign(attempt, { outcome: reply.code === 'ACCEPTED' ? 'accepted' : 'rejected', code: reply.code,
         revision: reply.state?.revision, restoredHalf: reply.state?.half,
         active: reply.state?.phase === 'PLAY' && reply.state?.saveResume?.status === 'ACTIVE',
@@ -146,9 +157,7 @@ try {
     step = 'preflight transcript verification';
     await waitForVerification(pages, Math.max(startRevision + 1, view.revision - 2));
     step = 'preflight cold restore';
-    const proof = await restore(pages[0], view, 1, true);
-    if (proof.outcome !== 'accepted' || !proof.active || proof.revision !== view.revision || proof.restoredHalf !== view.half)
-      throw Error('Preflight did not restore the expected active match revision');
+    const proof = await preflightRestore(() => restore(pages, view, 1, true), classifyLoad, log);
     await log('preflight', { matchId, revision: view.revision, half: view.half, restoreRequestId: proof.requestId, recipients: pages.length, passed: true });
   } else {
     let match = 1, restoredAt = null;
@@ -172,7 +181,7 @@ try {
       if (view.phase === 'PLAY' && [1, 2].includes(view.half)
         && (!restoredAt || restoredAt.half !== view.half || view.revision - restoredAt.revision >= restoreEvery)) {
         step = 'measured cold restore';
-        await restore(pages[0], view, match);
+        await restore(pages, view, match);
         restoredAt = { half: view.half, revision: view.revision };
       }
       step = `measured gameplay at revision ${view.revision} (${view.phase}/${view.turnMode})`;

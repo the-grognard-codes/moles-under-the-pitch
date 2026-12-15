@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { installSoakObserver } from './integrated-soak-observer.mjs';
-import { canStartNextMatch } from './integrated-soak-policy.mjs';
+import { canStartNextMatch, preflightRestore } from './integrated-soak-policy.mjs';
 
 test('a full-time result near cutoff leaves the window open without launching a partial match', () => {
   const deadline = 900_000;
@@ -46,6 +46,56 @@ function probe(recipient = 'spectator-1') {
     },
   };
 }
+
+test('lobby authentication belongs to the current open socket only', () => {
+  const { socket, state } = probe();
+  socket.send(JSON.stringify({ type: 'authenticate', requestId: 'login' }));
+  socket.receive({ type: 'authentication', requestId: 'other', code: 'ACCEPTED' });
+  assert.equal(state.authenticated, false);
+  socket.receive({ type: 'authentication', requestId: 'login', code: 'ACCEPTED' });
+  assert.equal(state.authenticated, true);
+  const replacement = new socket.constructor();
+  assert.equal(state.authenticated, false);
+  replacement.send(JSON.stringify({ type: 'authenticate', requestId: 'renew' }));
+  replacement.receive({ type: 'authentication', requestId: 'renew', code: 'ACCEPTED' });
+  socket.dispatchEvent(new Event('close'));
+  assert.equal(state.authenticated, true);
+  replacement.dispatchEvent(new Event('close'));
+  assert.equal(state.authenticated, false);
+});
+
+test('movement must finish and stay quiet while unrelated reads do not block eviction', () => {
+  const { socket, elapsed } = probe();
+  for (const type of ['movementPreview', 'movementRange', 'routePreview', 'matchTranscript'])
+    socket.send(JSON.stringify({ type, requestId: type }));
+  elapsed(500);
+  assert.equal(socket.movementIdle(), false);
+  socket.receive({ requestId: 'movementRange', code: 'ACCEPTED' });
+  socket.receive({ requestId: 'routePreview', code: 'ACCEPTED' });
+  elapsed(200);
+  assert.equal(socket.movementIdle(), false);
+  socket.receive({ requestId: 'movementPreview', code: 'STALE_REVISION' });
+  elapsed(149);
+  assert.equal(socket.movementIdle(), false);
+  elapsed(1);
+  assert.equal(socket.movementIdle(), true);
+});
+
+test('preflight preserves warm attempts and retries only confirmed warm loads', async () => {
+  const run = (verdicts, rows) => preflightRestore(async () => ({ requestId: rows.length + 1 }),
+    async () => verdicts.shift(), async (_, row) => rows.push(row));
+  const attempts = [];
+  assert.equal((await run(['warm', 'cold'], attempts)).requestId, 2);
+  assert.deepEqual(attempts.map(row => [row.requestId, row.verdict]), [[1, 'warm'], [2, 'cold']]);
+  for (const failure of ['invalid', 'missing']) {
+    const failed = [];
+    await assert.rejects(run([failure, 'cold'], failed), /Unverified/);
+    assert.equal(failed.length, 1);
+  }
+  const exhausted = [];
+  await assert.rejects(run(['warm', 'warm', 'warm', 'cold'], exhausted), /three/);
+  assert.equal(exhausted.length, 3);
+});
 
 test('attributes throttled replies to the precise request and never retains request bodies', () => {
   const { socket, evidence, elapsed } = probe();

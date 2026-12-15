@@ -184,14 +184,14 @@ No history stays resident beyond the tail. `MatchMemoryBudget` and the frozen hi
 
 ### Budgets
 
-ADR 0006 is unchanged: p99 ≤ 100 ms per healthy worker task, and 2,000 ms per failed request. The targets below are #650's proposals, accepted as D29. Each must hold early and late in a match (D6), on the real implementation.
+ADR 0006 is unchanged: p99 ≤ 100 ms per healthy worker task, and 2,000 ms per failed request. D29 adopts #650's proposals with the [restore percentile approved in #682](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/682#issuecomment-7750668964). Each target must hold separately in each half (D6) on the real implementation.
 
 | Measure | Target | Measured in #650 |
 | --- | --- | --- |
 | Durable write of one decision | p99 ≤ 60 ms | p99 in five rounds. Ordinary: 30.7–56.9 ms early, 31.7–98.5 ms late. Keyframe, late: 30.2–80.4 ms. Rare, late: 34.2–118.7 ms |
 | Whole worker task, ordinary move and keyframe move | p99 ≤ 100 ms (ADR 0006) | p99 in five rounds. Ordinary: 33.5–57.5 ms early, 32.0–99.2 ms late. Keyframe: 31.0–45.5 ms early, 31.3–81.3 ms late. Rare, late: 35.0–120.1 ms |
-| Restore of an active match, through native reconstruction | p90 ≤ 60 ms | Late: p50 35.4 ms, p90 50.1 ms, from nine samples. The current restore took 3,605 ms at p50 |
-| Projection and delivery to five recipients, without the commit | p99 ≤ 5 ms | Ordinary: 3.06 ms early, 0.65 ms late. Keyframe: 1.88 ms early, 1.54 ms late |
+| Restore of an active match, through native reconstruction | p99 ≤ 60 ms | Late: p50 35.4 ms, p90 50.1 ms, from nine samples. The current restore took 3,605 ms at p50 |
+| Live delivery to five recipients (`liveDeliveryMs`), excluding the commit | p99 ≤ 5 ms | Ordinary: 3.06 ms early, 0.65 ms late. Keyframe: 1.88 ms early, 1.54 ms late |
 | Full time | p99 ≤ 100 ms | p99 in five rounds. Ordinary: 30.4–161.5 ms. Keyframe: 48.5–164.7 ms. One round of the five exceeded 100 ms |
 | Snapshot size | Late no more than 25% larger than early | 91,336 bytes early, 86,294 late (gzip 9,647 and 9,746) |
 | Keyframe cadence | Every 32 revisions | A keyframe is 13,511–13,616 bytes |
@@ -201,7 +201,8 @@ ADR 0006 is unchanged: p99 ≤ 100 ms per healthy worker task, and 2,000 ms per 
 - **The five rounds differ.** The first two rewrote one identical terminal blob, with other tests running at the same time. The three quiet rounds started from the real penultimate state. In those, ordinary full-time tasks took 30.5–96.0 ms at p99.
 - **The current late full time wasn't measured.** The size limit and the request deadline stopped it before its update, commit, release and delivery. Its latency, and the cause of the historical queue stalls, are unknown.
 - **The write p99 didn't converge.** Late ordinary writes missed 60 ms in two of five rounds, and five full rounds didn't explain why.
-- **Restore has a p90 target, not a p99,** because nine samples can't support a p99. D6 asks for p99, so the final proof (ticket 19b) takes at least 100 samples and sets it. ADR 0006's 100 ms still applies to the whole load task. A finished match's restore had a p90 of 73.9 ms, and the target covers active matches only.
+- **Active restore.** The original p90 reflected #650's nine samples. The six-hour soak in #682 measured native restore p99 of 24.46 ms in the first half (2,290 samples) and 24.30 ms in the second (2,285 samples). D29 now requires p99 ≤ 60 ms through native reconstruction (`recoveryRestoreMs`) with at least 100 qualifying cold restores per half. A pooled percentile cannot establish a pass. Finished matches are excluded. ADR 0006's 100 ms still applies to the whole healthy load task.
+- **Live delivery.** Use `liveDeliveryMs` for the 5 ms budget. The integrated soak requires both coaches and all three spectators to apply the revision without a harness reload. Browser receipt and paint are outside the timer. Report `coachOfferMs`, `publicationMs` and the broader `projectionDeliveryMs` separately. These spans overlap.
 - **The role view has no target.** Building the acting coach's view after a late restore took 245.8 ms at p50 (nine samples), which is over 100 ms alone. The other coach's took 4.7 ms. The acting coach's view allocated 114 MB, about twice one log-inclusive preview copy (56.6 MB), and the preview makes one copy for each player who can declare a block with a target. Codex's review counted two in that match, so two preview copies probably explain most of it. Nothing timed those copies inside the view. #652 takes the log out of the copies. After it, the same acting coach's reply is timed with the number of copies and the time inside them, before the restore work is accepted (ticket 6).
 - **The snapshot threshold** is the one #650 was asked to test against. #650 proposed no other size target.
 
@@ -336,7 +337,7 @@ Applied in the accepting revision, except where a ticket is named:
 | What each operation writes | The table above (D26) |
 | The public view | The outline above. Ticket 20's exact list needs the maintainer's approval (D27) |
 | Patch shape, one storage version per match, row summary, tests in batches | Accepted (D28) |
-| Budgets, keyframe cadence, tail size | #650's proposals (D29) |
+| Budgets, keyframe cadence, tail size | #650's proposals with the #682 restore amendment (D29) |
 | Whether the cutover waits for live coach and spectator updates | Yes (D30) |
 
 Nothing is left open.

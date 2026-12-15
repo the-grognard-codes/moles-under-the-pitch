@@ -20,10 +20,10 @@ async function advance(page, view, intent) {
   } finally { await result.dispose(); }
 }
 
-async function debug(page, open) {
+async function debug(page, open, remaining = () => undefined) {
   const toggle = page.getByRole('button', { name: 'Debug', exact: true });
-  if ((await toggle.getAttribute('aria-expanded')) === String(open)) return;
-  await (open ? toggle : page.getByRole('button', { name: 'Close debug panel', exact: true })).click();
+  if ((await toggle.getAttribute('aria-expanded', { timeout: remaining() })) === String(open)) return;
+  await (open ? toggle : page.getByRole('button', { name: 'Close debug panel', exact: true })).click({ timeout: remaining() });
 }
 
 async function arrange(page, view) {
@@ -65,7 +65,53 @@ export async function playHitAndRun(page, preferMove = true) {
   return 'decline';
 }
 
-export async function playSoakDecision(page, view, selectAction, log) {
+// Runs inside Chrome. Keep identifiers and request contents out of the returned diagnostics.
+function selectionState({ matchId, revision, id, snapshot }) {
+  const current = window.__integratedSoak.view;
+  const root = document.querySelector('[data-revision][data-playback-active]');
+  const dropdown = document.querySelector('select[aria-label="Server action"]');
+  const state = {
+    sameDecision: current?.matchId === matchId && current.revision === revision,
+    revisionReady: root?.dataset.revision === String(revision),
+    playbackActive: root ? root.dataset.playbackActive === 'true' : null,
+    requestPending: root ? !!root.dataset.requestPending : null,
+    debugOpen: !!document.querySelector('#match-debug'),
+    dropdownPresent: !!dropdown,
+    dropdownEnabled: !!dropdown && !dropdown.matches(':disabled'),
+    optionPresent: !!dropdown && Array.from(dropdown.options).some(option => option.value === id),
+  };
+  if (snapshot) return state;
+  if (!state.sameDecision) return 'stale';
+  return state.revisionReady && !state.playbackActive && !state.requestPending
+    && state.dropdownEnabled && state.optionPresent;
+}
+
+async function selectDraft(page, view, action, log, timeout) {
+  const target = { matchId: view.matchId, revision: view.revision, id: action.id };
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const deadline = Date.now() + timeout;
+    try {
+      const remaining = () => Math.max(1, deadline - Date.now());
+      await debug(page, true, remaining);
+      const ready = await page.waitForFunction(selectionState, target, { polling: 50, timeout: remaining() });
+      try {
+        if (await ready.jsonValue() === 'stale') throw Error('Decision changed before draft selection');
+      } finally { await ready.dispose(); }
+      await page.getByLabel('Server action', { exact: true }).selectOption(action.id, { timeout: remaining() });
+      const current = await page.evaluate(selectionState, { ...target, snapshot: true });
+      if (!current.sameDecision)
+        throw Error('Decision changed during draft selection');
+      return;
+    } catch (error) {
+      if (error.name !== 'TimeoutError') throw error;
+      const state = await page.evaluate(selectionState, { ...target, snapshot: true });
+      await log('selection-timeout', { attempt, revision: view.revision, recipient: view.callerRole, ...state });
+      if (attempt === 2 || !state.sameDecision) throw error;
+    }
+  }
+}
+
+export async function playSoakDecision(page, view, selectAction, log, selectionTimeout = 15_000) {
   if (view.prompt) {
     const name = view.prompt.kind === 'coin' ? 'Heads' : 'Receive';
     return advance(page, view, () => decisionDialog(page).getByRole('button', { name, exact: true }).click());
@@ -117,8 +163,8 @@ export async function playSoakDecision(page, view, selectAction, log) {
   } else if (action.kind === 'endTurn') {
     await page.getByRole('button', { name: 'End Turn', exact: true }).click();
   } else {
-    await debug(page, true);
-    await page.getByLabel('Server action', { exact: true }).selectOption(action.id);
+    // Only retry the local draft. Policy selection and confirmation both run once.
+    await selectDraft(page, view, action, log, selectionTimeout);
     await debug(page, false);
   }
   return confirm(page, view);
