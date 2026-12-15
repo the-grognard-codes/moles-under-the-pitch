@@ -2,7 +2,7 @@
 
 Use this [#765 harness](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/765)
 to collect [#682 evidence](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/682).
-The maintainer owns the sustained run and any new restore p99 target.
+The maintainer owns the sustained run. [ADR 0014](../adr/0014-match-state-records-and-live-sync.md#budgets) defines the D29 targets.
 
 ## Host preparation
 
@@ -46,6 +46,13 @@ The test control advances the revision-zero match's retention clock on the
 engine worker and runs normal expiry. A coach must receive `MATCH_ABANDONED`.
 Preflight then requires live format-4 advances, an authorized transcript
 comparison, a confirmed cold restore and the associated worker telemetry.
+Before each eviction, both coaches must finish pending movement previews, route
+previews and range requests and remain quiet for 150 ms. The wait is capped at
+10 seconds. During preflight the launcher checks the correlated server timing
+after each load. Only a confirmed warm load permits a fresh eviction and load
+at the same revision, up to three attempts total. Missing or inconsistent
+telemetry fails preflight. Each attempt has its own request ID. The measured
+window never retries a restore at the same revision.
 A smoke or sustained run repeats preflight automatically, takes a baseline
 heap census and uses fresh identities for the timed window.
 
@@ -57,6 +64,12 @@ front. This example requests six hours.
 ```powershell
 node tools/diagnostics/integrated-soak/run.mjs sustained 360
 ```
+
+Before creating a game, both coaches must have an authenticated, open socket
+and select their eligible saved team. If either lobby fails to become ready
+within 15 seconds, the driver records readiness flags for both coaches in
+private `lobby-failure` events and reloads both lobbies once. The retry ends
+before game creation. It never repeats creation, joining or starting a game.
 
 The driver includes a separate abandonment probe in the measured window.
 If a match ends with 30 seconds or less remaining, all five pages stay
@@ -77,8 +90,10 @@ Let the window finish. Budget misses remain valid measurements. The report
 exits nonzero for incomplete evidence, including a missing terminal probe,
 missing heap evidence, unhealthy containers, drift, missing verified recipients,
 unattributed throttling or missing cold samples in either half. Sustained
-evidence also requires at least 100 qualifying restores across multiple matches,
-10 per half and two finished matches. Extend the next run if a group still
+evidence also requires at least 100 qualifying active cold restores in each half,
+multiple matches and two finished matches. Evaluate native restore p99 ≤ 60 ms
+separately in each half. A smoke can finish with an insufficient verdict for
+either half. The pooled p99 is descriptive only. Extend the next run if a group still
 lacks the samples needed for its percentile. A complete workload can still
 have insufficient full-time or keyframe samples. Review gaps, disconnects,
 failures and rate limits before proposing acceptance. Never pool different
@@ -116,11 +131,26 @@ node tools/diagnostics/integrated-soak/report.mjs .tools/soak-EXAMPLE
   reloads restored delivery and marks client recoveries as untracked in older
   evidence. Each page paces transcript checks and sends a diagnostic probe at
   match start.
-- `server.log` retains per-request timing. Use the worker interval within the
-  window. Queue wait precedes worker handling. Native restore stops at native
+- The server appends stdout and stderr directly to the private `server.log`
+  bind mount from startup. Docker log rotation cannot discard the beginning
+  of the run. The server user must be able to write that file. Inspect it
+  locally for startup failures. The preflight directory holds a snapshot.
+  Use the worker interval within the
+  window. The `nativeRestores` count identifies the request that reconstructed
+  its match, including a preview that raced the intended load. Only the
+  correlated setup load can qualify. Compare the private preflight
+  `restoreAttempt` and `preflight-load` events by request ID.
+  The report separates browser completions from server-confirmed finishes
+  and missing load timings from invalid samples. Missing timings for applied
+  revisions, accepted restores or browser completions fail the telemetry
+  check even when the retained samples meet the minimum counts.
+  Queue wait precedes worker handling. Native restore stops at native
   reconstruction. Durable decision time uses the checkpoint span. The
-  projection and delivery timer covers projection, encoding and enqueue for
-  two coaches and three spectators outside the commit. It does not time
+  5 ms p99 budget uses `liveDeliveryMs` for two coaches and three spectators
+  outside the commit. Record `coachOfferMs`, `publicationMs` and the broader
+  `projectionDeliveryMs` separately. These spans overlap. A missing or nonpositive
+  live timer on a confirmed move leaves that half's verdict insufficient and
+  fails telemetry coverage. The live timer does not measure
   network receipt or paint. Only revisions applied in all five browser contexts
   qualify. A delivery timeout prompts one reload of the affected page. This
   does not repeat the decision or qualify the timed-out delivery. A revision

@@ -295,9 +295,9 @@ public final class BrowserRequestTiming {
 		}
 	}
 
-	public void soakRestored() {
+	public void soakRestored(String matchId) {
 		SoakEvidence soak = soak();
-		if (soak != null) soak.nativeRestores++;
+		if (soak != null && matchId.equals(soak.matchId)) soak.nativeRestores++;
 	}
 
 	void soakDelivery(String matchId, int revision, boolean spectator) {

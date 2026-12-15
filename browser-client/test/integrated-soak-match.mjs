@@ -49,6 +49,18 @@ export async function buildTeam(page, roster) {
 export const wire = (page, fields, purpose) =>
   page.evaluate(({ fields, purpose }) => window.__integratedSoak.request(fields, purpose), { fields, purpose });
 
+export async function waitForMovementIdle(pages) {
+  const coaches = pages.slice(0, 2);
+  const deadline = Date.now() + 10_000;
+  do {
+    const idle = await Promise.all(coaches.map(page =>
+      page.evaluate(() => window.__integratedSoak.socket?.movementIdle())));
+    if (idle.every(Boolean)) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  } while (Date.now() < deadline);
+  throw Error('Coach movement requests did not settle before eviction');
+}
+
 async function waitForDelivery(pages, matchId, revision, log) {
   await Promise.all(pages.map(async (page, index) => {
     const recipient = names[index];
@@ -74,13 +86,57 @@ export async function waitForVerification(pages, revision) {
     window.__integratedSoak.verifiedRevision >= revision, revision, { polling: 50, timeout: 15_000 })));
 }
 
+// Runs in the page. Only readiness flags leave the lobby, never team values or URLs.
+function lobbyState({ team, wait }) {
+  const observer = window.__integratedSoak;
+  const select = document.querySelector('[aria-label="Match preparation"] select');
+  const option = select && Array.from(select.options).find(item => item.value === team);
+  const state = {
+    connected: observer?.socket?.readyState === WebSocket.OPEN,
+    authenticated: observer?.authenticated === true,
+    dropdownEnabled: !!select && !select.matches(':disabled'),
+    teamPresent: !!option,
+    teamEnabled: !!option && !option.disabled,
+    selected: select?.value === team,
+  };
+  const ready = state.connected && state.authenticated && state.dropdownEnabled && state.teamEnabled;
+  return wait ? ready : { ...state, ready };
+}
+
+export async function prepareLobby(pages, teams, origin, log, timeout = 15_000) {
+  const coaches = pages.slice(0, 2);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const stages = ['navigation', 'navigation'];
+    // Finish both navigations before deciding to retry. Never repeat Create, Join or Start.
+    const results = await Promise.allSettled(coaches.map(async (page, index) => {
+      const team = teams[index];
+      const deadline = Date.now() + timeout;
+      const remaining = () => Math.max(1, deadline - Date.now());
+      await page.goto(`${origin}/play`, { timeout });
+      stages[index] = 'opponent';
+      await page.getByRole('button', { name: 'Human Opponent', exact: true }).click({ timeout: remaining() });
+      stages[index] = 'readiness';
+      const ready = await page.waitForFunction(lobbyState, { team, wait: true }, { polling: 50, timeout: remaining() });
+      await ready.dispose();
+      stages[index] = 'selection';
+      await page.getByRole('combobox', { name: /^Saved team/ }).selectOption(team, { timeout: remaining() });
+      stages[index] = 'verification';
+    }));
+    const states = await Promise.all(coaches.map((page, index) =>
+      page.evaluate(lobbyState, { team: teams[index] }).catch(() => ({ ready: false }))));
+    if (results.every(r => r.status === 'fulfilled') && states.every(s => s.ready && s.selected)) return;
+    for (const [index, state] of states.entries()) {
+      const result = results[index];
+      await log('lobby-failure', { recipient: names[index], attempt, stage: stages[index], ...state,
+        timeout: result.status === 'rejected' && result.reason?.name === 'TimeoutError' });
+    }
+  }
+  throw Error('Coach lobby did not become ready after two attempts');
+}
+
 export async function openMatch(pages, teams, purpose, origin, log) {
   const [home, away] = pages;
-  await Promise.all([home, away].map(async (page, index) => {
-    await page.goto(`${origin}/play`);
-    await page.getByRole('button', { name: 'Human Opponent', exact: true }).click();
-    await page.getByRole('combobox', { name: /^Saved team/ }).selectOption(teams[index]);
-  }));
+  await prepareLobby(pages, teams, origin, log);
   await home.getByRole('button', { name: 'Create game', exact: true }).click();
   const invitation = await home.getByRole('link', { name: 'Invitation link', exact: true }).getAttribute('href');
   await away.getByLabel('Invitation code', { exact: true }).fill(new URL(invitation, origin).searchParams.get('invite'));

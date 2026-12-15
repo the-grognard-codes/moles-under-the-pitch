@@ -89,7 +89,7 @@ bash tools/diagnostics/storage-gate/run.sh --restore-samples
 The runner creates a disposable loopback MariaDB Compose project with marker
 14. In the test JVM, two matches advance through both halves over authenticated
 V2 sockets using the existing Firebase SDK test double. The matches run one
-at a time. Every 12 committed
+at a time. Every 6 committed
 revisions in an active half, the workload checks the durable revision, evicts
 the match on the engine worker and checks that an authorized load reconstructs
 that revision. The report joins each attempt to its server timing by request ID.
@@ -104,9 +104,9 @@ node tools/diagnostics/storage-gate/restore-report.mjs <evidence-directory>
 ```
 
 The report records a budget miss as a measurement result and exits nonzero
-when evidence is incomplete. At least 100 qualifying restores across multiple
-matches are required, with at least 10 per half so the per-half p90 can differ
-from the maximum. The report leaves p99 empty for groups under 100 samples
+when evidence is incomplete. D29 requires native restore p99 ≤ 60 ms in each
+half. Collect at least 100 qualifying restores per half across multiple matches.
+The report leaves p99 empty for groups under 100 samples
 and reports their maximum separately. The focused check is one component
 of the [integrated soak tooling](../specs/integrated-format4-soak-harness.md).
 The browser/heap diagnostics and sustained acceptance workload have their own

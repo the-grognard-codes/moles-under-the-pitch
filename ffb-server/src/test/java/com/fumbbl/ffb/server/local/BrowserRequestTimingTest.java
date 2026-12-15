@@ -51,6 +51,26 @@ class BrowserRequestTimingTest {
 		if (previous == null) System.clearProperty("ffb.browser.timing"); else System.setProperty("ffb.browser.timing", previous);
 	}
 
+	@Test void attributesPreviewReconstructionOnlyToTheRequestedMatch() {
+		String prior = System.getProperty("ffb.soak.timing");
+		System.setProperty("ffb.soak.timing", "true");
+		try {
+			try (var work = timing.handling(timing.queued())) {
+				timing.selectRequest(new JsonObject().add("type", "movementPreview")
+					.add("requestId", "preview").add("matchId", MATCH));
+				timing.soakRestored("22345678-1234-1234-1234-123456789abc");
+				timing.soakRestored(MATCH);
+			}
+			JsonObject row = JsonObject.readFrom(lines.getFirst().substring("FFB_BROWSER_TIMING ".length()));
+			assertEquals("preview", row.getString("requestId", ""));
+			assertEquals("movementPreview", row.getString("requestType", ""));
+			assertEquals(1, row.getInt("nativeRestores", -1));
+			assertEquals(0.0, row.getDouble("recoveryRestoreMs", -1));
+		} finally {
+			if (prior == null) System.clearProperty("ffb.soak.timing"); else System.setProperty("ffb.soak.timing", prior);
+		}
+	}
+
 	@Test void disabledRequestsStillHaveBudgetAndInvalidOperationsEmitNothing() {
 		System.clearProperty("ffb.browser.timing");
 		assertNotNull(timing.queued());

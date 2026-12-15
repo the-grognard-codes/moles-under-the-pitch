@@ -63,22 +63,30 @@ export function installSoakObserver({ recipient }) {
   // pacing interval and no further decisions are made during preflight.
   setInterval(() => { if (candidate) verify(candidate.recorded, candidate.view); }, 2000);
   const NativeWebSocket = window.WebSocket;
+  const movement = type => ['movementPreview', 'movementRange', 'routePreview'].includes(type);
   window.WebSocket = class extends NativeWebSocket {
     #requests = new Map();
     #authenticationRequestId;
+    #lastMovement = -Infinity;
+    movementIdle() {
+      return this.readyState === NativeWebSocket.OPEN && performance.now() - this.#lastMovement >= 150
+        && !Array.from(this.#requests.values()).some(request => movement(request.type));
+    }
     constructor(...args) {
       super(...args);
       if (new URL(this.url).pathname !== '/browser/v2') return;
       state.socket = this;
       state.live = false;
+      state.authenticated = false;
       recovery = undefined;
       this.addEventListener('message', event => {
         let reply;
         try { reply = JSON.parse(event.data); } catch { return; }
         if (state.socket === this && this.#authenticationRequestId && reply.requestId === this.#authenticationRequestId) {
           this.#authenticationRequestId = undefined;
+          state.authenticated = reply.type === 'authentication' && reply.code === 'ACCEPTED';
           // A new document starts without a live baseline, including after a harness reload.
-          if (reply.type === 'authentication' && reply.code === 'ACCEPTED' && lastLive) {
+          if (state.authenticated && lastLive) {
             state.live = false;
             recovery = { matchId: lastLive.matchId, revision: lastLive.revision };
           }
@@ -86,6 +94,7 @@ export function installSoakObserver({ recipient }) {
         const request = this.#requests.get(reply.requestId);
         if (request) {
           this.#requests.delete(reply.requestId);
+          if (movement(request.type)) this.#lastMovement = performance.now();
           const fields = {
             requestId: reply.requestId, requestType: request.type, operation: request.operation,
             matchId: request.matchId ?? reply.matchId, code: reply.code,
@@ -134,6 +143,7 @@ export function installSoakObserver({ recipient }) {
         }
       });
       this.addEventListener('close', event => {
+        if (state.socket === this) state.authenticated = false;
         emit('disconnect', { matchId: state.view?.matchId, revision: state.view?.revision, code: event.code });
         for (const [id, request] of state.pending) {
           if (request.socket !== this) continue;
@@ -147,9 +157,11 @@ export function installSoakObserver({ recipient }) {
       try {
         const request = JSON.parse(raw);
         if (state.socket === this && request.type === 'authenticate') {
+          state.authenticated = false;
           this.#authenticationRequestId = request.requestId;
           recovery = undefined;
         } else if (state.socket === this && request.requestId) {
+          if (movement(request.type)) this.#lastMovement = performance.now();
           this.#requests.set(request.requestId, {
             type: request.type, operation: request.operation, matchId: request.matchId,
             at: performance.now(), seq: ++state.outgoing, repairBase: request.repairBase,

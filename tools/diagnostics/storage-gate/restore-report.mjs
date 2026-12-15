@@ -3,9 +3,8 @@ import { join } from 'node:path';
 import { measurementStatistics } from '../history-analysis.mjs';
 
 const timingPrefix = 'FFB_BROWSER_TIMING ';
-const sampleMinimum = 100;
-const perHalfMinimum = 10;
-const restoreBudgetMs = 60;
+const perHalfMinimum = 100;
+export const restoreBudgetMs = 60;
 
 function increment(counts, key) {
   counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -84,13 +83,13 @@ export function summarizeColdRestores(workload, timings, processSucceeded) {
     const native = distribution(rows, 'recoveryRestoreMs');
     return {
       half, native, worker: distribution(rows, 'handlingMs'), queue: distribution(rows, 'queueWaitMs'),
-      restoreBudget: native.count < perHalfMinimum ? 'insufficient' : (native.p90 <= restoreBudgetMs ? 'pass' : 'miss'),
+      restoreBudget: native.p99 == null ? 'insufficient' : (native.p99 <= restoreBudgetMs ? 'pass' : 'miss'),
     };
   });
   const matches = new Set(qualified.map(row => row.match));
   const complete = processSucceeded && workload.schemaMarker === 14 && workload.completed === true
     && new Set(workload.finishedMatches).size >= 2 && matches.size >= 2
-    && qualified.length >= sampleMinimum && byHalf.every(half => half.native.count >= perHalfMinimum);
+    && byHalf.every(half => half.native.count >= perHalfMinimum);
   return {
     complete, qualified: qualified.length, matches: matches.size, ...counts, byHalf,
     rejectionCodes: Object.fromEntries(rejectionCodes), configuration: workload.configuration ?? null,
@@ -122,8 +121,8 @@ function formatReport(result, revision) {
       `| ${half} | Queue wait | ${format(queue)} |`,
     ]),
     `| Both | Native restore | ${format(result.pooled)} |`, '',
-    ...result.byHalf.map(half => `Half ${half.half} native restore p90 ≤ ${restoreBudgetMs} ms: ${half.restoreBudget}.`), '',
-    `The per-half restore verdict requires at least ${perHalfMinimum} samples. p99 requires at least ${sampleMinimum} samples in its group.`, '',
+    ...result.byHalf.map(half => `Half ${half.half} native restore p99 ≤ ${restoreBudgetMs} ms — ${half.restoreBudget}.`), '',
+    `D29 requires at least ${perHalfMinimum} qualifying restores in each half. The pooled p99 is descriptive only.`, '',
   ].join('\n');
 }
 

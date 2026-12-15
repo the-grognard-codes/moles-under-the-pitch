@@ -8,11 +8,11 @@ import test from 'node:test';
 
 import { summarizeColdRestores } from './restore-report.mjs';
 
-function fixture(count = 100) {
+function fixture(count = 200) {
   const restoreAttempts = Array.from({ length: count }, (_, index) => {
     const match = index % 2 + 1;
     const revision = (index + 1) * 12;
-    const half = index < 50 ? 1 : 2;
+    const half = index < 100 ? 1 : 2;
     return {
       requestId: `soak-restore-${match}-${revision}`, match, half, expectedRevision: revision,
       active: true, evicted: true, reconstructed: true, outcome: 'accepted', revision, restoredHalf: half,
@@ -25,26 +25,31 @@ function fixture(count = 100) {
   return { workload: { schemaMarker: 14, completed: true, finishedMatches: [1, 2], restoreAttempts }, timings };
 }
 
-test('qualifies 100 cold loads across both halves and keeps queue wait separate', () => {
+test('qualifies 100 cold loads per half and keeps queue wait separate', () => {
   const { workload, timings } = fixture();
   const result = summarizeColdRestores(workload, timings, true);
   assert.equal(result.complete, true);
-  assert.equal(result.qualified, 100);
+  assert.equal(result.qualified, 200);
   assert.deepEqual(result.byHalf.map(({ native, worker, queue }) => [native.count, native.p99, native.max, worker.max, queue.max]),
-    [[50, null, 10, 20, 1], [50, null, 20, 40, 2]]);
+    [[100, 10, 10, 20, 1], [100, 20, 20, 40, 2]]);
   assert.equal(result.pooled.p99, 20);
 });
 
-test('a budget miss remains complete evidence', () => {
+test('each half uses its own p99 even when the p90 and pooled p99 pass', () => {
   const { workload, timings } = fixture();
-  for (const timing of timings.slice(50)) Object.assign(timing, { recoveryRestoreMs: 75, handlingMs: 100 });
+  for (const timing of timings.slice(0, 100)) Object.assign(timing, { recoveryRestoreMs: 60, handlingMs: 85 });
+  for (const timing of timings.slice(-2)) Object.assign(timing, { recoveryRestoreMs: 61, handlingMs: 90 });
   const result = summarizeColdRestores(workload, timings, true);
   assert.equal(result.complete, true);
+  assert.equal(result.byHalf[0].restoreBudget, 'pass');
+  assert.equal(result.pooled.p99, 60);
+  assert.equal(result.byHalf[1].native.p90, 20);
+  assert.equal(result.byHalf[1].native.p99, 61);
   assert.equal(result.byHalf[1].restoreBudget, 'miss');
 });
 
 test('invalid, duplicate, warm and failed loads cannot fill the sample minimum', () => {
-  const { workload, timings } = fixture(109);
+  const { workload, timings } = fixture(209);
   const attempts = workload.restoreAttempts;
   attempts.push({ ...attempts[0] });
   timings.push({ ...timings[1] });
@@ -59,7 +64,7 @@ test('invalid, duplicate, warm and failed loads cannot fill the sample minimum',
   timings[9].operation = 'concede';
   const result = summarizeColdRestores(workload, timings, true);
   assert.equal(result.complete, false);
-  assert.equal(result.qualified, 99);
+  assert.equal(result.qualified, 199);
   assert.equal(result.invalid, 7);
   assert.equal(result.warm, 1);
   assert.equal(result.rejected, 1);
@@ -78,14 +83,14 @@ test('requires both halves, marker 14, and a successful workload exit', () => {
   assert.equal(result.byHalf[1].restoreBudget, 'insufficient');
 });
 
-test('requires enough samples in each half to evaluate its p90', () => {
+test('requires enough samples in each half to evaluate its p99', () => {
   const { workload, timings } = fixture();
-  for (const attempt of workload.restoreAttempts.slice(0, 91)) Object.assign(attempt, { half: 1, restoredHalf: 1 });
+  for (const attempt of workload.restoreAttempts.slice(0, 101)) Object.assign(attempt, { half: 1, restoredHalf: 1 });
   const sparse = summarizeColdRestores(workload, timings, true);
-  assert.equal(sparse.qualified, 100);
+  assert.equal(sparse.qualified, 200);
   assert.equal(sparse.complete, false);
   assert.equal(sparse.byHalf[1].restoreBudget, 'insufficient');
-  Object.assign(workload.restoreAttempts[90], { half: 2, restoredHalf: 2 });
+  Object.assign(workload.restoreAttempts[100], { half: 2, restoredHalf: 2 });
   const sufficient = summarizeColdRestores(workload, timings, true);
   assert.equal(sufficient.complete, true);
   assert.equal(sufficient.byHalf[1].restoreBudget, 'pass');
@@ -96,7 +101,7 @@ test('accepted loads need a correlated timing with nonzero reconstruction', () =
   timings.shift();
   timings[0].recoveryRestoreMs = 0;
   const result = summarizeColdRestores(workload, timings, true);
-  assert.equal(result.qualified, 98);
+  assert.equal(result.qualified, 198);
   assert.equal(result.invalid, 2);
   assert.equal(result.warm, 0);
 });
@@ -131,7 +136,7 @@ test('writes incomplete reports for malformed input when invoked through a direc
   processResult = run();
   assert.equal(processResult.status, 1, processResult.stderr);
   report = readReport();
-  assert.equal(report.qualified, 100);
+  assert.equal(report.qualified, 200);
   assert.equal(report.malformedTimingLines, 1);
   assert.equal(report.complete, false);
 });
