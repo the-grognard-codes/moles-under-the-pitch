@@ -5,7 +5,7 @@ import { matchWindowHeight } from './match-window-size.ts';
 import type { MatchWindowSize } from './match-window-size.ts';
 
 const obstacles = '.live-resources, .live-resource-counts, .live-chess-clock, .clock-end-turn, .coach-score-center, .game-menu-trigger, .live-camera-controls, .match-menu-triggers, .match-debug-toggle, .drive-phase-tracker';
-const measuredContent = `.live-dugout, .match-history header, ${obstacles}`;
+const measuredContent = `.live-dugout, .match-history header, .match-chat-hint, .match-chat .match-log-history, ${obstacles}`;
 const dockStructure = `.match-history, ${measuredContent}`;
 
 // Measure actual HUD bounds so font size, resource wrapping and browser zoom
@@ -50,7 +50,13 @@ export function useMatchHistoryDock(ref: RefObject<HTMLDivElement | null>, enabl
           + parseFloat(panelStyle.paddingTop) + parseFloat(panelStyle.paddingBottom)
           + parseFloat(panelStyle.borderTopWidth) + parseFloat(panelStyle.borderBottomWidth);
         const available = bounds.bottom - bottom - top - (dugoutBounds ? dugoutBounds.height + gap : 0);
-        set(`${subject}-panel-height`, matchWindowHeight(size, headerHeight, baseline, available));
+        // On phones the history controls and compose hint can each wrap to two lines.
+        // Reserve a readable message below them, within the existing obstacle limit.
+        const pager = subject === 'chat' && panel.querySelector('.match-log-history');
+        const hint = panel.querySelector('.match-chat-hint');
+        const preferred = pager ? Math.max(baseline, headerHeight + pager.getBoundingClientRect().height
+          + (hint?.getBoundingClientRect().height ?? 0) + 48) : baseline;
+        set(`${subject}-panel-height`, matchWindowHeight(size, headerHeight, preferred, available));
       }
     };
     const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); };
@@ -60,7 +66,7 @@ export function useMatchHistoryDock(ref: RefObject<HTMLDivElement | null>, enabl
       for (const element of observed) {
         if (element !== host && !host.contains(element)) { observer.unobserve(element); observed.delete(element); }
       }
-      for (const element of [host, ...host.querySelectorAll(`.live-dugout, .match-history header, ${obstacles}`)]) {
+      for (const element of [host, ...host.querySelectorAll(measuredContent)]) {
         if (!observed.has(element)) { observer.observe(element); observed.add(element); }
       }
       schedule();

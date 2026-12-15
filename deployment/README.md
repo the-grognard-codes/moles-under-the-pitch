@@ -4,6 +4,10 @@ Use `dev-local`, `dev-remote`, or `prod` explicitly when requesting work in chat
 Specify whether the request is to build only or to build and deploy. Run the CLI
 commands below from the repository root.
 
+The remote commands publish **Firebase Hosting only**. For the paired format-4
+release, follow the [hosted upgrade procedure](game-service/hosted-upgrade.md)
+first. The native server must pass health checks before Hosting changes.
+
 The project CLI requires an explicit environment. DEV targets run the complete
 browser suite locally; PROD runs the same suite on GitHub before deployment.
 

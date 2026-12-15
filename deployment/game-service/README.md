@@ -1,6 +1,7 @@
 # Isolated game-service deployment
 
-For the new authoritative marker-6 `/browser/v2` runtime, see the
+For current schema 14 deployments follow the [hosted upgrade procedure](hosted-upgrade.md).
+The native profile name retains the original marker-6 naming. For nginx see the
 [DEV nginx handoff](proxy/README.md). The installer below is retained
 for the older `/session/v1` service; it must not be used to deploy v2 or replace
 its database. DEV now runs nginx and the native v2 service; its paired Hosting
