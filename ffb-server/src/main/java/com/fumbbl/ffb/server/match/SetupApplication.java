@@ -250,6 +250,8 @@ public final class SetupApplication {
 		lastAccess.put(id, clock.millis());
 		residentSizes.put(id, size);
 		restoredSessions++;
+		// A preview can repopulate an evicted match before the explicit soak load.
+		timing.soakRestored(id);
 		if (session.needsHumanDecisionClockUpdate()) compactClockChecks.add(id);
 		return session;
 	}
@@ -284,7 +286,6 @@ public final class SetupApplication {
 				if (state != null && state.incompatible())
 					return compactRetainedRequest(document, state, role, actor, request, fingerprint, now);
 				installCompact(id, state);
-				timing.soakRestored();
 			}
 		}
 		CompactMatchStore.Receipt previous = read ? null : compactStore.receipt(id, actor, key);

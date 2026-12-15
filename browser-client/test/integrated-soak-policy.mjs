@@ -1,3 +1,15 @@
+// Only a verified warm load is retryable. Each attempt evicts afresh at the same revision.
+export async function preflightRestore(restore, classify, log) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const proof = await restore();
+    const verdict = await classify(proof);
+    await log('preflight-load', { attempt, requestId: proof.requestId, verdict });
+    if (verdict === 'cold') return proof;
+    if (verdict !== 'warm') throw Error('Unverified preflight restore: ' + verdict);
+  }
+  throw Error('All three preflight loads were warm');
+}
+
 // Reserve time to join all five pages, advance gameplay and verify the transcript.
 export function canStartNextMatch(deadline, now) {
   return deadline - now > 30_000;

@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkContainer, histogram, parseTimings, withCleanup } from './collect.mjs';
-import { markdown, preflight, summarize } from './report.mjs';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { checkContainer, histogram, parseTimings, readTimings, withCleanup } from './collect.mjs';
+import { markdown, preflight, preflightLoad, summarize } from './report.mjs';
 
 test('failed census records its stage without masking the original workload failure', async () => {
   const metadata = {};
@@ -25,7 +28,8 @@ test('teardown and password failures still attempt the other password and report
   assert.deepEqual(metadata.cleanupFailures, ['teardown', 'dbPassword']);
 });
 
-function fixture(n = 100) {
+function fixture(n = 200) {
+  const restoresPerMatchHalf = Math.ceil(n / 4);
   const meta = { mode: 'sustained', minutes: 15, healthy: true, preflight: true, exited: true,
     schemaMarker: 14, format: 4, restarts: 0, oom: false, dumpBytes: 42 };
   const events = [], timings = [], records = [];
@@ -50,8 +54,8 @@ function fixture(n = 100) {
         requestType: 'setup', code: 'ACCEPTED', queueWaitMs: 1, handlingMs: 87 };
       timings.push({ ...base, operation: 'action', durableRevision: revision, keyframe, duplicate: false,
         checkpointMs: 71, snapshotBytes: 100, coachDeliveries: 2, spectatorDeliveries: 3,
-        projectionDeliveryMs: 3, fullTime: revision === 120, tailRecords: 32, tailBytes: 65536 });
-      if (revision === 0 || revision === 120 || (match === 1 ? revision > 50 : revision <= 60)
+        liveDeliveryMs: 3, projectionDeliveryMs: 31, coachOfferMs: 15, publicationMs: 29, fullTime: revision === 120, tailRecords: 32, tailBytes: 65536 });
+      if (revision === 0 || revision === 120 || (revision - 1) % 60 >= restoresPerMatchHalf
         || events.filter(e => e.event === 'restoreAttempt').length >= n) continue;
       const requestId = 'soak-restore-' + match + '-' + revision;
       event('restoreAttempt', { requestId, match, matchId, expectedRevision: revision,
@@ -74,13 +78,44 @@ test('collector requires healthy dedicated containers, 50 ranked classes and int
   assert.throws(() => parseTimings('FFB_BROWSER_TIMING {'));
 });
 
+test('a live timing read waits for a complete line and final reads reject damaged JSON', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'soak-capture-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const log = join(dir, 'server.log');
+  writeFileSync(log, 'FFB_BROWSER_TIMING {"n":1}\nFFB_BROWSER_TIMING {"n":');
+  assert.deepEqual(readTimings(dir, { live: true }), [{ n: 1 }]);
+  assert.throws(() => readTimings(dir));
+  appendFileSync(log, '2}\n');
+  assert.deepEqual(readTimings(dir), [{ n: 1 }, { n: 2 }]);
+});
+
+test('lost server timings fail coverage even when enough cold samples remain', () => {
+  const args = fixture(204);
+  const [, events, timings] = args;
+  for (const matchId of ['private-1', 'private-2'])
+    events.push({ event: 'completed', matchId, wall: new Date(500).toISOString() });
+  for (const operation of ['action', 'load'])
+    timings.splice(timings.findIndex(t => t.operation === operation && t.revision === (operation === 'load' ? 1 : 120)), 1);
+  const result = summarize(...args);
+  assert.equal(result.restores.qualified, 203);
+  assert.deepEqual(result.restores.byHalf.map(h => h.native.count), [101, 102]);
+  assert.equal(result.restores.invalid, 0);
+  assert.equal(result.missingLoads, 1);
+  assert.equal(result.missingRevisions, 1);
+  assert.equal(result.missingFinishes, 1);
+  assert.equal(result.checks.telemetry, false);
+  assert.equal(result.complete, false);
+  assert.match(markdown(result, args[0]), /browser 2, server-confirmed 1/);
+  assert.doesNotMatch(markdown(result, args[0]), /private-|soak-restore/);
+});
+
 test('complete evidence keeps budget misses, insufficient groups and private details separate', () => {
   const args = fixture();
   assert.ok(preflight(args[1], args[2]));
   assert.equal(preflight(args[1].filter(e => e.event !== 'diagnostics'), args[2]), false);
   const result = summarize(...args);
   assert.equal(result.complete, true);
-  assert.equal(result.restores.qualified, 100);
+  assert.equal(result.restores.qualified, 200);
   assert.equal(result.clientRecoveries, 0);
   assert.equal(result.metrics[0].status, 'miss');
   assert.equal(result.metrics.at(-1).status, 'insufficient');
@@ -88,8 +123,63 @@ test('complete evidence keeps budget misses, insufficient groups and private det
   assert.doesNotMatch(markdown(result, args[0]), /private-|soak-restore/);
 });
 
-test('99, duplicate timing, wrong match, warm and missing eviction cannot qualify', () => {
-  assert.equal(summarize(...fixture(99)).complete, false);
+test('only liveDeliveryMs determines the five-recipient p99 verdict', () => {
+  const args = fixture();
+  for (const t of args[2].filter(t => t.operation === 'action')) {
+    t.liveDeliveryMs = t.half === 1 ? 5 : 6;
+    if (t.half === 2) t.projectionDeliveryMs = 1;
+  }
+  const result = summarize(...args);
+  assert.deepEqual(result.metrics.filter(m => m.name === 'Five deliveries').map(m => [m.p99, m.status]),
+    [[5, 'pass'], [6, 'miss']]);
+  for (const name of ['Coach offer', 'Publication', 'Broad projection and delivery'])
+    assert.equal(result.metrics.find(m => m.name === name).status, 'observed');
+});
+
+test('a missing live timer invalidates its half even with enough other deliveries', () => {
+  const args = fixture();
+  delete args[2].find(t => t.operation === 'action' && t.revision === 1).liveDeliveryMs;
+  const result = summarize(...args);
+  assert.equal(result.missingLiveTimers, 1);
+  assert.equal(result.checks.telemetry, false);
+  assert.deepEqual(result.metrics.filter(m => m.name === 'Five deliveries').map(m => m.status),
+    ['insufficient', 'pass']);
+});
+
+test('smoke can finish with insufficient per-half restore evidence', () => {
+  const args = fixture(199);
+  args[0].mode = 'smoke';
+  const result = summarize(...args);
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.metrics.filter(m => m.name === 'Native restore').map(m => [m.percentile, m.budget, m.status]),
+    [['p99', 60, 'pass'], ['p99', 60, 'insufficient']]);
+});
+
+test('a competing preview cannot qualify the warm load, but a fresh cold attempt can', () => {
+  const [, events, timings] = fixture(1);
+  const attempt = events.find(e => e.event === 'restoreAttempt');
+  const load = timings.find(t => t.operation === 'load');
+  const retry = { ...attempt, requestId: 'retry' };
+  const cold = { ...load, requestId: retry.requestId };
+  timings.push({ ...load, requestId: 'preview', requestType: 'movementPreview', operation: 'read' });
+  Object.assign(load, { nativeRestores: 0, recoveryRestoreMs: 0 });
+  assert.equal(preflightLoad(attempt, timings), 'warm');
+  assert.equal(preflight(events, timings), false);
+  assert.equal(preflightLoad(retry, timings), 'missing');
+  for (const patch of [{ half: 2 }, { revision: 99 }, { matchId: 'other' }, { nativeRestores: 0 },
+    { recoveryRestoreMs: 0 }, { requestType: 'movementPreview' }, { code: 'REJECTED' }])
+    assert.equal(preflightLoad(retry, [{ ...cold, ...patch }]), 'invalid');
+  assert.equal(preflightLoad(retry, [cold, cold]), 'invalid');
+  assert.equal(preflightLoad({ ...attempt, evicted: false }, timings), 'invalid');
+  events.push(retry);
+  timings.push(cold);
+  assert.equal(preflightLoad(attempt, timings), 'warm');
+  assert.equal(preflightLoad(retry, timings), 'cold');
+  assert.equal(preflight(events, timings), true);
+});
+
+test('99 in one half, duplicate timing, wrong match, warm and missing eviction cannot qualify', () => {
+  assert.equal(summarize(...fixture(199)).complete, false);
   for (const mutate of [
     (a,t,all) => all.push(t), (a,t) => { t.matchId = 'other'; },
     (a,t) => { t.nativeRestores = 0; t.recoveryRestoreMs = 0; },

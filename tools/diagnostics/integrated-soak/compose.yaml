@@ -12,10 +12,19 @@ services:
       args: { MAVEN_FLAGS: -DskipTests }
     working_dir: /out
     user: "10001:10001"
-    entrypoint: [java, -Xmx768m, -Xms128m, -XX:+ExitOnOutOfMemoryError, -cp, "FantasyFootballServer.jar:lib/*:/source/ffb-server/target/test-classes", com.fumbbl.ffb.server.local.IntegratedSoakServerMain, /config/server.ini]
+    # Keep Java as PID 1 for jcmd. Write from startup without depending on Docker log retention.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - >-
+        exec java -Xmx768m -Xms128m -XX:+ExitOnOutOfMemoryError
+        -cp "FantasyFootballServer.jar:lib/*:/source/ffb-server/target/test-classes"
+        com.fumbbl.ffb.server.local.IntegratedSoakServerMain /config/server.ini
+        >>/soak-server.log 2>&1
     environment:
       JAVA_TOOL_OPTIONS: "-Dffb.browser.timing=true -Dffb.soak.control=/soak-control"
     volumes:
+      - ${SOAK_DIR:?}/server.log:/soak-server.log
       - ${SOAK_DIR:?}/control:/soak-control
       - ${SOAK_DIR:?}/heap:/heap
       - ${SOAK_DIR:?}/backup:/data/backup
