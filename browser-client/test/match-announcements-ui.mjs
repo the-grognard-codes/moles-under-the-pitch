@@ -466,7 +466,7 @@ try {
   await page.getByRole('checkbox', { name: 'Start of turn', exact: true }).check();
   await page.keyboard.press('Escape');
   await page.clock.resume();
-  const output = process.env.MATCH_ANNOUNCEMENTS_EVIDENCE_DIR ?? fileURLToPath(new URL('../../.notes/art-preview/match-announcements/', import.meta.url));
+  const output = process.env.MATCH_ANNOUNCEMENTS_EVIDENCE_DIR ?? fileURLToPath(new URL('../test-output/match-announcements/', import.meta.url));
   mkdirSync(output, { recursive: true });
   for (const width of [1440, 390]) for (const kind of ['turnover', 'touchdown', 'turnStart']) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });

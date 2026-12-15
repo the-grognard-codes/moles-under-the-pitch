@@ -303,8 +303,9 @@ try {
       await current.locator('.live-pitch-scene').waitFor();
       await outline.waitFor();
       assert.match(await current.getByRole('status', { name: 'Current game step' }).textContent(), /Selected 1 of 1/);
-      await mkdir(new URL('../../.notes/kickoff-review/', import.meta.url), { recursive: true });
-      await current.screenshot({ path: fileURLToPath(new URL('../../.notes/kickoff-review/selection.png', import.meta.url)) });
+      const output = new URL('../test-output/kickoff-review/', import.meta.url);
+      await mkdir(output, { recursive: true });
+      await current.screenshot({ path: fileURLToPath(new URL('selection.png', output)) });
     }
     assert.equal(await current.locator('.kickoff-command').count(), 0, 'No kickoff instruction panel');
     assert.equal(await current.locator('.match-command-bar').isVisible(), false, 'Empty command box is hidden');

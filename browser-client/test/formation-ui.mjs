@@ -12,7 +12,7 @@ await server.listen();
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
   || (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : undefined) });
 const draft = { players: Array.from({ length: 12 }, (_, index) => ({ jerseyNumber: index + 1 })) };
-const evidence = fileURLToPath(new URL('../../.notes/deployment-formations-evidence/', import.meta.url));
+const evidence = fileURLToPath(new URL('../test-output/deployment-formations/', import.meta.url));
 await mkdir(evidence, { recursive: true });
 try {
   for (const touch of [false, true]) {
