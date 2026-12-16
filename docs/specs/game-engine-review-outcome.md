@@ -8,10 +8,16 @@ configuration diagram and dependencies for all nine children of the
 
 ## Reproduce the report
 
-Use a full clone containing both revisions, Git and Node 26. From the checkout
-root run the [diagnostic](../../tools/diagnostics/engine-review/report.mjs)
-with the **end revision first** and the exclusive churn start second.
-No build, npm install, credentials, database or running service is needed.
+Use Git, Node 26 and a full clone containing the measurement history and
+[the diagnostic at 0b49146c5](https://github.com/the-grognard-codes/moles-under-the-pitch/tree/0b49146c5ae4145d0bbf00ee7a33b7138563e49e/tools/diagnostics/engine-review).
+The reviewed source predates the diagnostic. To reproduce these numbers after
+the area map changes, use a checkout of that tool revision. If the commit
+is absent after a squash merge, `git fetch origin refs/pull/794/head` brings
+in the history of [the baseline PR](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/794).
+The original map has SHA-256 `2a79975dfc80b0c1764fc763dee3144d944479a5ce6215fdb23e46525017c61c`.
+From the checkout root run the [diagnostic](../../tools/diagnostics/engine-review/report.mjs)
+with the **end revision first** and the exclusive churn start second. No build,
+npm install, credentials, database or running service is needed.
 
 ```sh
 node tools/diagnostics/engine-review/report.mjs c8aa8a009 8cf0d5f5a
@@ -163,8 +169,12 @@ production source counted from its first line through the end of the blob.
   Tool versions appear in the output, so the hash is specific to that environment.
 - Independent `git rev-list --count` checks agreed on all 1,908 paths.
   `git grep` reproduced the exact 45-file set, 13,687 production imports and
-  717 annotations. Inspected the seven Step types, timing imports, hooks and
-  five hotspot lengths against the pinned blobs. Example spot checks follow.
+  717 annotations. A clean checkout gave the same JSON hash and stayed clean.
+  An independent pass over the import lines matched all source locations and
+  targets. Rebuilding the graphs from those imports with the same area map
+  and checking reachability on the reversed graphs confirmed every edge weight
+  and cyclic group. We also checked the Step types, timing imports, hooks and
+  hotspot lengths against the pinned blobs. Example spot checks follow.
 
 ```sh
 git grep -n -F '.bb2025.' c8aa8a009 -- 'ffb-common/src/main/java/*.java' 'ffb-server/src/main/java/*.java' ':!**/bb2025/**'
@@ -177,6 +187,26 @@ git rev-list --count 8cf0d5f5a..c8aa8a009 -- ffb-server/src/main/java/com/fumbbl
   handling, scopes, cycles, ambiguous imports, line endings, path moves and a
   reversed range. The diagram matched the map and rendered with ten nodes and
   nine links in headless Chromium.
-- The [next investigations](game-engine-review-adr.md#scope-and-deliverables)
-  use these measurements as starting evidence. No production code, permissions,
-  CI gates, accepted ADRs or rollout instructions changed. The map stays open.
+
+### Project checks
+
+The local checks used the product sources at `c8aa8a009` on Windows 11.
+
+| Check | Result |
+| --- | --- |
+| `./tools/target-build.ps1 verify` with Temurin 21.0.11 and Maven 3.9.9 | All four modules built. 1,199 tests passed, 13 opt-in database, runtime and diagnostic cases skipped. |
+| Static delivery | 32 asset tests, the BB2025 source audit, 672 browser units and 13 site tests passed. Both local Hosting artifacts passed verification. The Windows checkout needed LF regeneration of the jigsaw catalog. Its bytes then matched the Git blob. |
+| `npm run test:browser --prefix site` | All 44 hosted cases across 13 suites and all 76 interaction runners passed, including skill prompts. |
+
+The [first hosted browser shard](https://github.com/the-grognard-codes/moles-under-the-pitch/actions/runs/49908383997/job/153815136160)
+on `0b49146c5` reported overlap between the Sidestep prompt and its player at
+[skill-prompts-ui.mjs:225](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/browser-client/test/skill-prompts-ui.mjs#L220-L225).
+The local run did not reproduce it. This review changes neither the browser
+nor that assertion. Check the [current PR results](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/794/checks)
+for the merge candidate.
+
+### Handoff
+
+The [next investigations](game-engine-review-adr.md#scope-and-deliverables)
+use these measurements as starting evidence. No production code, permissions,
+CI gates, accepted ADRs or rollout instructions changed. The map stays open.
