@@ -8,9 +8,11 @@ purposes live in [Readme.md](../../Readme.md); vocabulary lives in
 ## Foundations
 
 - [ADR 0010](../adr/0010-java-backend.md) retains the Java rules engine. Java 21 is the sole build and runtime baseline.
-- [ADR 0011](../adr/0011-browser-stack.md) selects TypeScript, React and Vite. Its amendments select DOM/SVG for the pitch used in [ADR 0003](../adr/0003-coach-oriented-angled-pitch.md), and that selection has been final since 2026-11-23.
+- [ADR 0011](../adr/0011-browser-stack.md) selects TypeScript, React and Vite, with DOM/SVG for the pitch described in [ADR 0003](../adr/0003-coach-oriented-angled-pitch.md).
 - [ADR 0012](../adr/0012-versioned-browser-protocol.md) defines the versioned JSON/WebSocket boundary. V2 is the sole browser runtime.
-- [ADR 0013](../adr/0013-application-seams.md) keeps application services around the BB2025 engine. Its dated follow-ups link the publication, persistence and worker decisions.
+- [ADR 0013](../adr/0013-application-seams.md) keeps application services around the BB2025 engine, and links the publication, persistence and worker decisions.
+
+Each ADR's body states the current decision. Its history is under `Changes` at the bottom.
 
 The [long-term hosting and operating-cost decision](../../.notes/overhaul-analysis/04-technology-and-decisions.md#adr-005-hosting-and-operating-cost) remains deferred. The [deployment guide](../../deployment/README.md) documents current Firebase Hosting and the separate game-server deployment.
 
@@ -53,7 +55,7 @@ canonical art synced into the browser by `npm run assets:sync`.
   or turnover before raising dependent cleanup decisions. Live clients present
   the splash before those decisions, independently of engine progression.
   [ADR 0007](../adr/0007-server-owned-turn-sequence-presentation.md) defines
-  the markers and the remaining implementation work. They are stored in match
+  the markers and the remaining presentation work. They are stored in match
   records, in format 4 ([ADR 0014](../adr/0014-match-state-records-and-live-sync.md)).
 
 - **Server is authoritative.** Browser input selects among server-offered
@@ -61,7 +63,7 @@ canonical art synced into the browser by `npm run assets:sync`.
   or changes native rules (see the `GameState` observer comments).
 - **One engine worker, bounded dependencies.** Preserve worker ownership, the
   2,000 ms whole-request ceiling, and the narrow local-logging allowance
-  ([ADR 0006](../adr/0006-single-engine-worker.md)); implementation gaps remain tracked there.
+  ([ADR 0006](../adr/0006-single-engine-worker.md)).
 - **One durable boundary per action.** One transaction commits an action, its
   outcomes and the new match state together, and the action is accepted and
   published only after it. Exact retries return the recorded outcome and append

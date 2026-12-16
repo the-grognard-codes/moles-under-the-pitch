@@ -1,8 +1,8 @@
 # MUTP development roadmap
 
-Date: 2026-12-13. Status: draft for maintainer review.
+Date: 2026-12-13, updated 2026-12-15. Status: draft for maintainer review.
 
-This roadmap orders the major work after the match state overhaul (#611). It sets direction and order, not dates. Each stage becomes one or more specs and tickets under [the feature template](agents/feature-template.md) when it starts. BB2025 is the only ruleset throughout.
+This roadmap orders the major work after the match state overhaul (#611), which is complete. It sets direction and order, not dates. Each stage becomes one or more specs and tickets under [the feature template](agents/feature-template.md) when it starts. BB2025 is the only ruleset throughout.
 
 ## Principles
 
@@ -15,7 +15,7 @@ This roadmap orders the major work after the match state overhaul (#611). It set
 
 | Lane | Order |
 |---|---|
-| Engine | 0. Close #611 → 1. Engine separation (#550) → fixes found by the soak |
+| Engine | 0. Match state overhaul (#611), complete → Hosted rollout (#776, then #777) and 1. Engine separation (#550) |
 | Presentation and content | 2. 3D spike and ADR → 3. Old World Classic complete → 4. All teams → 5. Inducements and star players → 6. League teams and match summary → 7. Full 3D view |
 | Computer coach | C1. Harness integration → C2. Replay pilot → C3. Imitation baseline → C4. Decision coverage → C5. Reinforcement learning → C6. Tiers and human calibration |
 
@@ -23,16 +23,21 @@ Stages 5 and 6 also need engine work, and they start after stage 1 so the new ru
 
 ## Engine lane
 
-### 0. Close the match state overhaul (#611)
+### 0. Match state overhaul (#611): complete
 
-- **Goal:** prove format-4 storage under a sustained soak, then close #611.
+- **Result:** every match uses format-4 storage, and #611, #651 and #682 are closed.
+- **Soak:** every budget passed in the second run, after the first run's worker misses were traced to Firebase lookups and fixed (#772, #773). The [soak report](reviews/2026-12-15-integrated-format4-soak.md) covers both runs and their limits.
+- **Restore target:** the maintainer approved p99 ≤ 60 ms in each half (decision 29).
+- **Full cache:** the [storage gate](specs/match-state-sync-19a-outcome.md) finished a long match with all 32 resident slots occupied.
+
+### Hosted rollout of format 4 (#776, then #777)
+
+- **Goal:** move hosted DEV, and then production, to format-4 storage.
 - **Work:**
-  - Run the #682 soak with [the integrated format-4 runbook](operations/integrated-format4-soak.md), with at least 100 restore samples.
-  - Commit the sanitized report.
-  - The maintainer approves the restore p99 target (decision 29).
-  - File a ticket for each budget miss. The 15-minute smoke run in #768 missed healthy worker p99 and five-recipient delivery p99.
-  - Confirm the full-cache memory case carried over from #548.
-- **Exit:** #682, #651 and #611 are closed.
+  - Upgrade DEV with the [hosted upgrade procedure](../deployment/game-service/hosted-upgrade.md), and validate it there (#776).
+  - Repeat on production after DEV passes (#777).
+- **Note:** the upgrade clears existing matches on that environment. Upgrade the game server before deploying the new browser client.
+- **Exit:** #776 and #777 are closed.
 
 ### 1. Engine separation (#550)
 
@@ -44,7 +49,6 @@ Stages 5 and 6 also need engine work, and they start after stage 1 so the new ru
   - Deliver the refactoring slices in the order the ADR sets.
 - **Safety net:** match records and the #765 soak harness serve as golden transcripts, alongside `ffb-statetest`.
 - **Exit:** the ADR is accepted, its slices are merged, and an architecture test rejects `bb2025` references from shared packages.
-- **After it:** fix any soak misses that #682 ticketed, if stage 0 hasn't already done so.
 
 ## Presentation and content lane
 
@@ -64,7 +68,7 @@ Stages 5 and 6 also need engine work, and they start after stage 1 so the new ru
   - Which renderer and model format to use.
   - Cost per position for model, rig, animation and team colours, compared with a full sprite set.
   - How assets load and are cached, given the size of the downloads.
-- **Exit:** an accepted ADR records the decision. If it chooses 3D, it supersedes ADR 0003's DOM/SVG renderer decision for the perspective view.
+- **Exit:** an accepted ADR records the decision. If it chooses 3D, ADRs 0003 and 0011 change in the same PR, because they set DOM/SVG as the renderer.
 
 ### 3. Old World Classic complete
 

@@ -28,15 +28,28 @@ they help a reviewer assess the trade-off.
 - You may edit an accepted ADR in place, even when the governing decision
   changes. Keep its number, original acceptance date and approval evidence.
   A change does not require a replacement ADR.
-- Track every edit. Link to `[Changes](#changes)` near the decision's status
-  and append a chronological entry at the end of the ADR. Give each entry an
-  ISO 8601 timestamp with a time zone and cite the approval or evidence with
-  a link. Identify each affected passage, its previous decision, what changed
-  and why. Keep earlier entries intact.
+- **The body states only the current decision.** Rewrite the affected passages
+  so that a reader needs nothing else to know what applies today. Don't add
+  amendment notes, dated updates, superseded rules or comparisons with earlier
+  behavior there. Once a control is built, describe it as built, and remove
+  its implementation plan.
+- **Everything earlier goes under Changes,** the last section of the ADR. Link
+  to `[Changes](#changes)` from the status line and append a chronological
+  entry for every edit. Each entry has an ISO 8601 timestamp with a time zone,
+  the affected passage, what changed, the previous decision or value, why it
+  changed, and a link to the approval or evidence. Quote a previous rule when
+  its wording matters. Link a longer previous text by commit permalink.
+- Keep earlier entries intact. When an older change is recorded after the fact,
+  use its recorded commit or comment time. If only the date is known, give only
+  the date.
+- Keep linked headings when you edit, or update the links to them.
+- A superseded ADR names its successor in the status line, says not to use it
+  for current work, and keeps its text under a `Retired decision` heading.
 - A retired decision without a successor may be marked `deprecated`.
-- When promoting a previously accepted decision, retain its original body,
-  acceptance date and evidence. Label the promotion issue and request separately.
-  Follow [the domain documentation layout](domain.md).
+- When promoting a previously accepted decision, state what applies today in the
+  body. Retain its acceptance date and evidence, and put its original text or a
+  permalink to it under Changes. Label the promotion issue and request
+  separately. Follow [the domain documentation layout](domain.md).
 - Keep implementation tickets and their validation separate from the decision.
   Acceptance of a policy does not close its known compliance gaps.
 
@@ -124,8 +137,8 @@ Request: <spec link>
 
 ## Consequences and known gaps
 
-<Benefits, costs, residual risks, and mitigation tickets. Clearly identify
-which controls already exist and which remain to be implemented.>
+<Benefits, costs, residual risks, and mitigation tickets. List only the controls
+that remain to be implemented, and remove each one when it is built.>
 
 ## Revisit conditions
 
@@ -133,13 +146,16 @@ which controls already exist and which remain to be implemented.>
 
 ## Changes
 
-### <YYYY-MM-DDTHH:MM:SSZ> — <affected sections>
+### <YYYY-MM-DDTHH:MM:SSZ> — <affected passage>
 
-Previously, <previous decision>. We changed <specific rule or text> because
-<reason>. See [approval or evidence](<URL>).
+- **Changed:** <the rule or text that now applies>
+- **Previously:** <the previous decision or value>
+- **Why:** <reason>
+- **Source:** [approval or evidence](<URL>)
 ```
 
 Omit Changes until the first edit to an accepted decision.
 Upon acceptance, replace the proposed status with the approval date and link to
-the maintainer's acceptance. Omit optional sections if the opening paragraph
+the maintainer's acceptance. After an edit, the status line also gives the date
+of the last change and links to Changes. Omit optional sections if the opening paragraph
 fully explains a small decision.
