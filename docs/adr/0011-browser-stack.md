@@ -1,35 +1,59 @@
 # Build the browser client with TypeScript, React and Vite
 
-Status: accepted by the owner on 2026-09-06. [Acceptance and source](../../.notes/overhaul-analysis/04-technology-and-decisions.md#adr-002-typescript-react-dom-interface-pixijs-board-vite) · [September 6 revision](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/120dd9953a71d7b0bff031c751feffae7f55b5f8/.notes/overhaul-analysis/04-technology-and-decisions.md#adr-002-typescript-react-dom-interface-pixijs-board-vite)
+Status: accepted by the owner on 2026-09-06. Last changed on 2026-11-24. See [Changes](#changes).
+Sources: [acceptance](../../.notes/overhaul-analysis/04-technology-and-decisions.md#adr-002-typescript-react-dom-interface-pixijs-board-vite) · [founding ADR consolidation](../specs/adr-founding-records.md) · [#610](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/610)
 
-Promotion issue: [#610](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/610)
+The browser client uses TypeScript, React and Vite, and draws the pitch with DOM and SVG.
 
-Promotion request: [Founding ADR consolidation](../specs/adr-founding-records.md)
+## Decision
 
-DOM/SVG replaced the original PixiJS pitch choice. See [amendments and follow-up](#amendments-and-follow-up).
+- **Code and interface:** TypeScript for browser code, React for forms, panels and roster editing, and CSS for layout. React was chosen for maintainability, because its component and state model fits the roster builder and panels.
+- **Pitch:** DOM/SVG. [ADR 0003](0003-coach-oriented-angled-pitch.md) defines the camera and targeting. Rendering stays behind a small board-view interface and never owns rules or connection state.
+- **Tooling:** Vite on a supported Node release line. Node is not a game-server process.
 
-## Original decision, 2026-09-06
+[`package.json`](../../browser-client/package.json) holds the exact versions.
 
-Decision status: **accepted**, including React. The subsequent Svelte comparison did not change this selection.
+## Alternatives considered for the pitch
 
-**Proposed:** TypeScript for browser code, React for forms/panels/roster editing, CSS for layout, and PixiJS 8 with WebGL for the 2D board. Keep rendering behind a small board-view interface so it does not own rules or connection state. React and Pixi must not both independently mutate gameplay state.
+| Renderer | Strength | Why not |
+| --- | --- | --- |
+| PixiJS | Sprite and overlay scene graph with GPU rendering | The original choice. DOM/SVG passed the same review and live-match acceptance without a second renderer. Pixi needs a WebGL failure path and separate accessibility work. |
+| Phaser | Integrated 2D game framework | More framework lifecycle to coordinate with forms and server state |
+| Canvas 2D | Small dependency surface | Needs its own hit testing, zoom, asset handling, redraw policy and accessibility bridge |
 
-| Renderer | Strength for this game | Cost/limitation | Decision |
-|---|---|---|---|
-| PixiJS | Sprite/overlay scene graph, GPU rendering, input handling; focused on presentation | Scene transitions/audio and accessible interactions need deliberate integration | **Preferred** for a rules-driven board with substantial DOM UI |
-| Phaser | Integrated 2D game framework, input, scenes, animation and audio; JS/TS support | More framework lifecycle concepts to coordinate with forms and server state | Strong fallback if prototype benefits materially from its integrated tooling |
-| Canvas 2D directly | Small dependency surface; easy basic board drawing | Own hit testing, zoom, asset management, redraw policy and accessibility bridge | Suitable for a disposable diagnostic viewer; less attractive as the growing product client |
-| DOM/SVG board | Semantic controls and inspectable layout; strong for simple vector shapes | More manual layering and sprite/animation integration | Keep for controls and accessible companion view; reconsider for board if prototype proves simpler |
+## Changes
 
-Pixi's current docs recommend WebGL for production, describe WebGPU as experimental, and list a Canvas renderer as coming soon. Therefore, **do not promise automatic Canvas fallback** with this choice: show a clear unsupported-renderer message if WebGL initialization fails, and test that path. Pixi accessibility is opt-in through DOM overlays; it does not make the game accessible automatically. [Pixi renderers](https://pixijs.com/8.x/guides/components/renderers); [Pixi accessibility](https://pixijs.com/8.x/guides/components/accessibility).
+### 2026-09-25T00:24:19-04:00 — Pitch renderer, provisional
 
-Phaser is a browser-oriented 2D framework with JavaScript/TypeScript support and WebGL/Canvas rendering. Pin a specific supported major before prototyping; do not copy the notes' Phaser 3 assumption as an audit conclusion. [Phaser introduction](https://docs.phaser.io/phaser/getting-started/what-is-phaser). React's component/event/state model fits the roster builder and panels; choosing it here is a maintainability judgment, not a performance finding. [React guide](https://react.dev/learn).
+- **Changed:** the owner provisionally selected DOM/SVG, pending integrated acceptance.
+- **Previously:** PixiJS 8 with WebGL was preferred. DOM/SVG was kept for controls and an accessible companion view.
+- **Why:** the renderer parity review.
+- **Source:** [parity review](../../.notes/overhaul-analysis/m5-renderer-parity-review-2026-09-24.md). Local live-match acceptance followed on 2026-10-04: [report](../specs/coach-oriented-match-ui-acceptance.md)
 
-Use Node 24 LTS for the proposed frontend toolchain rather than an obsolete Node minimum. Vite documents minimum Node requirements, while Node's lifecycle page identifies supported release lines; revalidate both when pinning the implementation lockfile. Node is not a required game-server process in this design. [Vite requirements](https://vite.dev/guide/); [Node release status](https://nodejs.org/en/about/previous-releases).
+### 2026-10-13T13:02:12-04:00 — Node version
 
-## Amendments and follow-up
+- **Changed:** the frontend toolchain requires Node 26.
+- **Previously:** Node 24 LTS.
+- **Why:** local maintenance aligned every tool on one Node line.
+- **Source:** [PR #272](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/272)
 
-- 2026-09-25. After the renderer parity review, the owner provisionally selected DOM/SVG for the pitch, pending integrated acceptance. TypeScript, React and Vite remain in use. The local Pixi parity route remains comparison evidence, not the product renderer. [Renderer parity decision](../../.notes/overhaul-analysis/m5-renderer-parity-review-2026-09-24.md)
-- 2026-10-04. Local live-match acceptance passed with the DOM/SVG pitch, as [ADR 0003](0003-coach-oriented-angled-pitch.md#feasibility-with-the-selected-renderers) records. [Acceptance report](../specs/coach-oriented-match-ui-acceptance.md)
-- 2026-11-23. The maintainer decision relayed in the PR made DOM/SVG final and closed the integrated-acceptance condition. [Decision](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/612#issuecomment-7092566289) · [ADR 0003 amendment](0003-coach-oriented-angled-pitch.md#amendments)
-- 2026-11-23. The browser client removed PixiJS, retired the local parity route, and moved projected sprite review to DOM images. The September renderer comparison remains available in its [historical report](../../.notes/overhaul-analysis/m5-renderer-parity-review-2026-09-24.md). [Issue #615](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/615)
+### 2026-11-23 — Pitch renderer, final
+
+- **Changed:** DOM/SVG is the final renderer. The acceptance condition is closed.
+- **Previously:** the choice was provisional.
+- **Why:** integrated acceptance had passed.
+- **Source:** [maintainer decision](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/612#issuecomment-7092566289)
+
+### 2026-11-24T00:13:54-05:00 — PixiJS removed
+
+- **Changed:** the client no longer includes PixiJS or the local parity route. Projected sprite review uses DOM images.
+- **Previously:** the Pixi route was kept as comparison evidence.
+- **Why:** the final renderer choice left it without a purpose.
+- **Source:** [#615](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/615)
+
+### 2026-12-16T03:57:58Z — Layout
+
+- **Changed:** the body now states the current decision, and earlier text moved here. No decision changed.
+- **Previously:** [the full earlier text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/4108cd2d5165759583e5e13045d46d56da7e655a/docs/adr/0011-browser-stack.md)
+- **Why:** the maintainer asked for ADRs that read as current references, with their history at the bottom.
+- **Source:** [PR #783](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/783)
