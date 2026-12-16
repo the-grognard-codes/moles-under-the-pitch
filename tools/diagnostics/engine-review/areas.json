@@ -1,0 +1,10 @@
+[
+  { "area": "teams", "pattern": "^com\\.fumbbl\\.ffb\\.server\\.team\\." },
+  { "area": "rules", "pattern": "\\.bb2025\\." },
+  { "area": "transport", "pattern": "^com\\.fumbbl\\.ffb\\.(server\\.)?(local|net)\\." },
+  { "area": "persistence", "pattern": "^com\\.fumbbl\\.ffb\\.server\\.db\\." },
+  { "area": "persistence", "pattern": "\\.server\\.match\\.(Jdbc.*|Compact.*|Format4.*|Recovery.*|BoundedJsonStorageCodec|MatchJson|MatchPersistenceLog|MatchRecordHistory|MatchRepository|MatchRowSummary.*|MatchMembershipRepository)$" },
+  { "area": "presentation", "pattern": "\\.server\\.match\\.(.*Presentation|.*Projection|Public.*|MatchViewPatch|BlockHighlightJson)$" },
+  { "area": "match application", "pattern": "^com\\.fumbbl\\.ffb\\.server\\.match\\." },
+  { "area": "shared engine", "pattern": "^com\\.fumbbl\\.ffb\\." }
+]
