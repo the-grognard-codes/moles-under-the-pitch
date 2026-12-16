@@ -1,42 +1,83 @@
 # Introduce application seams around the existing rules engine
 
-Status: accepted by the owner on 2026-09-06. [Acceptance and source](../../.notes/overhaul-analysis/04-technology-and-decisions.md#adr-004-application-seams-not-an-engine-rewrite-prerequisite) · [September 6 revision](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/120dd9953a71d7b0bff031c751feffae7f55b5f8/.notes/overhaul-analysis/04-technology-and-decisions.md#adr-004-application-seams-not-an-engine-rewrite-prerequisite)
+Status: accepted by the owner on 2026-09-06. Last changed on 2026-11-25. See [Changes](#changes).
+Sources: [acceptance](../../.notes/overhaul-analysis/04-technology-and-decisions.md#adr-004-application-seams-not-an-engine-rewrite-prerequisite) · [founding ADR consolidation](../specs/adr-founding-records.md) · [#610](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/610)
 
-Promotion issue: [#610](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/610)
+The product is built around the existing BB2025 rules and step engine, behind a small set of application seams. Rewriting the engine is not a prerequisite.
 
-Promotion request: [Founding ADR consolidation](../specs/adr-founding-records.md)
-
-Later decisions refined publication, the pitch renderer, storage, match records and engine-worker ownership. See [amendments and follow-up](#amendments-and-follow-up).
-
-## Original decision, 2026-09-06
-
-Decision status: **accepted**.
+## Decision
 
 ```mermaid
 flowchart LR
   UI[React panels and roster builder] --> STORE[Browser view and interaction state]
-  BOARD[Pixi 2D board] --> STORE
+  BOARD[DOM/SVG pitch] --> STORE
   STORE <-->|versioned JSON / WSS| APP[Java match application and browser adapter]
   APP --> ENGINE[Existing BB2025 rules and step executor]
   APP --> CATALOG[Local roster catalog and validation]
   APP --> DB[(MariaDB match and roster storage)]
   APP --> ASSETS[Curated asset manifest]
   ENGINE --> APP
-  APP --> VIEW[Per-audience snapshots and updates]
+  APP --> VIEW[Shared match records, private offers and snapshots]
   VIEW --> STORE
 ```
 
-Proposed boundaries (names are conceptual, not existing APIs): `MatchApplication` authenticates and validates a player's intent; `RulesSession` invokes the existing sequence/step engine; `RosterCatalog` supplies immutable versioned position data; `TeamValidation` computes legality and cost; `MatchRepository` stores supported recovery state; `GameViewProjector` emits only recipient-appropriate fields. Side effects at start/end are routed through lifecycle adapters. Introduce seams where a traced dependency requires them; do not mechanically extract every class first.
+The names below are conceptual, not existing APIs.
 
-Preserve one-at-a-time match mutation initially. Keep the current single communication queue until load testing demonstrates a need to partition it. A per-match actor can be a later scalability change; introducing it now would create additional concurrency behavior to verify.
+| Seam | Responsibility | Detail |
+| --- | --- | --- |
+| `MatchApplication` | Authenticates and validates a player's intent | |
+| `RulesSession` | Invokes the existing sequence and step engine | |
+| `RosterCatalog` | Supplies immutable, versioned position data | |
+| `TeamValidation` | Computes legality and cost | |
+| `MatchRepository` | Stores match state and history behind one interface | [ADR 0014](0014-match-state-records-and-live-sync.md) |
+| `GameViewProjector` | Emits only the fields a recipient may see | [ADR 0014](0014-match-state-records-and-live-sync.md#public-view-and-coach-offers) |
+| Publication module | Owns live viewer enrollment, access checks and best-effort delivery | [ADR 0001](0001-active-match-publication.md) |
 
-Keep current snapshots/replay format behind a repository interface initially, with a pinned engine/replay version. Validate restoration while a decision is pending. A future canonical event log may improve long-term replay, but is not required to prove browser viability. Do not equate recorded UI commands with a stable domain-event schema.
+- Side effects at match start and end go through lifecycle adapters.
+- Add a seam where a traced dependency requires it. Do not extract every class first.
+- One engine worker changes matches one at a time, with bounded blocking I/O ([ADR 0006](0006-single-engine-worker.md)). One worker per match is a possible later change for scale.
+- Match records hold domain facts. Recorded UI commands are not a stable event schema.
 
-## Amendments and follow-up
+## Changes
 
-- 2026-09-23. [ADR 0001](0001-active-match-publication.md) assigned live viewer enrollment, access checks and best-effort delivery to the publication module.
-- 2026-09-25. The board shown in the original diagram moved to DOM/SVG under the [browser stack amendment](0011-browser-stack.md#amendments-and-follow-up).
-- 2026-09-27. [ADR 0002](0002-bounded-match-transcript.md) refined the initial snapshot and replay policy. It stored the native checkpoint and public transcript together in one recovery artifact, committing an accepted action and its outcomes atomically.
-- 2026-10-22. [ADR 0004](0004-durable-recovery-journal.md) superseded ADR 0002's single-blob layout with a base checkpoint, native continuations and append-only history committed in one transaction. The repository interface, public transcript and atomic acceptance guarantee still apply.
-- 2026-11-09. [ADR 0006](0006-single-engine-worker.md) specified single-worker ownership and bounded blocking I/O.
-- 2026-11-25. [ADR 0014](0014-match-state-records-and-live-sync.md) ([approval](../specs/match-state-sync-adr.md#maintainer-acceptance)) superseded ADRs 0002 and 0004. Match storage stays behind the repository interface. Its match records are the "future canonical event log" anticipated above: they hold domain facts, not recorded UI commands.
+### 2026-09-23 — Publication
+
+- **Changed:** the publication module owns live viewer enrollment, access checks and best-effort delivery.
+- **Previously:** no seam owned publication.
+- **Why:** it keeps the access and delivery rules in one place.
+- **Source:** [ADR 0001](0001-active-match-publication.md)
+
+### 2026-09-25T00:24:19-04:00 — Pitch renderer
+
+- **Changed:** the board is DOM/SVG.
+- **Previously:** "Pixi 2D board" in the diagram.
+- **Why:** the renderer parity review.
+- **Source:** [ADR 0011](0011-browser-stack.md#changes)
+
+### 2026-09-27 and 2026-10-22 — Storage
+
+- **Changed:** ADR 0002 stored the native checkpoint and public transcript in one artifact. ADR 0004 then split it into a base checkpoint, continuations and append-only history, committed in one transaction.
+- **Previously:** the existing snapshot and replay format stayed behind a repository interface, with a pinned engine and replay version.
+- **Why:** an accepted action and its outcomes had to commit together, and the single artifact then grew too costly to rewrite.
+- **Source:** [ADR 0002](0002-bounded-match-transcript.md), [ADR 0004](0004-durable-recovery-journal.md)
+
+### 2026-11-09 — Engine worker
+
+- **Changed:** one worker owns all match changes, with bounds on blocking I/O.
+- **Previously:** the single communication queue was kept until load testing showed a need to split it.
+- **Why:** blocking calls on the worker held up every match.
+- **Source:** [ADR 0006](0006-single-engine-worker.md)
+
+### 2026-11-25T13:12:17-05:00 — Match records
+
+- **Changed:** ADR 0014 replaced ADRs 0002 and 0004 with match records, snapshots and a shared public view. Storage stays behind the repository interface.
+- **Previously:** per-audience snapshots and updates. A canonical event log was only a possible future improvement.
+- **Why:** the cost of a move, a restore and a replay grew with the match.
+- **Source:** [ADR 0014](0014-match-state-records-and-live-sync.md), [maintainer acceptance](../specs/match-state-sync-adr.md#maintainer-acceptance)
+
+### 2026-12-16T03:57:58Z — Layout
+
+- **Changed:** the body now states the current decision, and earlier text moved here. No decision changed.
+- **Previously:** [the full earlier text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/4108cd2d5165759583e5e13045d46d56da7e655a/docs/adr/0013-application-seams.md)
+- **Why:** the maintainer asked for ADRs that read as current references, with their history at the bottom.
+- **Source:** [PR #783](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/783)

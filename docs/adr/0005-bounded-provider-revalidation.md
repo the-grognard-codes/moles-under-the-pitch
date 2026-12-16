@@ -1,88 +1,52 @@
 # Check Firebase revocation at authentication
 
-## Accepted amendment: provider checks at authentication only
+Status: accepted on 2026-10-22 for [#337](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/337). Last decision change on 2026-12-14. See [Changes](#changes).
 
-The maintainer accepted [#772](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/772)
-on 2026-12-13 following the [#682 soak](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/682#issuecomment-7681426637).
-A Firebase lookup alone exceeded 100 ms in 1,546 of 1,550 slow worker
-tasks. While it ran, every queued request waited. See [Changes](#changes).
+Firebase checks revocation when a connection authenticates and when its token is renewed. Every other operation uses local authorization and the token's own expiry. A provider call on the single engine worker holds up every match, so routine play makes none.
 
-Every connection and token renewal must authenticate with Firebase and check
-revocation. Authentication fails closed if Firebase is unavailable. For the
-verified issuer and subject, disablement or deletion retires all play and
-preparation sessions. A revoked token retires sessions authenticated before
-Firebase's valid-after cutoff. If the cutoff is unavailable, retire only those
-authenticated at or before the rejected token's authentication time. An outage
-alone does not retire sessions. Retain neither bearer tokens nor user records.
+## Decision and boundaries
 
-Incoming requests make no provider calls. Each checks token expiry and refreshes
-local account, identity, scopes and applicable membership. This supersedes the
-five-second reuse rule for incoming requests. Push authorization stays local
-under #507. Neither path extends the original token's lifetime.
+### Authentication and token renewal
 
-Firebase-only disablement or revocation can therefore take effect as late as
-the next authentication or token expiry, whichever comes first. That permits
-continued play and viewing for up to about one hour with standard Firebase ID
-tokens, the exposure already accepted for pushes. Use local account and scope
-controls for prompt moderation or emergency cutoff.
+- Every connection and token renewal must authenticate with Firebase and check revocation. Restart and reconnect require authentication.
+- Authentication fails closed if Firebase is unavailable.
+- **Disabled or deleted account:** retires all play and preparation sessions for the verified issuer and subject.
+- **Revoked token:** retires sessions authenticated before Firebase's valid-after cutoff. If the cutoff is unavailable, retires only those authenticated at or before the rejected token's authentication time.
+- An outage alone does not retire sessions.
+- Retain neither bearer tokens nor user records.
 
-## Original decision (superseded)
+### Requests
 
-Accepted for [#337](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/337)
-on 2026-10-22. Remote Firebase account checks contribute about 102 ms to each
-measured gameplay operation; reuse a successful check for at most five seconds
-from its start, measured on a monotonic clock, without extending it on hits.
-Initial authentication still verifies revocation, and every incoming request checks
-token expiry and refreshes local account, identity and scopes; an expired provider
-check must refresh successfully before authorization proceeds.
+Incoming requests make no provider calls. Each checks token expiry and refreshes local account, identity, scopes and applicable membership.
 
-For incoming requests, this deliberately changes Firebase-only disablement/revocation
-visibility from per-operation lookup to a maximum five-second cache window. Local lifecycle and
-permissions remain immediate. A lookup failure or rejection invalidates cached
-sessions for that provider identity, never authorizes from expired data, and is
-not cached as success. Entries are bounded to 1,024 per authenticator, keyed by
-account, issuer, subject, authentication time and token expiry; bearer tokens are
-never retained. Monotonic timing prevents wall-clock changes from extending the
-provider window, while token expiry uses UTC wall time. A process restart simply
-loses positive checks and requires fresh verification.
+### Pushes
 
-## Accepted amendment: local authorization for passive pushes
+- State publication, chat publication and preparation-change notifications make no provider calls. Before each push, they refresh local account, identity, scopes and relevant membership or role state, and check the recipient's token expiry.
+- Local authorization or database failure denies delivery. Local suspension or scope or membership removal stops subsequent pushes.
+- Enrollment alone never grants lasting authority.
+- A provider outage alone does not stop eligible pushes.
 
-Accepted on 2026-11-09 for
-[#507](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/507).
-Approval: [maintainer's option A decision](../specs/engine-worker-publication-authorization.md#maintainer-approval).
-This amendment covered unsolicited pushes. The later #772 decision extends
-local authorization to incoming requests.
+Neither requests nor pushes extend the original token's lifetime.
 
-State publication, chat publication and preparation-change notifications refresh
-local account, identity, scopes and relevant membership/role state and check the
-recipient's existing token expiry before each push. They make no provider call
-and do not require a still-fresh provider-success entry. Local authorization or
-database failure denies delivery; local suspension or scope/membership removal
-stops subsequent pushes. Enrollment alone never grants lasting authority.
+## Alternatives considered
 
-An already authenticated, still-locally-authorized recipient may therefore keep
-receiving pushes after Firebase-only disablement or token revocation until its
-existing ID token expires, unless an earlier authentication detects the
-revocation. The maximum passive exposure is the token's remaining lifetime,
-roughly up to one hour for standard Firebase ID tokens
-([Firebase session documentation](https://firebase.google.com/docs/auth/admin/manage-sessions)).
-Push delivery cannot refresh the token or extend its expiry. An explicit
-provider rejection must not leave affected sessions subscribed.
+- **Reuse a successful provider check for a few seconds on requests.** Used until 2026-12-14. An expired check still blocked the worker. See [Changes](#changes).
+- **Refresh provider checks in the background.** Not required. It adds provider traffic and a refresher whose failures and lifecycle need handling.
 
-Provider outages alone do not stop eligible passive pushes while local checks
-and token expiry still pass. Restart and reconnect require authentication.
+## Consequences and known gaps
 
-This accepts delayed passive viewing cutoff for a game service to avoid a
-background refresher, extra provider traffic and refresher failure/lifecycle
-complexity. A suspended or compromised session could continue receiving its
-permitted match state and chat during that window. Use local account/scope
-controls for prompt moderation or emergency cutoff. A background provider
-refresher is not required. [ADR 0006](0006-single-engine-worker.md) still bounds
-local JDBC and aggregate publication work; implementation and validation of
-this policy remain tracked by #507.
+- Firebase-only disablement or revocation can take effect as late as the next authentication or token expiry, whichever comes first. That permits continued play and viewing for up to about one hour with standard Firebase ID tokens ([Firebase session documentation](https://firebase.google.com/docs/auth/admin/manage-sessions)).
+- A suspended or compromised session could keep playing and receiving its permitted match state and chat during that window. Use local account and scope controls for prompt moderation or emergency cutoff.
+- [ADR 0006](0006-single-engine-worker.md) still bounds local JDBC and aggregate publication work.
 
 ## Changes
+
+### 2026-11-09T11:39:37-05:00 — Pushes
+
+- **Changed:** pushes use local authorization and token expiry only.
+- **Previously:** a push needed a provider check no older than five seconds for each recipient.
+- **Why:** per-recipient provider calls multiplied provider latency across a publication. A game service can accept a delayed viewing cutoff.
+- **Source:** [#507](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/507), [maintainer's option A decision](../specs/engine-worker-publication-authorization.md#maintainer-approval)
 
 ### 2026-12-14T05:31:13Z — Title, request policy and #507 amendment
 
@@ -107,3 +71,16 @@ Revocation now uses the Firebase cutoff or, if unavailable, the rejected
 authentication time as the last known revoked time. Disablement and deletion
 still apply to the whole identity. This entry follows the
 [maintainer's revision instructions](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/774#issuecomment-7689126651).
+
+### 2026-12-16T03:57:58Z — Layout
+
+- **Changed:** the amendments are merged into one current decision, and a status line was added. No decision changed.
+- **Previously:** [the full earlier text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/4108cd2d5165759583e5e13045d46d56da7e655a/docs/adr/0005-bounded-provider-revalidation.md)
+- **Why:** the maintainer asked for ADRs that read as current references, with their history at the bottom.
+- **Source:** [PR #783](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/783)
+
+The request rule in force from 2026-10-22 to 2026-12-14:
+
+> Remote Firebase account checks contribute about 102 ms to each measured gameplay operation; reuse a successful check for at most five seconds from its start, measured on a monotonic clock, without extending it on hits. Initial authentication still verifies revocation, and every incoming request checks token expiry and refreshes local account, identity and scopes; an expired provider check must refresh successfully before authorization proceeds.
+>
+> For incoming requests, this deliberately changes Firebase-only disablement/revocation visibility from per-operation lookup to a maximum five-second cache window. Local lifecycle and permissions remain immediate. A lookup failure or rejection invalidates cached sessions for that provider identity, never authorizes from expired data, and is not cached as success. Entries are bounded to 1,024 per authenticator, keyed by account, issuer, subject, authentication time and token expiry; bearer tokens are never retained. Monotonic timing prevents wall-clock changes from extending the provider window, while token expiry uses UTC wall time. A process restart simply loses positive checks and requires fresh verification.

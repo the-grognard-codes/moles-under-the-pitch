@@ -1,232 +1,107 @@
 # Let the server describe turn phases and clients order their presentation
 
-Status: accepted by the maintainer on 2026-11-21 for [PR #551](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/551).
-Amended: 2026-11-25, stored format, phase cursor and decision gates ([amendments](#amendments)).
-Issue: [#549](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/549)
-Request: [turn-sequence contract](../specs/turn-sequence-contract-adr.md)
-Evidence: [phase inventory](../specs/turn-sequence-phase-inventory.md), reviewed
-2026-11-15 at `65ed24fdb7f242645d5c4673a3aebce7b4b92110`.
-Policy feedback: [maintainer confirmation](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/551#issuecomment-7068224583).
+Status: accepted by the maintainer on 2026-11-21 in [PR #551](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/551). Last decision change on 2026-11-25. See [Changes](#changes).
+Sources: [#549](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/549) · [request](../specs/turn-sequence-contract-adr.md) · [phase inventory](../specs/turn-sequence-phase-inventory.md) · [policy confirmation](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/551#issuecomment-7068224583) · [marker implementation](../specs/match-phase-markers-outcome.md)
 
-The server owns versioned phase and boundary metadata persisted with accepted
-native outcomes. Each client schedules its own splashes and input. This makes cleanup
-ordering explicit without making the engine wait for a coach's animation or
-until-dismissed preference.
+The server records phase and boundary markers with each accepted native outcome. Each client schedules its own splashes and input from that order. This makes cleanup order explicit, and the engine never waits for a coach's animation or until-dismissed preference.
 
 ## Decision and boundaries
 
 ### Phase model
 
-A phase describes native causality independently of the browser's existing
-`phase` field and the engine's transient `TurnMode`. The model describes the
-ordering of existing BB2025 rules.
+A phase describes what caused an outcome under the BB2025 rules. It is independent of the browser's `phase` field and the engine's transient `TurnMode`.
 
-| Phase | Entry / exit | Decisions owned here | Splash |
+| Phase | Entry and exit | Decisions it owns | Splash |
 | --- | --- | --- | --- |
-| `turnPlay` | Playable numbered team turn; contains zero or more player activations; ends after the action/turn-ending outcome settles | Activation traits, movement/block/pass/catch/reroll, injury/Apothecary, foul send-off responses and Blood Lust feeding | None while the outcome remains undecided |
-| `turnCleanup` | A settled touchdown/turnover or voluntary end; exits after applicable cleanup choices/effects | Star of the Show, applicable Secret Weapon player selection, Argue the Call, Bribe and Bribery and Corruption reroll | TOUCHDOWN or TURNOVER first; none for a voluntary end |
-| `driveEnd` | Touchdown or half boundary; final drive recovery/removal/effect expiry; exits to half/match end or next drive | Only native decisions actually applicable at that boundary; shared injury/inducement work inherits its causative phase | No extra splash defined |
-| `halfEnd` / `matchEnd` | Native half-end test or terminal branch after the preceding cleanup; exits to next-half drive setup or final result | Coin/receive for applicable overtime belongs to next drive; terminal awards/penalty-shootout choices belong to match end | Existing halftime/result UI follows preceding touchdown/cleanup; no new artwork defined |
-| `driveStart` / `kickoff` | Pre-setup inducements, two setups, kick target/scatter, kick-off event and ball settlement; exits when first numbered turn is playable | Setup validation, Dwarfen Wisdom/Swarming, kick skills, Charge/High Kick/Solid Defence/Quick Snap choices, injury/Apothecary, touchback and after-kick-off inducements | No START OF TURN during free turns or unresolved kick-off choices |
-| `turnStart` | Start-of-own-turn inducements and native turn initialization; exits at first playable selection | Applicable start-turn inducement/skill choices | START OF TURN after those decisions, for a numbered REGULAR turn only |
+| `turnPlay` | Playable numbered team turn, with zero or more player activations. Ends after the action or turn-ending outcome settles | Activation traits, movement, block, pass, catch and reroll, injury and Apothecary, foul send-off responses, Blood Lust feeding | None while the outcome is undecided |
+| `turnCleanup` | A settled touchdown or turnover, or a voluntary end. Exits after its cleanup choices and effects | Star of the Show, Secret Weapon player selection, Argue the Call, Bribe, Bribery and Corruption reroll | TOUCHDOWN or TURNOVER first. None for a voluntary end |
+| `driveEnd` | Touchdown or half boundary: final recovery, removal and effect expiry. Exits to the half end, match end or next drive | Only native decisions that apply at that boundary | None |
+| `halfEnd` / `matchEnd` | Native half-end test or terminal branch after cleanup. Exits to the next half's drive setup or the final result | Terminal awards and penalty shoot-out choices belong to match end. Overtime coin and receive choices belong to the next drive | Halftime or result, after any touchdown and cleanup |
+| `driveStart` / `kickoff` | Pre-setup inducements, both setups, kick target and scatter, kick-off event and ball settlement. Exits when the first numbered turn is playable | Setup validation, Dwarfen Wisdom, Swarming, kick skills, Charge, High Kick, Solid Defence, Quick Snap, injury and Apothecary, touchback, after-kick-off inducements | No START OF TURN during free turns or unresolved kick-off choices |
+| `turnStart` | Start-of-own-turn inducements and native turn initialization. Exits at the first playable selection | Start-of-turn inducement and skill choices | START OF TURN after those decisions, for a numbered regular turn only |
 
-`turnPlay` contains individual player activations and their outstanding
-reactions. Ending an activation can leave the team turn playable.
-End-of-own/opponent-turn inducements in BETWEEN_TURNS can still affect the
-outcome before final `StepEndTurn`, so they belong to `turnPlay` resolution.
-End-turn sequence steps that settle a catch, injury or Blood Lust also belong
-to the causative phase.
+- **Reactions stay with their cause.** Ending an activation can leave the team turn playable. Inducements between turns, and end-turn steps that settle a catch, injury or Blood Lust, belong to `turnPlay`.
+- **Nested modes inherit their caller's phase:** interception, Dump Off, bomb, wizard, reactive movement and target selection.
+- **Mode alone is not evidence.** `SETUP` can already be the native mode while Secret Weapon cleanup from the old turn awaits input.
 
-`TurnMode` is preserved separately. Nested interception, Dump Off, bomb, wizard,
-reactive movement and target-selection modes inherit their caller's phase.
-SETUP can already be the native mode while old-turn Secret Weapon cleanup is
-awaiting input. Mode or final actor alone is therefore insufficient evidence.
+### Markers and ownership
 
-### Signal and ownership
-
-Use an ordered `presentation` extension in each version-3 transcript
-record and its V2 publication. Its candidate items describe phase entry/exit,
-the three existing announcement kinds, and a gate/reference for a decision
-offered in the final public state. Each includes a stable identity derived from
-match, accepted revision, native command number where available, and ordinal;
-phase identity also identifies the affected team, half and numbered turn.
-These are candidate fields, not an implemented wire schema.
-
-The engine-owning worker assigns phase and causal order at native resolution
-sites. Native resolution settles the touchdown or turnover first. The server
-records the boundary event and stages it for delivery before raising any
-dependent cleanup decision. After durable acceptance, the server sends the
-recorded event before or in the same update as the offer. The client presents
-the splash before revealing the dialog. Client receipt and acknowledgement
-are independent of server progression, so a slow or hung client cannot stall
-the match.
-
-Star of the Show is a cleanup decision whose preceding marker is the touchdown
-boundary. The original `StepEndTurn` path could offer Star of the Show before
-`observeTurnEnd` emitted the touchdown.
-
-2026-11-25 implementation follow-up. [PR #687](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/687)
-stages the settled score and touchdown before Star of the Show. Half-time
-presentation remains tracked in [#685](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/685).
-
-Markers describe accepted facts; native steps/dialogs remain rules authority.
-The server still validates actor, revision and the current choice. Metadata
-does not authorize inputs or allow a client to execute an old queued offer.
-Do not duplicate full dialog payloads or private engine state in presentation
-metadata. Current prompt/action identities must bind the gate to the actual
-public offer. Final field names belong to the implementation's schema review.
-
-Clients consume the same ordered markers, independently scheduling their own
-preferences. No splash acknowledgement gates server mutation, AI execution,
-checkpointing or another recipient. No engine thread sleeps for presentation.
+- **Content.** Each match record carries an ordered `presentation` list: phase entry and exit, the touchdown, turnover and turn-start boundaries, and a gate when the final public state offers a decision. A marker's identity comes from its match, accepted revision, ordinal, and native command number where there is one. Its phase names the team, half and numbered turn.
+- **Ownership.** The engine worker assigns markers where the native rules resolve. The current phase cursor is stored in the snapshot and restored from it.
+- **Outcome before decision.** The server settles a touchdown or turnover, records the boundary, and only then raises a cleanup decision that depends on it. After the durable commit it sends the recorded event before the offer, or in the same update. The client shows the splash before it reveals the dialog.
+- **Gates.** A gate in a record is a public marker reference. The prompt and action identity that binds it goes only to the deciding coach. Markers hold no dialog payload or private engine state.
+- **Authority.** Markers describe accepted facts. They authorize no input, and don't let a client run an old queued offer. The server still checks actor, revision and the current choice.
+- **Nothing waits for a client.** No splash acknowledgement gates server changes, the computer player, storage or another recipient. No engine thread sleeps for presentation.
 
 ### Ordering and timing
 
-1. Resolve all causative activation decisions before declaring its outcome.
-2. In normal live play, present TOUCHDOWN or TURNOVER before its cleanup dialogs,
-   including when event and offer arrive in one update. Voluntary end gets no
-   turnover.
-3. Keep splash reading/fade/gap independent of live catch-up. Replay-selected
-   speed and reduced motion retain their explicit semantics. Until-dismissed
-   cleanup choices wait for dismissal.
-4. Continue presenting every queued native move/dice outcome while a splash
-   plays; a required choice does not snapshot or discard that backlog. Reveal
-   only the latest still-valid offer after its preceding presentation barrier.
-5. At drive start, settle setup, kick-off event, free-turn and touchback choices
-   before START OF TURN. A kick-off `TurnMode.BLITZ` is distinct from a normal
-   Blitz player action during a REGULAR team turn.
-6. An off-turn touchdown identifies the scorer's team, not necessarily the
-   previous actor. A last-turn touchdown and its applicable cleanup precede any
-   halftime/full-time presentation. These rules do not create choices the native
-   rules would otherwise omit at full time.
+1. Resolve every decision that can change an activation's outcome before declaring that outcome.
+2. In normal live play, present TOUCHDOWN or TURNOVER before its cleanup dialogs, including when the event and offer arrive in one update. A voluntary end gets no turnover.
+3. Splash reading time, fade and gap are independent of live catch-up. Replay speed and reduced motion keep their explicit meaning. With an until-dismissed splash, cleanup choices wait for the dismissal.
+4. Keep presenting queued moves and dice while a splash plays. A required choice does not discard that backlog. Reveal only the latest offer that is still valid, after the presentation that precedes it.
+5. At drive start, settle setup, the kick-off event, free turns and touchback before START OF TURN. A kick-off `TurnMode.BLITZ` is not a player's Blitz action in a regular turn.
+6. An off-turn touchdown names the scorer's team, which may not be the previous actor. A last-turn touchdown and its cleanup come before any halftime or full-time presentation. These rules create no choice that the native rules would omit.
 
-This extends the [announcement ordering decision](https://github.com/the-grognard-codes/fumbbl-rebuild/pull/541#issuecomment-6884610201)
-and [#541](https://github.com/the-grognard-codes/fumbbl-rebuild/pull/541);
-the native end-to-end edge-case matrix remains
-[#547](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/547).
+### Storage and replay
 
-### Durable formats and replay
+Markers are part of each [ADR 0014](0014-match-state-records-and-live-sync.md#records-patches-and-keyframes) match record. They are frozen with the accepted revision, committed in its transaction, covered by its digest, and published only after the commit. An exact retry adds no marker. Restore never reruns actions, dice or choices to recreate one.
 
-Use embedded transcript format 3 for writers and readers across recovery,
-journal assembly, completed results, replay and diagnostics. This amends the
-format section of [ADR 0002](0002-bounded-match-transcript.md).
-During the build phase, readers explicitly reject version 2 and all unknown
-versions. Replace version-2 fixtures with regenerated version-3 fixtures or
-remove obsolete fixtures. Existing version-2 matches are unsupported.
+### Recovery, spectators and clocks
 
-Freeze metadata once with its accepted revision, include it in the same durable
-checkpoint or journal tail/CAS and terminal transcript/digest, and publish only
-after that commit. Exact retry appends no new marker. Compaction preserves
-identities/order; restore consumes recorded continuation and metadata, never
-reruns actions, dice or choices to recreate markers. Rebuild a small current
-phase cursor during the existing bounded restore pass; normal requests must not
-rescan/materialize all history or retain a second expanded transcript.
+- Clients remove duplicates by recorded identity, never by display text.
+- Spectators receive the same public phase facts, and no input. Their animation speed and holds affect nobody else.
+- **First load, reconnect, hidden-tab recovery and replay seek** start from a baseline: the current phase and any offer that is still valid. Splashes are best effort there, and may differ or be missing. The game log, turn clock and current prompt show the match state. Normal live play keeps the splash-before-cleanup order, and forward replay plays recorded events in order.
+- **After a crash during cleanup,** native state and the phase cursor resume from the same accepted revision.
+- **Turn clocks** belong to [#588](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/588). Under that policy, committed presentation pauses the applicable clock up to a fixed server budget. A coach's browser can acknowledge the presentation to end the pause early, which affects only that coach's clock. An until-dismissed hold past the budget uses that coach's time.
 
-Preserve current outer recovery/result compatibility unless a separately
-reviewed version change is necessary. A new embedded transcript version is not
-permission to alter native recovery JSON, journal generations or result limits.
+### Cost
 
-### Failure, recovery, spectators and clocks
-
-- Duplicate delivery deduplicates by recorded identity, never by display text.
-  Spectators receive the same public phase facts and no actionable coach input.
-  Their animation speed/holds cannot affect a coach or server progression.
-- Initial load, reconnect, hidden-tab recovery and replay seek establish a
-  baseline and restore the current native phase and any still-valid offer.
-  Splashes are best effort at these points. A restore may show a different
-  splash or omit splashes entirely. The coach can use the game log, turn clock
-  and current prompt to determine match state. Normal live play retains the
-  splash-before-cleanup ordering, and ordinary forward replay plays the
-  recorded events in order.
-- After a crash during cleanup, native continuation/dialog state and recorded
-  phase identity resume from the same accepted generation. A refused/unknown
-  commit follows existing recovery/uncertainty handling; metadata cannot publish
-  a new volatile acceptance. No separate best-effort marker store is allowed.
-- [Decision-time clocks (#588)](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/588)
-  own turn-clock and timed-decision behavior. Under that policy, committed
-  presentation including splashes pauses the applicable clock up to a
-  deterministic server budget. The coach's browser can acknowledge presentation
-  to end the pause early. This acknowledgement affects only that coach's
-  clock accounting. Server state progression, AI and other recipients proceed
-  independently. An until-dismissed hold past the budget uses that coach's
-  decision time, including the planned time bank as applicable. Offer validity
-  continues to use the native actor, revision and current choice checks.
-
-### Budget and admission
-
-Phase assignment/freezing runs on the existing single engine worker under
-[ADR 0006](0006-single-engine-worker.md): healthy p99 execution target <=100 ms
-and aggregate failure occupancy <=2,000 ms, including existing work. It adds no
-remote call, per-recipient provider lookup, worker retry/sleep or blocking
-client acknowledgement. Local playback duration is not worker occupancy.
-
-Use constant-size current phase state and work proportional to the new action's
-emitted items. Markers count as ordinary record content under existing admission
-and size limits, including `BrowserMatchTransport.MAX_LIVE_TRANSCRIPT_BYTES`
-(256 KiB), `BrowserMatchTransport.MAX_OUTBOUND_BYTES` (2 MiB),
-`BoundedJsonStorageCodec.PREPARED_ENCODED_LIMIT`, `CompletedMatch.MAX_BYTES`,
-and `FirebaseProviderBounds.MAX_BODY_BYTES` for provider requests. Apply those
-limits with the existing failure and uncertain-commit semantics. Required
-markers stay intact and publication requires durable acceptance.
-
-Normal match writes use existing record admission without marker-specific
-limits, reservations or disk-space checks. Production filesystem monitoring
-covers disk capacity. Large diagnostic output such as heap dumps still requires
-size checks.
+Marker work runs on the engine worker within [ADR 0006](0006-single-engine-worker.md)'s budget. It uses a constant-size phase cursor and work proportional to the new action, and adds no remote call, retry or sleep. Markers count as ordinary record content under ADR 0014's size limits, and are never dropped to fit.
 
 ## Alternatives considered
 
-| Alternative | Benefit | Cost / reason not preferred |
+| Alternative | Benefit | Reason not chosen |
 | --- | --- | --- |
-| Client derives phases from reports/final snapshots | No new stored field | Mixed steps, same-update choices, off-turn scoring and recovery make causal classification incomplete |
-| Server supplies markers; client gates presentation | One authoritative classification, independent recipients, no engine animation wait | Requires a new schema, emission sites and client scheduler |
-| Server withholds cleanup until splash acknowledgement | Could align visibility with decision timing | Coach, spectator, AI, disconnect and hold semantics become engine dependencies; a blocking implementation violates ADR 0006; no recommendation to add this handshake |
-| Add unversioned keys to existing records | Smaller apparent rollout | Exact-shape readers reject them; falsely claims stored-format compatibility |
+| The client works out phases from reports and snapshots | No new stored field | Mixed steps, choices in the same update, off-turn scoring and recovery make the cause ambiguous |
+| The server holds cleanup until a splash is acknowledged | Could align visibility with decision timing | Coaches, spectators, the computer player and disconnects would become engine dependencies, and a blocking version violates ADR 0006 |
+| Add unversioned keys to existing records | A smaller rollout | Exact-shape readers reject them, and it falsely claims compatibility |
 
-## Consequences, consistency and known gaps
+## Consequences and known gaps
 
-[ADR 0002](0002-bounded-match-transcript.md) continues to govern the public
-durable transcript, recorded outcomes, digest and admission. ADR 0007 amends
-its embedded-format policy.
-[ADR 0004](0004-durable-recovery-journal.md) keeps one generation-CAS transaction
-and exact recorded continuation. Markers travel with its tails and compaction.
-ADR 0006 keeps one owner and bounded execution. Splash presentation stays
-asynchronous to the engine.
-
-Current code already emits durable `matchAnnouncements` and restores native
-steps/dialogs. It does not expose the accepted phase model/version, universally
-emit before cleanup decisions, or prove the inventory's whole scenario matrix.
-#541 fixes client scheduling of available announcements; it does not by itself
-close these server/protocol gaps. #547 owns its existing tests. New protocol,
-fixture replacement and emission work belong in separate implementation tickets.
-
-### Implementation follow-up
-
-After publication, audit every emission site in the phase inventory against
-the native ordering rule and file one or more issues for sites that need
-correction, starting with `StepEndTurn` and Star of the Show. Track protocol
-and validation work in separate implementation slices.
-
-Implementation validation must cover each inventory dialog family and shared
-hook, activation vs cleanup Argue/Apothecary/Blood Lust, Star of the Show,
-same-update event/offer, off-turn/last-turn touchdown, all kick-off free modes,
-voluntary end, halftime/overtime/fulltime, send-off chains and each recovery
-point. Also require duplicate/CAS/unknown-commit parity, version-3 replay and
-seek, explicit rejection of unsupported versions, coach/spectator independence,
-stale-offer rejection, existing admission limits and ADR 0006 worker bounds.
-Where #588 applies, verify that acknowledgement and budget expiry affect only
-clock accounting.
+- The server records every phase transition. The browser checks the markers, and still plays splashes from the recorded `matchAnnouncements`.
+- [#547](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/547) owns the remaining edge-case tests across dialogs, kick-off free modes, off-turn and last-turn scores, and recovery points.
+- Presentation work that builds on these markers: the kick-off event splash ([#647](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/647)), splash timing ([#648](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/648)) and turn clocks (#588).
 
 ## Revisit conditions
 
-Revisit if the native matrix exposes an unassignable decision, format
-requirements change, or phase metadata causes execution to exceed ADR 0006's
-worker budget.
+Revisit if the native tests expose a decision that fits no phase, format requirements change, or phase markers push execution past ADR 0006's worker budget.
 
-## Amendments
+## Changes
 
-- 2026-11-25. [ADR 0014](0014-match-state-records-and-live-sync.md) ([approval](../specs/match-state-sync-adr.md#maintainer-acceptance)) replaces the storage that this record builds on:
-  - Format 3, which was never built, becomes format 4. The ordered `presentation` markers are part of each match record.
-  - The current phase cursor is restored from the snapshot instead of rebuilt during a restore pass.
-  - A gate in a record is a public marker reference. The prompt and action identity that binds it goes only to the deciding coach.
-  - Where this record relies on ADRs 0002 and 0004 for durability, ordering, digest, admission and format limits, read ADR 0014's transaction, history integrity and per-record limits. The phase model, the ordering rules, presentation that never gates the engine, and the worker budget are unchanged.
+### 2026-11-25T13:12:17-05:00 — Stored format, phase cursor and gates
+
+- **Changed:** markers are part of format 4 match records. The phase cursor is restored from the snapshot. A gate in a record is a public reference, and its prompt and action identity is private to the deciding coach.
+- **Previously:** markers were to extend embedded transcript format 3, under ADRs 0002 and 0004, with the old recovery and result limits. The cursor was to be rebuilt during a bounded restore pass. A gate was bound to the public offer. Format 3 was never built.
+- **Why:** ADR 0014 replaced the storage this record built on, and made offers private.
+- **Source:** [ADR 0014](0014-match-state-records-and-live-sync.md), [maintainer acceptance](../specs/match-state-sync-adr.md#maintainer-acceptance)
+
+### 2026-11-25T17:30:43-05:00 and 2026-11-26T00:24:45-05:00 — Emission order corrected
+
+- **Changed:** the code now records a settled touchdown before Star of the Show, and halftime after first-half cleanup, as the ordering rules require.
+- **Previously:** `StepEndTurn` could offer Star of the Show before the touchdown was emitted, and halftime was recorded before cleanup finished. This record listed both as work to do.
+- **Why:** the phase inventory found both sites out of order.
+- **Source:** [PR #687](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/687) with its [outcome](../specs/touchdown-boundary-before-cleanup-decisions-outcome.md), [PR #692](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/692) with its [outcome](../specs/halftime-after-cleanup-outcome.md)
+
+### 2026-12-05T01:43:27-05:00 — Markers implemented
+
+- **Changed:** the server records the phase markers.
+- **Previously:** the marker fields were candidates, and the protocol and emission work was to follow in separate tickets.
+- **Why:** [#671](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/671) completed that work.
+- **Source:** [implementation outcome](../specs/match-phase-markers-outcome.md)
+
+### 2026-12-16T03:57:58Z — Layout
+
+- **Changed:** the body describes the built behavior, and earlier text moved here. No decision changed.
+- **Previously:** [the full earlier text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/4108cd2d5165759583e5e13045d46d56da7e655a/docs/adr/0007-server-owned-turn-sequence-presentation.md)
+- **Why:** the maintainer asked for ADRs that read as current references, with their history at the bottom.
+- **Source:** [PR #783](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/783)

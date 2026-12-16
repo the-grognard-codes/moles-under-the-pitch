@@ -7,7 +7,7 @@ Status: option A implemented after [validated #504 controls](engine-worker-fireb
 [focused/matched integration, clean verification, complete browser gate and rebuilt dev-local smoke passed](engine-worker-publication-authorization-outcome.md).
 The outcome records the historical startup diagnostic limitation.
 Decision: [accepted ADR 0006](../adr/0006-single-engine-worker.md).
-Security policy: [accepted ADR 0005 amendment](../adr/0005-bounded-provider-revalidation.md#accepted-amendment-local-authorization-for-passive-pushes).
+Security policy: [accepted ADR 0005 amendment](../adr/0005-bounded-provider-revalidation.md#pushes).
 Review: [combined findings C3/C5 and P1/P2](engine-worker-requests-review.md).
 
 ## Abstract

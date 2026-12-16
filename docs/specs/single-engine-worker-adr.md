@@ -294,7 +294,7 @@ execution is proposed.
 The maintainer has accepted the policy text, remote-call interpretation, budget
 and local-logging allowance, then separately approved #507 option A: local checks
 and token expiry on pushes, provider checks on incoming requests. The
-[accepted ADR 0005 amendment](../adr/0005-bounded-provider-revalidation.md#accepted-amendment-local-authorization-for-passive-pushes)
+[accepted ADR 0005 amendment](../adr/0005-bounded-provider-revalidation.md#pushes)
 records its existing-token-lifetime exposure and unchanged local cutoff controls.
 No background provider refresher is required; implementation remains tracked by #507.
 
