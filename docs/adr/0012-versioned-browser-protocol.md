@@ -1,26 +1,43 @@
 # Use versioned JSON over browser-native WebSockets
 
-Status: accepted by the owner on 2026-09-06. [Acceptance and source](../../.notes/overhaul-analysis/04-technology-and-decisions.md#adr-003-versioned-json-over-browser-native-websockets) · [September 6 revision](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/120dd9953a71d7b0bff031c751feffae7f55b5f8/.notes/overhaul-analysis/04-technology-and-decisions.md#adr-003-versioned-json-over-browser-native-websockets)
+Status: accepted by the owner on 2026-09-06. Last changed on 2026-11-25. See [Changes](#changes).
+Sources: [acceptance](../../.notes/overhaul-analysis/04-technology-and-decisions.md#adr-003-versioned-json-over-browser-native-websockets) · [founding ADR consolidation](../specs/adr-founding-records.md) · [#610](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/610)
 
-Promotion issue: [#610](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/610)
+The browser and server exchange versioned JSON over a WebSocket. V2 is the only browser protocol.
 
-Promotion request: [Founding ADR consolidation](../specs/adr-founding-records.md)
+## Decision
 
-V2 is now the sole browser runtime, and ADR 0014 amends snapshot recovery and resync. See [amendments and follow-up](#amendments-and-follow-up).
+- **A versioned adapter.** The server exposes a documented protocol, not its mutable Java object model. The protocol covers its version, request correlation, ordered state revisions, the caller's role, accepted and rejected actions, recovery, and what each audience may see.
+- **Validation.** Client types are generated from, or checked against, shared protocol fixtures. TypeScript types alone do not validate incoming JSON.
+- **Recovery.** A viewer starts from a snapshot and applies revisioned changes. A viewer who falls behind or misses a change gets a bounded snapshot repair. [ADR 0014](0014-match-state-records-and-live-sync.md#live-delivery-gaps-and-repair) defines this.
+- **Slow clients.** Browser WebSockets provide no automatic backpressure, so outbound queues are bounded.
+- **Security.** Public connections use TLS and an explicitly validated origin and authentication policy.
 
-## Original decision, 2026-09-06
+The [V2 protocol](../../browser-client/public-api-v2.md) describes the messages.
 
-Decision status: **accepted**.
+## Alternatives considered
 
-Retain the existing transport category. First prove a browser can encode representative legacy commands and decode responses in an isolated environment. Prefer uncompressed text JSON in the diagnostic slice; test existing LZString framing separately if required. The existing 64 KiB ingress setting and server-side decompression require real payload measurements, including decoded-size limits. [CommandSocket](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/120dd9953a71d7b0bff031c751feffae7f55b5f8/ffb-server/src/main/java/com/fumbbl/ffb/server/net/CommandSocket.java#L25).
+- **Protobuf.** It could reduce size and make schema changes more explicit, but adds schema, compiler and client work. Reconsider it if profiling shows a meaningful benefit. A binary format does not solve authorization, ordering or replay compatibility.
 
-For the product interface, introduce a versioned adapter rather than exporting the entire mutable Java object model. Document protocol version, request correlation, ordered state revision, caller role, accepted/rejected actions, full snapshot recovery, and audience projection. Client types are generated or checked against shared protocol fixtures; TypeScript types alone do not validate incoming JSON.
+## Changes
 
-JSON is readable and aligns with the current implementation. Protobuf could improve size and explicit schema evolution, but introduces schema/compiler/client integration work; defer until profiling demonstrates a meaningful benefit. A binary format does not solve authorization, ordering, or replay compatibility. [Protocol Buffers language guide](https://protobuf.dev/programming-guides/proto3/).
+### 2026-11-03T14:55:56-05:00 — Protocol versions
 
-Use TLS and an explicitly validated origin/authentication policy for public connections. Browser WebSocket does not provide automatic backpressure; bound outbound queues and use a full resync for slow clients instead of unbounded buffering. [Browser WebSocket API](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket); [WebSocket server guidance](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API/Writing_WebSocket_servers).
+- **Changed:** V2 is the sole browser runtime. Shared formats that V2 replay and recovery need were kept.
+- **Previously:** the first step proved that a browser could encode legacy commands and decode their responses, before adding a product protocol.
+- **Why:** V1 was retired.
+- **Source:** [V1 retirement outcome](../specs/v1-retirement-outcome.md)
 
-## Amendments and follow-up
+### 2026-11-25T13:12:17-05:00 — Recovery and slow clients
 
-- 2026-11-03. V1 retirement left V2 as the sole browser runtime and retained shared formats needed for V2 replay and recovery. [V1 retirement outcome](../specs/v1-retirement-outcome.md)
-- 2026-11-25. [ADR 0014](0014-match-state-records-and-live-sync.md) ([approval](../specs/match-state-sync-adr.md#maintainer-acceptance)) replaces full-snapshot recovery, and the full resync for slow clients, with a snapshot plus revisioned changes and a bounded snapshot repair. Versioned JSON over WebSockets, request correlation and the bounded outbound queues are unchanged.
+- **Changed:** a snapshot plus revisioned changes, with a bounded snapshot repair.
+- **Previously:** full-snapshot recovery, and a full resync for slow clients.
+- **Why:** full views grew with the match and were sent on every move.
+- **Source:** [ADR 0014](0014-match-state-records-and-live-sync.md), [maintainer acceptance](../specs/match-state-sync-adr.md#maintainer-acceptance)
+
+### 2026-12-16T03:57:58Z — Layout
+
+- **Changed:** the body now states the current decision, and earlier text moved here. No decision changed.
+- **Previously:** [the full earlier text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/4108cd2d5165759583e5e13045d46d56da7e655a/docs/adr/0012-versioned-browser-protocol.md)
+- **Why:** the maintainer asked for ADRs that read as current references, with their history at the bottom.
+- **Source:** [PR #783](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/783)

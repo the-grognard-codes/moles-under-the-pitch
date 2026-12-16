@@ -18,7 +18,8 @@ That's it. An ADR can be a single paragraph. The value is in recording *that* a 
 
 Only include these when they add genuine value. Most ADRs won't need them.
 
-- **Status** frontmatter (`proposed | accepted | deprecated | superseded by ADR-NNNN`): useful when decisions are revisited
+- **Status** (`proposed | accepted | deprecated | superseded by ADR-NNNN`): useful when decisions are revisited
+- **Changes**: required after the first edit to an accepted ADR. The body states only the current decision. Previous values, reasons and dates go in this last section. Follow the [lifecycle rules](../../../docs/agents/adr-template.md#locations-and-lifecycle). A changed decision is edited in place, and doesn't need a new ADR
 - **Considered Options**: only when the rejected alternatives are worth remembering
 - **Consequences**: only when non-obvious downstream effects need to be called out
 

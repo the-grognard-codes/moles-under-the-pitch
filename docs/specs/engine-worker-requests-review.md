@@ -372,7 +372,7 @@ No implementation was performed. This review changes no runtime behavior or trac
 
 Scope: the six requests as revised at 11:21, ADR 0006 (including its new
 [Implementation order](../adr/0006-single-engine-worker.md#implementation-order)), and
-the accepted [ADR 0005 amendment](../adr/0005-bounded-provider-revalidation.md#accepted-amendment-local-authorization-for-passive-pushes).
+the accepted [ADR 0005 amendment](../adr/0005-bounded-provider-revalidation.md#pushes).
 Also checked: `origin/main` e9ed91bf8 (#512, concurrency audit), which this checkout
 has not pulled yet.
 
