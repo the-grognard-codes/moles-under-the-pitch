@@ -625,9 +625,15 @@ public final class SetupApplication {
 			}
 			if (document.documentVersion < 3) throw new MatchService.Failure("NOT_ACTIVATED");
 			requireStoredMatch(id);
-			if (computerChannel && request.get("computerDecision") == null && isComputerGameOperation(operation))
-				throw new IllegalArgumentException("Missing computer decision");
-			String actor = computerChannel ? "computer:" + document.computer.opponentId : accountId;
+			String actor = accountId;
+			if (computerChannel) {
+				ComputerCoach coach = computerOpponents.coach(document);
+				if (isComputerGameOperation(operation) && ComputerOpponentService.BOGRUK_ID.equals(coach.opponentId)
+					!= (request.get("computerDecision") != null)) {
+					throw new IllegalArgumentException("Computer decision does not match coach policy");
+				}
+				actor = "computer:" + coach.opponentId;
+			}
 			return compactRequest(document, role, actor, request);
 		}
 		catch (MatchService.OutcomeUnknown failure) { return outcome(failure(requestId, "MATCH_OUTCOME_UNKNOWN"), false); }

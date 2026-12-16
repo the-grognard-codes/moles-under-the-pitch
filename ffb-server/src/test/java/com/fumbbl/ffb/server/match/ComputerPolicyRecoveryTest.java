@@ -14,6 +14,25 @@ import static org.mockito.Mockito.when;
 
 class ComputerPolicyRecoveryTest {
 
+	@Test void randomCoachCanCallCoinTossWithoutBogrukPolicyAndRetryAfterRestart() throws Exception {
+		try (BogrukEngineFixture fixture = BogrukEngineFixture.randomCoach(42)) {
+			CompactApplicationFixture recovery = new CompactApplicationFixture();
+			recovery.seed(fixture.session);
+			MatchService matches = mock(MatchService.class);
+			when(matches.load("away", fixture.document.matchId)).thenReturn(new MatchService.Result(fixture.document, false));
+			SetupApplication application = recovery.application(fixture.server, matches);
+			JsonObject state = application.handleComputerWithOutcome("away", load(fixture)).response().get("state").asObject();
+			JsonObject prompt = state.get("prompt").asObject();
+			JsonObject request = load(fixture).set("operation", "choice").set("requestId", "coin")
+				.add("expectedRevision", state.getInt("revision", -1)).add("promptId", prompt.get("id"))
+				.add("optionId", prompt.get("options").asArray().get(0));
+			assertEquals("ACCEPTED", application.handleComputerWithOutcome("away", request).response().getString("code", null));
+			JsonObject retry = recovery.application(fixture.server, matches).handleComputerWithOutcome("away", request).response();
+			assertTrue(retry.getBoolean("duplicate", false));
+			assertEquals(2, recovery.row(fixture.document.matchId).generation());
+		}
+	}
+
 	@Test void privatePreparedIdentityRoundTripsAndBindsTheFrozenClone() throws Exception {
 		BogrukEngineFixture fixture = new BogrukEngineFixture("human", "orc", 42);
 		MatchJson json = new MatchJson();
@@ -47,6 +66,9 @@ class ComputerPolicyRecoveryTest {
 			.add("expectedRevision", initial.getInt("revision", -1)).add("promptId", prompt.get("id"))
 			.add("optionId", prompt.get("options").asArray().get(0)).add("computerDecision", decision(initial));
 		assertEquals("INVALID_REQUEST", application.handle("away", request).getString("code", null));
+		JsonObject missing = JsonObject.readFrom(request.toString());
+		missing.remove("computerDecision");
+		assertEquals("INVALID_REQUEST", application.handleComputerWithOutcome("away", missing).response().getString("code", null));
 		JsonObject malformed = JsonObject.readFrom(request.toString());
 		malformed.get("computerDecision").asObject().get("nextPolicyState").asObject().set("actions", 257);
 		assertEquals("INVALID_REQUEST", application.handleComputerWithOutcome("away", malformed).response().getString("code", null));

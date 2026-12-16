@@ -77,6 +77,16 @@ final class BogrukEngineFixture implements AutoCloseable {
 
 	private BogrukEngineFixture(String homeRoster, String awayRoster, long seed, String id, String teamPrefix,
 		boolean simulation, Mode mode) throws Exception {
+		this(homeRoster, awayRoster, seed, id, teamPrefix, simulation, mode, ComputerOpponentService.BOGRUK_ID);
+	}
+
+	static BogrukEngineFixture randomCoach(long seed) throws Exception {
+		return new BogrukEngineFixture("human", "orc", seed, "00000000-0000-0000-0000-000000000021",
+			DEFAULT_TEAM_PREFIX, false, Mode.MOCKED, ComputerOpponentService.BUGMAN_ID);
+	}
+
+	private BogrukEngineFixture(String homeRoster, String awayRoster, long seed, String id, String teamPrefix,
+		boolean simulation, Mode mode, String opponentId) throws Exception {
 		this.simulation = simulation;
 		server = mock(FantasyFootballServer.class, simulation ? withSettings().stubOnly() : withSettings());
 		debugLog = mock(DebugLog.class, simulation ? withSettings().stubOnly() : withSettings());
@@ -85,14 +95,14 @@ final class BogrukEngineFixture implements AutoCloseable {
 		ComputerOpponentService computers = new ComputerOpponentService(null);
 		FrozenTeam home = frozen(homeRoster, "home", "00000000-0000-0000-0000-000000000011", teamPrefix);
 		FrozenTeam away = frozen(awayRoster, "away", "00000000-0000-0000-0000-000000000012", teamPrefix)
-			.copyForMatch(computers.cloneTeamId(id, ComputerOpponentService.BOGRUK_ID), "away", ComputerOpponentService.BOGRUK_TEAM_NAME);
+			.copyForMatch(computers.cloneTeamId(id, opponentId), "away", computers.teamName(opponentId));
 		Map<String, MatchDocument.Request> history = new LinkedHashMap<>();
 		history.put("home\ncreate", new MatchDocument.Request("create|" + home.sourceTeamId + "|1|away"));
 		history.put("away\ncomputer", new MatchDocument.Request("join|" + id + "|1|" + away.sourceTeamId + "|1"));
 		history.put("home\nactivate", new MatchDocument.Request("activate|" + id + "|2"));
 		document = new MatchDocument(id, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
 			new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away), history)
-			.withComputer(new ComputerCoach(ComputerOpponentService.BOGRUK_ID, "bogruk-v1", seed));
+			.withComputer(new ComputerCoach(opponentId, computers.identity(id, opponentId).policyVersion, seed));
 		FactoryManager manager = new FactoryManager();
 		when(server.getFactoryManager()).thenReturn(manager);
 		when(server.getFactorySource()).thenReturn(server);

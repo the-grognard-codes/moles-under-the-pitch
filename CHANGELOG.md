@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The random computer coach can take its opening coin toss and play without Bogruk's private strategy data.
+
 - Restoring chat on a narrow screen keeps messages visible when history controls wrap.
 
 - Coaches and spectators can keep watching live matches when their sign-in token expires. Pending decisions still require explicit retry.
