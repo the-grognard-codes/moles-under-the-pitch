@@ -1,5 +1,453 @@
 [
   {
+    "number": 782,
+    "title": "Keep chat readable on phones",
+    "summary": "The default chat dock reserves room for the full speaker name and at least one message line, even when the history controls wrap.",
+    "category": "Gameplay",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/782",
+    "mergedAt": "2026-12-16T04:33:05Z"
+  },
+  {
+    "number": 783,
+    "title": "Make current architecture decisions easier to find",
+    "summary": "The architecture records lead with the current decisions and keep earlier versions in a dated history. The December soak report records the completed six-hour run and a second run interrupted after about four hours.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/783",
+    "mergedAt": "2026-12-16T04:14:46Z"
+  },
+  {
+    "number": 781,
+    "title": "Let the random computer coach take its first turn",
+    "summary": "Gobbo can submit a decision in the new storage path without the private policy state that Bogruk uses.",
+    "category": "Gameplay",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/781",
+    "mergedAt": "2026-12-16T03:38:15Z"
+  },
+  {
+    "number": 780,
+    "title": "Rehearse hosted storage upgrades and make room for mobile chat",
+    "summary": "Disposable database rehearsals covered upgrades from older hosted schemas and rollback while preserving accounts, teams and settings. The mobile chat dock also gained room for wrapped history and compose controls.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/780",
+    "mergedAt": "2026-12-15T23:04:57Z"
+  },
+  {
+    "number": 778,
+    "title": "Keep browser test captures out of the working tree",
+    "summary": "Three browser suites save fresh screenshots to ignored output folders. Git also preserves the generated Development page's line endings on Windows.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/778",
+    "mergedAt": "2026-12-15T22:23:59Z"
+  },
+  {
+    "number": 779,
+    "title": "Measure cold restores and live delivery against the revised budgets",
+    "summary": "The soak counts verified cold restores and measures live delivery separately from projection. The completed six-hour run met both latency budgets in each half.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/779",
+    "mergedAt": "2026-12-15T22:09:00Z"
+  },
+  {
+    "number": 775,
+    "title": "Keep live matches connected as sign-in tokens expire",
+    "summary": "Live browsers renew credentials and reconnect from the revision they last applied. Coaches and spectators can recover in the same page after a missed update.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/775",
+    "mergedAt": "2026-12-15T04:21:15Z"
+  },
+  {
+    "number": 774,
+    "title": "Check Firebase revocation when signing in or renewing",
+    "summary": "The game service checks Firebase revocation when a session opens or renews. Authorized requests still check session expiry, local identity and match access.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/774",
+    "mergedAt": "2026-12-14T06:39:29Z"
+  },
+  {
+    "number": 771,
+    "title": "Read the development roadmap",
+    "summary": "The Development page now shows the planned engine, 3D pitch, stadium, roster, inducement and league milestones, alongside the computer-coach work.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/771",
+    "mergedAt": "2026-12-13T22:45:30Z"
+  },
+  {
+    "number": 770,
+    "title": "Restore regression coverage for the format-4 resident cache",
+    "summary": "The Java checks again cover how the server admits, evicts and restores active matches under its memory limits.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/770",
+    "mergedAt": "2026-12-13T21:52:25Z"
+  },
+  {
+    "number": 768,
+    "title": "Run a sustained format-4 browser soak",
+    "summary": "A repeatable workload runs two coaches and three spectators against dedicated match storage. It checks applied revisions, results, abandonment and cold recovery.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/768",
+    "mergedAt": "2026-12-13T04:07:51Z"
+  },
+  {
+    "number": 766,
+    "title": "Measure cold restores in both halves",
+    "summary": "A focused workload evicts active matches and matches authorized browser reloads to their server restore, worker and queue timings.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/766",
+    "mergedAt": "2026-12-12T14:12:49Z"
+  },
+  {
+    "number": 763,
+    "title": "Restore full local server builds with tests enabled",
+    "summary": "The Docker build includes the test-selection files that Maven reads when running the server suite.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/763",
+    "mergedAt": "2026-12-12T04:34:22Z"
+  },
+  {
+    "number": 762,
+    "title": "Finish the format-4 server storage transition",
+    "summary": "Schema 14 verifies retired recovery tables are empty before removing them. Accepted decisions commit their snapshot, history and receipt together, with the final result sealed in the same transaction at full time.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/762",
+    "mergedAt": "2026-12-11T22:13:32Z"
+  },
+  {
+    "number": 757,
+    "title": "Count halftime touchdowns once through Secret Weapon cleanup",
+    "summary": "A settled halftime touchdown advances the drive once, including after a Star of the Show choice. Secret Weapon send-offs preserve that drive into second-half setup.",
+    "category": "Gameplay",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/757",
+    "mergedAt": "2026-12-10T21:28:01Z"
+  },
+  {
+    "number": 756,
+    "title": "Switch new matches to format-4 storage in the server build",
+    "summary": "The schema-13 build writes new matches in format 4 and refuses recovery of older match data. Operators can clear game data separately from the schema upgrade.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/756",
+    "mergedAt": "2026-12-10T21:09:33Z"
+  },
+  {
+    "number": 758,
+    "title": "Send live browsers only the changes they need",
+    "summary": "Ordinary moves publish revisioned changes to coaches and spectators. Joining and repairing a missed update still support snapshots, and older clients receive a reload prompt.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/758",
+    "mergedAt": "2026-12-10T20:02:35Z"
+  },
+  {
+    "number": 761,
+    "title": "Turn pushed players as they move to their new square",
+    "summary": "A pushed player's position and facing now update together on the pitch.",
+    "category": "Gameplay",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/761",
+    "mergedAt": "2026-12-10T19:05:31Z"
+  },
+  {
+    "number": 759,
+    "title": "Seed the Playwright browser cache on main",
+    "summary": "A workflow warms the shared Chromium cache when browser dependencies change, so a pull request can reuse it on its first run.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/759",
+    "mergedAt": "2026-12-10T17:54:39Z"
+  },
+  {
+    "number": 752,
+    "title": "Add a release gate for compact match storage",
+    "summary": "The acceptance workload exercises a long match with a full resident cache, five live viewers and browser catch-up. Its first report flagged live delivery and cache limits for follow-up.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/752",
+    "mergedAt": "2026-12-10T15:43:10Z"
+  },
+  {
+    "number": 753,
+    "title": "Recover live playback after missed updates",
+    "summary": "Coaches and spectators can fill short gaps from recent public changes. Older gaps refresh the board and read the missing playback interval from storage.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/753",
+    "mergedAt": "2026-12-10T03:24:56Z"
+  },
+  {
+    "number": 751,
+    "title": "Correct live board drift from periodic keyframes",
+    "summary": "The browser checks its committed board against a keyframe every 32 revisions and corrects mismatches without interrupting provisional moves.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/751",
+    "mergedAt": "2026-12-09T05:35:33Z"
+  },
+  {
+    "number": 747,
+    "title": "Send spectators one shared live change per revision",
+    "summary": "Spectators can follow compact public changes. A missed revision or oversized update triggers repair with a fresh authorized snapshot.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/747",
+    "mergedAt": "2026-12-09T03:46:39Z"
+  },
+  {
+    "number": 750,
+    "title": "Page through match chat and the Game Log without losing your place",
+    "summary": "The browser keeps small recent windows and loads older pages on demand. Incoming messages preserve the reader's scroll position, and replay seeks load nearby history.",
+    "category": "Gameplay",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/750",
+    "mergedAt": "2026-12-08T18:02:19Z"
+  },
+  {
+    "number": 748,
+    "title": "Check that replay reproduces the coach Game Log",
+    "summary": "A parity test compares replay wording with both coaches' recorded logs, including player names, action labels and match announcements.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/748",
+    "mergedAt": "2026-12-08T17:24:14Z"
+  },
+  {
+    "number": 749,
+    "title": "Stop automatic match repair when saved data is corrupt",
+    "summary": "The browser shows the match as unavailable when it detects a corrupt starting state. Temporary failures can still retry with a delay.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/749",
+    "mergedAt": "2026-12-08T03:39:26Z"
+  },
+  {
+    "number": 744,
+    "title": "Rehearse the compact storage cutover and rollback",
+    "summary": "A disposable database run recovered from interrupted schema changes, verified backup parity, and preserved accounts, teams and settings during a game-only clear.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/744",
+    "mergedAt": "2026-12-07T23:25:06Z"
+  },
+  {
+    "number": 743,
+    "title": "Deliver and repair live coach changes for format-4 matches",
+    "summary": "The browser applies shared match changes with each coach's own offer. It can recover from a dropped update, a reconnect or a missed full-time result.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/743",
+    "mergedAt": "2026-12-07T22:33:00Z"
+  },
+  {
+    "number": 742,
+    "title": "Document which checks run on documentation changes",
+    "summary": "The delivery guide explains how docs-only pull requests pass through required checks and when the full Java or browser suites run.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/742",
+    "mergedAt": "2026-12-06T19:28:09Z"
+  },
+  {
+    "number": 739,
+    "title": "Require isolated MariaDB persistence checks for Java changes",
+    "summary": "Java verification runs persistence contracts against fresh database schemas and checks that each suite ran and cleaned up.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/739",
+    "mergedAt": "2026-12-06T19:07:41Z"
+  },
+  {
+    "number": 740,
+    "title": "Cache Chromium for browser CI",
+    "summary": "Hosted browser journeys and interaction shards reuse the Playwright download keyed to the browser lockfile.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/740",
+    "mergedAt": "2026-12-06T18:41:52Z"
+  },
+  {
+    "number": 737,
+    "title": "Recheck repository CI on the repaired dispatch worker",
+    "summary": "The validation report records a passing run of all 18 listed worker jobs, including browser verification.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/737",
+    "mergedAt": "2026-12-06T07:09:33Z"
+  },
+  {
+    "number": 734,
+    "title": "Record the applied main-branch rules and rollback version",
+    "summary": "The merge runbook records the applied ruleset versions and where to retrieve the earlier configuration for rollback.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/734",
+    "mergedAt": "2026-12-06T04:49:52Z"
+  },
+  {
+    "number": 731,
+    "title": "Record why browser verification failed on the dispatch worker",
+    "summary": "A CI parity run passed 17 of 18 jobs and traced the remaining failure to a worker expecting browser checks to skip after they had passed.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/731",
+    "mergedAt": "2026-12-06T01:15:55Z"
+  },
+  {
+    "number": 730,
+    "title": "Document how to verify a pull request against current main",
+    "summary": "The merge runbook defines how to refresh a stale pull request, review the updated head and verify required checks before merging.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/730",
+    "mergedAt": "2026-12-05T19:32:57Z"
+  },
+  {
+    "number": 726,
+    "title": "Run full browser checks for browser-relevant pull requests",
+    "summary": "CI examines the complete diff and runs hosted journeys and all four interaction shards when changes can affect the browser or their scope is uncertain.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/726",
+    "mergedAt": "2026-12-05T17:59:39Z"
+  },
+  {
+    "number": 725,
+    "title": "Send coaches compact live updates with snapshot repair",
+    "summary": "The live protocol sends a shared public match change and each coach's own offer. A missed update can be repaired from an authorized snapshot.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/725",
+    "mergedAt": "2026-12-05T17:00:11Z"
+  },
+  {
+    "number": 727,
+    "title": "Restore the Java build for retained concessions",
+    "summary": "The concession recovery path now passes the presentation argument required by the match finalizer.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/727",
+    "mergedAt": "2026-12-05T16:50:22Z"
+  },
+  {
+    "number": 724,
+    "title": "Seal format-4 results at full time",
+    "summary": "Full time and concession commit the final board, result and replay record together. If a write outcome is uncertain, the server reconciles it and delivers the result to the opponent.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/724",
+    "mergedAt": "2026-12-05T16:12:34Z"
+  },
+  {
+    "number": 723,
+    "title": "Record match phases and decisions for replay and recovery",
+    "summary": "Format-4 records preserve the order of turn phases and decision points. Only the deciding coach receives their actionable offer.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/723",
+    "mergedAt": "2026-12-05T06:43:28Z"
+  },
+  {
+    "number": 722,
+    "title": "Resume matches saved during a pass decision",
+    "summary": "Saved pass re-roll, On the Ball and Hail Mary prompts restore with the saved pass state, including compatibility with older checkpoints.",
+    "category": "Gameplay",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/722",
+    "mergedAt": "2026-12-05T06:42:56Z"
+  },
+  {
+    "number": 721,
+    "title": "Keep the touchdown splash ahead of the next drive",
+    "summary": "The drive tracker waits for the touchdown announcement to finish. More deterministic gesture and playback fixtures also restored the full browser validation run.",
+    "category": "Gameplay",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/721",
+    "mergedAt": "2026-12-05T06:21:00Z"
+  },
+  {
+    "number": 719,
+    "title": "Load replay, results and the Game Log in pages",
+    "summary": "Completed results read a compact summary. Replay and Game Log requests read bounded ranges around the selected turn.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/719",
+    "mergedAt": "2026-12-05T03:30:08Z"
+  },
+  {
+    "number": 715,
+    "title": "List matches without loading their full state",
+    "summary": "The lobby can read summaries from both storage formats during migration. A parked computer coach can check for changes without restoring the match.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/715",
+    "mergedAt": "2026-12-04T22:15:04Z"
+  },
+  {
+    "number": 713,
+    "title": "Prepare databases for compact match storage",
+    "summary": "Schema 12 introduces the compact state, record and receipt tables. Backup, restore, review and game-clearing tools recognize the new tables.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/713",
+    "mergedAt": "2026-12-04T20:11:59Z"
+  },
+  {
+    "number": 718,
+    "title": "Use turn labels for agent handoffs",
+    "summary": "Issues and pull requests use a single turn label to show whether Codex, Claude or the maintainer has the next action.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/718",
+    "mergedAt": "2026-12-04T05:43:49Z"
+  },
+  {
+    "number": 717,
+    "title": "Use the configured Chromium in browser test harnesses",
+    "summary": "Browser harnesses honor the configured Chromium executable, with system Chrome as the fallback.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/717",
+    "mergedAt": "2026-12-04T05:43:19Z"
+  },
+  {
+    "number": 708,
+    "title": "Store match chat as indexed messages",
+    "summary": "Format-4 chat writes one row per message and supports paged history, stable spectator numbering and safe retries after full time.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/708",
+    "mergedAt": "2026-12-04T04:50:31Z"
+  },
+  {
+    "number": 714,
+    "title": "Record a live WSL check of the dispatch worker",
+    "summary": "The validation report records timings and isolates database configuration, browser launch and frame-sampling failures for follow-up.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/714",
+    "mergedAt": "2026-12-04T03:26:40Z"
+  },
+  {
+    "number": 710,
+    "title": "Read match history from keyframes and record ranges",
+    "summary": "Authorized readers can seek from a saved board and page through contiguous records. Each page checks access and keeps private coach offers out of public history.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/710",
+    "mergedAt": "2026-12-03T05:19:55Z"
+  },
+  {
+    "number": 707,
+    "title": "Keep MariaDB test fixtures aligned with schema and turn offers",
+    "summary": "Schema tests derive the expected version from migrations. Match fixtures verify that the acting coach has the required turn offer before proceeding.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/707",
+    "mergedAt": "2026-12-02T23:05:38Z"
+  },
+  {
+    "number": 704,
+    "title": "Commit format-4 match state and history together in testing",
+    "summary": "The experimental writer commits the snapshot, receipt and history in one transaction before publishing. Database tests cover interrupted writes, competing devices and retries.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/704",
+    "mergedAt": "2026-12-02T21:18:53Z"
+  },
+  {
+    "number": 703,
+    "title": "Align GitHub feature templates with agent delivery",
+    "summary": "The shared feature template adds checkable acceptance criteria and distinguishes checks the worker can run from checks that need the maintainer.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/703",
+    "mergedAt": "2026-12-02T21:18:11Z"
+  },
+  {
+    "number": 608,
+    "title": "Record the Gatehouse overhead follow-ups",
+    "summary": "The design record explains the interim away view and describes the proposed fully rotated away view and reusable stadium creation process.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/608",
+    "mergedAt": "2026-11-30T05:37:15Z"
+  },
+  {
+    "number": 637,
+    "title": "Measure pitch panning during movement",
+    "summary": "A browser benchmark compares idle panning, player movement and a loose ball at 50° and 90°. It isolates stationary marker transitions as a major source of lag in the measured scenarios.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/637",
+    "mergedAt": "2026-11-30T05:17:08Z"
+  },
+  {
+    "number": 695,
+    "title": "Rebuild recorded matches from changes and keyframes",
+    "summary": "The opt-in format-4 path records committed public changes and periodic boards. The browser reducer can reconstruct the match and compare it with the engine.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/695",
+    "mergedAt": "2026-11-29T04:53:40Z"
+  },
+  {
     "number": 693,
     "title": "Give Star of the Show re-rolls to the scoring team",
     "summary": "When a coach accepts Star of the Show, the scorer's team gets one extra re-roll for the next drive, even if the touchdown came during the opponent's turn.",
@@ -24,6 +472,86 @@
     "mergedAt": "2026-11-26T03:58:35Z"
   },
   {
+    "number": 688,
+    "title": "Restore native play from compact match snapshots",
+    "summary": "An experimental restore path resumes from a bounded snapshot and stored inputs. Tests compare restored decisions and outcomes with uninterrupted play.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/688",
+    "mergedAt": "2026-11-25T23:53:03Z"
+  },
+  {
+    "number": 686,
+    "title": "Give completed-match readers a common history interface",
+    "summary": "Results, replay and the Game Log can read existing match formats through one bounded interface.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/686",
+    "mergedAt": "2026-11-25T23:46:37Z"
+  },
+  {
+    "number": 687,
+    "title": "Show the touchdown before the Star of the Show decision",
+    "summary": "The score and touchdown announcement appear before the scorer's Star of the Show choice, including for a touchdown on the opponent's turn.",
+    "category": "Gameplay",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/687",
+    "mergedAt": "2026-11-25T22:30:44Z"
+  },
+  {
+    "number": 683,
+    "title": "Publish local design records and align Git push approvals",
+    "summary": "The repository gains design records for kickoff, announcements, camera panning and computer-coach pacing. Codex Git pushes now follow the standard approval path.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/683",
+    "mergedAt": "2026-11-25T19:06:50Z"
+  },
+  {
+    "number": 655,
+    "title": "Agree on the architecture for match state, history and live sync",
+    "summary": "ADR 0014 defines how the server will save current match state alongside append-only history and use those records for live play, catch-up and replay.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/655",
+    "mergedAt": "2026-11-25T18:12:18Z"
+  },
+  {
+    "number": 658,
+    "title": "Keep drive tracking separate from the match transcript",
+    "summary": "Drive facts are maintained alongside the transcript and can be rebuilt when a checkpoint is restored.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/658",
+    "mergedAt": "2026-11-25T16:02:39Z"
+  },
+  {
+    "number": 659,
+    "title": "Make block and ball-transfer previews cheaper to copy",
+    "summary": "The engine builds detached previews without copying the native game log.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/659",
+    "mergedAt": "2026-11-25T16:01:49Z"
+  },
+  {
+    "number": 657,
+    "title": "Simplify how clients handle the final move",
+    "summary": "The browser uses the accepted full-time response to show the result and clear the outstanding action. Recovery continues to handle persistence failures.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/657",
+    "mergedAt": "2026-11-25T05:44:18Z"
+  },
+  {
+    "number": 656,
+    "title": "Measure the cost of saving, restoring and finishing matches",
+    "summary": "A seeded match workload measures database writes, cold restores, retries and delivery to five viewers at different match stages.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/656",
+    "mergedAt": "2026-11-25T05:01:31Z"
+  },
+  {
+    "number": 645,
+    "title": "Keep shadows and the ball aligned during pitch playback",
+    "summary": "Moving players, shadows and carried or loose balls share the same animated pitch position as the camera moves.",
+    "category": "Gameplay",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/645",
+    "mergedAt": "2026-11-24T19:42:11Z"
+  },
+  {
     "number": 644,
     "title": "Remove expired matches across devices",
     "summary": "Choose Acknowledge and remove in the lobby or on the expired match page. It clears the listing for your account on every device. Your opponent can remove their listing separately.",
@@ -40,12 +568,44 @@
     "mergedAt": "2026-11-24T16:15:04Z"
   },
   {
+    "number": 641,
+    "title": "Use the live DOM pitch to review sprite animation",
+    "summary": "The sprite review tool now uses the same projection and placement helpers as the match view. The retired PixiJS comparison renderer was removed.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/641",
+    "mergedAt": "2026-11-24T05:13:56Z"
+  },
+  {
     "number": 640,
     "title": "Smoother pitch panning during player and ball movement",
     "summary": "The camera responds more smoothly when you drag the pitch during a move or while a loose ball travels. Playback keeps its existing pace, and sliding panels still update the highlighted square under the pointer.",
     "category": "Gameplay",
     "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/640",
     "mergedAt": "2026-11-24T04:52:22Z"
+  },
+  {
+    "number": 612,
+    "title": "Record the founding architecture decisions",
+    "summary": "The architecture log records decisions on active match publication, account-owned teams, the Java backend and the browser renderer.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/612",
+    "mergedAt": "2026-11-24T04:06:55Z"
+  },
+  {
+    "number": 630,
+    "title": "Skip Java jobs on documentation-only pull requests",
+    "summary": "CI still reports the required gate for allowlisted documentation and Development history changes while keeping Java verification for code and uncertain diffs.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/630",
+    "mergedAt": "2026-11-24T01:31:12Z"
+  },
+  {
+    "number": 632,
+    "title": "Run the Windows GitHub App shim from a worktree",
+    "summary": "The PowerShell wrapper selects gh.exe directly, preventing Windows from opening the app picker for the Bash shim.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/632",
+    "mergedAt": "2026-11-24T01:06:55Z"
   },
   {
     "number": 625,
@@ -104,12 +664,44 @@
     "mergedAt": "2026-11-23T05:56:17Z"
   },
   {
+    "number": 580,
+    "title": "Review the Gatehouse in an overhead stadium gallery",
+    "summary": "The design gallery makes it possible to compare Gatehouse scenery and team treatments in the overhead view before putting the stadium into live matches.",
+    "category": "Design",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/580",
+    "mergedAt": "2026-11-22T06:43:24Z"
+  },
+  {
+    "number": 598,
+    "title": "Record follow-ups from the integrated gameplay soak",
+    "summary": "The design records capture the next steps identified during the soak, including recovery, playback and validation work.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/598",
+    "mergedAt": "2026-11-22T03:32:36Z"
+  },
+  {
+    "number": 551,
+    "title": "Propose an ordered presentation contract for match turns",
+    "summary": "The proposal describes how announcements, die rolls and actionable decisions should be ordered when a browser plays back a turn.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/551",
+    "mergedAt": "2026-11-22T03:17:24Z"
+  },
+  {
     "number": 541,
     "title": "Catch up smoothly when computer turns arrive in bursts",
     "summary": "The board speeds up when eight revisions are queued, while still showing every move and dice roll. Animated splashes keep their reading time, and required choices wait for earlier splashes to clear.",
     "category": "Gameplay",
     "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/541",
     "mergedAt": "2026-11-21T17:53:12Z"
+  },
+  {
+    "number": 600,
+    "title": "Add icons for the project’s GitHub Apps",
+    "summary": "The repository records the app artwork for Codex and Claude and adds the Claude app avatar.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/600",
+    "mergedAt": "2026-11-21T17:34:57Z"
   },
   {
     "number": 543,
@@ -128,6 +720,14 @@
     "mergedAt": "2026-11-21T13:08:55Z"
   },
   {
+    "number": 571,
+    "title": "Review Old World Classic stadium artwork in a gallery",
+    "summary": "A design gallery brings Old World Classic stadium concepts together for comparison.",
+    "category": "Design",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/571",
+    "mergedAt": "2026-11-21T04:40:52Z"
+  },
+  {
     "number": 599,
     "title": "Explore the experimental Training lab",
     "summary": "The public Training lab lets visitors inspect imported evaluation summaries. Local tools can run computer-coach evaluations, and Bogruk and Gobbo now recover when casualties make a saved setup invalid.",
@@ -136,12 +736,68 @@
     "mergedAt": "2026-11-21T04:09:38Z"
   },
   {
+    "number": 590,
+    "title": "Record results from the integrated development soak",
+    "summary": "The report brings together gameplay, recovery and performance observations from an integrated DEV run.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/590",
+    "mergedAt": "2026-11-20T22:12:46Z"
+  },
+  {
+    "number": 589,
+    "title": "Specify a turn clock based on decision time",
+    "summary": "The proposal charges time while a coach can act and starts reaction timers when the choice becomes actionable.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/589",
+    "mergedAt": "2026-11-20T06:30:39Z"
+  },
+  {
+    "number": 586,
+    "title": "Fix GitHub App token expiry and automate second-machine setup",
+    "summary": "The Windows helper keeps expiry in UTC so it can refresh before credentials lapse. A setup script configures another machine for agent use.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/586",
+    "mergedAt": "2026-11-20T05:40:52Z"
+  },
+  {
     "number": 575,
     "title": "Park computer matches while a coach is away",
     "summary": "Computer coaches free their worker slot while waiting for a human decision and wake when the match changes. Idle engines are released after 30 minutes. Matches saved by both coaches retain their 30-day resume window.",
     "category": "Gameplay",
     "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/575",
     "mergedAt": "2026-11-20T05:09:45Z"
+  },
+  {
+    "number": 585,
+    "title": "Repair GitHub App token-cache synchronization",
+    "summary": "The GitHub App helper synchronizes its token cache so concurrent commands can share refreshed credentials.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/585",
+    "mergedAt": "2026-11-19T23:29:42Z"
+  },
+  {
+    "number": 584,
+    "title": "Set up a dedicated Codex GitHub App",
+    "summary": "The project adds tooling for Codex to use its own GitHub App identity for repository operations.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/584",
+    "mergedAt": "2026-11-19T20:36:54Z"
+  },
+  {
+    "number": 583,
+    "title": "Fix browser validation for DEV deployment",
+    "summary": "The development deployment workflow uses the corrected browser validation path.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/583",
+    "mergedAt": "2026-11-19T16:25:55Z"
+  },
+  {
+    "number": 582,
+    "title": "Prepare Firebase deployment trust for the repository rename",
+    "summary": "Firebase deployment tooling gains support for the new repository identity.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/582",
+    "mergedAt": "2026-11-19T06:35:35Z"
   },
   {
     "number": 574,
@@ -168,12 +824,36 @@
     "mergedAt": "2026-11-17T20:03:24Z"
   },
   {
+    "number": 568,
+    "title": "Record match UI and stadium design proposals",
+    "summary": "The spec update captures work on the match interface and the next round of stadium concepts.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/568",
+    "mergedAt": "2026-11-16T22:16:54Z"
+  },
+  {
     "number": 558,
     "title": "Fix computer kickoff loops and bound placement adjustments",
     "summary": "Computer coaches can finish Solid Defence and Charge without repeating an invalid plan. Each kickoff selection or placement stage allows up to 50 adjustments, and coaches can still confirm after correcting an illegal formation.",
     "category": "Gameplay",
     "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/558",
     "mergedAt": "2026-11-16T05:20:42Z"
+  },
+  {
+    "number": 560,
+    "title": "Set a limit of 50 kickoff placement adjustments",
+    "summary": "The staged-placement decision record defines a 50-adjustment cap for kickoff.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/560",
+    "mergedAt": "2026-11-15T20:09:27Z"
+  },
+  {
+    "number": 557,
+    "title": "Record the staged-placement design",
+    "summary": "ADR 0008 defines how setup and kickoff placements are previewed and committed when a coach confirms.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/557",
+    "mergedAt": "2026-11-15T19:31:22Z"
   },
   {
     "number": 542,
@@ -214,6 +894,14 @@
     "category": "Gameplay",
     "url": "https://github.com/the-grognard-codes/fumbbl-rebuild/pull/537",
     "mergedAt": "2026-11-15T07:33:21Z"
+  },
+  {
+    "number": 536,
+    "title": "Preserve skill marker history and gameplay soak tooling",
+    "summary": "The repository archives skill-marker exploration and preserves tools used for the gameplay soak.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/536",
+    "mergedAt": "2026-11-13T17:26:26Z"
   },
   {
     "number": 534,
@@ -280,12 +968,28 @@
     "mergedAt": "2026-11-09T19:18:40Z"
   },
   {
+    "number": 512,
+    "title": "Record baseline review risks and concurrency findings",
+    "summary": "The review maps architecture and concurrency risks for follow-up work.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/512",
+    "mergedAt": "2026-11-09T05:29:29Z"
+  },
+  {
     "number": 501,
     "title": "Trace storage, delivery and browser performance",
     "summary": "Added opt-in detailed performance captures for game-history storage, database commits, response delivery and browser processing. Basic response timing remains independent, with bounded exports and clearer data-quality reports. Includes repeatable history tests and a collection guide; resolving late-game slowness remains follow-up work.",
     "category": "Platform",
     "url": "https://github.com/the-grognard-codes/fumbbl-rebuild/pull/501",
     "mergedAt": "2026-11-09T04:09:24Z"
+  },
+  {
+    "number": 500,
+    "title": "Document the review setup and architecture map",
+    "summary": "The repository gains reviewer setup instructions and a map of its main components.",
+    "category": "Project notes",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/500",
+    "mergedAt": "2026-11-08T19:27:15Z"
   },
   {
     "number": 497,
@@ -304,12 +1008,36 @@
     "mergedAt": "2026-11-08T02:12:25Z"
   },
   {
+    "number": 482,
+    "title": "Stabilize pitch drag checks around floating HUDs",
+    "summary": "The browser fixtures make automated pitch drags more reliable when floating match controls are present.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/482",
+    "mergedAt": "2026-11-07T06:33:59Z"
+  },
+  {
     "number": 480,
     "title": "Add Microsoft sign-in and improve sign-in recovery",
     "summary": "Coaches can use a personal Microsoft account alongside Google and email links. The sign-in pages make errors easier to recover from, and the site has new favicons.",
     "category": "Platform",
     "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/480",
     "mergedAt": "2026-11-07T06:07:07Z"
+  },
+  {
+    "number": 478,
+    "title": "Update Microsoft verification for recreated app registrations",
+    "summary": "DEV and PROD verification files match the replacement Microsoft app registrations.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/478",
+    "mergedAt": "2026-11-07T04:18:21Z"
+  },
+  {
+    "number": 477,
+    "title": "Add Microsoft domain verification for DEV and PROD",
+    "summary": "The site includes environment-specific Microsoft Entra publisher verification files.",
+    "category": "Platform",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/477",
+    "mergedAt": "2026-11-07T04:07:08Z"
   },
   {
     "number": 475,
@@ -446,6 +1174,22 @@
     "category": "Design",
     "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/391",
     "mergedAt": "2026-11-01T04:29:19Z"
+  },
+  {
+    "number": 387,
+    "title": "Return keyboard focus to the account link after sign-out",
+    "summary": "Signing out puts keyboard focus back on the account link so navigation can continue from there.",
+    "category": "Gameplay",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/387",
+    "mergedAt": "2026-10-30T16:58:58Z"
+  },
+  {
+    "number": 385,
+    "title": "Require Java 21 across the project",
+    "summary": "The Java modules, build tooling and validation now use Java 21 as their baseline.",
+    "category": "Developer tools",
+    "url": "https://github.com/the-grognard-codes/moles-under-the-pitch/pull/385",
+    "mergedAt": "2026-10-30T14:52:47Z"
   },
   {
     "number": 382,
