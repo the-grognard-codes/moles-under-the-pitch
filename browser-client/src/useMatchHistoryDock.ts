@@ -6,7 +6,8 @@ import type { MatchWindowSize } from './match-window-size.ts';
 
 const obstacles = '.live-resources, .live-resource-counts, .live-chess-clock, .clock-end-turn, .coach-score-center, .game-menu-trigger, .live-camera-controls, .match-menu-triggers, .match-debug-toggle, .drive-phase-tracker';
 const composer = '.match-chat-hint, .match-chat form';
-const measuredContent = `.live-dugout, .match-history header, ${composer}, .match-chat .match-log-history, ${obstacles}`;
+const newestSpeaker = '.match-chat-scroll p:last-child > strong';
+const measuredContent = `.live-dugout, .match-history header, ${composer}, ${newestSpeaker}, .match-chat .match-log-history, ${obstacles}`;
 const dockStructure = `.match-history, ${measuredContent}`;
 
 function outerHeight(element: Element | null) {
@@ -18,12 +19,12 @@ function outerHeight(element: Element | null) {
 function pagedChatHeight(panel: HTMLElement) {
   const pager = panel.querySelector('.match-log-history');
   if (!pager) return 0;
-  const message = panel.querySelector('.match-chat-scroll p');
+  const speaker = panel.querySelector(newestSpeaker);
   const controls = outerHeight(pager) + outerHeight(panel.querySelector(composer));
-  if (!message) return controls;
-  // One speaker line and one text line. Long messages scroll without resizing the dock.
-  const style = getComputedStyle(message);
-  return controls + 2 * parseFloat(style.lineHeight) + parseFloat(style.rowGap)
+  if (!speaker?.parentElement) return controls;
+  // Team names can wrap. Reserve the entire name but only one line of message text.
+  const style = getComputedStyle(speaker.parentElement);
+  return controls + outerHeight(speaker) + parseFloat(style.lineHeight) + parseFloat(style.rowGap)
     + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
     + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
     + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
@@ -79,10 +80,11 @@ export function useMatchHistoryDock(ref: RefObject<HTMLDivElement | null>, enabl
     const observer = new ResizeObserver(schedule);
     const observed = new Set<Element>();
     const observe = () => {
+      const current = new Set([host, ...host.querySelectorAll(measuredContent)]);
       for (const element of observed) {
-        if (element !== host && !host.contains(element)) { observer.unobserve(element); observed.delete(element); }
+        if (!current.has(element)) { observer.unobserve(element); observed.delete(element); }
       }
-      for (const element of [host, ...host.querySelectorAll(measuredContent)]) {
+      for (const element of current) {
         if (!observed.has(element)) { observer.observe(element); observed.add(element); }
       }
       schedule();
