@@ -57,6 +57,29 @@ Check available disk for a runtime copy, both dumps and the restored database.
 
 ## Offline switch
 
+The separately installed computer player must also match the server SHA.
+Run `npm test --prefix computer-player` and use `git archive` at the approved
+revision to stage these tracked paths in a fresh directory alongside the
+installed worker. Verify the archive checksum before extraction.
+
+```text
+computer-player/src
+computer-player/package.json
+browser-client/src
+browser-client/package.json
+ffb-server/src/main/resources/match/format-4.json
+```
+
+Copy the existing Node 26 runtime into the staged directory, write the SHA
+to `RELEASE_COMMIT`, and check the service account can read the files.
+Verify the unit and working directory for `moles-computer-v2-$environment`.
+Stop that worker before stopping the game server. Preserve its unit, token
+path and original directory. Once the new server returns 204, switch the
+worker directory, start the worker and check registration and an actual
+computer decision. Registration alone can succeed with an incompatible
+protocol. During rollback stop the worker first and restore its original
+directory before starting it against the restored server.
+
 In a root shell on the selected VM set `environment` to `dev` or `prod` and
 `revision` to the approved SHA. Run each step separately and stop on error.
 
