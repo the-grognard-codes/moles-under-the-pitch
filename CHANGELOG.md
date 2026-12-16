@@ -4,7 +4,7 @@
 
 - The random computer coach can take its opening coin toss and play without Bogruk's private strategy data.
 
-- Restoring chat on a narrow screen keeps messages visible when history controls wrap.
+- On phones, chat leaves room for a complete short message at each text size when history controls wrap, including after you restore the window or start typing.
 
 - Coaches and spectators can keep watching live matches when their sign-in token expires. Pending decisions still require explicit retry.
 
