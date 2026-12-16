@@ -142,13 +142,20 @@ function MatchChatPanel({ matchId, messages: received, chatRange, chatLoading, c
     follow.current = true;
     seenCount.current = null;
   }, [chatRange?.resetKey]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = pane.current;
     if (!element || !active) return;
-    const observer = new ResizeObserver(markRead);
+    const onResize = () => {
+      if (windowSize && atLatest && follow.current && !pendingPage.current) element.scrollTop = element.scrollHeight;
+      markRead();
+    };
+    // Text reflow or swapping the hint for the form can move the live edge
+    // even when the dock settles back to the same pane height.
+    onResize();
+    const observer = new ResizeObserver(onResize);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [active, latest, atLatest, chatLoading]);
+  }, [active, latest, atLatest, chatLoading, fontSize, windowSize, entryOpen]);
   useEffect(() => {
     if (!active) {
       setEntryOpen(false);

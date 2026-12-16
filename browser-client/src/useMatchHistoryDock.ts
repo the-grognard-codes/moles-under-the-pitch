@@ -5,8 +5,30 @@ import { matchWindowHeight } from './match-window-size.ts';
 import type { MatchWindowSize } from './match-window-size.ts';
 
 const obstacles = '.live-resources, .live-resource-counts, .live-chess-clock, .clock-end-turn, .coach-score-center, .game-menu-trigger, .live-camera-controls, .match-menu-triggers, .match-debug-toggle, .drive-phase-tracker';
-const measuredContent = `.live-dugout, .match-history header, .match-chat-hint, .match-chat .match-log-history, ${obstacles}`;
+const composer = '.match-chat-hint, .match-chat form';
+const newestSpeaker = '.match-chat-scroll p:last-child > strong';
+const measuredContent = `.live-dugout, .match-history header, ${composer}, ${newestSpeaker}, .match-chat .match-log-history, ${obstacles}`;
 const dockStructure = `.match-history, ${measuredContent}`;
+
+function outerHeight(element: Element | null) {
+  if (!element) return 0;
+  const style = getComputedStyle(element);
+  return element.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+}
+
+function pagedChatHeight(panel: HTMLElement) {
+  const pager = panel.querySelector('.match-log-history');
+  if (!pager) return 0;
+  const speaker = panel.querySelector(newestSpeaker);
+  const controls = outerHeight(pager) + outerHeight(panel.querySelector(composer));
+  if (!speaker?.parentElement) return controls;
+  // Team names can wrap. Reserve the entire name but only one line of message text.
+  const style = getComputedStyle(speaker.parentElement);
+  return controls + outerHeight(speaker) + parseFloat(style.lineHeight) + parseFloat(style.rowGap)
+    + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+    + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
+    + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+}
 
 // Measure actual HUD bounds so font size, resource wrapping and browser zoom
 // reserve the same space as their rendered controls, on each side independently.
@@ -50,23 +72,19 @@ export function useMatchHistoryDock(ref: RefObject<HTMLDivElement | null>, enabl
           + parseFloat(panelStyle.paddingTop) + parseFloat(panelStyle.paddingBottom)
           + parseFloat(panelStyle.borderTopWidth) + parseFloat(panelStyle.borderBottomWidth);
         const available = bounds.bottom - bottom - top - (dugoutBounds ? dugoutBounds.height + gap : 0);
-        // On phones the history controls and compose hint can each wrap to two lines.
-        // Reserve a readable message below them, within the existing obstacle limit.
-        const pager = subject === 'chat' && panel.querySelector('.match-log-history');
-        const hint = panel.querySelector('.match-chat-hint');
-        const preferred = pager ? Math.max(baseline, headerHeight + pager.getBoundingClientRect().height
-          + (hint?.getBoundingClientRect().height ?? 0) + 48) : baseline;
-        set(`${subject}-panel-height`, matchWindowHeight(size, headerHeight, preferred, available));
+        const content = subject === 'chat' ? pagedChatHeight(panel) : 0;
+        set(`${subject}-panel-height`, matchWindowHeight(size, headerHeight, baseline, available, content));
       }
     };
     const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); };
     const observer = new ResizeObserver(schedule);
     const observed = new Set<Element>();
     const observe = () => {
+      const current = new Set([host, ...host.querySelectorAll(measuredContent)]);
       for (const element of observed) {
-        if (element !== host && !host.contains(element)) { observer.unobserve(element); observed.delete(element); }
+        if (!current.has(element)) { observer.unobserve(element); observed.delete(element); }
       }
-      for (const element of [host, ...host.querySelectorAll(measuredContent)]) {
+      for (const element of current) {
         if (!observed.has(element)) { observer.observe(element); observed.add(element); }
       }
       schedule();
@@ -75,12 +93,12 @@ export function useMatchHistoryDock(ref: RefObject<HTMLDivElement | null>, enabl
       // Camera travel can mount/crop pitch artwork. Those changes cannot alter
       // fixed HUD docking, and reading all HUD bounds would force layout.
       const affectsDock = records.some(record => record.target instanceof Element && (
-        record.target.closest(measuredContent)
+        record.target.matches('.match-chat, .match-chat-scroll') || record.target.closest(measuredContent)
         || [...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element
           && (node.matches(dockStructure) || node.querySelector(dockStructure)))));
       if (affectsDock) observe();
     });
-    mutations.observe(host, { childList: true, subtree: true });
+    mutations.observe(host, { childList: true, subtree: true, attributeFilter: ['data-font-size'] });
     observe();
     measure();
     window.addEventListener('resize', schedule);

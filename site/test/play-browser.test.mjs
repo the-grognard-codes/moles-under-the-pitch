@@ -870,11 +870,19 @@ test('late live history fetches bounded pages on join, reload, and another devic
   const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
     || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined) });
   try {
-    for (const [width, height, watch] of [[1440, 1080, false], [390, 844, false], [390, 844, true]]) {
+    const phones = ['medium', 'small', 'large'].flatMap(size => [[390, 844, false, size], [390, 844, true, size]]);
+    for (const [width, height, watch, size] of [[1440, 1080, false, 'medium'], ...phones]) {
       const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
       try {
         const logReads = [], chatReads = [], errors = [];
-        const state = revision => ({ ...base, callerRole: watch ? 'spectator' : 'home', revision });
+        await context.addInitScript(size => localStorage.setItem('ffb.match.chat.font-size', size), size);
+        const resources = { apothecaries: 0, assistantCoaches: 0, cheerleaders: 0 };
+        const team = 'Old World Championship Wanderers';
+        const state = revision => ({ ...base, callerRole: watch ? 'spectator' : 'home', revision,
+          ...(width === 390 && { projectionVersion: 4, homeTeamName: team, awayTeamName: team,
+            homeResources: resources, awayResources: resources, actions: [],
+            players: base.players.map(player => ({ ...player, number: 1, position: player.name, ma: 6, st: 3,
+              ag: 3, pa: 4, av: 9, skills: [], offPitch: 'pitch' })) }) });
         const record = revision => ({ index: revision, revision, kind: 'ACTION', actor: 'home', at: 1000 + revision,
           decision: { operation: 'action', actionId: 'next' },
           native: [{ commandNr: revision, reportList: { reports: [{ reportId: 'goForItRoll', roll: 3, minimumRoll: 2, successful: true }] } }],
@@ -934,6 +942,61 @@ test('late live history fetches bounded pages on join, reload, and another devic
         await conversation.getByText('Loading conversation…').waitFor({ timeout: 5000 });
         (await heldChat.promise)();
         await recent();
+        const panel = page.locator('.match-history-chat');
+        const checkChat = async (phase, expectedSize = size, newest = 192) => {
+          const label = `${width}px ${watch ? 'spectator' : 'coach'} ${expectedSize} ${phase}`;
+          const geometry = await panel.evaluate(async section => {
+            // Let the dock apply its scheduled ResizeObserver measurements.
+            await document.fonts.ready;
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            const bounds = section.getBoundingClientRect();
+            const pane = section.querySelector('.match-chat-scroll').getBoundingClientRect();
+            const message = section.querySelector('.match-chat-scroll p:last-child');
+            const speaker = message.querySelector('strong');
+            const inside = (outer, inner) => inner.width > 0 && inner.height > 0 &&
+              inner.left >= outer.left && inner.right <= outer.right && inner.top >= outer.top && inner.bottom <= outer.bottom;
+            const controls = [...section.querySelectorAll('.match-log-history > *')];
+            return { panel: bounds.height, size: section.querySelector('.match-chat').dataset.fontSize,
+              wrapped: speaker.getBoundingClientRect().height > parseFloat(getComputedStyle(speaker).lineHeight),
+              text: message.querySelector('span').textContent, fits: inside(pane, message.getBoundingClientRect()),
+              controls: controls.map(control => inside(bounds, control.getBoundingClientRect())),
+              clear: section.closest('.coach-match').querySelector('.live-dugout.home').getBoundingClientRect().bottom <= bounds.top };
+          });
+          assert.equal(geometry.size, expectedSize, label);
+          assert.equal(geometry.text, `Message ${newest}`, label);
+          if (width === 390) assert.ok(geometry.wrapped, `${label} exercises a wrapped team name`);
+          assert.ok(geometry.fits, `${label} shows the complete newest message`);
+          assert.deepEqual(geometry.controls, [true, true, true, true], `${label} contains Earlier, range, Later and Latest`);
+          assert.ok(geometry.clear, `${label} keeps the home dugout above chat`);
+          if (width === 1440) assert.equal(geometry.panel, 152, label);
+        };
+        await checkChat('load');
+        await page.getByRole('button', { name: 'Minimize chat', exact: true }).click();
+        await page.getByRole('button', { name: 'Restore chat', exact: true }).click();
+        await checkChat('restore');
+        // Verify live-edge following independently of browser scroll anchoring.
+        const defaultHeight = await conversation.evaluate(pane => {
+          pane.style.overflowAnchor = 'none';
+          return pane.clientHeight;
+        });
+        await panel.getByRole('button', { name: 'Expand chat', exact: true }).click();
+        assert.ok(await conversation.evaluate(pane => pane.clientHeight) > defaultHeight);
+        await panel.getByRole('button', { name: 'Minimize chat', exact: true }).click();
+        await checkChat('return from maximized');
+        if (size === 'small') {
+          await panel.getByRole('button', { name: 'Large chat text' }).click();
+          await checkChat('resize', 'large');
+          await panel.locator('.match-chat-hint').click();
+          await panel.locator('form').waitFor();
+          await checkChat('compose', 'large');
+          await page.keyboard.press('Escape');
+          await panel.locator('.match-chat-hint').waitFor();
+          await checkChat('close', 'large');
+        }
+        if (size !== 'medium') {
+          assert.deepEqual(errors, []);
+          continue;
+        }
         for (let pass = 0; pass < 3; pass++) {
           await page.getByRole('button', { name: 'Earlier log events' }).click();
           await log.locator(`[data-revision="${492 - pass * 8}"]`).waitFor();
@@ -964,33 +1027,32 @@ test('late live history fetches bounded pages on join, reload, and another devic
           return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && getComputedStyle(element).color !== 'rgba(0, 0, 0, 0)';
         }));
         assert.deepEqual(layout, [true, true]);
-        if (!watch) {
-          await page.getByRole('button', { name: 'Latest chat messages' }).click();
-          await conversation.getByText('Message 193', { exact: true }).waitFor();
-          await conversation.evaluate(pane => {
-            pane.scrollTop = 20;
-            pane.dispatchEvent(new Event('scroll'));
-          });
-          const position = () => conversation.evaluate(pane => ({ offset: pane.scrollTop, first: pane.querySelector('p span')?.textContent }));
-          const before = await position();
-          send({ type: 'matchChat', requestId: null, matchId, duplicate: false, page: {
-            formatVersion: 1, from: 194, next: 195, total: 195, messages: [chat(194)],
-          } });
-          await page.getByText('163 to 194 of 195').waitFor();
-          assert.deepEqual(await position(), before, 'incoming chat keeps the active reader at the same message and offset');
-          await page.getByRole('button', { name: 'Latest chat messages' }).click();
-          await conversation.getByText('Message 194', { exact: true }).waitFor();
-          await page.getByRole('button', { name: 'Minimize chat', exact: true }).click();
-          send({ type: 'matchChat', requestId: null, matchId, duplicate: false, page: {
-            formatVersion: 1, from: 195, next: 196, total: 196, messages: [chat(195)],
-          } });
-          const unread = page.getByRole('status', { name: 'Unread chat messages' });
-          await unread.waitFor();
-          await page.getByRole('button', { name: 'Restore chat', exact: true }).click();
-          await conversation.getByText('Message 195', { exact: true }).waitFor({ timeout: 5000 });
-          assert.ok(await conversation.evaluate(pane => pane.clientHeight > 0), 'The restored chat has a visible scroll area');
-          await unread.waitFor({ state: 'detached', timeout: 5000 });
-        }
+        await page.getByRole('button', { name: 'Latest chat messages' }).click();
+        await conversation.getByText('Message 193', { exact: true }).waitFor();
+        await conversation.evaluate(pane => {
+          pane.scrollTop = 20;
+          pane.dispatchEvent(new Event('scroll'));
+        });
+        const position = () => conversation.evaluate(pane => ({ offset: pane.scrollTop, first: pane.querySelector('p span')?.textContent }));
+        const before = await position();
+        send({ type: 'matchChat', requestId: null, matchId, duplicate: false, page: {
+          formatVersion: 1, from: 194, next: 195, total: 195, messages: [chat(194)],
+        } });
+        await page.getByText('163 to 194 of 195').waitFor();
+        assert.deepEqual(await position(), before, 'incoming chat keeps the active reader at the same message and offset');
+        await page.getByRole('button', { name: 'Latest chat messages' }).click();
+        await conversation.getByText('Message 194', { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Minimize chat', exact: true }).click();
+        send({ type: 'matchChat', requestId: null, matchId, duplicate: false, page: {
+          formatVersion: 1, from: 195, next: 196, total: 196, messages: [chat(195)],
+        } });
+        const unread = page.getByRole('status', { name: 'Unread chat messages' });
+        await unread.waitFor();
+        await page.getByRole('button', { name: 'Restore chat', exact: true }).click();
+        await conversation.getByText('Message 195', { exact: true }).waitFor({ timeout: 5000 });
+        assert.ok(await conversation.evaluate(pane => pane.clientHeight > 0), 'The restored chat has a visible scroll area');
+        await unread.waitFor({ state: 'detached', timeout: 5000 });
+        await checkChat('restore with unread messages', size, 195);
         if (width === 1440) {
           const scroll = (pane, top) => pane.evaluate((element, top) => {
             element.scrollTop = top === 'bottom' ? element.scrollHeight : top;
