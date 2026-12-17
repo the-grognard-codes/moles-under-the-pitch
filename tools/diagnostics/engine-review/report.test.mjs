@@ -105,6 +105,37 @@ test('a moved file starts fresh and a reversed churn range fails', context => {
   assert.throws(() => run(start, end), /merge-base/);
 });
 
+test('the review map separates native commands, mixed packages and external adapters', context => {
+  const { write, commit, run } = fixture(context);
+  write('README.md', 'fixture');
+  const start = commit('start');
+  const expected = {
+    'net.commands.ClientCommandMove': 'shared engine',
+    'server.net.ReceivedCommand': 'shared engine',
+    'server.net.ServerCommunication': 'transport',
+    'server.local.BrowserRequestTiming': 'transport',
+    'server.match.FirebaseV2PrincipalAuthenticator': 'transport',
+    'server.team.bb2025.TeamValidation': 'teams',
+    'server.team.JdbcSavedTeamRepository': 'persistence',
+    'server.skilluse.JdbcSkillUsePreferenceRepository': 'persistence',
+    'server.skilluse.SkillUsePreferenceService': 'match application',
+    'server.match.MatchRepository': 'match application',
+    'server.match.bb2025.DecisionPeriodEnd': 'rules',
+    'server.match.bb2025.SkillMarkerProjection': 'presentation',
+    'server.match.CompactCoachTranscript': 'presentation',
+    'server.match.CompactRetainedConcession': 'match application',
+    'server.match.CompactMatchStore': 'persistence',
+  };
+  for (const type of Object.keys(expected)) {
+    const pkg = type.slice(0, type.lastIndexOf('.'));
+    const module = pkg.startsWith('server.') ? 'ffb-server' : 'ffb-common';
+    write(`${module}/src/main/java/com/fumbbl/ffb/${type.replaceAll('.', '/')}.java`,
+      `package com.fumbbl.ffb.${pkg};\n`);
+  }
+  const { files } = JSON.parse(run(commit('mixed packages'), start, '--json'));
+  assert.deepEqual(Object.fromEntries(files.map(file => [file.type.slice('com.fumbbl.ffb.'.length), file.area])), expected);
+});
+
 test('a split package leaves a wildcard ambiguous while a named member has an owner', () => {
   const areas = [
     { pattern: /\.View$/, area: 'presentation' },
