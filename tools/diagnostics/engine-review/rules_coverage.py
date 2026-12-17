@@ -17,15 +17,24 @@ AREAS = {
         "step/bb2025/shared/StepEndSelecting", "step/bb2025/shared/StepAnimalSavagery",
         "step/bb2025/shared/StepTakeRoot", "step/bb2025/shared/StepBloodLust",
         "step/bb2025/shared/StepInitFeeding", "step/bb2025/shared/StepEndFeeding",
+        "step/bb2025/shared/StepSetDefender", "step/bb2025/StepPro.java",
+        "step/bb2025/StepWisdomOfTheWhiteDwarf",
         "step/bb2025/StepUnchannelledFury", "step/bb2025/StepSelectBlitzTarget",
         "step/bb2025/blitz/", "step/action/common/", "step/action/select/",
         "step/generator/bb2025/ActivationSequenceBuilder", "step/generator/bb2025/Select",
+        "skillbehaviour/bb2025/AnimalSavageryBehaviour", "skillbehaviour/bb2025/BloodLustBehaviour",
+        "skillbehaviour/bb2025/BoneHeadBehaviour", "skillbehaviour/bb2025/ReallyStupidBehaviour",
+        "skillbehaviour/bb2025/TakeRootBehaviour", "skillbehaviour/bb2025/UnchannelledFuryBehaviour",
     ),
     "Special": (
         "step/bb2025/StepAutoGazeZoat", "step/bb2025/StepBalefulHex", "step/bb2025/StepBlackInk",
         "step/bb2025/StepCatchOfTheDay", "step/bb2025/StepIllCarryYou", "step/bb2025/StepLookIntoMyEyes",
         "step/bb2025/StepQuickBite", "step/bb2025/StepRaidingParty", "step/bb2025/StepThenIStartedBlastin",
         "step/bb2025/StepThrowKeg", "step/bb2025/StepTreacherous",
+        "step/bb2025/StepInitFuriousOutburst", "step/bb2025/StepFirstMoveFuriousOutburst",
+        "step/bb2025/StepSecondMoveFuriousOutburst", "step/bb2025/StepEndFuriousOutburst",
+        "step/bb2025/StepInitLookIntoMyEyes", "step/bb2025/StepEndThenIStartedBlastin",
+        "step/bb2025/StepEndThrowKeg", "step/bb2025/StepPlaceCarriedPlayer",
         "step/generator/bb2025/Bomb", "step/generator/bb2025/ThrowTeamMate", "step/generator/bb2025/Punt",
         "step/bb2025/special/", "step/bb2025/ttm/", "step/bb2025/punt/",
         "step/action/ttm/", "step/action/ktm/", "step/action/pass/StepBombardier",
@@ -35,23 +44,30 @@ AREAS = {
         "step/bb2025/block/StepProjectileVomit", "step/action/block/StepStab",
     ),
     "Movement": ("step/bb2025/move/", "step/action/move/", "step/generator/bb2025/Move",
-                 "step/generator/bb2025/BlitzMove"),
+                 "step/generator/bb2025/BlitzMove", "step/StepResetToMove", "step/bb2025/shared/StepSteadyFooting"),
     "Injury": ("injury/", "InjuryResult.java", "util/UtilServerInjury",
+               "step/bb2025/shared/StepHandleDropPlayerContext", "step/bb2025/shared/StepGettingEven",
                "step/bb2025/shared/StepApothecary", "step/bb2025/mutliblock/StepApothecaryMultiple"),
     "Blocks": ("step/bb2025/block/", "step/bb2025/multiblock/", "step/bb2025/mutliblock/",
+               "step/bb2025/shared/StepDropFallingPlayers", "step/bb2025/StepFoulAppearance",
+               "skillbehaviour/bb2025/FoulAppearanceBehaviour",
                "step/action/block/", "step/generator/bb2025/Block", "step/generator/bb2025/MultiBlock",
                "step/generator/bb2025/BlitzBlock"),
     "Passes": ("step/bb2025/pass/", "step/action/pass/", "step/generator/bb2025/Pass",
-               "step/bb2025/shared/StepCatchScatterThrowIn"),
+               "step/bb2025/shared/StepPlaceBall", "step/bb2025/shared/StepCatchScatterThrowIn"),
     "Fouls": ("step/bb2025/foul/", "step/action/foul/", "step/generator/bb2025/Foul",
-              "step/generator/bb2025/PileDriver"),
-    "Kick-off": ("step/bb2025/kickoff/", "step/phase/kickoff/", "step/generator/bb2025/Kickoff"),
+              "step/generator/bb2025/PileDriver", "step/bb2025/StepDropActingPlayer"),
+    "Kick-off": ("step/bb2025/kickoff/", "step/phase/kickoff/", "step/generator/bb2025/Kickoff",
+                 "step/game/start/StepInitStartGame", "step/game/start/StepWeather", "step/bb2025/start/StepSpectators"),
     "Inducements": ("inducements/", "step/bb2025/inducements/", "step/phase/inducement/",
                     "step/bb2025/start/StepBuyInducements", "step/bb2025/start/StepMasterChef",
                     "step/bb2025/start/StepPettyCash", "step/bb2025/start/StepPrayers",
                     "step/game/start/UtilInducementSequence", "step/generator/common/",
                     "step/bb2025/StepPrayer", "step/bb2025/StepWizard", "util/UtilServerInducementUse"),
     "Turn": ("step/bb2025/StunnedPlayerRecovery", "step/EndTurnCommandValidator",
+             "step/bb2025/shared/StepStallingPlayer", "step/bb2025/shared/StepForgoneStalling",
+             "step/bb2025/shared/StepPickMeUp", "step/bb2025/shared/StepConsumeParameter",
+             "step/StepGotoLabel", "step/StepNextStep",
              "step/generator/bb2025/EndTurn", "step/generator/bb2025/EndPlayerAction"),
     "Drive": (),
     "Match": ("step/bb2025/end/", "step/game/end/", "step/generator/bb2025/EndGame",
@@ -60,14 +76,17 @@ AREAS = {
 
 
 def area(path, line):
+    # BB2025 dispatches the shared and pass implementations under step/bb2025.
+    if path in ("step/action/block/StepDropFallingPlayers.java", "step/action/pass/StepHandOver.java"):
+        return None
     if path == "step/bb2025/StepEndTurn.java":
-        # Assign the terminal decisions first. Keep shared scaffolding and
-        # serialization with turn, and send-offs, scoring and half resets with drive.
+        # Assign terminal decisions first. Turn owns the routine end report,
+        # participation (767–788) and effect expiry (962–994) even on scoring turns.
         if 395 <= line <= 406 or 422 <= line <= 423 or 571 <= line <= 573:
             return "Match"
         if any(start <= line <= end for start, end in (
-            (178, 260), (267, 275), (315, 340), (407, 433), (446, 525),
-            (530, 565), (586, 1076),
+            (178, 260), (267, 275), (315, 340), (407, 433), (446, 513),
+            (530, 565), (586, 766), (789, 961), (995, 1076),
         )):
             return "Drive"
         return "Turn"

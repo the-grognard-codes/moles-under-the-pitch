@@ -1,4 +1,4 @@
-"""Small JaCoCo fixtures for the rules coverage report."""
+"""Check the rules coverage selectors and JaCoCo aggregation."""
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -7,6 +7,43 @@ import unittest
 import xml.etree.ElementTree as ET
 
 import rules_coverage
+
+
+class RulesSelectorTest(unittest.TestCase):
+    def test_selected_steps_match_the_bb2025_registry(self):
+        server = Path(__file__).resolve().parents[3] / "ffb-server/src"
+        registry = server / "test/resources/bb2025-registrations.txt"
+        registered = {
+            row.split("|")[2].removeprefix("com.fumbbl.ffb.server.").replace(".", "/") + ".java"
+            for row in registry.read_text(encoding="utf-8").splitlines() if row.startswith("step|")
+        }
+        sources = server / "main/java/com/fumbbl/ffb/server"
+        steps = (file.relative_to(sources).as_posix() for file in (sources / "step").rglob("Step*.java"))
+        self.assertEqual(registered, {path for path in steps if rules_coverage.area(path, 1)})
+
+    def test_shared_steps_and_skill_hooks_have_the_reported_areas(self):
+        for path, expected in (
+            ("step/bb2025/shared/StepDropFallingPlayers.java", "Blocks"),
+            ("step/bb2025/shared/StepSteadyFooting.java", "Movement"),
+            ("step/bb2025/shared/StepHandleDropPlayerContext.java", "Injury"),
+            ("step/bb2025/shared/StepPlaceBall.java", "Passes"),
+            ("step/bb2025/pass/StepHandOver.java", "Passes"),
+            ("step/bb2025/StepFoulAppearance.java", "Blocks"),
+            ("skillbehaviour/bb2025/FoulAppearanceBehaviour.java", "Blocks"),
+            ("skillbehaviour/bb2025/AnimalSavageryBehaviour.java", "Activation"),
+            ("skillbehaviour/bb2025/BloodLustBehaviour.java", "Activation"),
+            ("skillbehaviour/bb2025/BoneHeadBehaviour.java", "Activation"),
+            ("skillbehaviour/bb2025/ReallyStupidBehaviour.java", "Activation"),
+            ("skillbehaviour/bb2025/TakeRootBehaviour.java", "Activation"),
+            ("skillbehaviour/bb2025/UnchannelledFuryBehaviour.java", "Activation"),
+        ):
+            self.assertEqual(expected, rules_coverage.area(path, 1), path)
+
+    def test_routine_end_turn_helpers_are_separate_from_drive_cleanup(self):
+        for line in (524, 767, 788, 962, 994):
+            self.assertEqual("Turn", rules_coverage.area("step/bb2025/StepEndTurn.java", line), line)
+        for line in (731, 790, 921, 996):
+            self.assertEqual("Drive", rules_coverage.area("step/bb2025/StepEndTurn.java", line), line)
 
 
 class RulesCoverageTest(unittest.TestCase):
