@@ -19,12 +19,19 @@ inform the pending strategy decision.
   routine participation and prayer expiry to Turn. JUnit reached 57.7% of
   selected lines and 43.3% of branches. State added 1,132 lines and 659
   branches to Server. The seeds added 39 lines and 43 branches to JUnit.
+- The [scope limits](engine-rules-coverage.md#scope-limits) distinguish
+  the two measured stalling Steps from the unmeasured eligibility check,
+  roll and rock resolution in `StallingExtension`. Turn and Drive also
+  exclude the touchdown and half-end checks. The diagnostic now lists
+  all 388 excluded server files, including deferred commands, dice
+  interpretation and block helpers. The coverage table retains the
+  335-file sample and the same three matches.
 - [Expected outcomes](engine-rules-coverage.md#which-outcomes-would-fail-a-test)
   account for assertions across suites and their committed fixtures. These
   pin the failed pickup target, Both Down postures and pass ranges. The jump
   report, per-player block count and interception report have gaps even
   when the corresponding action succeeds.
-- The [new capture](engine-rules-coverage.md#what-the-three-matches-actually-did)
+- The [reported capture](engine-rules-coverage.md#what-the-three-matches-actually-did)
   had no pass rolls in 3,152 revisions. Seed 44 played out differently on
   unchanged game sources. [#787](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/787)
   needs to establish repeatability before comparing builds.
@@ -41,9 +48,20 @@ inform the pending strategy decision.
 Both the instrumented install and the separate Maven test run passed with
 the documented Windows workarounds. The default inventory had 1,199 passes
 and 13 allowed skips. All 188 native suites matched the four manifest lists.
-The three seeded matches passed format-4 parity. All five diagnostic tests
-passed, including the [registry and area checks](../../tools/diagnostics/engine-review/test_rules_coverage.py).
-The per-line counts and recorded events reproduced the report tables.
+The three seeded matches passed format-4 parity. All seven diagnostic tests
+passed, including the [registry, area and exclusion checks](../../tools/diagnostics/engine-review/test_rules_coverage.py).
+The exclusion check accounts for every file under `step/`, including helpers
+that have no Step registration. The tables use the per-line counts and events
+from the reported capture.
+
+In a separate [parity rerun](engine-rules-coverage.md#seed-selection-and-capture)
+during the scope audit, all three matches passed with 1,120, 929 and 1,031
+revisions and zero pass rolls. Seed 45 differed from the reported 1,103
+revisions. It produced Quick Snap at revision 535 and a `handOver` report
+at 738. The repeat JUnit run reached 12,208 lines and 5,273 branches.
+The three matches added 23 lines and 37 branches in that run. The diagnostic
+at `02d004488` and the revised version gave identical tables on the same
+ten new JaCoCo sessions. The extra reach varies between captures.
 
 The 672 browser unit tests, 13 site tests and all 89 headless suites passed.
 Asset checks, the BB2025 source audit and the site check passed. Both dev and
@@ -57,5 +75,7 @@ also failed on the clean base when the
 [fixture](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-server/src/test/java/com/fumbbl/ffb/server/match/BogrukEngineFixture.java#L142-L155)
 read the first element of an empty actions array. The computer-player suite
 had the same 16 failures on the base under Windows filesystem and process
-restrictions. No isolated MariaDB target or retained private checkpoint was
-available. The assessment gives no credit for those contracts.
+restrictions. Seven Node tooling tests also failed on both revisions where
+Windows denied Bash startup or file links. No isolated MariaDB target or
+retained private checkpoint was available. The assessment gives no credit
+for those contracts.

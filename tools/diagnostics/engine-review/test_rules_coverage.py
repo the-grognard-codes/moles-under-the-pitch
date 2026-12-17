@@ -10,15 +10,63 @@ import rules_coverage
 
 
 class RulesSelectorTest(unittest.TestCase):
+    server = Path(__file__).resolve().parents[3] / "ffb-server/src"
+    sources = server / "main/java/com/fumbbl/ffb/server"
+
+    def test_every_unmeasured_step_source_is_explicit(self):
+        # The dispatch registry cannot tell us about helpers or deferred commands.
+        excluded = {
+            "step": """
+                AbstractStep AbstractStepWithReRoll DeferredCommand DeferredCommandId DeferredReRoll
+                HasIdForSingleUseReRoll IStackModifier IStep IStepLabel KickoffAdjustmentBudget
+                StepAction StepCommandStatus StepException StepFactory StepId StepParameter
+                StepParameterKey StepParameterSet StepResult StepStack UtilServerSteps
+            """,
+            "step/action/block": "StepDropFallingPlayers",
+            "step/action/pass": "StepHandOver",
+            "step/bb2025": "SingleReRollUseState StepStateMultipleRolls",
+            "step/bb2025/shared": "StallingExtension",
+            "step/bb2025/command": """
+                AnimalSavageryCancelActionCommand AnimalSavageryControlCommand DropPlayerCommand
+                DropPlayerFromBombCommand HitPlayerTurnOverCommand RightStuffCommand StandingUpCommand
+            """,
+            "step/generator": """
+                AutoGazeZoat BalefulHex BlackInk BlitzBlock BlitzMove Block CarriedPlayerScatter
+                CatchOfTheDay EndGame EndPlayerAction EndTurn Foul FuriousOutburst IllCarryYou
+                KickTeamMate Kickoff LookIntoMyEyes Move Pass PileDriver Punt QuickBite RaidingParty
+                ScatterPlayer Select SelectBlitzTarget SelectGazeTarget Sequence SequenceGenerator
+                SpecialEffect StartGame ThenIStartedBlastin ThrowKeg ThrowTeamMate Treacherous
+            """,
+            "step/generator/bb2025": """
+                AutoGazeZoat BalefulHex BlackInk CarriedPlayerScatter CatchOfTheDay FuriousOutburst
+                IllCarryYou LookIntoMyEyes QuickBite RaidingParty ScatterPlayer SpecialEffect
+                StartGame ThenIStartedBlastin ThrowARock ThrowKeg Treacherous
+            """,
+        }
+        expected = {f"{folder}/{name}.java" for folder, names in excluded.items() for name in names.split()}
+        self.assertEqual(expected, {path for path in rules_coverage.unmeasured_sources() if path.startswith("step/")})
+
+    def test_server_helpers_match_the_reported_scope(self):
+        excluded = set(rules_coverage.unmeasured_sources())
+        files = {file.relative_to(self.sources).as_posix() for file in self.sources.rglob("*.java")}
+        selected = files - excluded
+        self.assertEqual(335, len(selected))
+        self.assertEqual(388, len(excluded))
+        self.assertIn("DiceInterpreter.java", excluded)
+        self.assertEqual(
+            {"util/UtilServerInjury.java", "util/UtilServerInducementUse.java"},
+            {path for path in selected if path.startswith("util/")},
+        )
+        self.assertEqual(21, sum(path.startswith("util/") for path in excluded))
+        self.assertEqual(47, sum(path.startswith("skillbehaviour/bb2025/") for path in excluded))
+
     def test_selected_steps_match_the_bb2025_registry(self):
-        server = Path(__file__).resolve().parents[3] / "ffb-server/src"
-        registry = server / "test/resources/bb2025-registrations.txt"
+        registry = self.server / "test/resources/bb2025-registrations.txt"
         registered = {
             row.split("|")[2].removeprefix("com.fumbbl.ffb.server.").replace(".", "/") + ".java"
             for row in registry.read_text(encoding="utf-8").splitlines() if row.startswith("step|")
         }
-        sources = server / "main/java/com/fumbbl/ffb/server"
-        steps = (file.relative_to(sources).as_posix() for file in (sources / "step").rglob("Step*.java"))
+        steps = (file.relative_to(self.sources).as_posix() for file in (self.sources / "step").rglob("Step*.java"))
         self.assertEqual(registered, {path for path in steps if rules_coverage.area(path, 1)})
 
     def test_shared_steps_and_skill_hooks_have_the_reported_areas(self):

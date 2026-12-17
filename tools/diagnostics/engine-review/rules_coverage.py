@@ -93,6 +93,16 @@ def area(path, line):
     return next((name for name, prefixes in AREAS.items() if path.startswith(prefixes)), None)
 
 
+def unmeasured_sources():
+    """List exclusions from the source tree, including files with no JaCoCo lines."""
+    server = Path(__file__).resolve().parents[3] / "ffb-server/src/main/java/com/fumbbl/ffb/server"
+    if not server.is_dir():
+        raise FileNotFoundError(server)
+    paths = (file.relative_to(server).as_posix() for file in server.rglob("*.java"))
+    # StepEndTurn is split by line, but every line belongs to an area.
+    return sorted(path for path in paths if area(path, 1) is None)
+
+
 def read(path):
     result = {}
     root = ET.parse(path).getroot()
@@ -167,5 +177,9 @@ def main(directory):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("Usage: python rules_coverage.py DIRECTORY_WITH_JACOCO_XML")
-    main(Path(sys.argv[1]))
+        sys.exit("Usage: python rules_coverage.py DIRECTORY_WITH_JACOCO_XML | --unmeasured")
+    if sys.argv[1] == "--unmeasured":
+        for path in unmeasured_sources():
+            print(path)
+    else:
+        main(Path(sys.argv[1]))
