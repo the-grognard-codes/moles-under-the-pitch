@@ -3,6 +3,7 @@ package com.fumbbl.ffb.server.match;
 import com.fumbbl.ffb.BlockDiceCategory;
 import com.fumbbl.ffb.DiceCategory;
 import com.fumbbl.ffb.FactoryType;
+import com.fumbbl.ffb.FantasyFootballException;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.Weather;
@@ -985,9 +986,14 @@ class CompactMatchSnapshotTest {
             assertEquals(player.getMovement(), recovered.getMovementWithModifiers());
             assertEquals(player.getStrength(), recovered.getStrengthWithModifiers());
 
-            String unknown = snapshot.replace(faster.getName(), "MA-missing.UnknownModifier");
+            String unknownName = "MA-missing.UnknownModifier";
+            String unknown = snapshot.replace(faster.getName(), unknownName);
             assertNotEquals(snapshot, unknown);
-            assertThrows(IllegalArgumentException.class, () -> SetupSession.restoreCompactSnapshot(fixture.server, unknown));
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> SetupSession.restoreCompactSnapshot(fixture.server, unknown));
+            Throwable cause = error.getCause();
+            assertTrue(cause instanceof FantasyFootballException, () -> "Unexpected restore failure: " + cause);
+            assertTrue(cause.getMessage().contains(unknownName), cause::getMessage);
         }
     }
 

@@ -92,16 +92,33 @@ when the same saved position and inputs could produce different legal offers,
 execution, ordering, random draws, clock decisions or outcomes. Change the
 **snapshot version** when the private representation or its interpretation
 changes incompatibly, including newly required fields. Change both when both
-conditions apply. A new value in an existing supported setting changes the configuration
-identity alone. Require tests for any claimed
-backward-compatible default or alias, including the strict round trip.
+conditions apply. A new setting value changes only the configuration identity
+if every retained reader still accepts the old data and reproduces the old
+behavior. This includes preparation and result readers. Require tests for
+any claimed backward-compatible default or alias, including the strict round trip.
+
+**Deployment consequence for #792.** Even a one-skill fix that changes
+outcomes would require an engine bump under this proposal. On a cold load,
+today's exact comparison rejects every active or saved match carrying the
+previous engine ID. Normal play cannot resume (`RECOVERY_UNSUPPORTED`).
+The [guarded concession](#which-failures-may-change-a-match) depends on
+independently readable preparation and history. Before each bump, support
+listed prior engines with their original behavior or obtain explicit approval
+for that upgrade's loss of playability within the build-phase exception.
+An engine bump alone never authorizes a reset.
+[SetupSession:226–228], [CompactMatchStore:379–380],
+[SetupApplication:283–289], [SetupApplication:347–375].
 
 | Change and evidence | Version decision | Check or outstanding gap |
 | --- | --- | --- |
-| Move an implementation. ClassGraph scans `com.fumbbl.ffb`. The scanner loads concrete classes, requires rules annotations and selects one winner per key, preferring BB2025. Steps require a public `(GameState)` constructor and register IDs and hooks. [ScannerSingleton:9–15], [RawScanner:32–44], [Scanner:127–165], [StepFactory:93–117]. | Neither for an equivalent, discoverable move. A missing constructor or ambiguous binding is a defect to block. Change engine for an intentional behavior or dispatch change. | Compare the full registration and hook inventory before and after, including collision and missing-class cases. Pending recovery exercises only reached classes. Even with a stable ID the prompt code directly tests a concrete type in [ReactiveDecision:52–55]. |
+| Move a Step or another rules-registered implementation. ClassGraph scans `com.fumbbl.ffb`. For registered instances, the scanner requires rules annotations and selects one implementation per key, preferring BB2025. Steps require a public `(GameState)` constructor and register IDs and hooks. [ScannerSingleton:9–15], [RawScanner:32–44], [Scanner:127–165], [StepFactory:93–117]. | Neither for an equivalent, discoverable move. A missing constructor or ambiguous binding is a defect to block. Change engine for an intentional behavior or dispatch change. | Compare the full registration and hook inventory before and after, including collision and missing-class cases. Pending recovery exercises only reached classes. Even with a stable ID the prompt code directly tests a concrete type in [ReactiveDecision:52–55]. |
+| Change the team catalog, supported rosters, preset or skill definitions. Both the preparation document and private snapshot depend on [frozen team validation](#frozen-team-validation). | Version the catalog and retain readers for previous definitions. If they become unreadable, advance **both** the snapshot and preparation format versions and declare the affected catalogs unsupported. Change engine if play changes. | Load a previous exhibition preparation, resume a pending save and open a completed result and replay. Repeat after adding a skill without changing the catalog ID. These cross-build fixtures are missing. |
+| Move or rename an injury implementation. `injuryType` stores a domain name. For most types the selected class depends on the direct superclass's generic argument and Java class names. See [injury dispatch](#injury-and-deferred-command-dispatch). | Neither for an equivalent move preserving selection and construction. Snapshot for an incompatible name or player field. Engine for changed resolution. Block unintended dispatch changes even if the saved bytes round-trip. | [CompactMatchSnapshotTest:342–405] resumes a failed rush. Require exactly one binding per persisted type or an explicit mapping, then compare the next injury with uninterrupted play. |
+| Change a deferred command. Steady Footing stores ordered command objects with `deferredCommandId` and payload, or legacy names. The ID uses enum spelling. See [command restore](#injury-and-deferred-command-dispatch). | Neither for a class move preserving the ID, registration, public no-argument constructor and behavior. Snapshot for an incompatible ID, payload or legacy reader removal. Engine for changed execution or ordering. | [CompactMatchSnapshotTest:342–405] exercises a block knockdown and a legacy drop. Check all IDs, missing constructors, unknown commands and order. |
 | Change a Step ID, label, result or suspended stack. Stored `stepId` uses `getName()` (e.g. `blockRoll`). The factory looks up that name, constructs the Step and calls `initFrom`. The stack preserves order. Labels, optional choices, next action, reports and Step-specific fields survive. [AbstractStep:242–261], [IServerJsonOption:193–196], [UtilJson:108–112], [StepId:26–27], [StepIdFactory:17–24], [StepFactory:77–90], [StepStack:94–115], [StepResult:100–129]. | Neither for a Java symbol rename preserving all serialized names and semantics. Snapshot for an incompatible ID, label, field or stack split. Engine too if the continuation changes behavior. | Suspend before and inside each moved Step. Resume both branches and compare the next Step, legal offers and records. Examples in [PassPromptRecoveryTest:47–65] and [CompactMatchSnapshotTest:284–342]. Unknown names can resolve to null. Test rejection before play. |
-| Rename a parameter or reorder values. The live `StepParameter` carries key, value and consumption state. Individual owners persist selected values. `StepParameterKey.name()` and `valueOf` couple certain keys to Java enum spelling. [StepParameter:7–36], [StepConsumeParameter:69–84], [StepBlockRollMultiple:522–540], [DropPlayerContext:158–198]. | Neither for a purely local name. Snapshot for a changed stored key, type or ordering contract. Engine for changed consumption or ordering semantics. | Only the two Step sets permit sorting `stepParameterKeys`. Preserve DropPlayerContext arrays, hit targets, dice, stack and report order. [RecoveryNativeJson:44–60], [RecoveryNativeJsonTest:11–35]. |
-| Move a temporary stat modifier. `RosterPlayer.temporaryModifiersMap` includes strings formed from a `PlayerStatKey` name, a hyphen and the **canonical Java class name**. Restore uses `Class.forName` and the public `(PlayerStatKey, StatsMechanic)` constructor. [RosterPlayer:686], [RosterPlayer:750], [JsonTemporaryModifiersMapOption:21–54], [TemporaryStatModifier:6–20], [TemporaryStatModifierFactory:22–30]. | Snapshot for an unaliased class, package or key rename. A constructor change requires a compatible factory or blocks delivery. Engine if the limit or effect changes. | The new [modifier test](#synthetic-verification-and-handoff) restores [TemporaryStatIncrementer:5–12] and [TemporaryStatDecrementer:5–12] and rejects an unknown name. Prefer stable, allowlisted domain IDs. Sorting fixture strings alone does not exercise reflection. |
+| Rename a parameter or reorder values. The live `StepParameter` carries key, value and consumption state. Individual owners persist selected values. `StepParameterKey.name()` and `valueOf` couple certain keys to Java enum spelling. [StepParameter:7–36], [StepConsumeParameter:69–84], [StepBlockRollMultiple:522–540], [DropPlayerContext:158–198]. | Neither for a name that never reaches storage or dispatch. Snapshot for a changed stored key, type or ordering contract. Engine for changed consumption or ordering semantics. | Only the two Step sets permit sorting `stepParameterKeys`. Preserve DropPlayerContext arrays, hit targets, dice, stack and report order. [RecoveryNativeJson:44–60], [RecoveryNativeJsonTest:11–35]. |
+| Rename an enum constant written with `name()` and read by `valueOf`, even in a private enum. See [stored enum fields](#stored-enum-fields). | Snapshot unless a tested alias preserves the old spelling through the round trip. Engine too if the meaning changes. Version other affected formats independently. | Restore a prior save at `StepPileDriver.Phase.SELECT_CHAINSAW` and continue. An unrecognized phase can pass the version check and fail as `RECOVERY_CORRUPT` during native load. [StepPileDriver:130–147], [SetupApplication:240–247]. |
+| Move a temporary stat modifier. `RosterPlayer.temporaryModifiersMap` includes strings formed from a `PlayerStatKey` name, a hyphen and the **canonical Java class name**. Restore uses `Class.forName` and the public `(PlayerStatKey, StatsMechanic)` constructor. [RosterPlayer:686], [RosterPlayer:750], [JsonTemporaryModifiersMapOption:21–54], [TemporaryStatModifier:6–20], [TemporaryStatModifierFactory:22–30]. | Snapshot for an unaliased class, package or key rename. Keep classes top-level with this codec. A nested class writes canonical `Outer.Inner`, but lookup needs binary `Outer$Inner`. A bump alone cannot fix same-build restore. Preserve the constructor or adapt the factory. Engine if the limit or effect changes. | The new [modifier test](#synthetic-verification-and-handoff) restores [TemporaryStatIncrementer:5–12] and [TemporaryStatDecrementer:5–12] and rejects an unknown name. Prefer stable, allowlisted domain IDs. Sorting fixture strings alone does not exercise reflection. |
 | Change JSON keys, native defaults, decisions or normalization. The compact path normalizes map and set order on both sides, including game options, and supplies absent kickoff scatter distance. Nested activation and reaction versions are 1. [RecoveryNativeJson:13–36], [SetupSession:551–567], [SetupSession:265–283]. | Snapshot for incompatible reader, required keys or defaults. Advance affected subversions. Engine if behavior changes. | Test absent, unknown, permuted and malformed fields. Keep exact sequence order. See [RecoverySessionTest:112–122] and [CompactMatchSnapshotTest:943–981]. |
 | Change random stream or command cursor. Dice v1 stores a private 32-byte seed and counter. HMAC-SHA256 rejection sampling can advance more than once per roll. Command numbers are absolute even after pruning. [RecoveryDice:12–45], [SetupSession:341–354], [SetupSession:426–437]. | Engine for algorithm or consumption changes. Snapshot for incompatible seed, counter or cursor encoding and bump the affected dice version. | [RecoveryDiceTest:12–36] pins 16 rolls consuming 17 counters and compares 4,096 subsequent rolls. Assert exact retry consumes none and the next capture contains each outcome once. |
 | Change receipts, records, keyframe spacing, digest, result or chat. Their readers rely on separate row, byte, seek and protocol contracts. [CompactMatchWrite:18–32], [CompactHistoryAudit:45–76], [CompactMatchHistory:34–55], [ADR 0012:6–12]. | Advance the affected storage, record, result or wire version for incompatible changes. Neither engine nor snapshot automatically. Change snapshot if its saved baseline, cursors or digest contract changes, engine if play changes. | Test prior fixtures, duplicates, mixed versions, reordered records, terminal seek and private-data rejection. [Format4RecordsTest:33–87], [CompactMatchStoreTest:1546–1571]. |
@@ -110,6 +127,95 @@ A version bump identifies the boundary. It does not repair a broken reader.
 Before merging a move, prove that a new build can still load **its own** saves
 and that retained formats have a supported reader or an approved retirement.
 A rewrite has the same tests as an incremental move.
+
+### Frozen team validation
+
+`MatchJson.readMember` accepts the current exhibition catalog and preset for
+supported rosters (Human and Orc), plus three older Human catalog versions
+with their own preset. The preset version must equal the catalog version.
+The current catalog and `HUMAN_SKILLS_VERSION` require the full current
+`SkillDefinitions` ID set, names, category codes, selectability and elite
+flags. The two older versions use fixed skill sets. Position IDs and some
+base skill values are also checked against code.
+[RosterCatalog:21–27], [RosterCatalog:106], [MatchJson:273–287],
+[MatchJson:395–430].
+
+Replacing the exhibition version without retaining its reader, dropping a
+supported roster or adding even an unused skill to the current list can
+invalidate frozen teams. Two read paths depend on this validation.
+
+- Preparation decode rejects affected matches with `SNAPSHOT_UNSUPPORTED`.
+  Results load the document too. Completed documents reconstruct the activated
+  preparation before checking the seal. Preserve the validator and browser
+  support for each retained catalog and preset.
+  [MatchService:139–144], [MatchJson:172–188], [MatchJson:212–214],
+  [MatchJson:225–237], [SetupApplication:776–794], [result-protocol.ts:26].
+- The compact version check cannot see this incompatibility. With unchanged
+  versions it accepts the header, so the worker has no reason to select
+  retained concession. If native restore reaches the invalid frozen inputs,
+  the worker reports `RECOVERY_CORRUPT`. A snapshot bump cannot make an
+  unreadable preparation usable.
+  [MatchJson:103–127], [SetupSession:226–241], [CompactMatchStore:379–380],
+  [SetupApplication:240–247], [SetupApplication:283–289].
+
+[MatchServiceTest:131–162] synthesizes older Human preparations, using today's
+skills for the newest Human version. [MatchServiceTest:302–317] checks
+rejection without rewriting. Keep actual prior-writer fixtures for the
+exhibition cases in the table so changes to today's definitions cannot
+silently change the test inputs too.
+
+### Injury and deferred command dispatch
+
+`StepFallDown` and `SteadyFootingContext` save an injury name and, when
+needed, `injuryTypePlayerId`. The factory resolves the name against injury
+constants. It constructs `DROP_DODGE_FOR_SPP` and `DROP_JUMP` directly with
+the player ID and rejects a supplied player ID for other types.
+[StepFallDown:103–113], [SteadyFootingContext:107–119],
+[SteadyFootingContext:137–152], [InjuryTypeServer:31–32],
+[InjuryTypeServerFactory:48–64], [InjuryTypeServerFactory:74–99].
+
+For the remaining types, raw subclass discovery bypasses the rules annotation
+and per-key selection. The first generic argument of the direct superclass
+must match the injury class. The shortest simple class name wins, with ties
+broken by the lexically first fully qualified name. The winner needs a public
+no-argument constructor. A shorter competitor can change the next injury
+without changing the stored name. A non-generic intermediate superclass can
+remove a candidate entirely. Both `Bomb` and `ThrowARock` already have
+multiple candidates, so check which types can actually be saved before
+enforcing uniqueness.
+[Scanner:59–61], [RawScanner:17–29], [InjuryTypeServerFactory:101–118],
+[InjuryTypeBomb:21], [InjuryTypeBombWithModifier:5],
+[InjuryTypeThrowARock:16], [InjuryTypeThrowARockStalling:14].
+
+Deferred commands use registered instances. The factory records a public
+no-argument constructor per ID. Restore constructs the command, verifies
+the ID and restores its fields in array order. A legacy name array keeps
+its old form. Legacy `DROP_PLAYER` reconstructs the player from context.
+[IServerJsonOption:60–61], [DeferredCommandId:5–13], [DeferredCommand:17–37],
+[DeferredCommandFactory:26–45], [DeferredCommandFactory:49–65],
+[Scanner:93–105], [SteadyFootingContext:107–119],
+[SteadyFootingContext:123–142].
+
+### Stored enum fields
+
+Audit both the writer and reader before renaming a constant. For instance,
+`PlayerAction.BLITZ_MOVE` has the separate `getName()` value `blitzMove`.
+Preserving that value alone breaks fields written as `BLITZ_MOVE`.
+[PlayerAction:6–12], [PlayerAction:92–94].
+
+| Stored value | Examples of writers and readers tied to Java spelling |
+| --- | --- |
+| Player action | Pending activation `action` (also a literal `BLOCK` check) and turn `limitedActions` values. [PendingActivation:23–31], [PendingActivation:45–49], [TurnData:512–515], [TurnData:556–561]. |
+| Step phase | `stepPhase` in Pile Driver, Place Ball, Catch Scatter Throw In and Buy Inducements. [StepPileDriver:130–147], [StepPlaceBall:232–258], [StepCatchScatterThrowIn:824–849], [StepBuyInducements:745–764]. |
+| Step status and choice | `status` holds an action status or Breathe Fire result. Apothecary stores `apothecaryType`. [StepJump:414–440], [StepDauntless:93–115], [StepUnchannelledFury:110–121], [StepTrickster:261–286], [StepBloodLust:112–128], [StepBreatheFire:222–236], [StepApothecary:566–582]. |
+| Native state and dialogs | `teamState`, `blockKind`, `targetSelectionStatus`, injury modification, keyword, position and skill choice modes. [Game:714], [Game:769–771], [BlockTarget:40–50], [TargetSelectionState:151–176], [ModifiedInjuryContext:69–81], [DialogSelectKeywordParameter:75–87], [DialogSelectPositionParameter:69–81], [DialogSelectSkillParameter:66–80]. |
+| Reports and dice | Block kind, Breathe Fire result, bribery action, skipped injury parts and Weather Mage effect. Check the stored Step result and presentation readers that consume each value. [DiceDecoration:80–90], [ReportBreatheFire:58–68], [ReportBriberyAndCorruptionReRoll:55–62], [ReportInjury:263–309], [ReportWeatherMageResult:68–78]. |
+
+These examples are a starting point. Check factory-backed names too.
+For example, `PassResult.getName()` returns `name()` and its factory uses
+`valueOf`. Preparation `lifecycle` also uses enum spelling and needs its own
+compatibility decision. [PassResult:6–11], [PassResultFactory:12–18],
+[MatchJson:188], [MatchJson:444].
 
 ## Engine version inventory
 
@@ -123,9 +229,9 @@ contracts. See [ADR 0014:9–25] and
 | Pin or consumer | Action on a version change |
 | --- | --- |
 | [CompletedMatch:7] | Assign the new engine identifier once. Keep a reviewed matrix of readable engine, snapshot, storage, record, rules and configuration versions. Bind the artifact to that matrix. |
-| [SetupSession:472] and [SetupSession:226–228] | Write the selected identifier. The reader currently requires snapshot 3 and an exact engine match **but substitutes the current value when the key is absent**. Require explicit identity for the next contract. Admit an older omission only under a separately specified legacy reader. Test missing, unknown and mismatched versions with valid checksums. |
+| [SetupSession:472] and [SetupSession:226–228] | Write the selected identifier. The reader currently requires snapshot 3 and an exact engine match **but substitutes the current value when the key is absent**. Require explicit identity for the next contract. Admit an older omission only under a separately specified legacy reader. [RecoverySessionTest:112–122] rejects an unknown engine and snapshot version 99. Add the missing-engine case and exercise mismatches through storage with valid checksums. |
 | [SetupApplication:791–794] | Results stamp the serving constant. The seal contains no writer version ([CompactMatchStore:193–200], [MatchJson:242–249]). Before mixing builds, persist provenance with the match and result, validate it and return the actual recorded version. Never relabel old results with a new binary's version. |
-| [result-protocol.ts:6] and [result-protocol.ts:26] | Update both the literal type and runtime check. Coordinate server and client support, including cached clients. Test allowed old and new tuples and reject unknown combinations. The current decoder also checks format 4, BB2025, catalog and preset. [result-protocol.test.ts:30–36]. |
+| [result-protocol.ts:6] and [result-protocol.ts:26] | Update both the literal type and runtime check. Coordinate server and client support, including cached clients. Test allowed old and new tuples and reject unknown combinations. The current decoder also checks format 4, BB2025, catalog and preset. Replay rejects more than 36 turn entries, a half above 2 or a turn number above 8. Coordinate any wider limits with the result contract and test the boundaries. [result-protocol.ts:36–45], [result-protocol.test.ts:30–36]. |
 | [r5-backup-lib.mjs:6–12] and [r5-backup-lib.mjs:66] | This is a historical marker-6, recovery-3, replay-1 manifest check. Keep its old tuple for legacy use. Do not change it to certify a compact backup. A successor needs a distinct manifest and matching restore validation. |
 | [r5-backup.mjs:52–54], [r5-backup.mjs:84], [r5-restore.mjs:55–57], [r5-parity.mjs:59–67], [r5-backup.test.mjs:6–13] | Preserve the matching legacy query, manifest, restore, parity and fixture together. A new validator must check the actual compact schema and recorded identities. |
 
@@ -157,10 +263,15 @@ Reproduce the complete path and line inventory, including archived copies.
 The literal search finds 19 lines outside `.notes` and 102 in 44 historical
 files under `.notes` (verification captures and a preserved source snapshot).
 Leave the archive unchanged. The second search also finds indirect consumers.
+[DefaultSetupSessionTest:75], [DefaultSetupSessionTest:122] and
+[RecoverySessionTest:137] assert snapshot 3. Update current writers and
+assertions together. Keep negative fixtures for retired formats in
+[RecoverySessionTest:62–67], [SetupSessionPlacementTest:529–536] and
+[CompactMatchStoreTest:336–351].
 
 ```sh
 git grep -nF 'ffb-3.4.0-bb2025-m3d.1' c8aa8a009
-git grep -nE 'ENGINE_VERSION|engineVersion|EXPECTED_ENGINE|COMPACT_SNAPSHOT_VERSION' c8aa8a009 -- ffb-server browser-client site tools
+git grep -nE 'ENGINE_VERSION|engineVersion|EXPECTED_ENGINE|COMPACT_SNAPSHOT_VERSION|snapshotVersion' c8aa8a009 -- ffb-server ffb-statetest browser-client site tools
 git log -1 --format='%h %as %s' -S'ffb-3.4.0-bb2025-m3d.1' c8aa8a009 -- '*/CompletedMatch.java'
 ```
 
@@ -177,9 +288,10 @@ Native restore reads explicit options before initializing rules. An omitted
 option can still come from the factory. Setup consults limits whose defaults
 are 11 on field, two per wide zone and three on the line. The pitch is fixed
 at 26 × 15, default setup assumes that geometry, and the half check uses eight
-turns. There is no complete stored mode and league configuration in these
-paths. This is a gap in what can be proved today, not evidence of an existing
-league editor changing matches.
+turns. Browser replay also caps the index at 36 entries, half at 2 and turn
+number at 8. A six-turn mode cannot expose rejection of a ninth turn or
+overtime. Test both before supporting longer games. [result-protocol.ts:36–45].
+These paths lack a complete stored mode and league configuration.
 [SetupSession:146–161], [Game:733–743], [GameOptions:97–107],
 [GameOptions:156–176], [GameOptionFactory:148–156],
 [BB2025 SetupMechanic:88–119], [FieldCoordinate:16–17],
@@ -364,8 +476,8 @@ The baseline selectors passed **73 tests** (59 server, 14 state). **15 more**
 passed against an isolated MariaDB 11.8.9 container. No tests in these
 selections were skipped. The new [modifier test](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/CompactMatchSnapshotTest.java)
 also passed separately. It restores movement and strength changes, removes
-them by source and checks that an unknown modifier fails restore. The
-references below identify the baseline tests.
+them by source and checks that the cause of a failed restore names the
+unknown modifier. The references below identify the baseline tests.
 
 | Check | Evidence and limits |
 | --- | --- |
@@ -396,8 +508,12 @@ empty loopback database** named `ffb_compact_match_test` with the test-only
 connection variables `COMPACT_MATCH_TEST_JDBC_URL` and
 `COMPACT_MATCH_TEST_JDBC_PASSWORD`. See the fixture guards in [CompactMatchStoreTest:117–159].
 Verify the executed count because a missing database can skip this class.
-The fixture creates the compact tables from migrations 012 and 013 and
-mocks the match service. This does not rehearse a marker-14 upgrade.
+The fixture creates compact tables from migrations 012 and 013 and the
+prepared matches table from 003. It normally mocks `MatchService`.
+`completedPreparationAgreesWithTheFinalRecordAndRejectsAChangedSeal` uses
+a real service backed by `JdbcMatchRepository` to load the completed match
+and check the result and seal. [CompactMatchStoreTest:1327–1353].
+These tests do not rehearse a marker-14 upgrade.
 
 ```powershell
 $cases = @(
@@ -518,6 +634,7 @@ when the maintainer closes the decision.
 [MatchJson:242–249]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchJson.java#L242-L249
 [result-protocol.ts:6]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/browser-client/src/result-protocol.ts#L6
 [result-protocol.ts:26]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/browser-client/src/result-protocol.ts#L26
+[result-protocol.ts:36–45]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/browser-client/src/result-protocol.ts#L36-L45
 [result-protocol.test.ts:30–36]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/browser-client/test/result-protocol.test.ts#L30-L36
 [r5-backup-lib.mjs:6–12]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/tools/r5-backup-lib.mjs#L6-L12
 [r5-backup-lib.mjs:66]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/tools/r5-backup-lib.mjs#L66
@@ -618,3 +735,75 @@ when the maintainer closes the decision.
 [play-browser.test.mjs:105]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/site/test/play-browser.test.mjs#L105
 [play-browser.test.mjs:716]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/site/test/play-browser.test.mjs#L716
 [CompactMatchStoreTest:117–159]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/test/java/com/fumbbl/ffb/server/match/CompactMatchStoreTest.java#L117-L159
+[CompactMatchStore:379–380]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/CompactMatchStore.java#L379-L380
+[CompactMatchSnapshotTest:342–405]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/test/java/com/fumbbl/ffb/server/match/CompactMatchSnapshotTest.java#L342-L405
+[StepPileDriver:130–147]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/foul/StepPileDriver.java#L130-L147
+[RosterCatalog:21–27]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/team/bb2025/RosterCatalog.java#L21-L27
+[RosterCatalog:106]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/team/bb2025/RosterCatalog.java#L106
+[MatchJson:395–430]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchJson.java#L395-L430
+[MatchService:139–144]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchService.java#L139-L144
+[MatchJson:172–188]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchJson.java#L172-L188
+[MatchJson:212–214]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchJson.java#L212-L214
+[MatchJson:225–237]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchJson.java#L225-L237
+[SetupApplication:776–794]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/SetupApplication.java#L776-L794
+[MatchServiceTest:131–162]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/test/java/com/fumbbl/ffb/server/match/MatchServiceTest.java#L131-L162
+[MatchServiceTest:302–317]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/test/java/com/fumbbl/ffb/server/match/MatchServiceTest.java#L302-L317
+[StepFallDown:103–113]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/move/StepFallDown.java#L103-L113
+[SteadyFootingContext:107–119]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/model/SteadyFootingContext.java#L107-L119
+[SteadyFootingContext:137–152]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/model/SteadyFootingContext.java#L137-L152
+[InjuryTypeServer:31–32]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/injury/injuryType/InjuryTypeServer.java#L31-L32
+[InjuryTypeServerFactory:48–64]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/factory/InjuryTypeServerFactory.java#L48-L64
+[InjuryTypeServerFactory:74–99]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/factory/InjuryTypeServerFactory.java#L74-L99
+[Scanner:59–61]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/util/Scanner.java#L59-L61
+[RawScanner:17–29]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/util/RawScanner.java#L17-L29
+[InjuryTypeServerFactory:101–118]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/factory/InjuryTypeServerFactory.java#L101-L118
+[InjuryTypeBomb:21]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/injury/injuryType/InjuryTypeBomb.java#L21
+[InjuryTypeBombWithModifier:5]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/injury/injuryType/InjuryTypeBombWithModifier.java#L5
+[InjuryTypeThrowARock:16]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/injury/injuryType/InjuryTypeThrowARock.java#L16
+[InjuryTypeThrowARockStalling:14]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/injury/injuryType/InjuryTypeThrowARockStalling.java#L14
+[IServerJsonOption:60–61]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/IServerJsonOption.java#L60-L61
+[DeferredCommandId:5–13]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/DeferredCommandId.java#L5-L13
+[DeferredCommand:17–37]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/DeferredCommand.java#L17-L37
+[DeferredCommandFactory:26–45]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/factory/bb2025/DeferredCommandFactory.java#L26-L45
+[DeferredCommandFactory:49–65]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/factory/bb2025/DeferredCommandFactory.java#L49-L65
+[Scanner:93–105]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/util/Scanner.java#L93-L105
+[SteadyFootingContext:123–142]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/model/SteadyFootingContext.java#L123-L142
+[PlayerAction:6–12]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/PlayerAction.java#L6-L12
+[PlayerAction:92–94]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/PlayerAction.java#L92-L94
+[PendingActivation:23–31]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/PendingActivation.java#L23-L31
+[PendingActivation:45–49]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/PendingActivation.java#L45-L49
+[TurnData:512–515]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/model/TurnData.java#L512-L515
+[TurnData:556–561]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/model/TurnData.java#L556-L561
+[StepPlaceBall:232–258]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/shared/StepPlaceBall.java#L232-L258
+[StepCatchScatterThrowIn:824–849]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/shared/StepCatchScatterThrowIn.java#L824-L849
+[StepBuyInducements:745–764]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/start/StepBuyInducements.java#L745-L764
+[StepJump:414–440]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/move/StepJump.java#L414-L440
+[StepDauntless:93–115]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/action/block/StepDauntless.java#L93-L115
+[StepUnchannelledFury:110–121]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/StepUnchannelledFury.java#L110-L121
+[StepTrickster:261–286]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/block/StepTrickster.java#L261-L286
+[StepBloodLust:112–128]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/shared/StepBloodLust.java#L112-L128
+[StepBreatheFire:222–236]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/block/StepBreatheFire.java#L222-L236
+[StepApothecary:566–582]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/shared/StepApothecary.java#L566-L582
+[Game:714]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/model/Game.java#L714
+[Game:769–771]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/model/Game.java#L769-L771
+[BlockTarget:40–50]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/model/BlockTarget.java#L40-L50
+[TargetSelectionState:151–176]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/model/TargetSelectionState.java#L151-L176
+[ModifiedInjuryContext:69–81]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/injury/context/ModifiedInjuryContext.java#L69-L81
+[DialogSelectKeywordParameter:75–87]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/dialog/DialogSelectKeywordParameter.java#L75-L87
+[DialogSelectPositionParameter:69–81]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/dialog/DialogSelectPositionParameter.java#L69-L81
+[DialogSelectSkillParameter:66–80]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/dialog/DialogSelectSkillParameter.java#L66-L80
+[DiceDecoration:80–90]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/DiceDecoration.java#L80-L90
+[ReportBreatheFire:58–68]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/report/bb2025/ReportBreatheFire.java#L58-L68
+[ReportBriberyAndCorruptionReRoll:55–62]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/report/bb2025/ReportBriberyAndCorruptionReRoll.java#L55-L62
+[ReportInjury:263–309]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/report/bb2025/ReportInjury.java#L263-L309
+[ReportWeatherMageResult:68–78]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/report/bb2025/ReportWeatherMageResult.java#L68-L78
+[PassResult:6–11]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/mechanics/PassResult.java#L6-L11
+[PassResultFactory:12–18]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/factory/PassResultFactory.java#L12-L18
+[MatchJson:188]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchJson.java#L188
+[MatchJson:444]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchJson.java#L444
+[DefaultSetupSessionTest:75]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-statetest/src/test/java/com/fumbbl/ffb/test/DefaultSetupSessionTest.java#L75
+[DefaultSetupSessionTest:122]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-statetest/src/test/java/com/fumbbl/ffb/test/DefaultSetupSessionTest.java#L122
+[RecoverySessionTest:137]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-statetest/src/test/java/com/fumbbl/ffb/test/RecoverySessionTest.java#L137
+[RecoverySessionTest:62–67]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-statetest/src/test/java/com/fumbbl/ffb/test/RecoverySessionTest.java#L62-L67
+[SetupSessionPlacementTest:529–536]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/test/java/com/fumbbl/ffb/server/match/SetupSessionPlacementTest.java#L529-L536
+[CompactMatchStoreTest:1327–1353]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/test/java/com/fumbbl/ffb/server/match/CompactMatchStoreTest.java#L1327-L1353
