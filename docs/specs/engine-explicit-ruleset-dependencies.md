@@ -96,7 +96,7 @@ The [reproduction steps](#reproduction-and-change-detection) recover the full ta
 
 | ID | Source and import lines | Owner | Class | Targets and uses | Consequence and proposed action |
 | --- | --- | --- | --- | --- | --- |
-| J12 | [`S/GameState.java:33`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/GameState.java#L33) | Engine | Domain, Identifier | `PassState` 96, 119, 145–149, 492 | State construction and restore both instantiate the edition’s pass continuation. Request it from the selected rules and preserve saved fields. |
+| J12 | [`S/GameState.java:33`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/GameState.java#L33) | Engine | Domain, Identifier | `PassState` 96, 119, 145–149, 492 | Construction and restore instantiate the edition’s pass continuation. Request it from the selected rules, preserve saved fields and expose the original bombardier ID to J36 and the two injury callers below. |
 | J13 | [`S/injury/modification/OldProModification.java:20`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/injury/modification/OldProModification.java#L20) | Engine | Behavior | `ReportOldPro` 103 | Injury modification creates the edition’s report. Move emission with the Old Pro effect and keep its report ID. |
 | J14 | [`S/local/BrowserSavedTeamJson.java:9`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/local/BrowserSavedTeamJson.java#L9) | Transport | Selection | `RosterCatalog` 17 | Saved-team transport constructs its own catalog through the codec. Inject the configured codec. |
 | J15 | [`S/local/BrowserTeamJson.java:5–8`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/local/BrowserTeamJson.java#L5) | Transport | Selection, Domain | `RosterCatalog` 24–26, 106–142, `TeamDraft` 59–96, `TeamFormations` 64, `TeamValidation` 25–26, 100–102 | Transport decodes drafts and formations, evaluates choices and publishes limits. Keep the envelope here and delegate to the selected team definitions and validator. |
@@ -140,6 +140,24 @@ The [reproduction steps](#reproduction-and-change-detection) recover the full ta
 | J43 | [`S/team/SavedTeamService.java:3–5`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/team/SavedTeamService.java#L3) | Teams | Selection | `RosterCatalog` 18–20, 123, `TeamDraft` 34–82, `TeamValidation` 15–20, 106–108, 149–165 | Saving and selection bind to current validation and version status. Delegate policy to a configured provider while retaining migration and unavailability results. |
 | J44 | [`S/util/UtilServerGame.java:27`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/util/UtilServerGame.java#L27) | Engine | Behavior | `ReportSkillWasted` 149 | Shared game processing emits an edition report for wasted skills. Have the effect supply the report and preserve its ID. |
 | J45 | [`S/util/UtilServerReRoll.java:16`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/util/UtilServerReRoll.java#L16) | Engine | Domain | `PassState` 123–127 | The reroll helper forwards the concrete continuation to the roll mechanic. Narrow this signature with J36 and keep the dispatch generic. |
+
+### Shared callers of the J12 continuation
+
+Two more **Engine · Domain** callers reach `PassState` through
+`GameState.getPassState()` without naming its type. Both need the original
+bombardier ID that J36 uses for Pro.
+
+- `S/InjuryResult.java:103–116` uses the bombardier’s team alongside the
+  active side to decide whether to mark a stunned defender inactive.
+- `S/util/UtilServerInjury.java:140–156` uses that team’s turn number for a
+  casualty, knockout or reserve removal during a bomb turn. Preserve the
+  fallback to the current turn when the continuation or ID is absent.
+
+**Engine and Rules · Identifier.** Keep `passState.originalBomber` readable
+across restore. `S/IServerJsonOption.java:157,161` defines the keys.
+`S/GameState.java:415,490–492` writes and restores the continuation and
+`S/step/bb2025/pass/state/PassState.java:96–97,156,177` exposes, writes and
+restores the ID.
 
 ## From input to dispatch and restore
 
@@ -226,8 +244,11 @@ indirection where a search for the edition string finds nothing.
    the offer and presentation contracts, including the qualified type tests.
 8. **Match, Persistence and Engine · Identifier and Selection.**
    `S/match/SetupApplication.java:245–247` restores through
-   `S/match/SetupSession.java:226–239,323–331`. Frozen members are checked
-   (`S/match/MatchJson.java:116–125,260–285`). Native `C/model/Game.java:722,733–742`
+   `S/match/SetupSession.java:226–239,323–331`. In `S/match/MatchJson.java:116–125`,
+   `readFrozenMatch` compares the seats’ catalog version, preset ID and preset
+   version. Ruleset agreement follows from `readMember` requiring BB2025 for
+   each seat (260–285). Only the prepared-match reader directly compares the
+   two rulesets (186–193). Native `C/model/Game.java:722,733–742`
    reads options before initializing rules and decoding other state.
    `S/GameState.java:448–476,492`, `S/step/StepFactory.java:77–90` and
    `S/step/StepStack.java:105–111` rebind the current and stacked Steps by
@@ -303,15 +324,16 @@ additional evidence in the same file.
 | T2 | `S/team/bb2025/SkillDefinitions.java:130`, `S/team/bb2025/TeamValidation.java:19–26` | Teams · Selection | A duplicate skill ID fails definition creation. Validation adds a `RULESET` error for an unsupported edition independently of catalog, roster and preset checks. Keep these rules in the provider and reject invalid selections. |
 | T3 | `S/team/bb2025/TeamDraft.java:21,25–40,48–61` | Teams · Domain | Constructors require a non-null ruleset and copies carry it forward. Preserve it through edits and validate it separately. |
 | T4 | `S/local/BrowserTeamJson.java:67–70,92–100,142` | Transport · Identifier, Selection | Both draft shapes carry the input ruleset. The response header advertises the server’s supported tuple. Keep field validation and derive the header from that provider. |
-| T5 | `S/team/SavedTeamJson.java:35,47–50,65–66,82` | Teams · Identifier | Stored header and draft must agree. Equality alone permits two matching unsupported values. Retain consistency checks and the separate service validation in trace 1. |
+| T5 | `S/team/SavedTeamJson.java:35,47–50,65–67,82` | Teams · Identifier | Stored header and draft must agree. Equality alone permits two matching unsupported values. Retain consistency checks, including the separate column check in T14, and the service validation in trace 1. |
 | T6 | `S/match/FrozenTeam.java:19,30–32,43–77,91` | Match · Identifier | Constructors and copies carry source ruleset and catalog, using catalog version as preset version on freeze. Keep those facts fixed across copies and recovery. |
 | T7 | `S/match/MatchService.java:76–78`, `S/match/V2PreparationService.java:225–227,267,355` | Match · Selection | Seats must match on ruleset, catalog and preset ID/version. Keep compatibility checks for both human and computer preparation, in addition to validating each team. |
 | T8 | `S/match/FrozenTeamEngineConverter.java:27` | Match · Selection | Rejects an unsupported frozen edition with `IllegalArgumentException`. Keep that failure before conversion and select the matching converter. |
-| T9 | `S/match/MatchJson.java:186–193,220,273–285,334,383–392,460` | Persistence · Identifier, Selection | Member and embedded catalog require BB2025. The match reader checks agreement and the computer check also names the edition. The writer emits the frozen values. Retain strict tuple validation and isolate the version-specific reader from current eligibility. |
+| T9 | `S/match/MatchJson.java:116–125,186–193,220,273–285,334,383–392,460` | Persistence · Identifier, Selection | Member and embedded catalog require BB2025. The computer check also names the edition. The writer emits the frozen values. Require direct ruleset agreement on restore before widening per-member support (trace 8). Keep historical readers separate from current eligibility. |
 | T10 | `S/local/BrowserV2Adapter.java:728` | Transport · Identifier | Browse publishes the home team’s ruleset. Keep it as display metadata from the validated match. |
 | T11 | `S/match/CompletedMatch.java:7`, `S/match/SetupApplication.java:777–800`, `S/match/MatchJson.java:241–250` | Match and Persistence · Identifier | Format 4 results combine frozen ruleset, catalog and preset metadata with `ffb-3.4.0-bb2025-m3d.1` supplied at read time. The completion envelope has no engine field. Preserve the old mapping when versioning results so a new constant cannot relabel historical matches. |
 | T12 | `S/match/SetupSession.java:76,226–236,472–474`, `S/match/CompactMatchStore.java:380` | Match and Persistence · Identifier | The private snapshot uses version 3 and the same engine string. The predicate excludes retained concessions, rejects a different engine and defaults an absent engine field to the current constant. Preserve the meaning of absence for existing snapshots. Decide its mapping explicitly before changing the constant. |
 | T13 | `S/match/bb2025/MatchSplashRules.java:14–15,36,41–45` | Rules · Behavior | A concrete kickoff type check rejects other results and the catalog maps kickoff and weather labels. Keep this interpretation edition-owned and expose it through J18, J22 and J32. |
+| T14 | `S/team/SavedTeamService.java:29–44,126–134,141–143`, `S/team/SavedTeamRepository.java:28–32` | Teams and Persistence · Identifier | The row stores the draft’s catalog ID in `catalog_version` alongside `document_json`. If the header and draft agree but the column differs, load fails with `PERSISTENCE_FAILED` and account summaries report `UNAVAILABLE`. Keep all three copies in sync on every write and migration. |
 
 The **current** pair is `bb2025-exhibition-2026-09-25.1` with `exhibition-1150`.
 The **historical Human** pairs use `human-exhibition-1150` with
@@ -319,6 +341,21 @@ The **historical Human** pairs use `human-exhibition-1150` with
 `bb2025-human-2026-09-25.1`. T1 and T9 identify the constants and accepted
 combinations. The preset version must equal the catalog version. Historical
 readability does not make a team selectable for a new match (J43).
+
+**T14 storage and publication**
+
+- `ffb-server/src/main/resources/local-schema/002-saved-teams.sql:5` and
+  `ffb-server/src/main/resources/local-schema/006-v2-saved-teams.sql:5`
+  declare the column for local and account teams. Preserve the schema checks
+  at `S/local/LocalSchema.java:218` and `S/local/Marker6Schema.java:46`.
+- `S/team/JdbcSavedTeamRepository.java:22,28,37,61–63,80–81,136` reads the ID
+  and document and writes them together on insert and replace.
+  `S/team/JdbcObsoleteSavedTeamStore.java:32,54–57,78–90` reads both on scan
+  and again under lock. Deletion requires both to match. Preserve the equality check
+  and fingerprint in `S/team/ObsoleteSavedTeamCleanup.java:135–139,146–149`.
+- **Transport · Identifier.** `S/local/BrowserSavedTeamJson.java:41–46`
+  publishes the column as `catalogVersion` in both lists. Keep that field
+  readable by B3 even when the account summary marks a team unavailable.
 
 ### Annotation registrations
 
@@ -336,6 +373,25 @@ A registration alone does not establish that the implementation runs.
 | A4 | `S/step/action/ktm/StepKickTeamMate.java:51,168`, `S/step/bb2025/StepEndTurn.java:111–112` | Engine and Rules · Selection | COMMON can still reference edition code (J39). An edition annotation in edition code is expected. Check annotation placement and outgoing dependencies independently. |
 | A5 | `C/factory/bb2025/CasualtyModifierFactory.java:20–22,39–49`, `C/factory/bb2025/JumpModifierFactory.java:31–38,48`, `C/factory/bb2025/PrayerFactory.java:12–19,24–29` | Rules · Selection | These edition factories provide casualty and jump modifier lookups and prayers. Retain the providers, inject through shared keys and remove caller dependence on their concrete types. |
 | A6 | `S/factory/bb2025/DeferredCommandFactory.java:20–22,26–42,51–64`, `S/factory/bb2025/DeferredCommandIdFactory.java:10–20`, `S/factory/bb2025/PrayerHandlerFactory.java:15–17,32` | Rules · Selection | Server registrations bind command constructors, IDs and prayer handlers. Resolve each from the selected game and verify saved ID-to-constructor mappings. |
+
+### Java comments for the implicit audit
+
+In nine shared production files the only explicit BB2025 mentions are in
+comments. These are leads for [#789](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/789).
+Check the adjacent behavior before deciding which rules to move. Comments
+contribute no package references, selectors or registrations.
+
+| Source | Owner and class | What to check in #789 |
+| --- | --- | --- |
+| `C/SkillCategory.java:4`, `C/model/ActingPlayer.java:188` | Engine · Domain | Check which skill categories and pass intent fields are shared and which assume the BB2025 action sequence. |
+| `S/injury/injuryType/InjuryTypeBlock.java:55,98`, `S/injury/injuryType/AbstractInjuryTypeBombWithModifier.java:31` | Engine · Behavior | Trace the armour-only team-mate mode that keeps Claws and Mighty Blow, and the effect of placing a bomb victim prone on Chainsaw eligibility. |
+| `S/skilluse/OptionalSkillUse.java:31` | Engine · Behavior | Separate optional skill policy from the browser preference mechanism. |
+| `S/match/MultipleBlockActions.java:22`, `S/match/SpecialBlockActions.java:14` | Match · Behavior | Check legal defender pairs and target command variants against native offers. |
+| `S/match/DriveTrackerPresentation.java:17`, `S/match/PublicNativeReports.java:10` | Presentation · Behavior | Check which drive guidance and public report fields depend on the edition. |
+
+Two further files have both comments and executable dependencies.
+`C/util/Scanner.java:64,91,98,117,124,164` describes registration (N5) and
+`S/match/SpecialTurnActions.java:31` describes special declarations (J34).
 
 ## Browser, schemas and other identifiers
 
@@ -401,7 +457,8 @@ The first command reads Git objects. Keep its output local.
 node tools/diagnostics/engine-review/report.mjs c8aa8a009 8cf0d5f5a --json > engine-review.json
 node --test tools/diagnostics/engine-review/report.test.mjs
 git grep -n -F '.bb2025.' c8aa8a009 -- 'ffb-common/src/main/java/*.java' 'ffb-server/src/main/java/*.java' ':!**/bb2025/**'
-git grep -InEi 'bb[ ._-]?20[0-9]{2}|rules[_-]?(version|et)|rulescollection|Rules\.COMMON|engineVersion|catalogVersion|presetVersion|exhibition-1150' c8aa8a009 -- ffb-common/src/main ffb-server/src/main ffb-tools/src/main ffb-statetest/src/main game-service/src/main browser-client computer-player assets/game/scripts site/src tools
+git grep -InEi 'bb[ ._-]?20[0-9]{2}|rules[_-]?(version|et)|rulescollection|Rules\.COMMON|engineVersion|catalog_?version|presetVersion|exhibition-1150' c8aa8a009 -- ffb-common/src/main ffb-server/src/main ffb-tools/src/main ffb-statetest/src/main game-service/src/main browser-client computer-player assets/game/scripts site/src tools
+git grep -nE '(getPassState|getOriginalBombardier|getInjuryDescriptions|getCasualtyModifiers|casualtyModifiers|decodeDraft|draft|savedFormations)[[:space:]]*\(' c8aa8a009 -- 'ffb-common/src/main/java/*.java' 'ffb-server/src/main/java/*.java' ':!**/bb2025/**'
 git grep -nE 'ClassGraph|Class\.forName|get(Class(esImplementing)?|Subclasses|InstancesImplementing|SubclassInstances|EnumValues|DeclaredFields|Fields)\(|getGenericSuperclass|registerStep|@FactoryType|@StepHook|getFactoriesForContext|initializeRules|initRulesDependentMembers' c8aa8a009 -- 'ffb-*/src/main/java/*.java'
 ```
 
@@ -413,6 +470,13 @@ git grep -nE 'ClassGraph|Class\.forName|get(Class(esImplementing)?|Subclasses|In
   The [inventory](../../tools/diagnostics/engine-review/inventory.mjs) masks
   comments and literals for dependency extraction and searches literals
   separately for selectors. Token totals include repeated fields and errors.
+  I checked [Java comments](#java-comments-for-the-implicit-audit) separately
+  against the unmasked edition search.
+- I followed shared accessors returning edition types, including collection
+  elements. The injury description, casualty modifier, draft and formation
+  calls were within the ledger. The [two additional J12 callers](#shared-callers-of-the-j12-continuation)
+  use the returned value without a package reference. This name search is
+  limited to the listed methods.
 - I checked the other reactor scopes separately. The 248 test/harness files
   include 58 files with 142 package references before filtering package owners.
   The five tooling Java files have none. Exclude these from the 45, along with
@@ -421,6 +485,12 @@ git grep -nE 'ClassGraph|Class\.forName|get(Class(esImplementing)?|Subclasses|In
   `game-service/src/main`, `computer-player/src` or the two Java production
   resource trees. I also searched tracked configuration, schema, SQL and script
   files for edition and version strings and traced field consumers in V2.
+  Widening `catalogVersion` to `catalog_?version` added 11 matching lines in
+  six files, all covered by T14 (two SQL definitions, two schema checks and
+  seven JDBC statements). The `CATALOG_VERSION` error at
+  `S/team/bb2025/TeamValidation.java:21` and its description in
+  `browser-client/protocol.md:53` already matched the previous search.
+  Keep this validation code distinct from the stored ID.
 - The Java trace is static. It cannot bind arbitrary class names computed at
   runtime, prove that every registered class executes, resolve every implicit or
   wildcard dependency, or catch a new use of an already imported type from the
@@ -494,8 +564,8 @@ and stored identity changes with [#791](https://github.com/the-grognard-codes/mo
 | Candidate | Evidence | Exit evidence to request |
 | --- | --- | --- |
 | Match configuration and discovery | N1–N7, A1–A6, J02, J38, discovery trace | Default and invalid option tests, missing and ambiguous registrations, enum and raw scan isolation, identical selected implementations and initial Step sequence. |
-| Team definition provider and frozen team codec | J14–J17, J20–J21, J23–J24, J31, J35, J40–J43, T1–T10, B2–B4, B9–B10 | Round-trip each saved format, reject mixed seats and mismatched catalog/preset pairs, recover frozen members unchanged after configuration changes. |
-| Shared injury, modifier and continuation data | J03–J10, J12, J36–J37, J45 | Round-trip dialogs, commands, pass state, modifier names and deferred commands through current and retained readers. Compare resumed outcomes. |
+| Team definition provider and frozen team codec | J14–J17, J20–J21, J23–J24, J31, J35, J40–J43, T1–T10, T14, B2–B4, B9–B10 | Round-trip each saved format. Change only `catalog_version` and assert both T14 failures. Reject mixed rulesets on preparation and restore even with matching catalog and preset. Reject mismatched catalog/preset pairs. Recover frozen members unchanged after configuration changes. |
+| Shared injury, modifier and continuation data | J03–J10, J12 including `InjuryResult` and `UtilServerInjury`, J36–J37, J45 | Round-trip dialogs, commands, pass state, modifier names and deferred commands through current and retained readers. Restore a bomb turn with the other side active. Compare Pro eligibility, whether a stunned defender becomes inactive and which turn the casualty records. |
 | Native effects and server offers | J01, J11, J13, J19, J25, J28–J30, J33–J34, J39, J44 | Compare commands, destinations, decision owner, clocks, turn markers and outcomes before and after removing concrete Step checks, including mid-decision restore. |
 | Presentation and protocol readers | J18, J22, J26–J27, J32–J33, T11–T13, B1–B8, B11–B12 | Compare live, spectator, reconnect and format-4 replay views. Test historical metadata, missing and wrong engine IDs, malformed tuples and public/private separation. |
 
