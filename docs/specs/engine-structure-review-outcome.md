@@ -4,8 +4,9 @@
 
 **Map entry for resolution.** At [8edb18cf5](https://github.com/the-grognard-codes/moles-under-the-pitch/tree/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9)
 all seven areas are mutually reachable. Keep one native worker and server-owned
-validation and publication. Resolve the conflict over staged access checks,
-then isolate rules decisions, frozen policy, deadlines, observation and storage.
+validation and publication. Ask #792 to decide how staged access checks apply
+and to prioritize that decision alongside rules, frozen policy, deadlines,
+observation and storage.
 The [ranked evidence](engine-structure-review.md#ranked-findings) and
 [ADR trade-offs](engine-structure-review.md#decisions-to-take-to-792) are inputs
 to the open strategy. This investigation does not accept that strategy or
@@ -15,12 +16,12 @@ authorize implementation of its recommendations.
 
 | Issue requirement | Result |
 | --- | --- |
-| Rank hard defects separately from judgment and link related audits | [D1 and J1–J6](engine-structure-review.md#ranked-findings) identify the conflict, consequences, source locations, checks and proposed actions. |
-| Finalize packages, allowed dependencies, cycles and violations | [Seven-area table and directed matrix](engine-structure-review.md#final-area-map), [map](../../tools/diagnostics/engine-review/areas.json) and rerun below. |
+| Rank hard defects separately from judgment and link related audits | [D1 and J1–J6](engine-structure-review.md#ranked-findings) separate a medium conflict between accepted ADRs from six design judgments. No hard defect was confirmed. |
+| Finalize packages, allowed dependencies, cycles and violations | [Seven-area table](engine-structure-review.md#final-area-map), [import matrix and its limits](engine-structure-review.md#observed-imports-and-cycles), [map](../../tools/diagnostics/engine-review/areas.json) and rerun below. |
 | Trace mutation owners, worker and timing | [Ingress and deadlines](engine-structure-review.md#worker-and-request-boundary), [placement, movement, reaction and cleanup](engine-structure-review.md#representative-decisions), [capture, commit, retry and restore](engine-structure-review.md#capture-acceptance-and-recovery). |
 | Test the ownership decisions against current code | [Team validation, competition inputs and freezing](engine-structure-review.md#from-a-saved-team-to-a-playable-match) and [viewer lifetime, grants and delivery](engine-structure-review.md#live-publication). [ADR choices](engine-structure-review.md#decisions-to-take-to-792) include the cost of retaining the staged exception. |
 | Reassess inherited code, [#511](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/511) and [#383](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/383) | [Infrastructure dispositions](engine-structure-review.md#inherited-infrastructure) and [seven candidate reviews](engine-structure-review.md#java-modernization-backlog). |
-| Stay within the evidence ticket | Only review documents, diagnostic classification and a fixture changed. No player-visible change, performance study, engine or browser rewrite, serialization migration, live deployment or ADR change. |
+| Stay within the evidence ticket | Changes cover review documents, diagnostic classification, a fixture and its inclusion in the existing CI job. No player-visible change, performance study, engine or browser rewrite, serialization migration, live deployment or ADR change. |
 
 ## Measurements
 
@@ -80,13 +81,64 @@ both runs returned identical `files`, `scopes` and `baseline` sections.
 git grep -n -E 'EntropyServer|NetworkEntropySource|EntropySource|EntropyPool|GameCoach|SocketChangeRequest|INetCommandHandler' 8edb18cf5 -- '*/src/*'
 ```
 
+The [review follow-up](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/795)
+also checked dependencies that need no explicit import. Run these searches
+from the repository root against the same revision.
+
+```sh
+git grep -n -F 'getServer()' 8edb18cf5 -- 'ffb-server/src/main/java/com/fumbbl/ffb/server/step/*bb2025/*' 'ffb-server/src/main/java/com/fumbbl/ffb/server/match/*'
+git grep -n -F 'new JdbcObsoleteSavedTeamStore' 8edb18cf5 -- 'ffb-server/src/main/java/com/fumbbl/ffb/server/team/*'
+```
+
+Three Rules Steps use the native recorder through the host. Another Step
+and 31 generators use its debug log. Presentation constructs a block preview
+through the host, and the application uses the same pattern for transfer
+validation. The Teams cleanup entry point constructs a Persistence store
+in the same package. These findings expand the violation list without
+changing any file's owner or the import counts.
+
 ## Validation
 
-- The [diagnostic tests](../../tools/diagnostics/engine-review/report.test.mjs)
-  passed 4/4. The new fixture distinguishes native commands and V2 transport
-  and checks priority where JDBC, teams, presentation and rules overlap.
-  Repeating the reviewed range produced identical JSON. The cited paths
-  and line ranges, local links and import matrix were checked separately.
+### PR #795 follow-up
+
+- All four [diagnostic tests](../../tools/diagnostics/engine-review/report.test.mjs)
+  passed locally, both independently and as part of the updated command in
+  the [local review job](../../.github/workflows/maven-verify.yml). The fixture
+  checks ownership of the cleanup entry point and store, both preview callers
+  and the Steps. CI imposes no threshold on production imports or cycles.
+  Actionlint 1.7.12 passed on all workflows.
+- Repeating the reviewed range produced identical JSON. Both ranges gave the
+  same inventory, scopes and baseline. Verified the map hashes, all 114
+  reclassifications, every matrix cell, 386 source line ranges and 62 local
+  links. The call sites above were also checked against `8edb18cf5`.
+- Static delivery passed again with the Windows copy fallback described
+  below, including the 32 asset tests, 672 browser unit tests, 13 site
+  tests and dev and prod Hosting verification. The report now uses LF
+  like the other specs. `git diff --check` passed.
+- The site browser command completed the hosted suites and interaction
+  shard 1. Stopped its duplicate run of shard 2 because shards 2–4 were
+  running separately with isolated Vite caches and Chromium headless shell.
+  A playback assertion initially saw an empty dice overlay. It passed in
+  isolation on both revisions and on a full rerun of shard 4 without changes.
+  The local static and browser coverage gates accepted all five reports,
+  covering 44 hosted cases and 76 interaction runners with no skips.
+- On Windows the updated diagnostic command passed 88 of 91 tests. Its three
+  failures also occurred in the base command (84 of 87 passed). Windows
+  denied a symbolic link, a hard link and Git shell startup for a shallow
+  clone fixture. On both revisions, 72 of 76 other review tooling tests
+  passed and four could not start Bash. The computer player suite passed
+  80 of 96 on both revisions. Windows blocked directory metadata lookups
+  and child process cleanup. The rerun used Node's `--test-force-exit`
+  to exit after all cases reported.
+- The 25 build tooling checks, 21 shard tooling checks and three persistence
+  tooling tests passed. Both Maven commands below, the focused server build,
+  four native shards and the separate game service build all reproduced
+  the dependency JAR failure on the base. The native coverage gate rejected
+  the failed shards on both revisions. The worker could not start Bash
+  for deployment script syntax checks or access Docker for MariaDB.
+
+### Original investigation
+
 - Static delivery passed locally. Asset checks passed 32 tests and checked
   594 assets. The BB2025 source audit, 672 browser unit tests, site check,
   13 site tests, environment verification, dev and prod Hosting assembly and

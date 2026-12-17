@@ -2,11 +2,11 @@
 
 [Investigation #790](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/790) · [Map #550](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/550) · [Strategy #792](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792) · [Verification and outcome](engine-structure-review-outcome.md)
 
-**Keep the native executor and the single mutation owner.** Resolve the staged
-publication access conflict independently. Then isolate the decisions that currently
-require the application to know a specific Step, the worker budget that requires
-a browser class, and the saved facts that require a browser encoder. Moving
-classes by package alone would preserve those dependencies.
+**Keep the native executor and the single mutation owner.** Isolate the decisions
+that require the application to know a specific Step, the worker budget that
+requires a browser class, and the saved facts that require a browser encoder.
+Moving classes by package alone would preserve those dependencies. Separately,
+#792 should decide which access checks apply to staged placements.
 
 This is evidence for the [strategy request](game-engine-review-adr.md), with
 proposed dependency rules for evaluating alternatives. It changes no ADR,
@@ -17,7 +17,7 @@ game behavior, permissions or storage contract. The strategy remains open.
 | Which boundaries cause problems? | [Ranked findings](#ranked-findings) and [seven areas and import cycles](#final-area-map) |
 | Who can change the game? | [Worker and request lifetime](#worker-and-request-boundary), [team selection](#from-a-saved-team-to-a-playable-match), [setup, movement and turn end](#representative-decisions) |
 | When is a change durable and who sees it? | [Commit, retry and recovery](#capture-acceptance-and-recovery) and [live publication](#live-publication) |
-| What should change first? | [Inherited components and Java backlog](#inherited-infrastructure) and [trade-offs for #792](#decisions-to-take-to-792) |
+| What should #792 decide? | [Inherited components and Java backlog](#inherited-infrastructure) and [trade-offs for #792](#decisions-to-take-to-792) |
 
 ## Evidence key
 
@@ -36,9 +36,9 @@ in `.java`.
 
 ## Ranked findings
 
-### Hard defect in the combined access contract
+### Conflict between accepted ADRs
 
-**D1 · High · A locally revoked viewer can still receive staged positions.**
+**D1 · Medium · A locally revoked viewer can still receive staged positions.**
 [ActiveMatchPublisher:292–311](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-server/src/main/java/com/fumbbl/ffb/server/local/ActiveMatchPublisher.java#L292-L311)
 sends to enrolled peers using
 [V2MatchAccess:64–78](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-server/src/main/java/com/fumbbl/ffb/server/match/V2MatchAccess.java#L64-L78).
@@ -52,15 +52,20 @@ The implementation follows [ADR 0008, lines 31–43](../adr/0008-staged-placemen
 which explicitly bars database calls for staged fan-out. The
 [placement outcome, line 31](staged-placements-outcome.md) records the resulting
 revocation window. `Test/local/ActiveMatchPublisherTest:536–558,561–583`
-verifies no extra directory call and separately covers expiry. Yet
+verifies no extra directory call and separately covers expiry.
 [ADR 0005, lines 22–29](../adr/0005-bounded-provider-revalidation.md#pushes)
-requires local refresh before each state push and [ADR 0001, lines 6–14](../adr/0001-active-match-publication.md)
-requires recipient rechecks. The conflict is concrete even though staged
-frames carry only transient public match data. The policy choice belongs to #792.
+requires local refresh before each state, chat or preparation push.
+[ADR 0001, lines 6–14](../adr/0001-active-match-publication.md) requires
+recipient rechecks for public-state changes. Neither explicitly names staged
+frames. If they count as state pushes, the refresh requirement conflicts with
+ADR 0008. The revocation window is real, but the frames carry only transient
+public positions and selection. This review found no confirmed hard defect.
 
-**Action.** Amend ADR 0008's cost clause through #792 before changing the
-implementation. Keep enrollment in the publisher. Authorize the staged recipient
-list in one bounded local batch and check each grant and expiry at enqueue.
+**Recommendation for #792.** Clarify whether staged frames count as state
+pushes. If prompt local cutoff is required, amend ADR 0008's cost clause before
+changing the implementation. Keep enrollment in the publisher. Authorize
+staged recipients in one bounded local batch and check each grant and expiry
+at enqueue.
 Drop an unverified frame, remove definitive denials, and preserve the next
 complete stage update or authorized reload as repair. Never retry an older
 placement after confirmation. Replace the zero-read expectation with tests
@@ -74,12 +79,12 @@ See [delivery](#live-publication).
 
 | Rank | Evidence and observable consequence | Recommended action and related work |
 | --- | --- | --- |
-| J1 · High | `M/SetupSession:993–1009,1033–1043,1557–1559,1597–1614` edits native results and stack for concession, forces period end and reads an unfinished touchdown from `StepEndTurn` for the clock. `M/ReactiveDecision:52–55` needs a concrete dodge Step for prompt meaning. Replacing a Step can change a coach's prompt, reserve charge or continuation even if the roll is unchanged. | Refactor the rules adapter first. Have the selected implementation expose pending decision facts, commands and settled boundaries including who ended the turn. Keep identity, deadlines and retries in the application. Require [coverage][coverage] and [decision comparison][compare] before any Step split. Reconcile types with [#788][explicit] and policy with [#789][implicit]. |
+| J1 · High | `M/SetupSession:993–1009,1033–1043,1557–1559,1597–1614` edits native results and stack for concession, forces period end and reads an unfinished touchdown from `StepEndTurn` for the clock. `M/ReactiveDecision:52–55` needs a concrete dodge Step for prompt meaning. Replacing a Step can change a coach's prompt, reserve charge or continuation even if the roll is unchanged. | Have the selected rules adapter expose pending decision facts, commands and settled boundaries including who ended the turn. Keep identity, deadlines and retries in the application. Require [coverage][coverage] and [decision comparison][compare] before any Step split. Reconcile types with [#788][explicit] and policy with [#789][implicit]. |
 | J2 · High | `M/FrozenTeam:28–40` builds stored facts via `L/BrowserTeamJson:112–142`. `T/SavedTeamJson:15–19` delegates stored draft decoding to the same browser class. `M/MatchJson:383–391` enforces an exact field set. Adding a catalog response field could make newly frozen documents fail their own read-back at `M/V2PreparationService:334–340`. | Replace the browser dependency with a versioned team-owned representation, map that separately to V2 and storage, and resolve the competition policy once. Keep independent server validation. Require old/new configuration and restore fixtures from [#789][implicit] and [#791][persistence]. |
 | J3 · High | `M/SetupApplication:27,317–330` records spans, but `M/V2MatchAccess:76–77` and `S/db/JdbcRequestConnections:187–191` make admission decisions from the same transport-owned thread local. Outside its scope a call can use the full per-call cap. A new caller could lose the aggregate bound by omitting instrumentation. | Extract an explicit worker-owned deadline shared by requests and controls. Inject optional measurement separately. Preserve the reserve, failure semantics and nested-task tests in the [JDBC review](engine-worker-jdbc-bounds-outcome.md). Use [#793][performance] for cost. |
 | J4 · Medium | `M/MatchAnnouncementPresentation:163–177` can force a numbered model sync from an observer. `S/net/ServerCommunication:142–148` calls back into the session and appends to the game log. A change to announcement timing can move a recorded phase boundary, including a silent turn start. | Let the native boundary producer emit ordered facts and a capture point. Keep wording and decoration downstream. Compare silent starts, off-turn scores and prompt pauses with the [phase inventory](turn-sequence-phase-inventory.md) and [#787][compare]. |
 | J5 · Medium | `M/CompactMatchStore:70–96` calls into the live session to construct a write. `M/SetupSession:431–455` invokes storage and promotes or discards the session. `M/V2PreparationService:178–191` owns SQL directly. Changing storage requires knowledge of live mutation and release order despite the repository interface. | Refactor around a prepared write and explicit commit outcome, with the application owning promotion, discard and reconciliation. Keep one atomic action and separate preparation. Prove failures and exact retries with [#791][persistence]. |
-| J6 · Medium | `S/GameState:130,457` reaches factories through the same server that starts communication and owns the shared random source (`S/FantasyFootballServer:54–81`). `S/step/bb2025/start/StepBuyInducements:449,488,512,550` reaches through that host to record player removal. Even isolated Step tests depend on the server. | Narrow the runtime context to factories, dice, recording and diagnostics. Keep one owner. Audit discovery with [#788][explicit] before replacing any registry. See [the inherited inventory](#inherited-infrastructure). |
+| J6 · Medium | `S/GameState:130,457` exposes the host that owns factories, communication and shared randomness (`S/FantasyFootballServer:54–81`). Three Steps reach its recorder (`S/net/ServerCommunication:120–159`). `S/step/bb2025/start/StepBuyInducements:449,488,512,550` records player removal, `S/step/bb2025/StepEndTurn:415,684` calls `sendSound` and `sendUnzapPlayer`, and `S/step/bb2025/special/StepSpecialEffect:149` calls `sendZapPlayer`. Removing host access would also break the copies used for block previews and transfer validation (`M/BlockPreviewPresentation:117–122`, `M/PlannedBallTransfer:42–44`). | Narrow the runtime context to factories, dice, recording and diagnostics. Give both callers an engine-owned way to simulate on a copy. Check command order, block dice and legal transfer targets before removing host access. Audit discovery with [#788][explicit] before replacing any registry. See [the inherited inventory](#inherited-infrastructure). |
 
 ## Final area map
 
@@ -96,12 +101,12 @@ lists sizes, churn and the comparison with [#785](game-engine-review-outcome.md)
 | Area | Packages and ownership | Allowed outgoing dependencies | Current violations or limits |
 | --- | --- | --- | --- |
 | E · Shared engine | Root model, `model.*`, `dialog`, `factory.*`, `mechanics`, `skill.*`, `report.*`, `net` and `net.commands`, `util.*`, JSON/XML, other common packages. Remaining `server` core, `server.net.ReceivedCommand`, generic Steps, generators, mechanics, skill behavior, skill-use policy, utilities and factories. Final catch-all after the exceptions below. | Engine contracts only. | E→R specific skills and state (`C/Constant:8`, `S/GameState:33`). E→X host access (J6). Native commands and model syncs are in-process values even though their package says `net`. |
-| R · Rules | All `bb2025` package segments in common and server, including `server.step.generator.bb2025`, `server.step.bb2025.*`, `server.mechanic.bb2025`, `server.skillbehaviour.bb2025` and `server.match.bb2025.DecisionPeriodEnd`, except team and presentation owners below. | E extension contracts and native model. | R→X via `StepBuyInducements` (J6). Behavior hooks also depend on concrete Steps within R. Inventory those before splitting them. |
+| R · Rules | All `bb2025` package segments in common and server, including `server.step.generator.bb2025`, `server.step.bb2025.*`, `server.mechanic.bb2025`, `server.skillbehaviour.bb2025` and `server.match.bb2025.DecisionPeriodEnd`, except team and presentation owners below. | E extension contracts and native model. | R→X through the host's native recorder in `StepBuyInducements`, `StepEndTurn` and `StepSpecialEffect` (J6). `S/step/bb2025/shared/StepCatchScatterThrowIn:400,528,665,721,773` and 31 BB2025 generators (e.g. `S/step/generator/bb2025/EndTurn:19`) also use the host's `getDebugLog()`. Behavior hooks depend on concrete Steps within R. |
 | A · Match application | Remaining `server.match`, including session, actions, preparation, access, storage interfaces, `CompactRetainedConcession` and per-match `RecoveryDice`. Also `server.skilluse.SkillUsePreferenceService`. | E contracts and T validation/frozen facts. Define ports for persistence and projection here. | A→R and A→V concrete policy and projection (J1, `M/SetupSession:43–44`). A→P JDBC and store (J5). A→X host, timing and browser team JSON (J2, J3, J6). |
 | P · Persistence | `server.db`, `Jdbc*` in `server.match`, `server.team` and `server.skilluse`. In `server.match` the remaining `Compact*`, `Format4*`, `RecoveryNativeJson`, storage codec, `MatchJson`, persistence log, row summaries, safety journal, transcript restore and turn index. | A/T storage ports and values, E snapshot contracts, V immutable recorded values. | P→X timing, server and schema imports (`S/db/JdbcRequestConnections:7`, `S/db/DbConnectionManager:3`, `T/JdbcSavedTeamRepository:4,112`). Same-package access reaches the live session (J5). `M/MatchJson:40–53` also dispatches requests. |
-| V · Presentation | `server.match` presentation, projection and `Public*` classes, view patch, block JSON, coach change/transcript, native outcome capture, phases, art, placement message and setup reply. Includes `server.match.bb2025.{SkillMarkerProjection,MatchSplashRules}`. | Read-only E facts, A projection contracts and T display facts. Keep edition renderers registered separately. | V→R concrete reports and Step (`M/NativeRollPresentation:19–27`, `M/PublicMatchDecision:31`). V→A reaches nested `Action` (`M/AcceptedActionPresentation:10`). Observer side effects escape the read boundary (J4). |
+| V · Presentation | `server.match` presentation, projection and `Public*` classes, view patch, block JSON, coach change/transcript, native outcome capture, phases, art, placement message and setup reply. Includes `server.match.bb2025.{SkillMarkerProjection,MatchSplashRules}`. | Read-only E facts, A projection contracts and T display facts. Keep edition renderers registered separately. | V→R concrete reports and Step (`M/NativeRollPresentation:19–27`, `M/PublicMatchDecision:31`). V→A reaches nested `Action` (`M/AcceptedActionPresentation:10`). V→E engine construction and V→X host access in `M/BlockPreviewPresentation:92–102,117–122` (J6). It restores a second `GameState` from serialized state, registers skill behaviors and mutates the copy to calculate block dice. `M/MatchAnnouncementPresentation:169` also reaches the host to force a sync (J4). |
 | X · Transport and process wiring | `server.local`, `server.match.Firebase*`, `server.FantasyFootballServer` and `server.net.ServerCommunication`. Includes the worker host, V2, provider adapters and publication. | A services, V wire views, T catalog interface. Only composition roots may wire E, R and P implementations. | `L/BrowserV2Adapter:3,11–12,564–568` sees JDBC errors, persistence logging and match codec. `S/net/ServerCommunication:120–148` is also a native recorder. X→T and T→X share the browser codec. Staged delivery bypasses the grant path (D1). |
-| T · Teams | `server.team` and `server.team.bb2025` except JDBC implementations. Account-owned team service, storage interface, catalog, drafts, formations and validation. | E skill and catalog contracts. Inject persistence via team-owned interfaces. | T→X browser decoder (J2). `T/bb2025/RosterCatalog:3–10,44–48` also boots a concrete native Game to discover skills. Keep lookup behind the selected definition. |
+| T · Teams | `server.team` and `server.team.bb2025` except JDBC implementations. Account-owned team service, storage interface, catalog, drafts, formations and validation. | E skill and catalog contracts. Inject persistence via team-owned interfaces. | T→X browser decoder (J2). T→P in `T/ObsoleteSavedTeamCleanupMain:50`. The operator entry point constructs `JdbcObsoleteSavedTeamStore` with a `DriverManager.getConnection` supplier. Move that wiring to X and keep `T/ObsoleteSavedTeamCleanup:29` as the store contract. `T/bb2025/RosterCatalog:3–10,44–48` also boots a concrete native Game to discover skills. Keep lookup behind the selected definition. |
 
 ### Observed imports and cycles
 
@@ -126,13 +131,21 @@ cluster (29), `net` plus `net.commands` (2) and the server cluster (44,
 including `server.match`, `server.local`, Steps, factories and teams).
 The diagnostic lists every member under `scopes.production.packages.cycles`.
 
-A package import test alone misses `M/CompactMatchStore:70–89` → `SetupSession`,
-`M/Format4Records:22` → `PublicMatchView` and the qualified Step checks in
-`M/ReactiveDecision:46–55`. Conversely a bootstrap import has different
-consequences from an import in a Step. Enforce by source and destination
-type, recording individual exceptions and testing same-package references,
-discovery and actual execution separately. A falling edge total cannot
-excuse a new reverse dependency.
+An import test misses two kinds of dependency here.
+
+- **Calls through a return value.** Only `S/step/bb2025/start/StepBuyInducements:39`
+  imports the host in R. Other Steps and generators use `GameState.getServer()`
+  and call `getCommunication()` or `getDebugLog()`. That leaves R→X at 1.
+  The same chain hides both presentation callers (V→X is 0) and the
+  application copy in `M/PlannedBallTransfer:42–44`. An import of `GameState`
+  alone cannot distinguish observation from constructing a second `GameState`.
+- **References without imports.** The cleanup entry point and its JDBC store
+  share `server.team`, so T→P is 0. Other examples include
+  `M/CompactMatchStore:70–89` → `SetupSession`, `M/Format4Records:22` →
+  `PublicMatchView` and the qualified Step checks in `M/ReactiveDecision:46–55`.
+
+Check source and destination types and the operations used. Record individual
+exceptions for process wiring and test discovery and execution separately.
 
 ## Worker and request boundary
 
@@ -418,8 +431,8 @@ pause across several decisions. Neither count defines a record boundary.
 **Keep [ADR 0001](../adr/0001-active-match-publication.md) ownership.**
 Membership, public history access, connection capabilities and live enrollment
 are distinct. The publisher can enforce recipient policy consistently because
-it knows which socket and enrollment remain current. D1 is the exception that
-needs fixing.
+it knows which socket and enrollment remain current. The scope of that policy
+for staged frames remains open (D1).
 
 | Handoff | Evidence and failure behavior |
 | --- | --- |
@@ -494,9 +507,9 @@ remain. None is a prerequisite for separation or authorizes a syntax sweep.
   validate entry against it, accepting the version and restore work in
   [#791][persistence]. Keep ownership and independent selection checks.
 - **Reconcile ADR 0008 with ADRs 0001 and 0005.** The zero-read rule assumes
-  a live grant plus expiry suffices between durable updates. Local authorization
-  is now the authority for every push, including immediate suspension and
-  scope removal ([ADR 0005](../adr/0005-bounded-provider-revalidation.md#pushes)).
+  a live grant plus expiry suffices between durable updates. For ordinary
+  state pushes, [ADR 0005](../adr/0005-bounded-provider-revalidation.md#pushes)
+  now relies on local checks to enforce suspension and scope removal.
   D1 shows that the worker has no fresh evidence of database-only changes.
   Keeping zero reads would require either accepting stale access explicitly
   or proving that all revocations invalidate enrollment in order before the
@@ -509,9 +522,10 @@ remain. None is a prerequisite for separation or authorizes a syntax sweep.
 - **Keep publication and execution ownership.** Preserve server phase order,
   V2 versioning and atomic format-4 acceptance. Nothing here justifies
   parallel mutation, a Java replacement or changing pitch rendering.
-- **Sequence the work.** Fix D1 first. Characterize the traced paths before
-  moving them. Isolate deadline and team contracts, then rule dispatch,
-  observation and the write boundary one at a time. Run the [two proposed
+- **Leave sequencing to #792.** The staged access decision is independent of
+  J1–J6. Characterize the traced paths before moving them. Isolate deadline
+  and team contracts, rule dispatch, observation and the write boundary one
+  at a time. Run the [two proposed
   proofs](game-engine-review-adr.md#two-proofs-for-the-implementation-backlog)
   against the result. Hardening alone detects new edges but leaves existing
   coupling. Selective replacement can remove it incrementally. A rewrite
