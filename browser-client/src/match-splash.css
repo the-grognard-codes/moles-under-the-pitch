@@ -54,8 +54,6 @@
   .play-runtime .match-splash-shade .match-splash-icon { width: 42px; height: 42px; margin-bottom: 4px; }
   .play-runtime .match-splash-shade .match-splash { padding: 20px; }
 }
-.play-runtime .match-splash-shade .match-splash-close { position: absolute; z-index: 1; top: 20px; right: 6px; display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; margin: 0; padding: 0; border: 1px solid #40637e; border-radius: 3px; color: #edf5ff; background: #101c2b; font: 24px/1 sans-serif; cursor: pointer; }
-.play-runtime .match-splash-shade .match-splash-close:focus-visible { outline: 3px solid #ffe17b; outline-offset: 2px; }
 
 
 

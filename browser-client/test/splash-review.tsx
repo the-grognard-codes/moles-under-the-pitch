@@ -62,7 +62,7 @@ function Review() {
       kickoffWeather: resultingWeather ? { code: resultingWeather.code, label: resultingWeather.headline, detail: resultingWeather.reason } : undefined,
       reason: kind === 'turnover' ? 'Pippin failed to dodge.' : null,
       ...(detail ? { headline: detail.headline, code: detail.code, reason: detail.reason, teamSpecific: detail.teamSpecific }
-        : kind === 'fullTime' ? { code: outcome, headline: outcome === 'CONCEDED' ? 'MATCH CONCEDED' : 'END OF MATCH' } : {}) }} hold exiting={exiting} rate={rate} cameraEnd={cameraEnd} onDismiss={() => setExiting(true)}/></div></TeamColorArtProvider>
+        : kind === 'fullTime' ? { code: outcome, headline: outcome === 'CONCEDED' ? 'MATCH CONCEDED' : 'END OF MATCH' } : {}) }} exiting={exiting} rate={rate} cameraEnd={cameraEnd}/></div></TeamColorArtProvider>
   </main>;
 }
 createRoot(document.getElementById('app')!).render(<Review/>);

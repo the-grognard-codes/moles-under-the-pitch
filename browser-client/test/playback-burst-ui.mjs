@@ -44,10 +44,9 @@ try {
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/burst-test`);
     await page.locator('#playback-state').waitFor({ state: 'attached' });
     const publish = input => page.evaluate(input => window.publishPlayback(input), input);
-    const reset = async hold => {
+    const reset = async () => {
       await publish({ view: state(0), records: [records[0]], enabled: false, mode: 'live' });
       await page.waitForFunction(() => document.querySelector('#playback-state').dataset.revision === '0');
-      await page.evaluate(hold => window.holdPlaybackAnnouncements(hold), hold);
       await page.evaluate(() => { window.playbackFrames = []; });
     };
     const started = await page.evaluate(input => { window.playbackFrames = []; const started = performance.now(); window.publishPlayback(input); return started; },
@@ -83,7 +82,7 @@ try {
     console.log(`PASS burst reduced=${reduced} boardLagMs=${boardLagMs.toFixed(1)} drainMs=${drainMs.toFixed(1)} revisions=30 rolls=${rolls} fullSplashes=3`);
 
     // A terminal snapshot repairs the live board before the missing playback page arrives.
-    await reset(false);
+    await reset();
     const terminal = { ...state(4), phase: 'FULL_TIME' };
     const repaired = { view: terminal, enabled: true, mode: 'live', playbackBaseline: state(0) };
     await publish({ ...repaired, records: [records[0]] });
@@ -99,31 +98,25 @@ try {
       .filter((revision, index, all) => revision > 0 && revision !== all[index - 1]));
     assert.deepEqual(repairedRevisions, [1, 2, 3, 4]);
 
-    await reset(true);
+    await reset();
     await publish({ view: state(30), records, enabled: true, mode: 'live' });
     await page.locator('.match-splash-shade').waitFor();
-    const heldAt = await page.evaluate(() => performance.now());
     const urgent = { ...state(30), revision: 31, prompt: { id: 'urgent', actor: 'home', kind: 'coin', options: ['heads', 'tails'] } };
     await publish({ view: urgent, records: [...records, { ...records[30], index: 31, revision: 31, state: urgent, native: [] }], enabled: true, mode: 'live' });
     await page.waitForTimeout(100);
-    assert.equal(await page.locator('#required-choice').count(), 0, 'A required choice must not interrupt the held splash');
+    assert.equal(await page.locator('#required-choice').count(), 0, 'A required choice must not interrupt the splash');
     await page.waitForFunction(() => document.querySelector('#playback-state').dataset.revision === '31', undefined, { timeout: maximumLagMs });
-    assert.equal(await page.locator('#playback-state').getAttribute('data-announcement'), 'turnover', 'Moves and dice drain behind the still-held first splash');
-    const heldFrames = await page.evaluate(() => window.playbackFrames);
-    assertOrdered(heldFrames, 31);
-    const heldRemaining = await page.evaluate(heldAt => Math.max(0, 3000 - (performance.now() - heldAt)), heldAt);
-    if (heldRemaining) await page.waitForTimeout(heldRemaining);
-    for (const kind of kinds) {
-      await page.waitForFunction(kind => document.querySelector('#playback-state').dataset.announcement === kind, kind);
-      assert.equal(await page.locator('#required-choice').count(), 0);
-      await page.getByRole('button', { name: 'Dismiss announcement' }).click();
-    }
-    await page.locator('#required-choice').waitFor();
-    const heldAll = await page.evaluate(() => window.playbackFrames);
-    assert.deepEqual(heldAll.filter(frame => frame.announcement).map(frame => frame.announcement).filter((kind, index, all) => !index || kind !== all[index - 1]), kinds);
-    console.log(`PASS held choice reduced=${reduced} all31Revisions=true all15Rolls=true splashesBeforeChoice=3`);
+    await page.locator('#required-choice').waitFor({ timeout: maximumLagMs });
+    const choiceFrames = await page.evaluate(() => window.playbackFrames);
+    assertOrdered(choiceFrames, 31);
+    const firstSplash = choiceFrames.findIndex(frame => frame.announcement);
+    const firstIdle = choiceFrames.findIndex((frame, index) => index >= firstSplash && !frame.active);
+    const lastExit = choiceFrames.findLastIndex(frame => frame.announcementExiting);
+    assert.ok(lastExit > firstSplash && firstIdle > lastExit, 'Input waits through the last gap');
+    assert.deepEqual(choiceFrames.filter(frame => frame.announcement).map(frame => frame.announcement).filter((kind, index, all) => !index || kind !== all[index - 1]), kinds);
+    console.log(`PASS deferred choice reduced=${reduced} all31Revisions=true all15Rolls=true splashesBeforeChoice=3`);
 
-    await reset(false);
+    await reset();
     const scoring = { ...state(0), revision: 1, awayScore: initial.awayScore + 1,
       actions: [{ id: 'star-of-the-show', kind: 'skill', label: 'Use Star of the Show', actor: 'home' }] };
     const scoringRecord = { ...records[1], index: 1, revision: 1, state: scoring,
@@ -135,7 +128,7 @@ try {
     await page.locator('#required-choice').waitFor({ timeout: 6000 });
     assert.ok(Date.now() - scoringAt >= 2950, 'A touchdown and cleanup choice in one update present the full splash first');
     assert.deepEqual(errors, []);
-    evidence.push({ reduced, boardLagMs, drainMs, readings, revisions: 30, rolls, announcements: 3, heldRevisions: 31, heldRolls: 15, sameUpdateCleanupChoice: true });
+    evidence.push({ reduced, boardLagMs, drainMs, readings, revisions: 30, rolls, announcements: 3, choiceRevisions: 31, choiceRolls: 15, sameUpdateCleanupChoice: true });
     await page.close();
   }
   if (process.env.PLAYBACK_BURST_EVIDENCE) writeFileSync(process.env.PLAYBACK_BURST_EVIDENCE, JSON.stringify({ version: 1, maximumLagMs, browser: browser.version(), evidence }, null, 2));

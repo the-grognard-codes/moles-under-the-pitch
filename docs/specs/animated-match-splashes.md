@@ -23,7 +23,7 @@ layouts. "Similar to BB3" means the pacing, energy and readability.
 
 Make major match moments feel like events while keeping every guarantee the
 current splash already gives: authoritative ordering, short durations scaled to
-playback speed, safe dismissal, no click-through, correct spectator, reconnect
+playback speed, automatic exit, no click-through, correct spectator, reconnect
 and replay behaviour, and reduced motion.
 
 ## Context / Existing Behavior
@@ -32,15 +32,15 @@ and replay behaviour, and reduced motion.
   [`match-splash.css`](../../browser-client/src/match-splash.css) (43 lines)
   render one static card for three kinds defined in
   [`match-announcements.ts`](../../browser-client/src/match-announcements.ts):
-  `turnover`, `touchdown` and `turnStart`. `announcementDuration` returns
+  `turnover`, `touchdown` and `turnStart`. `announcementReadingDuration` returns
   3000 ms (turnover/touchdown) or 1500 ms (turn start) divided by the playback
-  rate. Props: `announcement`, `onDismiss`, `hold`, `exiting`, `rate`, optional
+  rate. Props: `announcement`, `exiting`, `rate`, optional
   `icon` and `colors` (`accent`, `secondary` → `--splash-accent`,
   `--splash-secondary`). The card shows a helmet (`MatchArt`), team name,
-  headline and optional reason; Escape and a close button dismiss it.
+  headline and optional reason.
 - The design record is [match-transition-announcements.md](match-transition-announcements.md)
   (#408). Its rules on classification, ordering, dedupe by stable event id,
-  required choices dismissing and suppressing splashes, spectator support, no
+  choices waiting for splashes, spectator support, no
   replays on load/reconnect and no bursts on replay seek all remain in force.
 - Team colours shipped ([team-colors-outcome.md](team-colors-outcome.md), #443)
   with primary/secondary ramps; splash helmets already recolour through the
@@ -87,24 +87,23 @@ and replay behaviour, and reduced motion.
 
 ## Visual specification
 
-All timings are at playback rate 1 and divide by the rate. "Impact" uses
+Live play uses the reading times below. Replay divides them by the selected speed. "Impact" uses
 pixel-stepped motion (`steps()`), which suits the SNES look better than smooth
 easing.
 
-| Kind | Headline | Secondary line | Colour | Signature motion | Total |
+| Kind | Headline | Secondary line | Colour | Signature motion | Reading time |
 | --- | --- | --- | --- | --- | --- |
 | Touchdown | `TOUCHDOWN!` | Scorer's name and number, team name, new score | Scoring team | Ribbon sweeps from the scoring team's end; headline drops in large with a 2-frame overshoot; pixel confetti burst in team colours; scoreboard plate ticks the score | 3000 ms |
-| Turnover | `TURNOVER` | The existing authoritative reason | Affected team, desaturated | Headline slams and the card shakes for 3 stepped frames; ribbon cracks or tears | 2000 ms |
+| Turnover | `TURNOVER` | The existing authoritative reason | Affected team, desaturated | Headline slams and the card shakes for 3 stepped frames; ribbon cracks or tears | 3000 ms |
 | Start of turn | `START OF TURN n` | Team name | Active team | Quick ribbon slide and headline fade-scale; no burst | 1500 ms |
-| Kick-off event | Engine display name (for example `QUICK SNAP`), or `CHANGING WEATHER` | Engine effect summary, or the resulting condition and its rules reminder for Changing Weather | Kicking or affected team when relevant, otherwise neutral | Emblem spins/flips into place (stepped), then headline. Changing Weather uses the resulting condition's artwork and motion. | 2500 ms |
-| Weather | Condition name | Short rules reminder (for example "Pouring rain: −1 to catch, pick up and hand-off") | Neutral, tinted per condition (heat orange, sun gold, rain blue-grey, blizzard white) | Weather emblem with a looping 4–6 frame pixel effect (heat shimmer, sun rays, rain streaks, snow) behind the card | 2500 ms |
-| Half-time | `HALF-TIME` | Team columns with the score beneath each name | Both teams split | Sports whistle and starburst | 3000 ms |
-| Final whistle | `END OF MATCH` (or `MATCH CONCEDED`), from the same server headline as the log | Team columns with the score beneath each name, and the outcome | Winner's colours, or split for a draw | Sports whistle, with a starburst for a win | 4000 ms |
+| Kick-off event | Engine display name (for example `QUICK SNAP`), or `CHANGING WEATHER` | Engine effect summary, or the resulting condition and its rules reminder for Changing Weather | Kicking or affected team when relevant, otherwise neutral | Emblem spins/flips into place (stepped), then headline. Changing Weather uses the resulting condition's artwork and motion. | 2300 ms |
+| Weather | Condition name | Short rules reminder (for example "Pouring rain: −1 to catch, pick up and hand-off") | Neutral, tinted per condition (heat orange, sun gold, rain blue-grey, blizzard white) | Weather emblem with a looping 4–6 frame pixel effect (heat shimmer, sun rays, rain streaks, snow) behind the card | 2300 ms |
+| Half-time | `HALF-TIME` | Team columns with the score beneath each name | Both teams split | Sports whistle and starburst | 2800 ms |
+| Final whistle | `END OF MATCH` (or `MATCH CONCEDED`), from the same server headline as the log | Team columns with the score beneath each name, and the outcome | Winner's colours, or split for a draw | Sports whistle, with a starburst for a win | 3800 ms |
 
 Common phase timings: backdrop wipe in ≈150 ms; ribbon sweep ≈200 ms; headline
 impact ≈200 ms; secondary text fade ≈150 ms; hold for the remainder; exit wipe
-≈200 ms. The hold absorbs differences so `announcementDuration` stays the only
-source of total time. Rule-text summaries must be checked against
+≈200 ms. The exit follows the reading time set by `announcementReadingDuration`. Rule-text summaries must be checked against
 [bb2025-rules-reference.md](bb2025-rules-reference.md) and the engine's actual
 behaviour; prefer the engine's own description text when it exists.
 
@@ -112,18 +111,15 @@ behaviour; prefer the engine's own description text when it exists.
 
 1. **Phase model.** CSS drives the entrance and impact. The card's playback
    rate stays fixed from the start of the entrance through exit. Exit completes
-   on `animationend` with a timer fallback. The until-dismissed preference
-   keeps the card visible until dismissed. If the next splash is already
+   on `animationend` with a timer fallback. If the next splash is already
    queued when exit starts, only the card exits and the same shade keeps the
    pitch dimmed and blocks input during the 125 ms gap, scaled by playback
    rate. The final or only card fades the shade and uses the normal 350 ms
-   gap, also scaled by playback rate. Natural exit, Escape and the close
-   button follow the same rules. Escape during the short gap opens the next
-   card immediately. If that card is suppressed during the gap, the shade
-   fades out. The board keeps the outgoing revision's score and turn through
+   gap, also scaled by playback rate. No key, click or tap shortens a card or gap.
+   If the next card is hidden during the gap, the shade fades out.
+   The board keeps the outgoing revision's score and turn through
    the exit and gap, including when the next card is in another revision.
-   A required choice cancels the run and lets the current card
-   exit while the choice is available. If a new card arrives during the fade,
+   Required choices wait through the last gap. If a new card arrives during the fade,
    the same shade darkens from its current opacity. Reduced motion uses
    opacity-only transitions between cards.
 2. **Authoritative sources only.** Kick-off results, weather (initial and every
@@ -143,9 +139,8 @@ behaviour; prefer the engine's own description text when it exists.
    End of Match. The final whistle is always last, including after a concession.
    Overtime and its announcements are a separate feature.
 4. **Existing guarantees kept.** Dim the pitch and block pitch input; prevent
-   click-through; preserve keyboard focus; Escape and the close button dismiss;
-   required choices dismiss active splashes and suppress queued ones (events
-   stay in the log); dedupe by stable event id; nothing replays on initial load
+   click-through; preserve keyboard focus and let Escape close open dialogs.
+   Keep full text in the log; dedupe by stable event id; nothing replays on initial load
    or reconnect; replay seek causes no bursts; coaches and spectators see them.
 5. **Colour.** Ribbons, bursts and accents use the relevant team's primary and
    secondary colours, with shading derived from the team-colour ramps. Ensure
@@ -165,9 +160,8 @@ behaviour; prefer the engine's own description text when it exists.
    50 splashes.
 9. **Responsive.** Desktop, Android tablet and phone layouts, portrait and
    landscape. Long team names scale down or wrap to two lines without clipping.
-10. **Settings.** Respect the existing until-dismissed preference. Stretch:
-    a per-kind toggle (for example hide Start of Turn) in the existing settings
-    surface, persisted where similar preferences already live.
+10. **Settings.** Save visibility per kind in Game Settings. Hiding a kind closes
+    its active card. [#648](fixed-splash-durations.md) fixes live durations.
 
 ## Tiers
 
@@ -183,8 +177,8 @@ Complete tiers in order. Each tier ends green, committed and pushed.
   pairs, per-kind toggles. Optional high-drama kinds if they come from
   authoritative events and stay short: `CASUALTY` / `DEAD` for a player removed
   as a casualty, `INTERCEPTION`, `PERFECT PASS`/`CATCH` on a scoring pass,
-  `SENT OFF` on an ejected fouler. Each must respect required-choice
-  suppression and must not delay play more than the existing budget.
+  `SENT OFF` on an ejected fouler. Each must respect choice
+  ordering and must not delay play more than the existing budget.
 - **Tier 4 — Iterative visual polish (until stopped).** Repeat the visual
   review loop below, improving art, timing and readability.
 
@@ -198,8 +192,8 @@ Complete tiers in order. Each tier ends green, committed and pushed.
   kick-off; each kick-off enum value; touchdown ending a half; full time after a
   concession; no splash for `INTRO`.
 - `match-announcements-ui.mjs` covers the phases (enter, impact, hold, exit,
-  DOM removed), dismissal mid-phase, until-dismissed hold, required-choice
-  suppression, reconnect with no old splashes, replay seek without bursts,
+  DOM removed), fixed reading times, input during cards and gaps, deferred
+  choices, reconnect with no old splashes, replay seek without bursts,
   spectators and reduced motion.
 - Frame captures (at least 6 frames per kind) or short recordings are saved
   under `.tools/animated-splashes/` and summarised in the outcome report.
@@ -276,7 +270,7 @@ main PC.
 ## Implementation Guidance
 
 - Extend `MatchAnnouncementEvent` with new kinds rather than adding a second
-  queue; keep `announcementDuration` the single timing source.
+  queue; keep `announcementReadingDuration` the single timing source.
 - Drive phases with CSS keyframes and `animation-delay` computed from
   `--splash-rate`.
 - Tint one greyscale ribbon/burst sheet through custom properties or the
