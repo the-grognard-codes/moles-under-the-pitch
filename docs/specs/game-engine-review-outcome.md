@@ -75,15 +75,16 @@ for (const file of files) {
   scope, area or package so a single change counts once per group. Deleted
   paths drop out. A rename begins history at the destination, with any previous
   use of that same path still counted.
-- The [editable area map](../../tools/diagnostics/engine-review/areas.json)
+- The [provisional area map](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/tools/diagnostics/engine-review/areas.json)
   matches declared package plus filename stem, first regular expression wins.
   `server.team` takes precedence over `bb2025`, followed by transport
   (`local` and `net`), persistence (`server.db` and selected match storage
   classes), presentation (selected projections and public views), remaining
   match application and finally shared engine. This splits the mixed
-  `server.match` package. [The composition review](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/790) owns the
-  final mapping. Change the JSON and rerun on the same SHAs to isolate its
-  effect. The map hash covers the parsed JSON serialized with `JSON.stringify`.
+  `server.match` package. [The composition review](engine-structure-review.md#final-area-map)
+  revises the [editable map](../../tools/diagnostics/engine-review/areas.json)
+  and [reruns the same range](engine-structure-review-outcome.md#measurements)
+  to isolate its effect. The map hash covers the parsed JSON serialized with `JSON.stringify`.
 - Each directed edge counts explicit internal `com.fumbbl.ffb` imports from
   one area or exact package to another. Exclude self-edges. Group by **source**
   scope, so a test importing production does not change the production graph.
