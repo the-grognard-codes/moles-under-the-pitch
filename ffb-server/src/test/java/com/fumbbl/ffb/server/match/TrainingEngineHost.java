@@ -22,8 +22,11 @@ public final class TrainingEngineHost {
 	}
 
 	private void run(int capacity, boolean format4) throws Exception {
+		EngineComparison comparison = Boolean.getBoolean("ffb.engine.comparison") ? new EngineComparison() : null;
+		if (comparison != null && !format4) throw new IllegalArgumentException("Engine comparison requires format-4 parity");
 		if (format4 && capacity != 1) throw new IllegalArgumentException("Format-4 parity needs an isolated match");
 		if (capacity < 1 || capacity > 32) throw new IllegalArgumentException("Capacity must be 1..32");
+		if (comparison != null) comparison.install(System.getProperty("ffb.engine.revision"));
 		BogrukEngineFixture.Mode mode = format4 ? BogrukEngineFixture.Mode.FORMAT4
 			: BogrukEngineFixture.Mode.MOCKED;
 		Format4ParityCapture parity = format4 ? new Format4ParityCapture() : null;
@@ -36,6 +39,7 @@ public final class TrainingEngineHost {
 					JsonObject command = JsonObject.readFrom(line);
 					requestId = command.getString("id", "");
 					matchId = command.getString("match", "");
+					if (comparison != null) comparison.begin(command);
 					String operation = command.getString("operation", "");
 					String role = command.getString("role", "away");
 					if (matchId.isEmpty() || !("home".equals(role) || "away".equals(role)))
@@ -61,8 +65,9 @@ public final class TrainingEngineHost {
 					}
 					BogrukEngineFixture active = matches.get(matchId);
 					if (active != null && parity != null && active.session.compactCapture() != null)
-						response.add("format4", parity.commit(active.session.engine(), workerStart));
+						response.add("format4", parity.commit(active.session.engine(), workerStart, comparison != null));
 					if (active != null && "home".equals(role)) response.add("trainingMovement", active.homeMovement());
+					if (active != null && comparison != null) comparison.capture(response, active);
 				} catch (Exception failure) {
 					closeMatch(matchId);
 					failure.printStackTrace(System.err);
