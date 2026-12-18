@@ -14,6 +14,19 @@ public final class TeamValidation {
 	private final RosterCatalog catalog;
 	public TeamValidation(RosterCatalog catalog) { this.catalog = catalog; }
 
+	public Evaluation evaluateForSave(TeamDraft draft) {
+		Evaluation result = evaluate(draft);
+		if (draft.formations == null) return result;
+		List<Message> messages = new ArrayList<>(result.messages);
+		for (var group : List.of(draft.formations.offense(), draft.formations.defense())) {
+			for (var formation : group) {
+				if (!formation.hasLegalLine()) add(messages, "FORMATION_LOS", "formations",
+					formation.name() + " needs at least three players on the central line of scrimmage. Wide-zone players do not count.");
+			}
+		}
+		return new Evaluation(result.total, result.skillPoints, messages);
+	}
+
 	public Evaluation evaluate(TeamDraft draft) {
 		List<Message> messages = new ArrayList<>();
 		if (draft.draftVersion != 1 && draft.draftVersion != TeamDraft.FORMAT_VERSION) add(messages, "DRAFT_VERSION", "draftVersion", "Unsupported draft version.");

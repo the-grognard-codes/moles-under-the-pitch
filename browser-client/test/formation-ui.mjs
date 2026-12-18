@@ -96,6 +96,17 @@ try {
     await dialog.getByRole('button', { name: 'Save formation', exact: true }).click();
     assert.equal((await page.evaluate(() => window.formationSaves)).at(-1).offense[0].name, 'offense 2');
 
+    await page.getByRole('button', { name: 'Open formations' }).click();
+    for (const column of [6, 8]) {
+      await gridCell(column, 0).click();
+      await gridCell(column, 1).click();
+    }
+    const warning = dialog.getByText(/central line of scrimmage.*Wide-zone players do not count/);
+    await warning.scrollIntoViewIfNeeded();
+    assert.ok(await warning.isVisible());
+    assert.ok(await dialog.getByRole('button', { name: 'Save formation', exact: true }).isDisabled());
+    assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+
     assert.deepEqual(errors, []);
     await page.close();
   }

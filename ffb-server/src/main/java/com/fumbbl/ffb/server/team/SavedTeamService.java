@@ -104,7 +104,7 @@ public final class SavedTeamService {
 		if (previous.document.documentVersion != expectedVersion || !repository.delete(owner, id, expectedVersion)) throw new Failure("CONFLICT");
 	}
 	private TeamValidation.Evaluation accepted(TeamDraft draft) {
-		TeamValidation.Evaluation result = validation.evaluate(draft);
+		TeamValidation.Evaluation result = validation.evaluateForSave(draft);
 		String status = versionStatus(draft);
 		if (!"CURRENT".equals(status)) throw new Failure(status, result);
 		if (!result.isValid()) throw new Failure("VALIDATION_FAILED", result);

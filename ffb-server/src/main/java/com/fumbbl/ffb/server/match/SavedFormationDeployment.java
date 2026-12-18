@@ -97,14 +97,21 @@ final class SavedFormationDeployment {
 				if (replacement == null) continue;
 				plan.put(player, plan.remove(replacement));
 			} else {
-				boolean needsLos = plan.values().stream().filter(square -> square.getX() == 12).count() < minimumLos;
+				boolean needsLos = lineCount(plan) < minimumLos;
 				plan.put(player, freeSquare(plan, needsLos ? 12 : 11));
 			}
 		}
-		while (plan.values().stream().filter(square -> square.getX() == 12).count() < minimumLos) {
-			Player<?> move = plan.keySet().stream().filter(player -> plan.get(player).getX() != 12).findFirst().orElseThrow();
+		while (lineCount(plan) < minimumLos) {
+			// Prefer the wide front row so the backfield keeps its shape.
+			Player<?> move = plan.keySet().stream().filter(player -> !FieldCoordinateBounds.LOS_HOME.isInBounds(plan.get(player)))
+				.max(Comparator.comparingInt(player -> plan.get(player).getX())).orElseThrow();
 			plan.put(move, freeSquare(plan, 12));
 		}
+	}
+
+	private long lineCount(Map<Player<?>, FieldCoordinate> plan) {
+		// Plans use home coordinates until placement mirrors the away side.
+		return plan.values().stream().filter(FieldCoordinateBounds.LOS_HOME::isInBounds).count();
 	}
 
 	private FieldCoordinate freeSquare(Map<Player<?>, FieldCoordinate> plan, int x) {
