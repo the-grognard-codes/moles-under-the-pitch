@@ -3,13 +3,19 @@ package com.fumbbl.ffb.server.match;
 import com.fumbbl.ffb.BlockDiceCategory;
 import com.fumbbl.ffb.DiceCategory;
 import com.fumbbl.ffb.FactoryType;
+import com.fumbbl.ffb.FantasyFootballException;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.factory.SkillFactory;
+import com.fumbbl.ffb.mechanics.Mechanic;
+import com.fumbbl.ffb.mechanics.StatsMechanic;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.RosterPlayer;
+import com.fumbbl.ffb.modifiers.PlayerStatKey;
+import com.fumbbl.ffb.modifiers.TemporaryStatDecrementer;
+import com.fumbbl.ffb.modifiers.TemporaryStatIncrementer;
 import com.fumbbl.ffb.net.commands.ServerCommand;
 import com.fumbbl.ffb.net.commands.ServerCommandModelSync;
 import com.fumbbl.ffb.option.GameOptionBoolean;
@@ -40,6 +46,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
@@ -956,6 +963,37 @@ class CompactMatchSnapshotTest {
                     () -> SetupSession.restoreCompactSnapshot(fixture.server, invalid.toString()));
                 assertEquals("Invalid compact match snapshot", error.getMessage());
             }
+        }
+    }
+
+    @Test
+    void restoresTemporaryStatEffectsAndRejectsAnUnknownModifier() throws Exception {
+        try (BogrukEngineFixture fixture = fixture("Human", "Orc", 43)) {
+            SetupSession session = fixture.session.engine();
+            Game game = nativeState(session).getGame();
+            Player<?> player = game.getTeamHome().getPlayers()[0];
+            StatsMechanic stats = (StatsMechanic) game.getFactory(FactoryType.Factory.MECHANIC).forName(Mechanic.Type.STAT.name());
+            var faster = new TemporaryStatIncrementer(PlayerStatKey.MA, stats);
+            var weaker = new TemporaryStatDecrementer(PlayerStatKey.ST, stats);
+            player.addTemporaryModifiers("test-effect", Set.of(faster, weaker));
+
+            String snapshot = commit(session, 0);
+            SetupSession restored = restoreAndCompare(fixture, session, snapshot);
+            Player<?> recovered = nativeState(restored).getGame().getPlayerById(player.getId());
+            assertEquals(player.getMovement() + 1, recovered.getMovementWithModifiers());
+            assertEquals(player.getStrength() - 1, recovered.getStrengthWithModifiers());
+            recovered.removeTemporaryModifiers("test-effect");
+            assertEquals(player.getMovement(), recovered.getMovementWithModifiers());
+            assertEquals(player.getStrength(), recovered.getStrengthWithModifiers());
+
+            String unknownName = "MA-missing.UnknownModifier";
+            String unknown = snapshot.replace(faster.getName(), unknownName);
+            assertNotEquals(snapshot, unknown);
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> SetupSession.restoreCompactSnapshot(fixture.server, unknown));
+            Throwable cause = error.getCause();
+            assertTrue(cause instanceof FantasyFootballException, () -> "Unexpected restore failure: " + cause);
+            assertTrue(cause.getMessage().contains(unknownName), cause::getMessage);
         }
     }
 
