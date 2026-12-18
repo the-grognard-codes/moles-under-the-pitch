@@ -19,7 +19,7 @@ const server = await createServer({ root: fileURLToPath(new URL('../', import.me
 await server.listen();
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
   || (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : undefined) });
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const page = await browser.newPage({ hasTouch: true, viewport: { width: 1440, height: 900 } });
 await page.clock.install({ time: new Date('2026-11-02T12:00:00Z') });
 await page.clock.pauseAt(new Date('2026-11-02T12:00:01Z'));
 const errors = []; page.on('pageerror', error => errors.push(error.message));
@@ -33,6 +33,39 @@ const finishTimed = async (reading, rate = 1) => {
 };
 const splash = kind => page.locator(`.match-splash-${kind}`);
 const shade = page.locator('.match-splash-shade');
+const readingMs = { turnover: 3000, touchdown: 3000, turnStart: 1500, kickoff: 2300, weather: 2300, halfTime: 2800, fullTime: 3800 };
+const finishChained = async reading => {
+  await page.clock.runFor(reading);
+  await page.locator('.match-splash-shade[data-exiting=true]').waitFor({ state: 'attached' });
+  await page.clock.runFor(200);
+  await page.locator('.match-splash').waitFor({ state: 'detached' });
+  await page.clock.runFor(125);
+};
+const tryInput = async () => {
+  await page.keyboard.press('Escape');
+  const { x, y, width, height } = await shade.boundingBox();
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await page.touchscreen.tap(x + width / 2, y + height / 2);
+};
+const verifyFixedTiming = async kind => {
+  assert.equal(await splash(kind).getByRole('button').count(), 0);
+  const escapes = await page.evaluate(() => window.pitchEscapes);
+  await tryInput();
+  assert.equal(await page.evaluate(() => window.pitchEscapes), escapes);
+  await page.clock.runFor(readingMs[kind] - 1);
+  assert.equal(await shade.getAttribute('data-exiting'), 'false', kind);
+  await page.clock.runFor(1);
+  await page.locator('.match-splash-shade[data-exiting=true]').waitFor({ state: 'attached' });
+  await page.clock.runFor(200);
+  await shade.waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await page.mouse.click(400, 400);
+  await page.touchscreen.tap(400, 400);
+  await page.clock.runFor(349);
+  await active(true);
+  await page.clock.runFor(1);
+  await active(false);
+};
 const shadeContent = shade.locator('.match-splash-shade-content');
 const finishShadeEntrance = () => shadeContent.evaluate(node => {
   for (const animation of node.getAnimations()) animation.finish();
@@ -43,14 +76,12 @@ const verifyHeldShade = async () => {
     return [node === window.chainedShade, getComputedStyle(node).opacity, node.contains(document.elementFromPoint(box.left + 4, box.top + 4))];
   }), [true, '1', true], 'The same fully dimmed shade still intercepts pitch input');
 };
-const setHold = async hold => {
+const verifySettings = async () => {
   await page.getByRole('button', { name: 'Game Menu', exact: true }).click();
   const menu = page.getByRole('dialog', { name: 'Game Menu', exact: true });
-  await menu.getByRole('tab', { name: 'Interface', exact: true }).click();
-  assert.equal(await menu.getByRole('checkbox', { name: 'Keep announcements until dismissed' }).count(), 0);
   await menu.getByRole('tab', { name: 'Game Settings', exact: true }).click();
-  await menu.getByRole('checkbox', { name: 'Keep announcements until dismissed' }).setChecked(hold);
-  // Escape closes the menu without dismissing any held splash behind it.
+  assert.equal(await menu.getByText('Keep announcements until dismissed').count(), 0);
+  assert.equal(await menu.getByRole('group', { name: 'Show match announcements' }).getByRole('checkbox').count(), 7);
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'detached' });
 };
@@ -65,7 +96,7 @@ const advance = async (events, options = {}) => {
   await publish({ view: next.state, records: [start, next], ...options });
 };
 try {
-  await page.addInitScript(input => { window.announcementInput = input; }, { view: state(0), records: [start], enabled: true, mode: 'live' });
+  await page.addInitScript(input => { localStorage.setItem('ffb.match.announcements.hold', 'true'); window.announcementInput = input; }, { view: state(0), records: [start], enabled: true, mode: 'live' });
   await page.route('**/announcement-test', route => route.fulfill({ contentType: 'text/html',
     body: '<div id="app"></div><script type="module" src="/test/announcement-ui-harness.tsx"></script>' }));
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/announcement-test`);
@@ -76,12 +107,27 @@ try {
   await splash('turnover').waitFor(); await active(true);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'focus-anchor', 'No focus theft');
   assert.match(await page.locator('[role=status]').last().textContent(), /TURNOVER.*Pippin/);
-  assert.equal(await splash('turnover').getByRole('button').count(), 1, 'Timed announcements have an explicit dismiss button');
+  assert.equal(await page.evaluate(() => localStorage.getItem('ffb.match.announcements.hold')), null);
+  await verifySettings();
+  await page.evaluate(() => {
+    const dialog = document.createElement('dialog');
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+  await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  await page.locator('dialog').evaluate(node => node.remove());
+  await page.evaluate(() => {
+    window.pitchEscapes = 0;
+    window.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.target.closest('[role="dialog"]')) window.pitchEscapes++;
+    });
+  });
   assert.equal(await splash('turnover').getByRole('checkbox').count(), 0);
   assert.equal(await splash('turnover').locator('h2').evaluate(node => node.getAnimations()[0]?.animationName), 'splash-impact');
   await finishShadeEntrance();
   await shade.evaluate(node => { window.chainedShade = node; });
-  await page.keyboard.press('Escape');
+  await page.clock.runFor(3000);
   await page.locator('.match-splash-shade[data-exiting=true]').waitFor({ state: 'attached' });
   await page.clock.runFor(100);
   await verifyHeldShade();
@@ -89,7 +135,8 @@ try {
   await page.locator('.match-splash').waitFor({ state: 'detached' });
   await active(true);
   await verifyHeldShade();
-  await shade.click({ position: { x: 4, y: 4 } });
+  await tryInput();
+  assert.equal(await page.evaluate(() => window.pitchEscapes), 0);
   await page.clock.runFor(124);
   assert.equal(await page.locator('.match-splash').count(), 0, 'Queued banner waits for the clear interval');
   await page.clock.runFor(1);
@@ -100,7 +147,7 @@ try {
     // Let the mocked timer own the end of the full fade/gap in this timing assertion.
     node.addEventListener('animationend', event => event.stopPropagation());
   });
-  await page.keyboard.press('Escape');
+  await page.clock.runFor(1500);
   const fadingOpacity = await shade.evaluate(node => {
     // CSS uses the document timeline independently of the mocked JS clock.
     const fade = node.getAnimations().find(transition => transition.transitionProperty === 'opacity');
@@ -110,7 +157,7 @@ try {
   assert.ok(fadingOpacity > 0 && fadingOpacity < 1, 'The last announcement fades the shade with the card');
   await page.clock.runFor(549); await active(true);
   await page.clock.runFor(1); await active(false);
-  assert.equal(await page.evaluate(() => window.pitchClicks), 0, 'Dismissal never clicks through');
+  assert.equal(await page.evaluate(() => window.pitchClicks), 0, 'Splash input never clicks through');
   await advance([event('turnover'), event('turnStart', 'away')]);
   assert.equal(await page.locator('.match-splash').count(), 0, 'Duplicate delivery is not replayed');
 
@@ -123,21 +170,21 @@ try {
     return { opacity: Number(getComputedStyle(node).opacity), frames: entrance.effect.getKeyframes().map(frame => frame.opacity) };
   });
   assert.deepEqual(entrance, { opacity: 0.5, frames: ['0', '1'] }, 'The initial shade fades in from transparent');
-  await page.keyboard.press('Escape');
+  await page.clock.runFor(3000);
   assert.deepEqual(await shadeContent.evaluate(node => [getComputedStyle(node).animationPlayState, Number(getComputedStyle(node).opacity)]),
-    ['paused', entrance.opacity], 'An early exit freezes the dim-in at its current opacity');
+    ['paused', entrance.opacity], 'Exit freezes the dim-in at its current opacity');
   assert.equal(await shade.evaluate(node => {
     const fade = node.getAnimations().find(transition => transition.transitionProperty === 'opacity');
     fade.pause(); fade.currentTime = 100;
     return Number(getComputedStyle(node).opacity);
-  }), 0.5, 'The outer shade fades independently during an early exit');
+  }), 0.5, 'The outer shade fades independently during a delayed entrance');
   await page.clock.runFor(550); await active(false);
   await delayedEntrance.evaluate(node => node.remove());
 
-  await reset(); await advance([event('touchdown', 'away')]); await splash('touchdown').waitFor();
-  await finishTimed(3000);
-  await reset(); await advance([event('turnStart')]); await splash('turnStart').waitFor();
-  await finishTimed(1500);
+  for (const kind of ['touchdown', 'turnStart', 'turnover']) {
+    await reset(); await advance([event(kind, 'away')]); await splash(kind).waitFor();
+    await verifyFixedTiming(kind);
+  }
 
   const longTurnover = { ...event('turnover'), reason: 'Pippin was knocked down by a thrown teammate while carrying the ball, and the ball bounced out of bounds.' };
   for (const speed of [1, 4]) {
@@ -198,8 +245,7 @@ try {
     assert.equal(await page.locator('.match-splash').count(), 0);
   }
 
-  // A held scoring splash keeps a same-update next-drive prompt closed.
-  await setHold(true);
+  // A scoring splash keeps a same-update next-drive prompt closed.
   await reset();
   const scored = record(1, [{ ...event('touchdown'), scorer: { name: 'Lineman2', number: 8 }, reason: 'Skill-Test Humans 1 1 – 0 Bogruk\'s Almost Best' }]);
   scored.state.homeScore = start.state.homeScore + 1;
@@ -212,31 +258,28 @@ try {
   assert.deepEqual(await splash('touchdown').locator('.match-splash-score dt').allTextContents(), ['Skill-Test Humans 1', "Bogruk's Almost Best"]);
   assert.deepEqual(await splash('touchdown').locator('.match-splash-score dd').allTextContents(), ['1', '0']);
   await publish({ view: { ...scored.state }, records: [start, scored] });
-  await page.clock.runFor(10000);
-  assert.equal(await splash('touchdown').count(), 1, 'Held scoring announcement survives same-revision next-drive prompt refresh');
+  await page.clock.runFor(2999);
+  assert.equal(await splash('touchdown').count(), 1, 'Scoring announcement survives same-revision next-drive prompt refresh');
   assert.equal(await page.locator('#required-choice').count(), 0);
-  await page.keyboard.press('Escape'); await page.clock.runFor(550); await active(false);
+  await finishTimed(1);
   await page.locator('#required-choice').waitFor();
   await reset(); await advance([event('turnover')]); await splash('turnover').waitFor();
-  await page.clock.runFor(10000); await splash('turnover').waitFor();
-  await page.getByRole('button', { name: 'Dismiss announcement' }).waitFor();
   await finishShadeEntrance();
   const choice = { ...state(2), actions: [{ id: 'reroll', kind: 'reroll', label: 'Reroll', actor: 'home' }] };
-  const held = record(1, [event('turnover')]);
-  await publish({ view: choice, records: [start, held] });
+  const turnover = record(1, [event('turnover')]);
+  await publish({ view: choice, records: [start, turnover] });
   await page.clock.runFor(1000);
   await splash('turnover').waitFor();
-  assert.equal(await page.locator('#required-choice').count(), 0, 'Missing choice transcript cannot cancel a held splash');
-  await publish({ view: choice, records: [start, held, record(2)] });
+  assert.equal(await page.locator('#required-choice').count(), 0, 'Missing choice transcript cannot cancel a splash');
+  await publish({ view: choice, records: [start, turnover, record(2)] });
   await page.locator('#announcement-state[data-revision="2"]').waitFor({ state: 'attached' });
   assert.equal(await page.locator('#required-choice').count(), 0);
   await splash('turnover').waitFor();
-  await page.keyboard.press('Escape'); await page.clock.runFor(550);
+  await finishTimed(2000);
   await page.locator('#required-choice').waitFor(); await active(false);
 
   await reset(); await advance([event('turnover')]); await splash('turnover').waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Dismiss announcement' }).isVisible(), true, 'Preference survives queue recovery');
-  assert.equal(await page.evaluate(() => localStorage.getItem('ffb.match.announcements.hold')), 'true');
+  assert.equal(await page.evaluate(() => localStorage.getItem('ffb.match.announcements.hold')), null);
   await publish({ view: state(1), records: [start, record(1, [event('turnover')])], enabled: false }); await active(false);
   await publish({ view: state(1), records: [start, record(1, [event('turnover')])] });
   assert.equal(await page.locator('.match-splash').count(), 0, 'Reconnect never repeats the current event');
@@ -246,32 +289,28 @@ try {
   await active(false);
   await publish({ view: state(3), records: [start, record(1), record(2), record(3, [event('turnStart')])] });
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); });
-  await active(false); assert.equal(await page.locator('.match-splash').count(), 0, 'Hidden-tab catch-up discards historical events');
+  await active(false); await shade.waitFor({ state: 'detached' }); assert.equal(await page.locator('.match-splash').count(), 0, 'Hidden-tab catch-up discards historical events');
 
   await reset(); await advance([event('touchdown')], { mode: 'replay', speed: 2 }); await splash('touchdown').waitFor();
-  await setHold(false); await finishTimed(3000, 2);
+  await finishTimed(3000, 2);
   await publish({ view: state(2), records: [start, record(1), record(2, [event('turnStart')])], mode: 'replay', snapshotKey: 1 });
   await active(false); assert.equal(await page.locator('.match-splash').count(), 0, 'Adjacent replay seek is also a snapshot');
 
   // A rapid computer backlog preserves every ordinary transition in order.
-  await setHold(true);
   await reset();
   const backlog = [start, record(1, [event('turnover'), event('turnStart', 'away')]), record(2, [event('turnover', 'away'), event('turnStart')])];
   await publish({ view: state(2), records: backlog });
   for (const kind of ['turnover', 'turnStart', 'turnover', 'turnStart']) {
-    await splash(kind).waitFor(); await page.clock.runFor(200);
-    await page.getByRole('button', { name: 'Dismiss announcement' }).click();
-    await page.keyboard.press('Escape'); // A second dismissal cannot skip a queued banner.
+    await splash(kind).waitFor(); await page.clock.runFor(readingMs[kind]);
     await page.clock.runFor(200);
     assert.equal(await page.locator('.match-splash').count(), 0);
     await active(true);
     await page.clock.runFor(350);
   }
   await active(false);
-  assert.equal(await page.evaluate(() => window.pitchClicks), 0, 'Close buttons never click through');
+  assert.equal(await page.evaluate(() => window.pitchClicks), 0, 'Splashes never click through');
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await setHold(false);
   await reset();
   const adjacent = [start, record(1, [event('turnover')]), record(2, [event('turnStart', 'away')])];
   for (const revision of adjacent.slice(1)) {
@@ -302,9 +341,8 @@ try {
   assert.deepEqual(await splash('turnStart').evaluate(node => node.getAnimations()
     .map(animation => animation.animationName)), ['match-splash-dim-in']);
   await verifyHeldShade();
-  await page.keyboard.press('Escape'); await page.clock.runFor(550); await active(false);
+  await finishTimed(1500);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await setHold(true);
 
   // A choice in the same update cannot suppress a queued turn-start.
   await reset();
@@ -317,28 +355,20 @@ try {
   await splash('touchdown').waitFor();
   await finishShadeEntrance();
   await shade.evaluate(node => { window.chainedShade = node; });
-  await page.keyboard.press('Escape');
+  await page.clock.runFor(3000);
   await page.clock.runFor(325);
   await splash('turnStart').waitFor();
   await verifyHeldShade();
   assert.equal(await page.locator('#required-choice').count(), 0);
-  await page.keyboard.press('Escape');
-  await page.clock.runFor(550);
+  await finishTimed(1500);
   await page.locator('#required-choice').waitFor();
   assert.equal(await splash('turnStart').count(), 0);
   await shade.waitFor({ state: 'detached' });
 
   await reset(); await advance([event('turnover'), event('turnStart')]); await splash('turnover').waitFor();
-  await page.keyboard.press('Escape'); await page.clock.runFor(200);
-  await page.locator('.match-splash').waitFor({ state: 'detached' });
-  await page.keyboard.press('Escape');
-  await splash('turnStart').waitFor({ timeout: 1500 }); // Still on the paused clock, before the gap timer fires.
-  await page.keyboard.press('Escape'); await page.clock.runFor(550); await active(false);
-
-  await reset(); await advance([event('turnover'), event('turnStart')]); await splash('turnover').waitFor();
   await finishShadeEntrance();
   await shade.evaluate(node => { window.chainedShade = node; });
-  await page.keyboard.press('Escape'); await page.clock.runFor(200);
+  await page.clock.runFor(3000); await page.clock.runFor(200);
   await page.locator('.match-splash').waitFor({ state: 'detached' });
   await verifyHeldShade();
   await page.getByRole('button', { name: 'Game Menu', exact: true }).click();
@@ -361,17 +391,16 @@ try {
   // Choices wait through fade and gap. Reconnect cancels both phases.
   for (const elapsed of [100, 300]) {
     await reset(); await advance([event('turnover'), event('turnStart')]); await splash('turnover').waitFor();
-    await page.keyboard.press('Escape'); await page.clock.runFor(elapsed);
+    await page.clock.runFor(3000); await page.clock.runFor(elapsed);
     await publish({ view: choice, records: [start, record(1), record(2)] });
     await active(true);
     assert.equal(await page.locator('#required-choice').count(), 0);
     await page.clock.runFor(325 - elapsed);
     await splash('turnStart').waitFor();
-    await page.keyboard.press('Escape');
-    await page.clock.runFor(550);
+    await finishTimed(1500);
     await active(false); await page.locator('#required-choice').waitFor();
     await reset(); await advance([event('turnover'), event('turnStart')]); await splash('turnover').waitFor();
-    await page.keyboard.press('Escape'); await page.clock.runFor(elapsed);
+    await page.clock.runFor(3000); await page.clock.runFor(elapsed);
     await publish({ view: state(2), records: [start, record(1), record(2)], enabled: false });
     await active(false); await page.clock.runFor(1000);
     assert.equal(await page.locator('.match-splash').count(), 0, 'Reconnect cancels fade and gap callbacks');
@@ -383,7 +412,7 @@ try {
   const baseline = await pitchNodes.count();
   for (let index = 0; index < 50; index++) {
     await reset(); await advance([event('touchdown')]); await splash('touchdown').waitFor();
-    await page.keyboard.press('Escape'); await page.clock.runFor(550); await active(false);
+    await finishTimed(3000);
     await shade.waitFor({ state: 'detached' });
   }
   await reset();
@@ -391,7 +420,7 @@ try {
   assert.ok(await pitchNodes.count() <= baseline, '50 splashes retain no pitch DOM');
   await reset(); await advance([event('touchdown')]); await splash('touchdown').waitFor();
   await finishShadeEntrance();
-  await page.keyboard.press('Escape');
+  await page.clock.runFor(3000);
   assert.equal(await shade.evaluate(node => node.getAnimations().some(transition => transition.transitionProperty === 'opacity')), true);
   await splash('touchdown').evaluate(node => node.dispatchEvent(new AnimationEvent('animationend', { bubbles: true, animationName: 'match-splash-exit' })));
   await page.locator('.match-splash').waitFor({ state: 'detached' });
@@ -409,9 +438,9 @@ try {
   assert.equal(await splash('kickoff').getByRole('heading').textContent(), 'CHANGING WEATHER');
   assert.equal(await splash('kickoff').locator('.match-splash-weather-condition').textContent(), rain.headline);
   assert.match(await splash('kickoff').locator('img').getAttribute('src'), /weather_rain\.png$/);
-  await page.keyboard.press('Escape'); await page.clock.runFor(550);
+  await finishChained(2300);
   await splash('turnStart').waitFor({ timeout: 1500 });
-  await page.keyboard.press('Escape'); await page.clock.runFor(550); await active(false);
+  await finishTimed(1500);
 
   await reset();
   await page.getByRole('button', { name: 'Game Menu', exact: true }).click();
@@ -422,9 +451,9 @@ try {
   await publish({ view: weatherKickoff.state, records: [start, weatherKickoff] });
   await splash('weather').waitFor(); // The standalone weather card still respects its own visibility setting.
   assert.equal(await splash('weather').getByRole('heading').textContent(), rain.headline.toUpperCase());
-  await page.keyboard.press('Escape'); await page.clock.runFor(550);
+  await finishChained(2300);
   await splash('turnStart').waitFor();
-  await page.keyboard.press('Escape'); await page.clock.runFor(550); await active(false);
+  await finishTimed(1500);
   await page.getByRole('button', { name: 'Game Menu', exact: true }).click();
   await page.getByRole('tab', { name: 'Game Settings', exact: true }).click();
   await showKickoffs.check();
@@ -446,7 +475,7 @@ try {
       assert.deepEqual(await splash(fact.kind).locator('.match-splash-score dt').allTextContents(), ['Altdorf Blue Badgers', 'Blackwater Green Giants']);
       assert.deepEqual(await splash(fact.kind).locator('.match-splash-score dd').allTextContents(), [String(next.state.homeScore), String(next.state.awayScore)]);
     }
-    await page.keyboard.press('Escape'); await page.clock.runFor(550); await active(false);
+    await verifyFixedTiming(fact.kind);
   }
   await reset();
   await page.getByRole('button', { name: 'Game Menu', exact: true }).click();
@@ -465,7 +494,6 @@ try {
   await page.getByRole('checkbox', { name: 'Touchdowns', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Start of turn', exact: true }).check();
   await page.keyboard.press('Escape');
-  await page.clock.resume();
   const output = process.env.MATCH_ANNOUNCEMENTS_EVIDENCE_DIR ?? fileURLToPath(new URL('../test-output/match-announcements/', import.meta.url));
   mkdirSync(output, { recursive: true });
   for (const width of [1440, 390]) for (const kind of ['turnover', 'touchdown', 'turnStart']) {
@@ -487,13 +515,24 @@ try {
     await page.locator('.match-splash-shade, .match-splash').evaluateAll(nodes => nodes.forEach(node => { node.style.animation = 'none'; }));
     await page.screenshot({ path: `${output}/${kind}-${width}.png`, animations: 'disabled' });
   }
+  for (const width of [1440, 390]) for (const reducedMotion of ['reduce', 'no-preference']) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion });
+    await page.reload(); await active(false);
+    for (const mode of ['live', 'replay']) {
+      await reset();
+      await advance([event('turnStart')], { mode, speed: 2 });
+      await splash('turnStart').waitFor();
+      await finishTimed(1500, mode === 'live' ? 1 : 2);
+      await shade.waitFor({ state: 'detached' });
+    }
+  }
   await page.setViewportSize({ width: 320, height: 480 }); await reset();
   const lengthy = { ...event('turnover'), reason: 'Teammate Bartholomew the Surprisingly Resilient was knocked down by a thrown player. '.repeat(6).trim() };
   await advance([lengthy]); await splash('turnover').waitFor();
   assert.equal(await splash('turnover').evaluate(node => node.scrollWidth <= node.clientWidth), true);
   assert.ok((await splash('turnover').boundingBox()).y >= 0, 'Tall content starts within the scrollable overlay');
-  await page.getByRole('button', { name: 'Dismiss announcement' }).scrollIntoViewIfNeeded();
-  await page.getByRole('button', { name: 'Dismiss announcement' }).click(); await page.clock.runFor(550); await active(false);
+  await finishTimed(3000);
   assert.deepEqual(errors, []);
-  console.log('PASS match announcements: animation, reading/fade/gap, dismissal, choices after splashes, score timing, catch-up, replay and recovery');
+  console.log('PASS match announcements: animation, reading/fade/gap, fixed timing, choices after splashes, score timing, catch-up, replay and recovery');
 } finally { await browser.close(); await server.close(); }
