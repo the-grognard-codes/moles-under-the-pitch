@@ -35,7 +35,7 @@ test('logs raw dodge target, net modifier, reroll and block dice without coordin
   assert.ok(lines.every(line => !line.includes('(4, 7) → (10, 7)')));
 });
 
-test('shows injury modifiers in recorded order for new and historical reports', () => {
+test('preserves the recorded order of injury modifiers in the match log', () => {
   for (const injuryModifiers of [['Mighty Blow', 'Thick Skull'], ['Thick Skull', 'Mighty Blow']]) {
     const action: TranscriptRecord = { ...start, index: 1, revision: 1, kind: 'ACTION', actor: 'home',
       native: [{ commandNr: 1511, reportList: { reports: [
