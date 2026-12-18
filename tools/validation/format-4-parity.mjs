@@ -3,47 +3,25 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { Engine } from '../../computer-player/training/engine.mjs';
-import { play } from '../../computer-player/training/match.mjs';
-import { validateParameters } from '../../computer-player/src/bogruk-parameters.mjs';
+import { games, playParityGame } from './format-4-games.mjs';
 import { createFormat4ParityVerifier } from './format-4-parity-verifier.mjs';
 
 const classpath = (await readFile(process.env.FFB_STATE_SYNC_CLASSPATH_FILE ?? '.tools/training-classpath.txt', 'utf8')).trim();
 const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : 'java';
-const parameters = validateParameters({});
-const config = { timeoutMs: 600_000, maxDecisions: 4000, trajectories: 'off', recklessness: 'off' };
 const removals = new Set();
 let playerLeftPitch = false;
 
-for (const [seed, rosters] of [[43, ['Human', 'Orc']], [44, ['Orc', 'Human']], [45, ['Human', 'Orc']]]) {
+for (const [seed, rosters] of games) {
   const engine = new Engine({ java, classpath, heapMiB: 768, matchesPerJvm: 1, priority: 'normal',
     jvmArguments: ['-Dffb.format4.parity=true'] });
   const verifier = createFormat4ParityVerifier('seed ' + seed);
   const workerNanos = [];
   let hasActivation = false, finished = false;
-  let homeOffer, passDeclared = false;
   try {
-    const tracked = {
+    const result = await playParityGame({
       get error() { return engine.error; },
       async command(request, timeout) {
-        // The normal training policy rarely chooses Pass. Exercise a real declaration and its
-        // removal during one complete match by taking an offer from the human-side view.
-        if (seed === 43 && request.operation === 'apply' && request.role === 'home'
-          && homeOffer?.revision === request.request.expectedRevision) {
-          const action = passDeclared && homeOffer.passing
-            ? homeOffer.actions.find(option => option.kind === 'pass'
-              && homeOffer.players.some(p => p.role === 'home' && p.id !== homeOffer.activePlayerId
-                && p.x === option.target?.x && p.y === option.target?.y))
-              ?? homeOffer.actions.find(option => option.kind === 'endAction')
-            : !passDeclared && !homeOffer.activePlayerId && homeOffer.actions.find(option => option.kind === 'declarePass');
-          if (action) {
-            const { version, type, requestId, matchId, expectedRevision } = request.request;
-            request = { ...request, request: { version, type, requestId, matchId, expectedRevision,
-              operation: 'action', actionId: action.id } };
-            if (action.kind === 'declarePass') passDeclared = true;
-          }
-        }
         const response = await engine.command(request, timeout);
-        if (response.state?.callerRole === 'home') homeOffer = response.state;
         if (response.format4) {
           verifier.accept(response.format4);
           if (hasActivation) workerNanos.push(response.format4.workerNanos);
@@ -51,9 +29,7 @@ for (const [seed, rosters] of [[43, ['Human', 'Orc']], [44, ['Orc', 'Human']], [
         }
         return response;
       },
-    };
-    const result = await play(tracked, { id: 'format-4-parity', seed, rosters,
-      coaches: ['bogruk', 'bogruk'], parameters: [parameters, parameters] }, config, null);
+    }, seed);
     assert.ok(result.completed, `seed ${seed} failed: ${result.error ?? result.failureCode}\n${engine.diagnostic}`);
     const total = verifier.finish();
     const { view, records, outcomes, keyframes } = total;
