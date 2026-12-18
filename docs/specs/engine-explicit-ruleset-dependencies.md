@@ -37,7 +37,8 @@ Paths use these roots, with one-based lines. Other paths start at the repository
 | `S/` | `ffb-server/src/main/java/com/fumbbl/ffb/server/` |
 | `B/` | `browser-client/src/` |
 
-Owners are the source areas in the [provisional map](../../tools/diagnostics/engine-review/areas.json).
+Java production owners follow the [final area map](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/ac46443447a2ad95b1e70880a04fda7cf01d6077/tools/diagnostics/engine-review/areas.json)
+from [#790](engine-structure-review.md#final-area-map) at `ac4644344`.
 “Engine” means shared engine and “Match” means match application. Teams includes
 `server.team.bb2025`. The package test separately excludes **any** declared package
 with an exact `bb2025` segment. The classification describes the role
@@ -64,9 +65,10 @@ The 86 occurrences name 43 distinct written targets. All eight qualified
 uses are in J26, J29 and J33. An imports-only check would still report
 45 files while missing every one of those dependencies.
 
-By owner this is 17 Engine, 12 Match, 6 Transport, 4 Presentation, 4 Teams and
-2 Persistence. The 18 match files include all four Presentation and both Persistence
-files. The seven distinct BB2025 Step types there are `StepBlockRoll`, `StepEndTurn`,
+The 45 files split into 19 Engine, 12 Match, 5 Presentation, 4 Transport,
+4 Teams and 1 Persistence. The 18 files in `server.match` account for all
+12 Match files, all five Presentation files and the sole Persistence file (J23).
+The seven distinct BB2025 Step types there are `StepBlockRoll`, `StepEndTurn`,
 `StepSteadyFooting`, `StepPushback`, `StepTrickster`, `StepPlaceBall` and
 `StepMoveDodge`. The last appears only as a qualified type.
 
@@ -88,8 +90,8 @@ The [reproduction steps](#reproduction-and-change-detection) recover the full ta
 | J06 | [`C/injury/context/InjuryContext.java:22–23`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/injury/context/InjuryContext.java#L22) | Engine | Domain, Selection | `CasualtyModifier` 53, 323–327, 430 and `CasualtyModifierFactory` 427 | Injury restore casts both the values and their resolver to BB2025 types. Request a modifier resolver by key and retain the stored names. |
 | J07 | [`C/model/skill/Skill.java:27`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/model/skill/Skill.java#L27) | Engine | Domain | `CasualtyModifier` 53, 170, 246 | All skills expose one edition’s modifier list. Type registration and access against the shared view. |
 | J08 | [`C/modifiers/ModifierAggregator.java:6`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/modifiers/ModifierAggregator.java#L6) | Engine | Domain | `CasualtyModifier` 140–145 | Aggregation joins skill and card sets. Keep the join generic and leave modifier semantics with the edition. |
-| J09 | [`C/net/commands/ClientCommandUseApothecaries.java:6`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/net/commands/ClientCommandUseApothecaries.java#L6) | Transport | Domain, Identifier | `InjuryDescription` 18–31, 40, 50 | The apothecary command reads and writes a concrete list. Reuse the dialog data contract and round-trip the payload. |
-| J10 | [`C/net/commands/ClientCommandUseIgors.java:6`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/net/commands/ClientCommandUseIgors.java#L6) | Transport | Domain, Identifier | `InjuryDescription` 18–31, 40, 50 | Igor commands embed the same list. Share its codec without changing the command ID or fields. |
+| J09 | [`C/net/commands/ClientCommandUseApothecaries.java:6`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/net/commands/ClientCommandUseApothecaries.java#L6) | Engine | Domain, Identifier | `InjuryDescription` 18–31, 40, 50 | The apothecary command reads and writes a concrete list. Reuse the dialog data contract and round-trip the payload. |
+| J10 | [`C/net/commands/ClientCommandUseIgors.java:6`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/net/commands/ClientCommandUseIgors.java#L6) | Engine | Domain, Identifier | `InjuryDescription` 18–31, 40, 50 | Igor commands embed the same list. Share its codec without changing the command ID or fields. |
 | J11 | [`C/util/UtilPlayer.java:27–28`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-common/src/main/java/com/fumbbl/ffb/util/UtilPlayer.java#L27) | Engine | Behavior | `IllCarryYou` 740, 754 and `WorkingInTandem` 697–703 | Partner checks interpret carrier, carried, pass and block variants. Move these tests to skill behavior. |
 
 ### Server engine and transport
@@ -107,7 +109,7 @@ The [reproduction steps](#reproduction-and-change-detection) recover the full ta
 
 | ID | Source and import lines | Owner | Class | Targets and uses | Consequence and proposed action |
 | --- | --- | --- | --- | --- | --- |
-| J18 | [`S/match/CompactCoachTranscript.java:3`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/CompactCoachTranscript.java#L3) | Persistence | Behavior | `MatchSplashRules` 19, 152 | Transcript formatting looks up stored codes in today’s replay catalog. Supply the matching presentation definitions for the record. |
+| J18 | [`S/match/CompactCoachTranscript.java:3`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/CompactCoachTranscript.java#L3) | Presentation | Behavior | `MatchSplashRules` 19, 152 | Transcript formatting looks up stored codes in today’s replay catalog. Supply the matching presentation definitions for the record. |
 | J19 | [`S/match/CorePromptActions.java:15,62`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/CorePromptActions.java#L15) | Match | Domain, Behavior | `InjuryDescription` 146–151 and `StepBlockRoll` 82–83, 255–256 | Prompt creation enumerates treatment data and inspects block reroll state. Expose treatment options and the Pro phase through the server offer. |
 | J20 | [`S/match/FrozenTeam.java:5–7`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/FrozenTeam.java#L5) | Match | Domain, Selection | `RosterCatalog` 29–35, 96–99, `TeamDraft` 28–32, 96–98, `TeamFormations` 23, 71 | Freezing resolves budget, positions, formation and catalog data in the match model. Let a team factory construct a frozen value containing the resolved facts. |
 | J21 | [`S/match/FrozenTeamEngineConverter.java:17`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/c8aa8a009b3c13dba7524ef5514615f5beef2c22/ffb-server/src/main/java/com/fumbbl/ffb/server/match/FrozenTeamEngineConverter.java#L17) | Match | Behavior | `SkillDefinitions` 108, 129 | Frozen skill IDs still require a specific ID-to-name mapping. Select the matching mapper and fail on unknown skills without repricing the team. |
@@ -189,15 +191,16 @@ indirection where a search for the edition string finds nothing.
    class prints an exception and is skipped. Keep discovery separate from match
    selection and verify required registrations after discovery. Do not cache the
    winning implementation globally.
-4. **Engine · Selection.** Two paths use that scan.
-   * `S/FantasyFootballServer.java:50,140–141`, `C/FactoryType.java:8–17,33–39`,
-     `C/FactoryManager.java:22–45` and `C/util/Scanner.java:43–52` bootstrap
-     application factories (command IDs, game option IDs, game status). They
+4. **Engine and Transport · Selection.** Two paths use that scan.
+   * The Transport host `S/FantasyFootballServer.java:50,140–141` bootstraps
+     application factories (command IDs, game option IDs, game status) through
+     `C/FactoryType.java:8–17,33–39`, `C/FactoryManager.java:22–45` and
+     `C/util/Scanner.java:43–52`. These Engine classes
      filter for a rules annotation, instantiate by public no-arg constructor,
      then check context. The three registrations are COMMON at
-   `C/factory/application/NetCommandIdFactory.java:14–16`,
-   `C/factory/GameOptionIdFactory.java:14–16` and `C/factory/GameStatusFactory.java:13–15`.
-   A map put can overwrite the same key and construction
+     `C/factory/application/NetCommandIdFactory.java:14–16`,
+     `C/factory/GameOptionIdFactory.java:14–16` and `C/factory/GameStatusFactory.java:13–15`.
+     A map put can overwrite the same key and construction
      failures are logged. Keep this path edition-neutral, validate uniqueness
      and avoid constructing unrelated game factories here.
    * `C/model/Game.java:119–124`, `C/model/GameRules.java:25–30,63–77` and
@@ -332,8 +335,8 @@ additional evidence in the same file.
 | T10 | `S/local/BrowserV2Adapter.java:728` | Transport · Identifier | Browse publishes the home team’s ruleset. Keep it as display metadata from the validated match. |
 | T11 | `S/match/CompletedMatch.java:7`, `S/match/SetupApplication.java:777–800`, `S/match/MatchJson.java:241–250` | Match and Persistence · Identifier | Format 4 results combine frozen ruleset, catalog and preset metadata with `ffb-3.4.0-bb2025-m3d.1` supplied at read time. The completion envelope has no engine field. Preserve the old mapping when versioning results so a new constant cannot relabel historical matches. |
 | T12 | `S/match/SetupSession.java:76,226–236,472–474`, `S/match/CompactMatchStore.java:380` | Match and Persistence · Identifier | The private snapshot uses version 3 and the same engine string. The predicate excludes retained concessions, rejects a different engine and defaults an absent engine field to the current constant. Preserve the meaning of absence for existing snapshots. Decide its mapping explicitly before changing the constant. |
-| T13 | `S/match/bb2025/MatchSplashRules.java:14–15,36,41–45` | Rules · Behavior | A concrete kickoff type check rejects other results and the catalog maps kickoff and weather labels. Keep this interpretation edition-owned and expose it through J18, J22 and J32. |
-| T14 | `S/team/SavedTeamService.java:29–44,126–134,141–143`, `S/team/SavedTeamRepository.java:28–32` | Teams and Persistence · Identifier | The row stores the draft’s catalog ID in `catalog_version` alongside `document_json`. If the header and draft agree but the column differs, load fails with `PERSISTENCE_FAILED` and account summaries report `UNAVAILABLE`. Keep all three copies in sync on every write and migration. |
+| T13 | `S/match/bb2025/MatchSplashRules.java:14–15,36,41–45` | Presentation · Behavior | A concrete kickoff type check rejects other results and the catalog maps kickoff and weather labels. Keep this interpretation edition-owned and expose it through J18, J22 and J32. |
+| T14 | `S/team/SavedTeamService.java:29–44,126–134,141–143`, `S/team/SavedTeamRepository.java:28–32` | Teams · Identifier | The row stores the draft’s catalog ID in `catalog_version` alongside `document_json`. If the header and draft agree but the column differs, load fails with `PERSISTENCE_FAILED` and account summaries report `UNAVAILABLE`. Keep all three copies in sync on every write and migration. |
 
 The **current** pair is `bb2025-exhibition-2026-09-25.1` with `exhibition-1150`.
 The **historical Human** pairs use `human-exhibition-1150` with
@@ -346,13 +349,14 @@ readability does not make a team selectable for a new match (J43).
 
 - `ffb-server/src/main/resources/local-schema/002-saved-teams.sql:5` and
   `ffb-server/src/main/resources/local-schema/006-v2-saved-teams.sql:5`
-  declare the column for local and account teams. Preserve the schema checks
+  declare the column for local and account teams. Preserve the Transport schema checks
   at `S/local/LocalSchema.java:218` and `S/local/Marker6Schema.java:46`.
-- `S/team/JdbcSavedTeamRepository.java:22,28,37,61–63,80–81,136` reads the ID
+- **Persistence · Identifier.** `S/team/JdbcSavedTeamRepository.java:22,28,37,61–63,80–81,136` reads the ID
   and document and writes them together on insert and replace.
   `S/team/JdbcObsoleteSavedTeamStore.java:32,54–57,78–90` reads both on scan
-  and again under lock. Deletion requires both to match. Preserve the equality check
-  and fingerprint in `S/team/ObsoleteSavedTeamCleanup.java:135–139,146–149`.
+  and again under lock. Deletion requires both to match.
+- **Teams · Identifier.** Preserve the equality check and fingerprint in
+  `S/team/ObsoleteSavedTeamCleanup.java:135–139,146–149`.
 - **Transport · Identifier.** `S/local/BrowserSavedTeamJson.java:41–46`
   publishes the column as `catalogVersion` in both lists. Keep that field
   readable by B3 even when the account summary marks a team unavailable.
@@ -447,10 +451,15 @@ These were in-memory substitutions on otherwise valid inputs.
 
 ## Reproduction and change detection
 
-Use Node 26 and a full history, with the [diagnostic at 8edb18cf5](https://github.com/the-grognard-codes/moles-under-the-pitch/tree/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/tools/diagnostics/engine-review)
-and the [#785 counting rules](game-engine-review-outcome.md#counting-rules).
-The parsed area map SHA-256 was
+Use Node 26, a full history and the [#785 counting rules](game-engine-review-outcome.md#counting-rules).
+The diagnostic reads sources from the requested commit and `areas.json` from
+its own directory. The [original run at `8edb18cf5`](https://github.com/the-grognard-codes/moles-under-the-pitch/tree/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/tools/diagnostics/engine-review)
+used the provisional map with parsed SHA-256
 `2a79975dfc80b0c1764fc763dee3144d944479a5ce6215fdb23e46525017c61c`.
+I rechecked all 45 owners on the same sources (`c8aa8a009`) with the
+[final map at `ac4644344`](engine-structure-review-outcome.md#measurements),
+parsed SHA-256 `fd8831b6b939e76ca356c2df790611f688cd4d7e296f141cbbe603a277a5ae4e`.
+Only J09, J10 and J18 changed owners in the ledger.
 The first command reads Git objects. Keep its output local.
 
 ```sh
@@ -570,8 +579,9 @@ and stored identity changes with [#791](https://github.com/the-grognard-codes/mo
 | Presentation and protocol readers | J18, J22, J26–J27, J32–J33, T11–T13, B1–B8, B11–B12 | Compare live, spectator, reconnect and format-4 replay views. Test historical metadata, missing and wrong engine IDs, malformed tuples and public/private separation. |
 
 **Outcome for [#788](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/788).**
-Two diagnostic runs produced identical JSON and all three [diagnostic tests](../../tools/diagnostics/engine-review/report.test.mjs)
-passed. The [ledger](#reconciliation-of-the-45-files), [dispatch trace](#from-input-to-dispatch-and-restore),
+With the final map, two diagnostic runs produced identical JSON and all four
+[diagnostic tests](../../tools/diagnostics/engine-review/report.test.mjs) passed.
+The [ledger](#reconciliation-of-the-45-files), [dispatch trace](#from-input-to-dispatch-and-restore),
 [Java selectors](#java-selectors-and-identifiers-outside-the-package-count),
 [browser inventory](#browser-schemas-and-other-identifiers), [decoder checks](#decoder-checks) and
 [negative control](#equal-count-substitution) supply the evidence for the
