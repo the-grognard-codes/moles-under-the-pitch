@@ -36,13 +36,15 @@ T is its `src/test` counterpart. Line numbers refer to B unless marked A.
 
 ## What is controlled
 
-The driver and overlays are the files in this PR against
+The initial investigation used this PR against
 [72f9dcf2ead2bc178770eb35336e8206050e7309](https://github.com/the-grognard-codes/moles-under-the-pitch/tree/72f9dcf2ead2bc178770eb35336e8206050e7309).
-The engine, team catalog and Bogruk policy inputs on that base agree with B.
+The [fresh Windows run](#controlled-results) used the reviewed head
+[9217445a3](https://github.com/the-grognard-codes/moles-under-the-pitch/tree/9217445a3c42bb77c482225461b375c98c775413)
+with the fixes in this PR applied locally. Both runs used the same Bogruk policy.
 Here S means `ffb-server/src/main/java/com/fumbbl/ffb/server/` and C means
 `ffb-common/src/main/java/com/fumbbl/ffb/`.
 
-1. **Separate engines.** [Preparation](../../tools/validation/prepare-engine-comparison.ps1#L9-L45)
+1. **Separate engines.** [Preparation](../../tools/validation/prepare-engine-comparison.ps1)
    uses read-only `git archive` into two new directories under `.tools`.
    Each gets the exact reactor sources needed for its own clean test compilation.
    No shared project JAR is on the execution path. Only T/TrainingEngineHost.java,
@@ -79,12 +81,12 @@ Here S means `ffb-server/src/main/java/com/fumbbl/ffb/server/` and C means
    S/step/game/start/StepWeather.java:53–57). The original probe saw a
    zero counter despite those four draws. Just seeding after construction
    cannot reproduce revision zero.
-   [Test instrumentation](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/EngineComparison.java#L28-L94)
+   [Test instrumentation](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/EngineComparison.java)
    injects a separate deterministic opening key at construction and observes
    every actual `RecoveryDice.roll`. Both keys are 32 zero bytes with the seed
    in the first eight bytes, big endian. Only the opening key sets byte
    index 8 to 1. Preserve the fixture's reset to counter 0 for play.
-   [The independent check](../../tools/validation/engine-comparison.mjs#L47-L70)
+   [The independent check](../../tools/validation/engine-comparison.mjs#L49-L76)
    recomputes the HMAC-SHA256 stream, rejection sampling, sides, result and
    counters before and after every draw (M/RecoveryDice.java:21–43).
    Every compact boundary must carry the correct play key and counter.
@@ -97,9 +99,23 @@ Here S means `ffb-server/src/main/java/com/fumbbl/ffb/server/` and C means
    at Unix time 1700000000000 ms and every request, including load, advances
    time by 100 ms. The input includes that value. Byte Buddy substitutes
    `currentTimeMillis()` and zero-argument dates only at the explicit
-   fixture, session, Step, skill and timer callers in T/EngineComparison.java:28–56
-   in this PR. Record time must match. No sleeps drive game time. Compare
+   fixture, session, Step, skill and timer callers in T/EngineComparison.java:31–74.
+   Installation resolves each caller without initialization before applying
+   the hooks. Only A omits `CompactSessionFixture`. A missing class or roll
+   signature stops installation before the first request.
+   Record time must match. No sleeps drive game time. Compare
    default JVM hashing separately from the constant-hash experiment below.
+6. **Trace identity.** The schema 2 header carries the engine revision
+   and the preparation and driver commits with working-tree dirty flags.
+   Preparation fingerprints the three copied Java files **before** A's
+   adapter edit and checks both historical Byte Buddy JARs against the
+   server test dependency pin. The driver fingerprints its own source,
+   parity helper and verifier, training engine and match loop, and Bogruk
+   policy, board and parameters at execution time. File hashes include
+   checkout line endings. The driver checks the agent version, Node version,
+   [Java manifest](../../tools/target-build-toolchain.json), hash mode,
+   job and source provenance before dispatch. It checks the running JVM
+   at revision zero. Use fresh traces when changing tools or worktrees.
 
 ## What is compared
 
@@ -123,7 +139,7 @@ sets (M/RecoveryNativeJson.java:13–65). It is the **encoded** continuation
 under test. The parity writer uses a synthetic history boundary with zero chat
 and a zero digest. There is no persistence or restore claim.
 
-[The driver](../../tools/validation/engine-comparison.mjs#L72-L192) checks
+[The driver](../../tools/validation/engine-comparison.mjs#L90) checks
 inputs before dispatch in autonomous mode, then compares the draws, ordered
 native outcomes, spectator projection, decoded record and keyframe, reply,
 offers and snapshot before allowing another input. A failure reports the
@@ -142,6 +158,8 @@ matching totals and end of file. No prefix can pass as a complete game.
   to be absent on B. A nonempty history, another path, or a difference
   within one build still fails. See [implementation](../../tools/validation/engine-comparison.mjs#L19-L45)
   and [negative controls](../../tools/test/engine-comparison.test.mjs).
+  The local review tools CI job runs these unit tests. Full captures and
+  comparisons remain local.
 * No array sorting, renumbering, identity replacement or timestamp stripping.
   Keep all command, decision, match, team, player, gate and prompt references,
   dice order and counters. In particular, preserve injury modifier order.
@@ -169,6 +187,12 @@ native output and the record. The earlier seed-43 row digest was
 The later captures had the same row digests as the controlled runs below.
 There is no full-game verdict for the stopped A replay.
 
+On 2026-12-18 the fresh B capture of seed 43 with default hashing put
+Mighty Blow first. B's autonomous repeat and both A and B request replays
+put Thick Skull first. All three stopped at request 568. These are
+partial runs. The [open follow-up and executable reproduction](engine-build-comparison-outcome.md#modifier-order-in-injury-reports)
+also cover armour and casualty modifiers.
+
 Both builds use a `HashSet` and export its iteration order
 (C/injury/context/InjuryContext.java:57–60,133–140,155–156).
 The two modifier classes inherit identity hashing
@@ -176,7 +200,10 @@ The two modifier classes inherit identity hashing
 C/modifiers/VariableInjuryModifier.java:10–18, C/modifiers/StaticInjuryModifier.java:10–19,
 C/modifiers/RegistrationAwareModifier.java:6–22).
 C/report/bb2025/ReportInjury.java:75–84,94–100,165–172,254–258 copies
-that order to a list and emits it.
+that order to a list and emits it. Armour has the same exposure.
+Casualty modifiers go through a second `HashSet` in the report
+(C/injury/context/InjuryContext.java:57–60 and
+C/report/bb2025/ReportInjury.java:54–60,155–159,248–262).
 
 Minimal reproduction on B's test classpath, using the same modifier types
 without a match, dice, computer player or database. Repeat this body 100 times
@@ -203,6 +230,8 @@ The comparison stops on this difference even if both outcomes score alike.
 From the PR root in PowerShell 7, with Git, tar, Node 26.12.1 and
 `JAVA_HOME` pointing to the pinned Temurin JDK, use fresh output names.
 Preparation refuses to reuse an export and capture refuses to overwrite a trace.
+On the restricted Windows worker, insert the [local path setup](#windows-worker-setup)
+after `target-build.ps1 info` and before preparation. It applies to both builds.
 
 ```powershell
 ./tools/bootstrap.ps1 -JavaHome $env:JAVA_HOME
@@ -210,6 +239,7 @@ Preparation refuses to reuse an export and capture refuses to overwrite a trace.
 ./tools/validation/prepare-engine-comparison.ps1 -Revision c8aa8a009
 ./tools/validation/prepare-engine-comparison.ps1 -Revision 48047183b
 node --test tools/test/engine-comparison.test.mjs
+if ($LASTEXITCODE) { throw 'Comparison controls failed' }
 
 $driver = 'tools/validation/engine-comparison.mjs'
 $a = '.tools/comparison/48047183b'
@@ -242,18 +272,27 @@ node $driver replay $a 43 .tools/default-43.ndjson
 node $driver replay $b 43 .tools/default-43.ndjson
 ```
 
-The worker used Maven 3.9.9 and the repository JDK pin. Windows denied
-canonical path lookups on ancestors of the checkout. Local-only launch
-helpers used Node's two preserve-symlinks flags, a fork of the same JDK 21
-compiler API with `-source 21` and its native target, JARs of reactor
-class directories for compilation, and absolute normalized paths on
-ClassGraph's denied real-path lookups within the checkout. The same
-helpers served both engines. Byte Buddy 1.17.7 was loaded at startup.
-No workaround changes a Step, command or assertion. Normal hosts should
-use the commands above. During development the final probe sources were
-recompiled in both clean exports after the opening-roll discovery.
-
 ### Controlled results
+
+On 2026-12-18 I reran both prepare commands from fresh archives on
+Windows 11 x64 with Maven 3.9.9, Node 26.12.1, Temurin 21.0.11+10-LTS and
+Byte Buddy 1.17.7. Each export had one clean test compilation and its own
+dependency classpath. The three independent seeds ran concurrently, each
+following the command order above. This supersedes the development run
+that recompiled the probe partway through. The new captures reproduced
+all three row hashes. These are Windows worker results. I have no
+independent Linux or WSL run.
+
+Both provenance entries recorded `9217445a3c42bb77c482225461b375c98c775413`
+and `dirty: true` for the uncommitted PR fixes. The recorded SHA-256 values
+identify the exact inputs on this host.
+
+| Source | SHA-256 |
+| --- | --- |
+| Driver and policy inputs | `af5469c4f3505552c2a987fb58b4c904fffe5acc51c4aa028afd04a5527936d3` |
+| EngineComparison.java | `f3cf1c9ee2be09da23b4cc22a4a7449ffbdf395b0f33363abb191a4c6fb8a257` |
+| Format4ParityCapture.java | `870ef4ffc7695587a2b30093ec6cb0b7711358cc1b3241d5abfc99937b27bbb5` |
+| TrainingEngineHost.java | `ec2f9885bb05159320e0df5c7d240381a56aab10462ed26050fdcfaf59558a1c` |
 
 Each run starts a new process pair. Requests include create, loads, staged
 inputs and close. Records include revision 0. The rolls column includes
@@ -286,7 +325,7 @@ The driver prints SHA-256 over each emitted comparison row
 a reproduction aid. The verdict uses structured equality at each request.
 Object member reordering alone could change the hash.
 
-| Seed | Controlled row SHA-256 |
+| Seed | Controlled row SHA-256 on the Windows worker |
 | --- | --- |
 | 43 | `afbbc8682b69edb90cbdd60e492c05d21c818c3dc297213f1ca4d35ad2841e23` |
 | 44 | `e89a1d4d5c228fe4a1ebec465034dd2dbad607d85fdb671cbe9ecf07fd3a714d` |
@@ -306,18 +345,25 @@ all 1,120 records and the controlled seed-43 hash. No rule change is in the PR.
 
 ```powershell
 $mutant = '.tools/comparison/inverted-coin'
-New-Item -ItemType Directory "$mutant/classes"
+New-Item -ItemType Directory "$mutant/classes" -ErrorAction Stop | Out-Null
 $source = "$b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/phase/kickoff/StepCoinChoice.java"
-$code = (Get-Content -Raw $source).Replace('boolean coinThrowHeads = getGameState()', 'boolean coinThrowHeads = !getGameState()')
+$original = Get-Content -Raw $source
+$code = $original.Replace('boolean coinThrowHeads = getGameState()', 'boolean coinThrowHeads = !getGameState()')
+if ($code -ceq $original) { throw 'Coin mutation was not applied' }
 Set-Content "$mutant/StepCoinChoice.java" $code
 $cp = (Get-Content -Raw "$b/classpath.txt").Trim()
 & "$env:JAVA_HOME/bin/javac" --release 21 -cp $cp -d "$mutant/classes" "$mutant/StepCoinChoice.java"
 if ($LASTEXITCODE) { throw 'Mutation did not compile' }
-Copy-Item "$b/revision.txt" $mutant
+Copy-Item "$b/revision.txt","$b/provenance.json" $mutant
 Set-Content "$mutant/classpath.txt" ("$PWD/$mutant/classes" + [IO.Path]::PathSeparator + $cp)
-node $driver replay $mutant 43 .tools/controlled-43.ndjson --constant-hash
-# Expect the choosingTeamId difference above. Any other failure needs investigation.
+$result = node $driver replay $mutant 43 .tools/controlled-43.ndjson --constant-hash 2>&1 | Out-String
+if ($LASTEXITCODE -eq 0) { throw 'Mutant unexpectedly matched' }
+if ($result -notmatch 'request 1 after revision 0\.nativeOutcomes\[0\].*\.choosingTeamId expected') {
+    throw "Unexpected mutant failure: $result"
+}
+$result
 node $driver replay $b 43 .tools/controlled-43.ndjson --constant-hash
+if ($LASTEXITCODE) { throw 'Clean replay failed' }
 ```
 
 ## Consequences for the separation decision
@@ -357,3 +403,87 @@ is no historical product reader, real match input, database, live transport,
 CI rollout or change to product replay. Match replay remains a reduction of
 stored records and keyframes. Recovery restores a checkpoint without
 executing these requests ([ADR 0014](../adr/0014-match-state-records-and-live-sync.md)).
+
+## Windows worker setup
+
+The step below is specific to the 2026-12-18 Windows worker. Skip it on
+hosts that can resolve the checkout and JDK paths normally. The worker
+could read the files but Windows denied ancestor metadata queries during
+Node module resolution, javac ZIP closure and ClassGraph discovery.
+WSL was unavailable. This was the complete local helper for the
+comparison, in a fresh PowerShell 7 session with the pinned JDK on
+`PATH` and `JAVA_HOME` set. Run it from the root **after** bootstrap
+and `target-build.ps1 info`, then continue with both preparation commands
+in that session. Use a checkout path without spaces as on the worker.
+
+The helper compiles only its own agent through the compiler API. For
+existing files under the checkout or selected JDK, the agent substitutes
+the absolute normalized path when `toRealPath` throws `AccessDeniedException`.
+Use an ordinary directory tree without junctions or symlinks. This
+process-local change affects path identity and may affect discovery.
+Neither export needs classpath repackaging, a patched ClassGraph JAR or
+a second compilation. Both run the same Maven and JVM commands. Close
+the session afterwards to discard the environment settings.
+
+```powershell
+$maven = "$PWD/.tools/apache-maven-3.9.9/bin/mvn.cmd"
+& $maven -ntp -B --settings .mvn/settings.xml --global-settings .mvn/settings.xml `
+    "-Dmaven.repo.local=$PWD/.tools/repository" -N dependency:copy `
+    '-Dartifact=net.bytebuddy:byte-buddy:1.17.7' '-DoutputDirectory=.tools'
+if ($LASTEXITCODE) { throw 'Could not obtain Byte Buddy' }
+@'
+import java.lang.instrument.Instrumentation;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.asm.Advice;
+import net.bytebuddy.dynamic.loading.ClassReloadingStrategy;
+import net.bytebuddy.matcher.ElementMatchers;
+
+public class LocalPaths {
+    public static void premain(String root, Instrumentation instrumentation) throws Exception {
+        System.setProperty("comparison.root", root);
+        new ByteBuddy().redefine(Class.forName("sun.nio.fs.WindowsPath"))
+            .visit(Advice.to(LocalPaths.class).on(ElementMatchers.named("toRealPath")
+                .and(ElementMatchers.not(ElementMatchers.isBridge()))))
+            .make().load(null, ClassReloadingStrategy.of(instrumentation));
+    }
+
+    @Advice.OnMethodExit(onThrowable = AccessDeniedException.class)
+    public static void existing(@Advice.This Path path, @Advice.Thrown(readOnly = false) Throwable error,
+            @Advice.Return(readOnly = false, typing = net.bytebuddy.implementation.bytecode.assign.Assigner.Typing.DYNAMIC) Path result) {
+        if (error == null) return;
+        Path absolute = path.toAbsolutePath().normalize();
+        if ((absolute.startsWith(System.getProperty("comparison.root")) || absolute.startsWith(System.getProperty("java.home"))) && Files.exists(absolute)) {
+            result = absolute;
+            error = null;
+        }
+    }
+}
+'@ | Set-Content .tools/LocalPaths.java
+Push-Location .tools
+@'
+import javax.tools.ToolProvider;
+import java.util.List;
+class Compile {
+    public static void main(String[] args) {
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        var files = compiler.getStandardFileManager(null, null, null);
+        var options = List.of("-source", "21", "-proc:none", "-cp", "byte-buddy-1.17.7.jar");
+        if (!compiler.getTask(null, files, null, options, null,
+                files.getJavaFileObjects("LocalPaths.java")).call()) throw new IllegalStateException();
+    }
+}
+'@ | Set-Content Compile.java
+javac -source 21 Compile.java
+java -cp . Compile
+"Premain-Class: LocalPaths`nCan-Retransform-Classes: true`nClass-Path: byte-buddy-1.17.7.jar" | Set-Content LocalPaths.mf
+jar cfm LocalPaths.jar LocalPaths.mf LocalPaths.class
+Pop-Location
+$env:NODE_OPTIONS = '--preserve-symlinks --preserve-symlinks-main'
+$env:TEMP = "$PWD/.tools/tmp"
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+$env:JAVA_TOOL_OPTIONS = "-XX:+PerfDisableSharedMem -javaagent:$PWD/.tools/LocalPaths.jar=$PWD"
+```

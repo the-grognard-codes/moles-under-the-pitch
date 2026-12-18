@@ -1,5 +1,6 @@
 // Local synthetic diagnostics only. No product replay or recovery code consumes this file format.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
@@ -8,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { isDeepStrictEqual } from 'node:util';
 
 import { Engine } from '../../computer-player/training/engine.mjs';
+import toolchain from '../target-build-toolchain.json' with { type: 'json' };
 import { games, parityJob, playParityGame } from './format-4-games.mjs';
 import { createFormat4ParityVerifier } from './format-4-parity-verifier.mjs';
 
@@ -44,10 +46,15 @@ export function compare(expected, actual, path) {
   throw Error(`${path} expected ${show(expected)}, got ${show(actual)}`);
 }
 
-export function checkDraws(draws, counter, seed, opening = false) {
+function diceKey(seed, opening = false) {
   const bytes = Buffer.alloc(32);
   bytes.writeBigInt64BE(BigInt(seed));
   if (opening) bytes[8] = 1;
+  return bytes;
+}
+
+export function checkDraws(draws, counter, seed, opening = false) {
+  const bytes = diceKey(seed, opening);
   for (const roll of draws) {
     assert.equal(roll.before, counter);
     assert.ok(Number.isInteger(roll.sides) && roll.sides > 0 && roll.sides <= 255);
@@ -64,9 +71,19 @@ export function checkDraws(draws, counter, seed, opening = false) {
 }
 
 function checkSnapshotDice(dice, counter, seed) {
-  const bytes = Buffer.alloc(32);
-  bytes.writeBigInt64BE(BigInt(seed));
-  assert.deepEqual(dice, { version: 1, seed: bytes.toString('base64'), counter });
+  assert.deepEqual(dice, { version: 1, seed: diceKey(seed).toString('base64'), counter });
+}
+
+async function driverProvenance() {
+  const git = (...args) => execFileSync('git', args, { cwd: import.meta.dirname, encoding: 'utf8' }).trim();
+  const hash = createHash('sha256');
+  for (const file of ['engine-comparison.mjs', 'format-4-games.mjs', 'format-4-parity-verifier.mjs',
+    '../../computer-player/training/engine.mjs', '../../computer-player/training/match.mjs',
+    '../../computer-player/src/bogruk-policy.mjs', '../../computer-player/src/bogruk-board.mjs',
+    '../../computer-player/src/bogruk-parameters.mjs']) {
+    hash.update(file).update('\0').update(await readFile(new URL(file, import.meta.url)));
+  }
+  return { head: git('rev-parse', 'HEAD'), dirty: !!git('status', '--porcelain'), sha256: hash.digest('hex') };
 }
 
 async function run(mode, build, seed, file, option) {
@@ -74,16 +91,19 @@ async function run(mode, build, seed, file, option) {
     'Expected capture|compare|replay BUILD_DIRECTORY 43|44|45 TRACE.ndjson [--constant-hash]');
   assert.ok(option === undefined || option === '--constant-hash');
   const revision = (await readFile(join(build, 'revision.txt'), 'utf8')).trim();
+  const preparation = JSON.parse(await readFile(join(build, 'provenance.json'), 'utf8'));
   const classpath = (await readFile(join(build, 'classpath.txt'), 'utf8')).trim();
-  const agent = classpath.split(delimiter).find(path => /[\\/]byte-buddy-agent-[\d.]+\.jar$/.test(path));
-  assert.ok(agent, 'Missing Byte Buddy test agent');
+  const agent = classpath.split(delimiter).find(path => path.endsWith(`byte-buddy-agent-${preparation.byteBuddy}.jar`));
+  assert.ok(agent, `Missing Byte Buddy test agent ${preparation.byteBuddy}`);
   const java = join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
   const jvmArguments = [`-javaagent:${agent}`, '-Duser.timezone=UTC', '-Duser.language=en', '-Duser.country=US',
-    '-Dffb.format4.parity=true', '-Dffb.engine.comparison=true'];
+    '-Dffb.format4.parity=true', '-Dffb.engine.comparison=true', `-Dffb.engine.revision=${revision}`];
   const job = parityJob(seed);
   // Optional collision stress control. Keep the stock-JVM run separate and never reorder a report.
   if (option) jvmArguments.push('-XX:+UnlockExperimentalVMOptions', '-XX:hashCode=2');
-  const header = { schema: 1, revision, node: process.version, identityHash: option ? 'constant' : 'default', job };
+  const { runtimeVersion, vendor } = toolchain.java;
+  const header = { schema: 2, revision, preparation, driver: await driverProvenance(),
+    node: process.version, java: { runtimeVersion, vendor }, identityHash: option ? 'constant' : 'default', job };
   const output = mode === 'capture' ? await open(file, 'wx') : null;
   const input = output ? null : createInterface({ input: createReadStream(file), crlfDelay: Infinity });
   const lines = input?.[Symbol.asyncIterator]();
@@ -135,7 +155,8 @@ async function run(mode, build, seed, file, option) {
         assert.equal(snapshot.revision, ++lastRevision);
         if (!lastRevision) {
           assert.ok(openingCounter > 0, 'Missing opening draws');
-          assert.deepEqual([response.java, response.vendor], ['21.0.11+10-LTS', 'Eclipse Adoptium']);
+          assert.deepEqual([response.java, response.vendor], [runtimeVersion, vendor],
+            `Engine comparison requires ${vendor} ${runtimeVersion} from tools/target-build-toolchain.json`);
           for (const [i, role] of ['home', 'away'].entries()) {
             const team = snapshot.frozen[role];
             assert.deepEqual([team.rosterId, team.catalogVersion, team.presetId, team.ruleset],

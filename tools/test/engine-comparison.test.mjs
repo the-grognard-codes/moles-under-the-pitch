@@ -36,8 +36,21 @@ test('only measurements and the specified empty historical member can disappear'
   compare(current, observation(prior, oldBuild, newBuild), 'control');
   assert.throws(() => compare(current, observation(prior, oldBuild, oldBuild), 'control'), /history/);
   assert.throws(() => compare(current, observation(prior, newBuild, oldBuild), 'control'), /history/);
+  assert.throws(() => compare(current, observation(prior, oldBuild, 'other'), 'control'), /history/);
   prior.format4.snapshot.saveResume.history.push({ key: 'decision' });
   assert.throws(() => compare(current, observation(prior, oldBuild, newBuild), 'control'), /history/);
+});
+
+test('the historical allowance cannot hide empty history elsewhere or a mistyped value', () => {
+  const current = observation(response(), newBuild, oldBuild);
+  const prior = response();
+  prior.format4.snapshot.native.history = [];
+  assert.throws(() => compare(current, observation(prior, oldBuild, newBuild), 'control'), /native\.history/);
+  delete prior.format4.snapshot.native.history;
+  for (const value of [null, {}, '']) {
+    prior.format4.snapshot.saveResume.history = value;
+    assert.throws(() => compare(current, observation(prior, oldBuild, newBuild), 'control'), /saveResume\.history/);
+  }
 });
 
 test('first difference keeps inputs, references, pending state, clocks, order and unknown fields', () => {
