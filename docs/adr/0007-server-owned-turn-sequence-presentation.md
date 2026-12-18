@@ -1,9 +1,9 @@
 # Let the server describe turn phases and clients order their presentation
 
-Status: accepted by the maintainer on 2026-11-21 in [PR #551](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/551). Last decision change on 2026-11-25. See [Changes](#changes).
+Status: accepted by the maintainer on 2026-11-21 in [PR #551](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/551). Last decision change on 2026-12-18. See [Changes](#changes).
 Sources: [#549](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/549) · [request](../specs/turn-sequence-contract-adr.md) · [phase inventory](../specs/turn-sequence-phase-inventory.md) · [policy confirmation](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/551#issuecomment-7068224583) · [marker implementation](../specs/match-phase-markers-outcome.md)
 
-The server records phase and boundary markers with each accepted native outcome. Each client schedules its own splashes and input from that order. This makes cleanup order explicit, and the engine never waits for a coach's animation or until-dismissed preference.
+The server records phase and boundary markers with each accepted native outcome. Each client schedules its own splashes and input from that order. This makes cleanup order explicit, and the engine never waits for a coach's animation.
 
 ## Decision and boundaries
 
@@ -37,7 +37,7 @@ A phase describes what caused an outcome under the BB2025 rules. It is independe
 
 1. Resolve every decision that can change an activation's outcome before declaring that outcome.
 2. In normal live play, present TOUCHDOWN or TURNOVER before its cleanup dialogs, including when the event and offer arrive in one update. A voluntary end gets no turnover.
-3. Splash reading time, fade and gap are independent of live catch-up. Replay speed and reduced motion keep their explicit meaning. With an until-dismissed splash, cleanup choices wait for the dismissal.
+3. Splash reading time, fade and gap are independent of live catch-up. Each kind has a fixed live reading time. Replay speed scales timing. Reduced motion changes only the effects. Cleanup choices wait through the final gap.
 4. Keep presenting queued moves and dice while a splash plays. A required choice does not discard that backlog. Reveal only the latest offer that is still valid, after the presentation that precedes it.
 5. At drive start, settle setup, the kick-off event, free turns and touchback before START OF TURN. A kick-off `TurnMode.BLITZ` is not a player's Blitz action in a regular turn.
 6. An off-turn touchdown names the scorer's team, which may not be the previous actor. A last-turn touchdown and its cleanup come before any halftime or full-time presentation. These rules create no choice that the native rules would omit.
@@ -49,10 +49,10 @@ Markers are part of each [ADR 0014](0014-match-state-records-and-live-sync.md#re
 ### Recovery, spectators and clocks
 
 - Clients remove duplicates by recorded identity, never by display text.
-- Spectators receive the same public phase facts, and no input. Their animation speed and holds affect nobody else.
+- Spectators receive the same public phase facts, and no input. Their presentation settings affect nobody else.
 - **First load, reconnect, hidden-tab recovery and replay seek** start from a baseline: the current phase and any offer that is still valid. Splashes are best effort there, and may differ or be missing. The game log, turn clock and current prompt show the match state. Normal live play keeps the splash-before-cleanup order, and forward replay plays recorded events in order.
 - **After a crash during cleanup,** native state and the phase cursor resume from the same accepted revision.
-- **Turn clocks** belong to [#588](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/588). Under that policy, committed presentation pauses the applicable clock up to a fixed server budget. A coach's browser can acknowledge the presentation to end the pause early, which affects only that coach's clock. An until-dismissed hold past the budget uses that coach's time.
+- **Turn clocks** belong to [#588](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/588). Under that policy, committed presentation pauses the applicable clock up to a fixed server budget. A coach's browser can acknowledge the presentation to end the pause early, which affects only that coach's clock.
 
 ### Cost
 
@@ -105,3 +105,10 @@ Revisit if the native tests expose a decision that fits no phase, format require
 - **Previously:** [the full earlier text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/4108cd2d5165759583e5e13045d46d56da7e655a/docs/adr/0007-server-owned-turn-sequence-presentation.md)
 - **Why:** the maintainer asked for ADRs that read as current references, with their history at the bottom.
 - **Source:** [PR #783](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/783)
+
+### 2026-12-18 — Fixed splash durations
+
+- **Changed:** Each visible splash closes automatically. Input cannot shorten its reading time or gap. Coaches and spectators can still hide a kind, including the one on screen.
+- **Previously:** Viewers could close a card early or keep it open indefinitely.
+- **Why:** Fixed durations keep local pacing predictable without synchronizing browsers.
+- **Source:** [#648](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/648), maintainer decision of 2026-11-24.

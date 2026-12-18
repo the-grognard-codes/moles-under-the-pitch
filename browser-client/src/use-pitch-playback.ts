@@ -72,7 +72,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
   hiddenAnnouncements.current = announcementPreferences.hiddenAnnouncements;
   const announcementQueue = useRef<QueuedAnnouncement[]>([]);
   const canChainAnnouncement = useRef(false);
-  const pendingAnnouncement = useRef<{ kind: MatchAnnouncement['kind']; closing: boolean; chained: boolean; skipGap?: () => void } | null>(null);
+  const pendingAnnouncement = useRef<{ kind: MatchAnnouncement['kind']; closing: boolean; chained: boolean } | null>(null);
   const announcementTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const announcementTransitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const announcementExitComplete = useRef<(() => void) | null>(null);
@@ -448,13 +448,9 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
       pending.advance();
     }, pending.delay);
   }, [pitchView, diceMoment]);
-  const dismissAnnouncement = useCallback(() => {
+  const closeAnnouncement = useCallback(() => {
     const pending = pendingAnnouncement.current;
-    if (!pending) return;
-    if (pending.closing) {
-      pending.skipGap?.();
-      return;
-    }
+    if (!pending || pending.closing) return;
     pending.closing = true;
     pending.chained = nextVisibleAnnouncement()?.chained ?? false;
     if (announcementTimer.current) clearTimeout(announcementTimer.current);
@@ -463,8 +459,8 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     setAnnouncementExiting(true);
   }, [nextVisibleAnnouncement]);
   useEffect(() => {
-    if (announcement && announcementPreferences.hiddenAnnouncements.includes(announcement.kind)) dismissAnnouncement();
-  }, [announcement, announcementPreferences.hiddenAnnouncements, dismissAnnouncement]);
+    if (announcement && announcementPreferences.hiddenAnnouncements.includes(announcement.kind)) closeAnnouncement();
+  }, [announcement, announcementPreferences.hiddenAnnouncements, closeAnnouncement]);
   useLayoutEffect(() => {
     if (!announcementFading) return;
     const timeout = setTimeout(() => {
@@ -492,7 +488,6 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
         setAnnouncementExiting(false);
         startNextAnnouncement(pending.chained);
       };
-      if (pending.chained) pending.skipGap = resume;
       announcementTransitionTimer.current = setTimeout(resume, (pending.chained ? ANNOUNCEMENT_CHAIN_GAP_MS : ANNOUNCEMENT_GAP_MS) / rate);
     };
     announcementExitComplete.current = complete;
@@ -504,12 +499,12 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     };
   }, [announcementExiting, announcementRate]);
   useLayoutEffect(() => {
-    if (!announcement || announcementExiting || announcementPreferences.holdAnnouncements) return;
+    if (!announcement || announcementExiting) return;
     const rate = announcementRate;
-    const timeout = setTimeout(dismissAnnouncement, announcementReadingDuration(announcement, rate));
+    const timeout = setTimeout(closeAnnouncement, announcementReadingDuration(announcement, rate));
     announcementTimer.current = timeout;
     return () => { clearTimeout(timeout); };
-  }, [announcement, announcementExiting, announcementPreferences.holdAnnouncements, announcementRate, dismissAnnouncement]);
+  }, [announcement, announcementExiting, announcementRate, closeAnnouncement]);
   const beginProvisional = (route: RoutePreview) => {
     if (!enabled || mode !== 'live' || running.current || waiting.current || provisional.current
       || pendingAnnouncement.current || announcementFading) return;
@@ -520,9 +515,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
   };
   const splash: MatchSplashProps | undefined = announcement || announcementShadeHeld || announcementFading ? {
     announcement, exiting: announcementExiting || announcementFading, rate: announcementRate, shadeHeld: announcementShadeHeld,
-    fading: announcementFading, hold: announcementPreferences.holdAnnouncements,
-    onDismiss: dismissAnnouncement, onExited: () => announcementExitComplete.current?.(),
-    onSkipGap: !announcement && announcementShadeHeld && announcementExiting ? dismissAnnouncement : undefined,
+    fading: announcementFading, onExited: () => announcementExitComplete.current?.(),
   } : undefined;
   const playbackActive = active || !!pendingAnnouncement.current || announcementFading;
   // Board playback can reach setup while a touchdown is queued or still on screen.
@@ -530,6 +523,6 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     || announcementQueue.current.some(queued => queued.card.kind === 'touchdown');
   return { pitchView, presentationRevision: playbackActive ? Math.max(pitchView.revision, presentationRevision.current, diceMoment?.revision ?? -1) : pitchView.revision, provisionalActive: !!provisional.current,
     playbackActive, diceMoment, synchronizing, movement: playbackActive ? movement : null, beginProvisional,
-    splash, announcement, announcementExiting, touchdownPending, changeHoldAnnouncements: announcementPreferences.changeHoldAnnouncements,
+    splash, announcement, announcementExiting, touchdownPending,
     diceSnapshot: pitchView.revision === snapshotRevision.current };
 }
