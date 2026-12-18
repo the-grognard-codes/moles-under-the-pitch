@@ -1,11 +1,23 @@
 # Moles Under the Pitch
 
-This context covers teams that players create and select for matches, the pitch on which matches are presented, and the records of those matches.
+This context covers match rules, teams, the pitch and match records.
 
 ## Language
 
 **MUTP**:
 The shorthand for Moles Under the Pitch, the project and its public site.
+
+**Ruleset**:
+The underlying mechanics of a game edition, such as BB2025.
+
+**Game mode**:
+A variation of a ruleset, such as Sevens, that changes how a match is played.
+
+**Competition configuration**:
+The choices a competition or league makes within a ruleset and game mode, such as team budgets, eligible rosters and skill allowances.
+
+**Match configuration**:
+The ruleset, game mode and competition settings that apply to one match. They stay fixed for that match, even if the league changes its settings before play resumes.
 
 **Team catalog**:
 The versioned set of roster choices and constraints available for creating a team and entering a match.
@@ -24,7 +36,7 @@ A frozen copy of a saved team selected for one match, including its team and pla
 The number displayed for a player within a team, unique among that team's players.
 
 **Pitch**:
-The 26-by-15 playing surface, including both end zones and the wide and central zones. Its squares have the same identities from either coach's viewpoint.
+The playing surface defined by the game mode, including both end zones and the wide and central zones. The standard pitch measures 26 by 15 squares. Its squares have the same identities from either coach's viewpoint.
 _Avoid_: Game board (when naming the playing surface)
 
 **Coach view**:
