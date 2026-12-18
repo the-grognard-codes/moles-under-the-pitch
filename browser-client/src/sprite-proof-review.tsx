@@ -97,7 +97,7 @@ function Review({ pack }: { pack: SpriteProofPack }) {
       <div className="proof-splash-previews">{(['turnStart', 'turnover', 'touchdown'] as const).map(event => {
         const announcement: MatchAnnouncement = { id: `proof-${event}`, kind: event, team: 'home', turn: 3, half: 1, reason: null, teamName: 'Human team', helmet: 'human' };
         return <div key={event} className="proof-splash-preview play-runtime" data-splash-kind={event}>
-          <MatchSplash announcement={announcement} onDismiss={() => {}} hold={false} exiting={false} rate={1}
+          <MatchSplash announcement={announcement} exiting={false} rate={1}
             icon={<img className="match-art" src={helmetUrl} alt=""/>}/>
         </div>;
       })}</div>

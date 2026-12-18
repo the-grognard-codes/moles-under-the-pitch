@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Match announcements now close automatically after a fixed time. You can still hide individual kinds in Game Settings or change replay speed.
+
 - The random computer coach can take its opening coin toss and play without Bogruk's private strategy data.
 
 - On phones, chat leaves room for a complete short message at each text size when history controls wrap, including after you restore the window or start typing.

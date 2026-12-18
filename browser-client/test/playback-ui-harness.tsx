@@ -17,7 +17,6 @@ declare global {
     playbackActions: string[];
     playbackIntents: ({ playerId: string } | { x: number; y: number })[];
     beginProvisional: (route: RoutePreview) => void;
-    holdPlaybackAnnouncements: (hold: boolean) => void;
     playbackFrames: { monotonicMs: number; authoritativeRevision: number; announcementExiting: boolean; announcementRate: number; ms: number; revision: number; x: number | null; actorX: number | null; ballX: number | null;
       carrier: string | null; active: boolean; duration: number; faces: string[]; labels: string[]; diceRevision?: number; announcement?: string }[];
   }
@@ -28,10 +27,9 @@ function Harness() {
   window.playbackActions ??= [];
   window.playbackIntents ??= [];
   const { pitchView, playbackActive, diceMoment, diceSnapshot, movement, beginProvisional, synchronizing,
-    announcement, announcementExiting, splash, changeHoldAnnouncements } =
+    announcement, announcementExiting, splash } =
     usePitchPlayback(input.view, input.records, input.enabled, input.speed ?? 1, input.mode, input.requestPending ?? null, input.snapshotKey, input.playbackBaseline);
   window.beginProvisional = beginProvisional;
-  window.holdPlaybackAnnouncements = changeHoldAnnouncements;
   const announcementRate = splash?.rate ?? 1;
   const movementDuration = movement?.duration ?? 0;
   useLayoutEffect(() => {

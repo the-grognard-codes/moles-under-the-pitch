@@ -179,7 +179,6 @@ try {
   await splash.waitFor();
   assert.equal(await banner.count(), 0, 'The previous step does not overlap the kickoff splash');
   if (evidence) await page.screenshot({ path: `${evidence}/solid-defence-splash.png`, animations: 'disabled' });
-  await page.keyboard.press('Escape');
   await splash.waitFor({ state: 'detached' });
   assert.equal(await banner.count(), 0, 'The completed step does not flash between the exit and regular play');
 

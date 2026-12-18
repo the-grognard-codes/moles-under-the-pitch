@@ -44,7 +44,7 @@ function render(options: Options = {}) {
     <LiveDugouts players={[reserve]} onSelect={() => {}}/>
     <PlayerHoverCard player={reserve} teamName="Review"/>
     <RectangularDecisionPrompt decision={decision} players={players} disabled={false} onChoice={() => {}} onAction={() => {}}/>
-    {options.kind && <MatchSplash announcement={{ id: 'review', kind: options.kind, team: 'home', turn: 1, half: 1, reason: null, teamName: 'Review', helmet: roster }} onDismiss={() => {}} hold={false} exiting={false} rate={1}/>}
+    {options.kind && <MatchSplash announcement={{ id: 'review', kind: options.kind, team: 'home', turn: 1, half: 1, reason: null, teamName: 'Review', helmet: roster }} exiting={false} rate={1}/>}
     </div></div></main>
   </TeamColorArtProvider>);
 }

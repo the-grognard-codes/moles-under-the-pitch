@@ -25,27 +25,24 @@ const kickoffEmblems: Record<string, string> = {
 const rampsById: ReadonlyMap<string, readonly string[]> = new Map(teamColorRamps.map(ramp => [ramp.id, ramp.colors]));
 
 export type MatchSplashProps = {
-  announcement: MatchAnnouncement | null; onDismiss: () => void; hold: boolean;
-  exiting: boolean; rate: number; onExited?: () => void; onSkipGap?: () => void; cameraEnd?: 'home' | 'away';
+  announcement: MatchAnnouncement | null;
+  exiting: boolean; rate: number; onExited?: () => void; cameraEnd?: 'home' | 'away';
   shadeHeld?: boolean; fading?: boolean;
   icon?: ReactNode; colors?: { accent?: string; secondary?: string };
 };
 
-/** No focus transfer: Escape and the explicit button dismiss without reaching pitch shortcuts. */
-export function MatchSplash({ announcement, onDismiss, hold, exiting, rate, shadeHeld = false, fading = false,
-  icon, colors, onExited, onSkipGap, cameraEnd = 'home' }: MatchSplashProps) {
+export function MatchSplash({ announcement, exiting, rate, shadeHeld = false, fading = false,
+  icon, colors, onExited, cameraEnd = 'home' }: MatchSplashProps) {
   const [entranceRate] = useState(rate);
-  const escapeAction = fading ? undefined : announcement ? onDismiss : onSkipGap;
   useEffect(() => {
-    if (!escapeAction) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
-      event.preventDefault(); event.stopImmediatePropagation(); escapeAction();
+      if (event.target instanceof Element && event.target.closest('dialog, [role="dialog"]')) return;
+      event.preventDefault(); event.stopImmediatePropagation();
     };
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);
-  }, [escapeAction]);
+  }, []);
   const otherEnd = cameraEnd === 'home' ? 'away' : 'home';
   const screenTeam = cameraEnd === 'away' ? announcement?.team === 'home' ? 'away' : 'home' : announcement?.team;
   return <div className="match-splash-shade" data-announcement-id={announcement?.id} data-exiting={exiting}
@@ -62,13 +59,13 @@ export function MatchSplash({ announcement, onDismiss, hold, exiting, rate, shad
     onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}
     onKeyDown={event => event.stopPropagation()}>
     <div className="match-splash-shade-content" style={{ '--splash-entrance-rate': entranceRate } as CSSProperties}>
-      {announcement && <MatchSplashCard key={announcement.id} {...{ announcement, onDismiss, hold, icon, colors, cameraEnd, otherEnd, fading }}/>}
+      {announcement && <MatchSplashCard key={announcement.id} {...{ announcement, icon, colors, cameraEnd, otherEnd, fading }}/>}
     </div>
   </div>;
 }
 
-function MatchSplashCard({ announcement, onDismiss, hold, icon, colors, cameraEnd, otherEnd, fading }:
-  Pick<MatchSplashProps, 'onDismiss' | 'hold' | 'icon' | 'colors'> & {
+function MatchSplashCard({ announcement, icon, colors, cameraEnd, otherEnd, fading }:
+  Pick<MatchSplashProps, 'icon' | 'colors'> & {
     announcement: MatchAnnouncement; cameraEnd: 'home' | 'away'; otherEnd: 'home' | 'away'; fading: boolean;
   }) {
   const teamColors = useTeamColorContext();
@@ -91,9 +88,7 @@ function MatchSplashCard({ announcement, onDismiss, hold, icon, colors, cameraEn
   const right = rampsById.get(teamColors[otherEnd]?.primary ?? '')?.[9] ?? (otherEnd === 'home' ? '#426c9b' : '#edb644');
   const style = { '--splash-accent': accent, '--splash-secondary': secondary, '--splash-outline': splashOutline(accent),
     '--splash-left': left, '--splash-right': right, '--splash-left-outline': splashOutline(left), '--splash-right-outline': splashOutline(right) } as CSSProperties;
-  return <section className={`match-splash match-splash-${announcement.kind}`} data-code={announcement.code} data-weather={weatherCode} data-held={hold} style={style} aria-label="Match announcement" inert={fading}>
-      <button type="button" className="match-splash-close" aria-label="Dismiss announcement" aria-keyshortcuts="Escape"
-        onClick={event => { event.stopPropagation(); onDismiss(); }}><span aria-hidden="true">×</span></button>
+  return <section className={`match-splash match-splash-${announcement.kind}`} data-code={announcement.code} data-weather={weatherCode} style={style} aria-label="Match announcement" inert={fading}>
       <div className="match-splash-backdrop" aria-hidden="true"/>
       <div className="match-splash-ribbon" aria-hidden="true"/>
       {(announcement.kind === 'touchdown' || announcement.kind === 'halfTime' || announcement.kind === 'fullTime' && announcement.code === 'WIN')

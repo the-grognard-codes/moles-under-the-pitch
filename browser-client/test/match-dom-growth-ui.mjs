@@ -181,8 +181,9 @@ try {
         native: [{ commandNr: revision, matchAnnouncements: { version: 1, events: [{ kind: 'touchdown', team: 'home', turn: 1, half: 1, reason: null }] } }] }] });
     }, { view, revision });
     await page.locator('.match-splash-touchdown').waitFor();
-    await page.keyboard.press('Escape'); await page.clock.runFor(600);
-    await page.locator('.match-splash').waitFor({ state: 'detached' });
+    await page.clock.runFor(3000);
+    await page.clock.runFor(550);
+    await page.locator('.match-splash-shade').waitFor({ state: 'detached' });
     const current = await page.locator('*').count();
     if (revision === 101) settledCount = current;
     else assert.equal(current, settledCount, '50 further splashes retain no DOM after exit');
