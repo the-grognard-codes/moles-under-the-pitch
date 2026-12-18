@@ -40,6 +40,13 @@ async function assertClear() {
     const owner = document.querySelector('.live-marker[data-player-id="' + window.hudState.actions[0].sourcePlayerId + '"]');
     const source = owner?.getBoundingClientRect();
     const art = owner?.querySelector(':scope > img')?.getBoundingClientRect();
+    // After a camera change the old circle can still fit inside the viewport.
+    // Wait for the pointer to track the current marker and sprite before testing clearance.
+    const pointer = document.querySelector('.skill-prompt-pointer circle');
+    if (!source || !art || !pointer) return false;
+    const x = (Math.min(source.left, art.left) + Math.max(source.right, art.right)) / 2;
+    const y = (Math.min(source.top, art.top) + Math.max(source.bottom, art.bottom)) / 2;
+    if (Math.abs(pointer.cx.baseVal.value - x) > 0.5 || Math.abs(pointer.cy.baseVal.value - y) > 0.5) return false;
     const overlaps = r => r && circle.left < r.right && circle.right > r.left && circle.top < r.bottom && circle.bottom > r.top;
     return { inside, subject: Boolean(overlaps(source) || overlaps(art)), owner: !!owner,
       dice: [...document.querySelectorAll('.pitch-decision-overlay')].some(node => overlaps(node.getBoundingClientRect())) };
