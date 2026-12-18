@@ -94,7 +94,7 @@ def area(path, line):
 
 
 def unmeasured_sources():
-    """List exclusions from the source tree, including files with no JaCoCo lines."""
+    """List excluded server sources, including files with no JaCoCo lines."""
     server = Path(__file__).resolve().parents[3] / "ffb-server/src/main/java/com/fumbbl/ffb/server"
     if not server.is_dir():
         raise FileNotFoundError(server)
@@ -177,7 +177,8 @@ def main(directory):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("Usage: python rules_coverage.py DIRECTORY_WITH_JACOCO_XML | --unmeasured")
+        sys.exit("Usage: python rules_coverage.py DIRECTORY_WITH_JACOCO_XML | --unmeasured\n"
+                 "--unmeasured lists only excluded files under com/fumbbl/ffb/server.")
     if sys.argv[1] == "--unmeasured":
         for path in unmeasured_sources():
             print(path)

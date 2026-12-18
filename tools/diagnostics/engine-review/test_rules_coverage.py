@@ -50,6 +50,7 @@ class RulesSelectorTest(unittest.TestCase):
         excluded = set(rules_coverage.unmeasured_sources())
         files = {file.relative_to(self.sources).as_posix() for file in self.sources.rglob("*.java")}
         selected = files - excluded
+        self.assertLessEqual(excluded, files)
         self.assertEqual(335, len(selected))
         self.assertEqual(388, len(excluded))
         self.assertIn("DiceInterpreter.java", excluded)
@@ -143,6 +144,19 @@ class RulesCoverageTest(unittest.TestCase):
     def test_missing_match_does_not_look_like_unreached_code(self):
         with self.assertRaisesRegex(ValueError, "three match runs"):
             self.measure(["43", "44"])
+
+    def test_shared_armour_check_does_not_increase_server_coverage(self):
+        self.report("seeds", ["43", "44", "45"], 1)
+        path = self.directory / "seeds.xml"
+        sessions, server_lines = rules_coverage.read(path)
+        self.assertIn(("Injury", "InjuryResult.java", 171), server_lines)
+
+        report = ET.parse(path)
+        package = ET.SubElement(report.getroot(), "package", name="com/fumbbl/ffb/mechanics/bb2025")
+        source = ET.SubElement(package, "sourcefile", name="StatsMechanic.java")
+        ET.SubElement(source, "line", nr="24", ci="9", cb="1", mb="1")
+        report.write(path)
+        self.assertEqual((sessions, server_lines), rules_coverage.read(path))
 
 
 if __name__ == "__main__":

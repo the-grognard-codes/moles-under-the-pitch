@@ -50,11 +50,24 @@ inform the pending strategy decision.
 Both the instrumented install and the separate Maven test run passed with
 the documented Windows workarounds. The default inventory had 1,199 passes
 and 13 allowed skips. All 188 native suites matched the four manifest lists.
-The three seeded matches passed format-4 parity. All seven diagnostic tests
+The three seeded matches passed format-4 parity. All eight diagnostic tests
 passed, including the [registry, area and exclusion checks](../../tools/diagnostics/engine-review/test_rules_coverage.py).
 The exclusion check accounts for every file under `step/`, including helpers
-that have no Step registration. The tables use the per-line counts and events
-from the reported capture.
+that have no Step registration. The shared mechanics check adds an executed
+armour comparison to a server XML fixture and verifies that the counted
+lines and branches stay the same. The tables use the per-line counts and
+events from the reported capture.
+
+The [Java 21 verification job](https://github.com/the-grognard-codes/moles-under-the-pitch/actions/runs/50190001687/job/154787325745)
+at `bd823679b` followed a failure in the [shard 3 Maven step](https://github.com/the-grognard-codes/moles-under-the-pitch/actions/runs/50190001687/job/154784752626).
+The public annotation gives exit code 1 without identifying a failed test.
+I ran [shard 3 in isolation](engine-rules-coverage.md#inventory-reconciliation)
+on `bd823679b` and the measured base `8edb18cf5` with the Windows workarounds.
+Both reports listed the same 49 suites, 331 passes and two allowed database
+skips. The local runs did not reproduce the CI failure. All four isolated
+shards passed locally. The native coverage gate accepted their reports
+with the [MariaDB job result](https://github.com/the-grognard-codes/moles-under-the-pitch/actions/runs/50190001687/job/154784752527)
+from the same GitHub run.
 
 To verify the module boundary, I repeated the three matches and checked
 `seeds.xml` against the diagnostic. JaCoCo recorded a hit on the armour
@@ -63,6 +76,17 @@ The diagnostic omitted that file from both the Injury counts and
 `--unmeasured` because it belongs to `ffb-common`. This rerun matched
 the seed counts and extra reach in all twelve areas. The JUnit union
 reached two additional lines and two additional branches in Kick-off.
+
+During the shard 3 investigation, another ten-session run reproduced the
+3,152 revisions, zero pass rolls and all twelve rows of seed counts. JUnit
+reached 12,206 lines and 5,273 branches. Compared with the published table,
+it reached four more lines and three more branches in Kick-off, one fewer
+line and two fewer branches in Blocks, and one fewer line and branch in
+Match. The seeds added 41 lines and 44 branches against this JUnit run.
+The diagnostic at `bd823679b` and the updated script printed identical
+tables from those XML files. **Extra reach depends on both sets of runs.**
+Compare the Tests and Seeds columns separately before interpreting a
+change in Seeds only.
 
 In a separate [parity rerun](engine-rules-coverage.md#seed-selection-and-capture)
 during the scope audit, all three matches passed with 1,120, 929 and 1,031

@@ -20,7 +20,7 @@ These conditions follow [worker ownership](../adr/0006-single-engine-worker.md),
 
 Each cell is **executable source lines / bytecode branches**, two counts. Total is the denominator for each count. Server and State are separate Surefire runs. Tests is the union including Common. The three numbered columns are separate JVMs outside Surefire. Seeds is their union. **Seeds only** counts hits beyond Tests. **Neither** counts lines and branches that all runs missed. For example, a new edge on an already hit line increases only the second number. JaCoCo merged the probes before counting. Adding columns would double count.
 
-Across this sample, Tests reached **12,204 of 21,154 lines (57.7%)** and **5,273 of 12,171 branches (43.3%)**. The seeds reached 7,014 lines and 2,616 branches, adding **39 lines and 43 branches**. Together they left 8,911 lines and 6,855 branches untouched. Adding State to Server contributed 1,132 lines and 659 branches. These percentages measure execution only.
+Across this sample, Tests reached **12,204 of 21,154 lines (57.7%)** and **5,273 of 12,171 branches (43.3%)**. The seeds reached 7,014 lines and 2,616 branches, adding **39 lines and 43 branches**. Together they left 8,911 lines and 6,855 branches untouched. Adding State to Server contributed 1,132 lines and 659 branches. These percentages measure execution only. A [repeat measurement](engine-rules-coverage-outcome.md#local-verification) reproduced every seed count by area but added 41 lines and 44 branches because the JUnit coverage changed.
 
 | Area | Total | Server | State | Tests | 43 | 44 | 45 | Seeds | Seeds only | Neither |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -171,7 +171,10 @@ All 188 entries appeared exactly once with no extras. The [allowed reasons][allo
 
 To reconcile, read `TEST-*.xml` under each module's `target/surefire-reports`. For each shard, look up each class in the combined Server/State XML by `testsuite@name`, sum `tests`, `skipped`, `failures` and `errors`, and count zero-test suites. Check skipped case name and first reason line (fall back to `skipped@message`) against `allowedSkips`, and zero-test names against `allowedEmptySuites`. Compare the sorted concatenated shard lists with the sorted XML names including multiplicity.
 
+To check a shard in isolation after bootstrap, run `./tools/validation/native-shard.ps1 -Shard 3 -JavaHome $env:JAVA_HOME` from the root. For shard 3, expect 49 suites, 333 cases and two allowed skips without database settings. The [runner][shard-runner] starts a clean Maven verify and writes `.tools/validation/native-3.json` only after the suite checks pass. Run it before collecting coverage or after saving the XML and execution files. Each clean build replaces the previous module outputs. A passing local shard covers only one of the four reports required by the [CI gate][gate].
+
 [manifest]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/tools/validation/native-shards.json#L3-L200
+[shard-runner]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/tools/validation/native-shard.ps1#L190-L211
 [allowed]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/tools/validation/native-shards.json#L201-L247
 [validation]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/tools/validation/native-shard.ps1#L121-L178
 [gate]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/.github/workflows/maven-verify.yml#L321-L333
