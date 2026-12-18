@@ -55,7 +55,9 @@ The [counting script](../../tools/diagnostics/engine-review/rules_coverage.py) a
 
 ### Scope limits
 
-**Unmeasured files stay outside the totals and the “Neither” column.** A hit on a call tells us nothing about which branches ran inside an excluded helper. Run `python tools/diagnostics/engine-review/rules_coverage.py --unmeasured` on the reviewed sources to list all 388 excluded Java files out of 723 under `com/fumbbl/ffb/server`. The [selector tests](../../tools/diagnostics/engine-review/test_rules_coverage.py) check the exact set of 85 exclusions under `step/` independently of the registry.
+**Unmeasured files stay outside the totals and the “Neither” column.** A hit on a call tells us nothing about which branches ran inside an excluded helper.
+
+The diagnostic counts only server code, even when the JaCoCo XML includes `ffb-common`. Run `python tools/diagnostics/engine-review/rules_coverage.py --unmeasured` on the reviewed sources to list server exclusions only (388 of the 723 Java files under `com/fumbbl/ffb/server`). The [selector tests](../../tools/diagnostics/engine-review/test_rules_coverage.py) check the exact set of 85 exclusions under `step/` independently of the registry.
 
 | Area | Rule code outside the sample |
 | --- | --- |
@@ -63,6 +65,7 @@ The [counting script](../../tools/diagnostics/engine-review/rules_coverage.py) a
 | Drive and Turn | [UtilServerSteps:93–116] decides whether a touchdown occurred and whether both sides have completed eight turns. |
 | Blocks and Injury | [ServerUtilBlock:124–174] calculates the block dice and [UtilServerPushback:60–145] finds push squares. All seven deferred commands in `step/bb2025/command/` are excluded, including the knockdown dispatched by [DropPlayerCommand:32–35]. |
 | Across areas | [DiceInterpreter:86–93] evaluates skill rolls and [delegates the armour break check][armour]. Of 23 files under `server/util/`, only `UtilServerInjury` and `UtilServerInducementUse` count. The 21 exclusions include assist, reroll, movement, catch and setup helpers. |
+| Movement, Passes and Injury | All 12 files in `ffb-common/src/main/java/com/fumbbl/ffb/mechanics/bb2025` are unmeasured. [AgilityMechanic:34–66] sets the dodge, pickup, interception, jump and catch targets. [PassMechanic:48–63] computes the minimum pass roll. [StatsMechanic:23–25] decides whether the modified armour roll breaks armour. |
 
 [CompactMatchSnapshotTest:682–725] and [PlayerActivationRecoveryTest:35–112] mark stalling explicitly and force sixes. They check the queued activation across recovery and a Steady Footing decision. Neither fixes the roll threshold or the turn limit. Before changing stalling, test open and blocked paths, rolls just below and at the target, and the absence of a die draw on turn seven.
 
@@ -79,6 +82,9 @@ Only the Surefire forks and the three explicit engine JVMs have JaCoCo data. For
 [DropPlayerCommand:32–35]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/command/DropPlayerCommand.java#L32-L35
 [DiceInterpreter:86–93]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-server/src/main/java/com/fumbbl/ffb/server/DiceInterpreter.java#L86-L93
 [armour]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-server/src/main/java/com/fumbbl/ffb/server/DiceInterpreter.java#L206-L215
+[AgilityMechanic:34–66]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-common/src/main/java/com/fumbbl/ffb/mechanics/bb2025/AgilityMechanic.java#L34-L66
+[PassMechanic:48–63]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-common/src/main/java/com/fumbbl/ffb/mechanics/bb2025/PassMechanic.java#L48-L63
+[StatsMechanic:23–25]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-common/src/main/java/com/fumbbl/ffb/mechanics/bb2025/StatsMechanic.java#L23-L25
 [CompactMatchSnapshotTest:682–725]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-server/src/test/java/com/fumbbl/ffb/server/match/CompactMatchSnapshotTest.java#L682-L725
 [PlayerActivationRecoveryTest:35–112]: https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-server/src/test/java/com/fumbbl/ffb/server/match/PlayerActivationRecoveryTest.java#L35-L112
 

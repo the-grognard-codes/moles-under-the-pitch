@@ -24,8 +24,10 @@ inform the pending strategy decision.
   roll and rock resolution in `StallingExtension`. Turn and Drive also
   exclude the touchdown and half-end checks. The diagnostic now lists
   all 388 excluded server files, including deferred commands, dice
-  interpretation and block helpers. The coverage table retains the
-  335-file sample and the same three matches.
+  interpretation and block helpers. Both the listing and the coverage
+  counts omit all 12 shared BB2025 mechanics in `ffb-common`, including
+  the agility and pass targets and the armour break check. The coverage
+  table retains the 335-file sample and the same three matches.
 - [Expected outcomes](engine-rules-coverage.md#which-outcomes-would-fail-a-test)
   account for assertions across suites and their committed fixtures. These
   pin the failed pickup target, Both Down postures and pass ranges. The jump
@@ -53,6 +55,14 @@ passed, including the [registry, area and exclusion checks](../../tools/diagnost
 The exclusion check accounts for every file under `step/`, including helpers
 that have no Step registration. The tables use the per-line counts and events
 from the reported capture.
+
+To verify the module boundary, I repeated the three matches and checked
+`seeds.xml` against the diagnostic. JaCoCo recorded a hit on the armour
+comparison in [`StatsMechanic.armourIsBroken`](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/ffb-common/src/main/java/com/fumbbl/ffb/mechanics/bb2025/StatsMechanic.java#L23-L25).
+The diagnostic omitted that file from both the Injury counts and
+`--unmeasured` because it belongs to `ffb-common`. This rerun matched
+the seed counts and extra reach in all twelve areas. The JUnit union
+reached two additional lines and two additional branches in Kick-off.
 
 In a separate [parity rerun](engine-rules-coverage.md#seed-selection-and-capture)
 during the scope audit, all three matches passed with 1,120, 929 and 1,031
