@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New injury reports show roll modifiers in a consistent order by name. Replays keep the recorded order.
+
 - Match announcements now close automatically after a fixed time. You can still hide individual kinds in Game Settings or change replay speed.
 
 - The random computer coach can take its opening coin toss and play without Bogruk's private strategy data.

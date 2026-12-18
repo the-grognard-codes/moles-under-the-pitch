@@ -34,6 +34,7 @@
       "com.fumbbl.ffb.server.match.NativeRuleFlowTest",
       "com.fumbbl.ffb.server.match.PlayerActivationAllowanceTest",
       "com.fumbbl.ffb.server.match.RecoveryJournalMariaDbTest",
+      "com.fumbbl.ffb.server.match.ReportModifierOrderTest",
       "com.fumbbl.ffb.server.match.RoutePlannerTest",
       "com.fumbbl.ffb.server.match.SetupBrowseSummaryTest",
       "com.fumbbl.ffb.server.match.SetupSessionPlacementTest",

@@ -11,7 +11,8 @@ Use the comparison for focused engine refactors alongside native tests.
 Both builds matched on the Windows worker in the controlled experiment.
 Default JVM identity hashing exposed a [repeatability defect in injury
 report ordering](#modifier-order-in-injury-reports).
-Preserve that failure until a separate change defines the ordering contract.
+[#803](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/803) resolved it for new reports
+with the [ordering contract](injury-report-order.md).
 Do not treat these three matches as general equivalence or recovery evidence.
 
 ## Acceptance evidence
@@ -21,7 +22,7 @@ Do not treat these three matches as general equivalence or recovery evidence.
 | Can a later build reproduce a full autonomous match? | [Yes under explicit controls](engine-build-comparison.md#controlled-results). Two fresh B runs per seed matched through full time with 3,152 records, 8,799 native outcomes and 100 keyframes across the corpus. |
 | Can the comparison clear a storage refactor? | A matched B for each seed both autonomously and by resubmitting B's captured synthetic requests. The [predicted empty history difference](engine-build-comparison.md#predictions-before-running) was the sole storage allowance. |
 | Can it locate an actual change? | [Inverting the coin result](engine-build-comparison.md#local-mutation-and-clean-control) changed the choosing team at revision 1, native command 5. Clean replay matched all 1,120 seed-43 records. |
-| Can a normal repeat disagree? | [Yes at revision 548](engine-build-comparison.md#a-repeatability-defect-on-the-default-jvm). The report includes a two-modifier reproduction and identifies refactors that need stronger evidence. |
+| Did the original runs disagree? | [Yes at revision 548](engine-build-comparison.md#a-repeatability-defect-on-the-default-jvm). The report includes a two-modifier reproduction and identifies refactors that need stronger evidence. |
 | What must move with the engine? | [Adapter and control requirements](engine-build-comparison.md#consequences-for-the-separation-decision) cover the package-private writer, reflection, clocks, dice and fixture differences. |
 
 The implementation uses only local test and diagnostic code. No product
@@ -32,30 +33,27 @@ and indexing the decision on #550 when #787 closes.
 
 ## Modifier order in injury reports
 
-**Open defect for [#550](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/550)
-and the [#792](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792) handoff.**
-The dispatcher should open a separate issue for the BB2025 rules and
-match-record maintainers and link it here and on the map. No issue number
-has been assigned in this checkout.
+**Resolved for new reports in [#803](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/803).**
+The [ordering contract](injury-report-order.md) sorts armour, injury and
+casualty modifiers by wire name and preserves historical report order.
 
 With identical inputs, the [default-runtime comparison](engine-build-comparison.md#a-repeatability-defect-on-the-default-jvm)
-can reverse Mighty Blow and Thick Skull at command 1511. The affected
+reversed Mighty Blow and Thick Skull at command 1511. The affected
 arrays are visible to match-log consumers. Armour and casualty modifiers
-share the ordering hazard, including a second set in `ReportInjury` for
+shared the ordering hazard, including a second set in `ReportInjury` for
 casualties. Only the injury reversal was observed in the three matches.
 
-Run the opt-in [reproduction](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/ReportModifierOrderTest.java)
-with `./tools/target-build.ps1 test -Module ffb-server -Test ReportModifierOrderTest`.
+Run the opt-in [reproduction](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/ReportModifierOrderMeasurementTest.java)
+with `./tools/target-build.ps1 test -Module ffb-server -Test ReportModifierOrderMeasurementTest`.
 It serializes 100 identical inputs, checks membership and prints order
-counts. On the Windows worker both orders appeared in every array.
+counts. Before the fix, both orders appeared in every array on the Windows worker.
 The first supplied modifier appeared first 59 times for injury, 59 for
 armour and 57 for casualty in the focused run. Exact counts can vary.
 
-The follow-up should define an order for each array and enforce it when
-creating new reports. Preserve historical records and verify replay and
-recovery compatibility. Turn the measurement into order assertions and
-rerun seed 43 in separate stock JVMs through revision 548 and full time.
-Keep the comparison sensitive to order changes.
+`ReportModifierOrderTest` now asserts the exact arrays. The
+[follow-up results](injury-report-order-outcome.md) cover seed 43 through
+full time, historical replay and recovery, and strict detection of a
+reversed array.
 
 ## Validation on 2026-12-18
 
