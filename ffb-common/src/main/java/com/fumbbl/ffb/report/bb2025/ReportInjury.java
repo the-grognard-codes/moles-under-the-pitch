@@ -26,7 +26,8 @@ import com.fumbbl.ffb.report.logcontrol.SkipInjuryParts;
 import com.fumbbl.ffb.util.ArrayTool;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -57,7 +58,7 @@ public class ReportInjury extends NoDiceReport implements com.fumbbl.ffb.report.
 	public ReportInjury() {
 		fArmorModifiers = new ArrayList<>();
 		fInjuryModifiers = new ArrayList<>();
-		casualtyModifiers = new HashSet<>();
+		casualtyModifiers = new LinkedHashSet<>();
 	}
 
 	public ReportInjury(String pDefenderId, InjuryType pInjuryType, boolean pArmorBroken, ArmorModifier[] pArmorModifiers,
@@ -67,7 +68,7 @@ public class ReportInjury extends NoDiceReport implements com.fumbbl.ffb.report.
 											SeriousInjury originalInjury, SkipInjuryParts skip) {
 		this();
 		init(pDefenderId, pInjuryType, pArmorBroken, pArmorModifiers, pArmorRoll, pInjuryModifiers, pInjuryRoll, pCasualtyRoll,
-			pSeriousInjury, pCasualtyRollDecay, pSeriousInjuryDecay, pInjury, pInjuryDecay, pAttackerId, casualtyModifiers, originalInjury, skip);
+			pSeriousInjury, pCasualtyRollDecay, pSeriousInjuryDecay, pInjury, pInjuryDecay, pAttackerId, casualtyModifiers, originalInjury, skip, false);
 	}
 
 	@Override
@@ -82,7 +83,7 @@ public class ReportInjury extends NoDiceReport implements com.fumbbl.ffb.report.
 			injuryContext.getInjuryModifiers(), injuryRoll, casualtyRoll,
 			injuryContext.getSeriousInjury(), injuryContext.getCasualtyRollDecay(), injuryContext.getSeriousInjuryDecay(),
 			injury, injuryContext.getInjuryDecay(), injuryContext.getAttackerId(),
-			injuryContext.casualtyModifiers, injuryContext.originalSeriousInjury, skip);
+			injuryContext.casualtyModifiers, injuryContext.originalSeriousInjury, skip, false);
 		return this;
 	}
 
@@ -90,7 +91,7 @@ public class ReportInjury extends NoDiceReport implements com.fumbbl.ffb.report.
 	                  int[] pArmorRoll, InjuryModifier[] pInjuryModifiers, int[] pInjuryRoll, int[] pCasualtyRoll,
 	                  SeriousInjury pSeriousInjury, int[] pCasualtyRollDecay, SeriousInjury pSeriousInjuryDecay, PlayerState pInjury,
 	                  PlayerState pInjuryDecay, String pAttackerId, Set<CasualtyModifier> casualtyModifiers, SeriousInjury originalInjury,
-	                  SkipInjuryParts skip) {
+	                  SkipInjuryParts skip, boolean preserveOrder) {
 		fDefenderId = pDefenderId;
 		fInjuryType = pInjuryType;
 		fArmorBroken = pArmorBroken;
@@ -106,7 +107,17 @@ public class ReportInjury extends NoDiceReport implements com.fumbbl.ffb.report.
 		fInjuryDecay = pInjuryDecay;
 		fAttackerId = pAttackerId;
 		this.originalInjury = originalInjury;
-		add(casualtyModifiers);
+		if (preserveOrder) {
+			this.casualtyModifiers.addAll(casualtyModifiers);
+		} else {
+			// New reports use ascending, case-sensitive wire names. Copies retain the recorded order.
+			fArmorModifiers.sort(Comparator.comparing(ArmorModifier::getName));
+			fInjuryModifiers.sort(Comparator.comparing(InjuryModifier::getName));
+			if (casualtyModifiers != null) {
+				casualtyModifiers.stream().sorted(Comparator.comparing(CasualtyModifier::getName))
+					.forEachOrdered(this.casualtyModifiers::add);
+			}
+		}
 		this.skip = skip;
 	}
 
@@ -149,12 +160,6 @@ public class ReportInjury extends NoDiceReport implements com.fumbbl.ffb.report.
 			for (ArmorModifier armorModifier : pArmorModifiers) {
 				add(armorModifier);
 			}
-		}
-	}
-
-	private void add(Set<CasualtyModifier> casualtyModifiers) {
-		if (casualtyModifiers != null) {
-			this.casualtyModifiers.addAll(casualtyModifiers);
 		}
 	}
 
@@ -219,9 +224,11 @@ public class ReportInjury extends NoDiceReport implements com.fumbbl.ffb.report.
 	// transformation
 
 	public IReport transform(IFactorySource source) {
-		return new ReportInjury(getDefenderId(), getInjuryType(), isArmorBroken(), getArmorModifiers(), getArmorRoll(),
+		ReportInjury copy = new ReportInjury();
+		copy.init(getDefenderId(), getInjuryType(), isArmorBroken(), getArmorModifiers(), getArmorRoll(),
 			getInjuryModifiers(), getInjuryRoll(), getCasualtyRoll(), getSeriousInjury(), getCasualtyRollDecay(),
-			getSeriousInjuryDecay(), getInjury(), getInjuryDecay(), getAttackerId(), casualtyModifiers, originalInjury, skip);
+			getSeriousInjuryDecay(), getInjury(), getInjuryDecay(), getAttackerId(), casualtyModifiers, originalInjury, skip, true);
+		return copy;
 	}
 
 	// JSON serialization

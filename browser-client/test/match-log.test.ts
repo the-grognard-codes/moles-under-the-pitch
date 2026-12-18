@@ -35,6 +35,19 @@ test('logs raw dodge target, net modifier, reroll and block dice without coordin
   assert.ok(lines.every(line => !line.includes('(4, 7) → (10, 7)')));
 });
 
+test('shows injury modifiers in recorded order for new and historical reports', () => {
+  for (const injuryModifiers of [['Mighty Blow', 'Thick Skull'], ['Thick Skull', 'Mighty Blow']]) {
+    const action: TranscriptRecord = { ...start, index: 1, revision: 1, kind: 'ACTION', actor: 'home',
+      native: [{ commandNr: 1511, reportList: { reports: [
+        { reportId: 'injury', defenderId: 'runner', armorRoll: [5, 5], armorBroken: true,
+          armorModifiers: ['Armour A', 'Armour B'], injuryRoll: [1, 6], injuryModifiers },
+      ] } }], state: state(1, 4) };
+    const lines = matchLogLines([start, action]).map(line => line.text);
+    assert.ok(lines.includes('Armor · Runner - armor roll 5 + 5 = 10 · armor broken! · armor modifiers [Armour A, Armour B]'));
+    assert.ok(lines.includes(`Injury · Runner - injury roll 1 + 6 = 7 · [${injuryModifiers.join(', ')}]!`));
+  }
+});
+
 test('renders retained injury, apothecary, foul rulings, rerolls and KO recovery from native fields', () => {
   const detailedState = { ...state(1, 4), players: [{ ...player, av: 9 }] };
   const action: TranscriptRecord = { index: 1, revision: 1, kind: 'ACTION', actor: 'home', at: 101,
