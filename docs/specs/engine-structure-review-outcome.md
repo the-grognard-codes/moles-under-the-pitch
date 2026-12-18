@@ -99,6 +99,31 @@ changing any file's owner or the import counts.
 
 ## Validation
 
+### Browser verification and fixture coverage
+
+On `531bcede9`, [interaction shard 1](https://github.com/the-grognard-codes/moles-under-the-pitch/actions/runs/50177509495/job/154741975248)
+failed the Sidestep placement check in `browser-client/test/skill-prompts-ui.mjs`
+at line 225. The prompt overlapped its player's marker or artwork when
+`assertClear` measured it. The [same shard passed on retry](https://github.com/the-grognard-codes/moles-under-the-pitch/actions/runs/50177509495/job/154787576173)
+without a code change. The cause of the intermittent overlap is unknown.
+The browser workflow, validation scripts, client, site and assets were
+unchanged from `8edb18cf5`.
+
+All 24 shard 1 runners passed locally on both revisions in Playwright's
+Chromium headless shell.
+On Windows the site build needed the copy fallback described below on
+both revisions. Running the hosted suites and interaction shards separately
+on the PR head covered 44 hosted cases and 76 interaction runners without
+skips. Both coverage gates accepted the five reports. Static delivery passed.
+
+The fixture now checks 28 classifications, including `GameState`, the host
+and the only Rules Step that imports `FantasyFootballServer`. When a
+temporary map omitted the host from the transport rule, the fixture at
+`531bcede9` still passed. The expanded fixture caught the incorrect
+assignment to the shared engine. All four tests passed with the published map.
+The rerun reproduced all 114 reclassifications and every cell of the
+[import matrix](engine-structure-review.md#observed-imports-and-cycles).
+
 ### PR #795 follow-up
 
 - All four [diagnostic tests](../../tools/diagnostics/engine-review/report.test.mjs)

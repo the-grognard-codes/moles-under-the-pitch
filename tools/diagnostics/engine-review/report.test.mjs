@@ -111,6 +111,8 @@ test('the review map separates native commands, mixed packages and external adap
   const start = commit('start');
   const expected = {
     'net.commands.ClientCommandMove': 'shared engine',
+    'server.GameState': 'shared engine',
+    'server.FantasyFootballServer': 'transport',
     'server.net.ReceivedCommand': 'shared engine',
     'server.net.ServerCommunication': 'transport',
     'server.local.BrowserRequestTiming': 'transport',
@@ -124,9 +126,14 @@ test('the review map separates native commands, mixed packages and external adap
     'server.match.MatchRepository': 'match application',
     'server.match.PlannedBallTransfer': 'match application',
     'server.match.BlockPreviewPresentation': 'presentation',
+    'server.match.MatchAnnouncementPresentation': 'presentation',
+    'server.step.bb2025.start.StepBuyInducements': 'rules',
     'server.step.bb2025.StepEndTurn': 'rules',
     'server.step.bb2025.special.StepSpecialEffect': 'rules',
+    'server.step.bb2025.shared.StepCatchScatterThrowIn': 'rules',
+    'server.step.generator.bb2025.EndTurn': 'rules',
     'server.match.bb2025.DecisionPeriodEnd': 'rules',
+    'server.match.bb2025.MatchSplashRules': 'presentation',
     'server.match.bb2025.SkillMarkerProjection': 'presentation',
     'server.match.CompactCoachTranscript': 'presentation',
     'server.match.CompactRetainedConcession': 'match application',
