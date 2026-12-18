@@ -12,6 +12,11 @@ checks byte-for-byte reserialization and transformation. The browser
 match-log test checks both orders with armour 5 + 5 = 10 and injury 1 + 6 = 7.
 No wire fields, rules, comparator or UI code changed.
 
+After integrating #801, native shard 1 runs the regression tests by default.
+The original opt-in measurement is now `ReportModifierOrderMeasurementTest`.
+It observed one order in 100 samples for each group, with Armour A before
+Armour B, Mighty Blow before Thick Skull and Casualty A before Casualty B.
+
 ## Seed 43
 
 The checkout at `120fe64ee` predates the comparison harness. For this check,
@@ -28,6 +33,10 @@ Temurin 21.0.11 JVMs. No difference appeared through full time (1–1).
 All three produced 1,165 requests, 1,120 records, 3,103 native outcomes,
 35 keyframes and 353 rolls, with the same row SHA-256
 `afbbc8682b69edb90cbdd60e492c05d21c818c3dc297213f1ca4d35ad2841e23`.
+
+After integrating `68a9255c3`, the checkout's own comparison driver and
+compiled tests reproduced that digest in all three modes with default JVM
+hashing. The historical fixtures below reproduced both history boundaries.
 
 ## Historical compatibility
 

@@ -14,6 +14,7 @@
     <packaging>jar</packaging>
 
     <properties>
+        <byte-buddy.version>1.17.7</byte-buddy.version>
         <jetty.version>12.1.13</jetty.version>
         <maven.compiler.release>21</maven.compiler.release>
     </properties>
@@ -155,6 +156,18 @@
         <dependency>
             <groupId>org.mockito</groupId>
             <artifactId>${mockito.artifact}</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>net.bytebuddy</groupId>
+            <artifactId>byte-buddy</artifactId>
+            <version>${byte-buddy.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>net.bytebuddy</groupId>
+            <artifactId>byte-buddy-agent</artifactId>
+            <version>${byte-buddy.version}</version>
+            <scope>test</scope>
         </dependency>
     </dependencies>
     <profiles>
