@@ -42,8 +42,8 @@ inform the pending strategy decision.
   every area.
 - [Commands and selectors](engine-rules-coverage.md#reproduce-the-measurement)
   describe how to reconcile the [inventory](engine-rules-coverage.md#inventory-reconciliation)
-  and count probes. Only the report, its index and a local counting diagnostic
-  with fixture tests changed. Gameplay, CI and the parity driver are unchanged.
+  and count probes. The [browser verification follow-up](#browser-verification-follow-up)
+  changes one test's timing. Gameplay, CI and the parity driver are unchanged.
 
 ## Local verification
 
@@ -113,3 +113,20 @@ restrictions. Seven Node tooling tests also failed on both revisions where
 Windows denied Bash startup or file links. No isolated MariaDB target or
 retained private checkpoint was available. The assessment gives no credit
 for those contracts.
+
+## Browser verification follow-up
+
+At `8e4da7453`, [interaction shard 1](https://github.com/the-grognard-codes/moles-under-the-pitch/actions/runs/50196918642/job/154808669465)
+exited with code 1. The public annotation did not identify a suite. Locally,
+the same shard failed at the [Sidestep clearance check](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8edb18cf5f7c2dca028015c3f0b9aadf0f0133c9/browser-client/test/skill-prompts-ui.mjs#L205-L225)
+on both that head and `8edb18cf5`. At 390 × 844, the old prompt still fit
+inside the viewport while the camera changed. Its pointer was about eight
+pixels above the player's new center. The overlap cleared when placement
+updated.
+
+The [test](../../browser-client/test/skill-prompts-ui.mjs) now waits for the
+pointer to reach the center of the combined marker and sprite bounds before
+checking clearance. Five consecutive runs passed. Forcing the prompt over
+the player after placement still failed the overlap assertion. All 24 suites
+in shard 1 passed. The browser gate accepted all 89 suites after rerunning
+shard 4 for a Hail Mary replay timeout.
