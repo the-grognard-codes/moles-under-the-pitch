@@ -651,6 +651,32 @@ try {
   assert.equal(await splash('turnover').evaluate(node => node.scrollWidth <= node.clientWidth), true);
   assert.ok((await splash('turnover').boundingBox()).y >= 0, 'Tall content starts within the scrollable overlay');
   await finishTimed(3000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const split of [false, true]) {
+    await reset();
+    const baseline = record(0);
+    baseline.state.homeRerolls = 1;
+    const roll = record(1);
+    roll.state.homeRerolls = 1;
+    roll.native = [rollSync(facts.find(fact => fact.code === 'BRILLIANT_COACHING'))];
+    const result = split ? record(2) : roll;
+    result.state.homeRerolls = 2;
+    result.native.push({ commandNr: 22, reportList: { reports: [{ reportId: 'dodgySnackRoll', roll: 5 }] } });
+    const rerolls = page.locator('.live-resources.home .reroll b');
+    await publish({ hosted: true, view: baseline.state, records: [baseline] });
+    await rerolls.waitFor({ state: 'attached' });
+    await publish({ hosted: true, view: roll.state, records: [baseline, roll] });
+    await page.locator('.match-command-bar').waitFor({ state: 'detached' });
+    await page.clock.runFor(1820);
+    await splash('kickoff').waitFor();
+    if (split) await publish({ hosted: true, view: result.state, records: [baseline, roll, result] });
+    assert.equal(await rerolls.textContent(), '1');
+    await afterCard();
+    await page.clock.runFor(500);
+    assert.equal(await rerolls.textContent(), '1', 'Follow-up dice precede the scoreboard update');
+    await page.clock.runFor(500);
+    await rerolls.filter({ hasText: '2' }).waitFor({ state: 'attached' });
+  }
   assert.deepEqual(errors, []);
   console.log('PASS match announcements: animation, reading/fade/gap, fixed timing, choices after splashes, score timing, catch-up, replay and recovery');
 } finally { await browser.close(); await server.close(); }

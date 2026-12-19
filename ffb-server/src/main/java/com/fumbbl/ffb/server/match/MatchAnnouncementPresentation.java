@@ -149,6 +149,13 @@ final class MatchAnnouncementPresentation {
         if (identity.equals(lastTurn)) return;
         lastTurn = identity;
         if (pendingKickoff != null) {
+            // Older checkpoints omitted the separate fact when weather stayed unchanged.
+            Weather weather = game.getFieldModel().getWeather();
+            if (deferredWeather == null && rules.isChangingWeather(pendingKickoff.getString("code", ""))
+                && weather != null && weather != Weather.INTRO) {
+                pendingKickoff.set("weather", new JsonObject().add("code", weather.name())
+                    .add("headline", weather.getName()).add("reason", rules.weatherReminder(weather)));
+            }
             pending.add(pendingKickoff);
             pendingKickoff = null;
         }

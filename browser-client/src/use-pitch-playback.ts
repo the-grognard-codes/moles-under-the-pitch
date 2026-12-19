@@ -78,7 +78,8 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
   const announcementExitComplete = useRef<(() => void) | null>(null);
   const resumeAfterCards = useRef<(() => void) | null>(null);
   const changingWeather = useRef(false);
-  const [kickoffPending, setKickoffPending] = useState(false);
+  const [kickoffThrough, setKickoffThrough] = useState(-1);
+  const kickoffPending = pitchView.revision < kickoffThrough && pitchView.revision < view.revision;
   const announced = useRef(new Set<string>());
   const presented = useRef(initial), received = useRef(initial), latest = useRef(view);
   // Observation only: the revision whose first beat is being committed can be
@@ -124,7 +125,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     announcementQueue.current = [];
     resumeAfterCards.current = null;
     changingWeather.current = false;
-    setKickoffPending(false);
+    setKickoffThrough(-1);
     canChainAnnouncement.current = false;
     pendingAnnouncement.current = null; setAnnouncement(null);
     announcementExitComplete.current = null;
@@ -318,7 +319,10 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     multipleReveals.current.update(record.state);
     const inheritedGate = failedRerollGate({ ...record, native: [] }, records);
     let beats = playbackBeats(record, presented.current.ball, inheritedGate, changingWeather.current);
-    setKickoffPending(beats.some(beat => beat.kind === 'announcement' && beat.barrier));
+    // Effects can arrive in the next revision, even after the card has exited.
+    // Keep the live HUD on the presented state until that revision finishes.
+    if (beats.some(beat => beat.kind === 'announcement' && beat.barrier))
+      setKickoffThrough(record.revision + 1);
     if (prediction) {
       const remaining = remainingConfirmedBeats(beats, prediction.shown);
       provisional.current = null;
@@ -363,7 +367,6 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
       const visible = scoreBeforeQueuedTouchdown(final);
       presented.current = visible; setPitchView(visible);
       completed.current = record.revision;
-      setKickoffPending(false);
       running.current = false; timer.current = null;
       setActive(completed.current < latest.current.revision);
       clearMovement();

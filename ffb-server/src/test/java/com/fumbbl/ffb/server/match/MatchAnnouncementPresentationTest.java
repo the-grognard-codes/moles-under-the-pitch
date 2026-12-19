@@ -959,6 +959,14 @@ class MatchAnnouncementPresentationTest {
         restored.restore(restored.checkpoint());
         restored.playable(game);
         assertTrue(restored.checkpoint().get("pending").asArray().isEmpty());
+
+        restored.restore(legacy.set("deferredWeather", JsonValue.NULL));
+        restored.playable(game);
+        JsonObject unchanged = new JsonObject().add("commandNr", 3);
+        restored.decorate(List.of(unchanged));
+        List<JsonObject> recovered = events(new JsonArray().add(unchanged));
+        assertEquals(List.of("kickoff", "turnStart"), recovered.stream().map(e -> e.getString("kind", null)).toList());
+        assertEquals(Weather.NICE.getName(), recovered.getFirst().get("weather").asObject().getString("headline", null));
     }
 
     @Test void compactCheckpointRetainsTheLastAnnouncementBoundary() throws Exception {
