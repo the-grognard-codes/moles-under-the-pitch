@@ -34,7 +34,7 @@ export function HostedResult({ matchId, result, event, index, pending, connected
   const [skipAnimations, setSkipAnimations] = useState(true);
   const [seekInput, setSeekInput] = useState('1');
   const [replayBusy, setReplayBusy] = useState(false);
-  const [displayRevision, setDisplayRevision] = useState<number | null>(null);
+  const [presented, setPresented] = useState<ReplayEvent['state'] | null>(null);
   const [seekRequest, setSeekRequest] = useState({ revision: -1, serial: 0 });
   const seek = (revision: number) => {
     setSeekRequest(previous => ({ revision, serial: previous.serial + 1 }));
@@ -42,7 +42,7 @@ export function HostedResult({ matchId, result, event, index, pending, connected
   };
   useEffect(() => { if (index !== null) setSeekInput(String(index + 1)); }, [index]);
   useEffect(() => { if (!connected || error) setPlaying(false); }, [connected, error]);
-  useEffect(() => { if (!event) { setReplayBusy(false); setDisplayRevision(null); } }, [event]);
+  useEffect(() => { if (!event) { setReplayBusy(false); setPresented(null); } }, [event]);
   useEffect(() => {
     if (!playing || !ready || replayBusy || !result || index === null) return;
     if (index >= result.eventCount - 1) { setPlaying(false); return; }
@@ -67,7 +67,8 @@ export function HostedResult({ matchId, result, event, index, pending, connected
     }
     return stops;
   }, [history, logRecords]);
-  const shownRevision = skipAnimations ? event?.revision ?? -1 : displayRevision ?? event?.revision ?? -1;
+  const shown = !skipAnimations && presented?.matchId === event?.state.matchId ? presented : event?.state;
+  const shownRevision = shown?.revision ?? -1;
   const names = event?.state ?? logRecords[0]?.state ?? { homeTeamName: history?.homeName, awayTeamName: history?.awayName };
   const visibleRecords = logRecords.filter(record => record.revision <= shownRevision);
   const logRange = onLogPage && shownRevision >= 0 && visibleRecords.length ? {
@@ -107,13 +108,13 @@ export function HostedResult({ matchId, result, event, index, pending, connected
         </select></label>
         <label className="replay-skip"><input type="checkbox" checked={skipAnimations} onChange={choice => setSkipAnimations(choice.target.checked)}/> Skip animations</label>
       </div>
-      {event ? <section aria-label="Replay event"><h2>Event {event.revision + 1} of {result.eventCount}: {event.kind}</h2>
-        <p>Half {event.state.half} · Drive {event.state.drive} · {matchTeamName(event.state, 'home')} turn {event.state.homeTurn} · {matchTeamName(event.state, 'away')} turn {event.state.awayTurn} · {event.state.weather}</p>
-        <div className="replay-menu"><GameMenu view={{ ...event.state, callerRole: 'spectator' }} replay connected={connected} pending={pending}
+      {event && shown ? <section aria-label="Replay event"><h2>Event {event.revision + 1} of {result.eventCount}: {event.kind}</h2>
+        <p>Half {shown.half} · Drive {shown.drive} · {matchTeamName(shown, 'home')} turn {shown.homeTurn} · {matchTeamName(shown, 'away')} turn {shown.awayTurn} · {shown.weather}</p>
+        <div className="replay-menu"><GameMenu view={{ ...shown, callerRole: 'spectator' }} replay connected={connected} pending={pending}
           mutate={() => {}} records={visibleRecords} logLoading={logLoading} logUnavailable={logUnavailable} logRange={logRange}/></div>
         <ReplayBoard event={event} records={playbackRecords ?? logRecords} skipAnimations={skipAnimations} speed={speed}
           snapshotKey={seekRequest.revision === event.revision ? seekRequest.serial : undefined}
-          interactionBlocked={!ready} onBusy={setReplayBusy} onRevision={setDisplayRevision}/>
+          interactionBlocked={!ready} onBusy={setReplayBusy} onPresented={setPresented}/>
       </section> : <p>Choose First or Last to view the recorded pitch.</p>}
       <MatchHistory matchId={matchId} records={visibleRecords} logLoading={logLoading} logUnavailable={logUnavailable} logRange={logRange}
         homeTeamName={matchTeamName(names, 'home')} awayTeamName={matchTeamName(names, 'away')}
@@ -123,11 +124,11 @@ export function HostedResult({ matchId, result, event, index, pending, connected
   </section>;
 }
 
-function ReplayBoardContent({ event, records, skipAnimations, speed, snapshotKey, interactionBlocked, onBusy, onRevision }: {
+function ReplayBoardContent({ event, records, skipAnimations, speed, snapshotKey, interactionBlocked, onBusy, onPresented }: {
   event: ReplayEvent; records: TranscriptRecord[]; skipAnimations: boolean; speed: number;
   snapshotKey?: number;
   interactionBlocked: boolean;
-  onBusy: (busy: boolean) => void; onRevision: (revision: number) => void;
+  onBusy: (busy: boolean) => void; onPresented: (view: ReplayEvent['state']) => void;
 }) {
   const { pitchView, presentationRevision, playbackActive, diceMoment, diceSnapshot, movement,
     splash } = usePitchPlayback(event.state, records, !skipAnimations, speed, 'replay', null, snapshotKey);
@@ -137,7 +138,7 @@ function ReplayBoardContent({ event, records, skipAnimations, speed, snapshotKey
   const focusPlayer = useCallback((id: string) => setHover({ id }), []);
   const hoveredPlayer = hover ? pitchView.players.find(player => player.id === hover.id) : null;
   useEffect(clearHover, [pitchView.revision, clearHover]);
-  useEffect(() => { onBusy(playbackActive); onRevision(pitchView.revision); }, [playbackActive, pitchView.revision]);
+  useEffect(() => { onBusy(playbackActive); onPresented(pitchView); }, [playbackActive, pitchView, onBusy, onPresented]);
   const record = records.find(record => record.revision === pitchView.revision);
   const moments = record ? recordDice(record) : [];
   // New polyhedra belong to the main pitch. Keep the compact summary's existing artwork.

@@ -155,9 +155,11 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
   useEffect(() => () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); }, []);
   const [x, setX] = useState(0); const [y, setY] = useState(0);
   const { pitchView, presentationRevision, provisionalActive, playbackActive, diceMoment, diceSnapshot, synchronizing, movement, beginProvisional,
-    splash, announcement, announcementExiting, touchdownPending } =
+    splash, announcement, announcementExiting, touchdownPending, kickoffPending } =
     usePitchPlayback(view, playbackRecords, hosted && connected && !playbackUnavailable, 1, 'live', requestPending, undefined, playbackBaseline);
   useDiagnosticPresentation(view.revision, pitchView.revision, playbackActive, synchronizing, !!announcement, !!requestPending, 'live', 1, view.matchId, presentationRevision, provisionalActive);
+  const display = kickoffPending ? pitchView : view;
+  const visibleLog = kickoffPending ? logRecords.filter(record => record.revision <= pitchView.revision) : logRecords;
   const pending = requestPending || (playbackActive ? 'playback' : null);
   const displayedRevision = useRef(view.revision);
   useLayoutEffect(() => {
@@ -208,7 +210,7 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
     measure();
     const observer = new ResizeObserver(measure); observer.observe(bar);
     return () => observer.disconnect();
-  }, [onTheBallMovement]);
+  }, [onTheBallMovement, kickoffPending]);
   const kickoff = hosted ? kickoffDraft(view, kickoffIds) : null;
   const kickoffMovement = !kickoff && ['QUICK_SNAP', 'HIGH_KICK', 'SOLID_DEFENCE'].includes(view.turnMode);
   // The authoritative endpoint must also have finished local playback. Draft
@@ -1043,11 +1045,11 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
       else { setRouteMode(false); updateWaypoints([]); setSmartIntent(null); }
     }
   }}>
-      <h2>{view.phase.replaceAll('_', ' ').toLowerCase()}</h2>
+      <h2>{display.phase.replaceAll('_', ' ').toLowerCase()}</h2>
       {synchronizing && <p className="setup-feedback" role="status">Synchronizing match…</p>}
       <p aria-label="Coach labels">{view.callerRole === 'spectator' ? `${matchTeamName(view, 'home')} / ${matchTeamName(view, 'away')}` : view.callerRole === 'home' ? `${matchTeamName(view, 'home')}: You / ${matchTeamName(view, 'away')}: Opponent` : `${matchTeamName(view, 'home')}: Opponent / ${matchTeamName(view, 'away')}: You`}</p>
-      {hosted && <LiveMatchScoreboard view={{ ...view, homeScore: pitchView.homeScore, awayScore: pitchView.awayScore,
-        driveTracker: touchdownPending ? undefined : pitchView.driveTracker }} endTurn={showEndTurn ? { onClick: useEndTurn, disabled: !canChoose } : undefined}/>}
+      {hosted && <LiveMatchScoreboard view={{ ...display, homeScore: pitchView.homeScore, awayScore: pitchView.awayScore,
+        driveTracker: touchdownPending ? undefined : pitchView.driveTracker }} endTurn={!kickoffPending && showEndTurn ? { onClick: useEndTurn, disabled: !canChoose } : undefined}/>}
       {hosted && gameStep && <div className="match-game-step" role="status" aria-label="Current game step" aria-live="polite">
         <strong>{gameStep.title}</strong><span>{gameStep.instruction}</span>{gameStep.progress && <small>{gameStep.progress}</small>}
       </div>}
@@ -1056,7 +1058,7 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
         players={view.players} activeX={view.players.find(player => player.id === view.activePlayerId)?.x ?? null}
         onChoice={optionId => { const prompt = view.prompt; if (canChoose && prompt?.actor === view.callerRole && prompt.options.some(option => option === optionId)) mutate('choice', { promptId: prompt.id, optionId }); }}
         onAction={id => { if (canChoose && availableActions.some(action => action.id === id)) mutate('action', { actionId: id }); }}/>}
-      {hosted && showConfirmation && !(decision && isRectangularDecision(decision)) && <div className="confirmation-row"
+      {hosted && !kickoffPending && showConfirmation && !(decision && isRectangularDecision(decision)) && <div className="confirmation-row"
         style={onTheBallMovement ? { bottom: `calc(var(--command-bar-bottom) + ${reactionBarHeight}px + 8px)` } : undefined}>
         {view.phase === 'PLAY' && !kickoff && <div className="command-preview">{specialMode === 'punt' && pinnedAction ? <span>{routeMode ? 'Confirm moves along the path, then punts in the selected direction.' : 'Confirm punts in the selected direction.'}</span> : jumpMode ? <span role="status">Choose a jump landing square or cancel Jump.</span> : (routeMode || confirmEndTurn || pinnedAction) && <span>{routeMode ? pathReady ? movementIntent?.kind === 'blitz' ? 'Confirm moves and blocks.'
           : movementIntent?.kind === 'foul' ? 'Confirm moves and fouls.'
@@ -1075,7 +1077,7 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
         {view.phase === 'SETUP' && !playbackActive && <SavedFormationButtons formations={view.savedFormations} disabled={!maySetup || view.setupAdjustmentsExhausted === true}
           select={index => { setPlayerId(''); mutate('formation', { formationIndex: index }); }} />}
       </div>}
-      {hosted && <div ref={commandBar} className="match-command-bar" aria-label="Current decision">
+      {hosted && !kickoffPending && <div ref={commandBar} className="match-command-bar" aria-label="Current decision">
         {view.reaction ? !decision && !playbackActive ? <div className={`reaction-status${onTheBallMovement ? ' on-the-ball-movement' : ''}`} role="status">
           {!onTheBallMovement && <><strong>{view.reaction.title}</strong>{view.reaction.detail && <p>{view.reaction.detail}</p>}</>}
           {onTheBallMovement ? <>
@@ -1142,10 +1144,10 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
       </div>}
       {!hosted && view.phase === 'FULL_TIME' && <p>Match finished. {results && <a href={resultUrl ?? `/results?matchId=${encodeURIComponent(view.matchId)}`}>Open final result and replay</a>}</p>}
       {!hosted && connected && view.actor !== view.callerRole && view.phase !== 'FULL_TIME' && <p>Waiting for the other participant. Their decision will appear here when resolved.</p>}
-      <p data-testid="setup-status" className={hosted ? 'match-technical-status' : undefined}>Revision {view.revision} · you are {view.callerRole === 'spectator' ? 'spectator' : matchTeamName(view, view.callerRole)} · decision owner {matchTeamName(view, view.actor)} · half {view.half}, drive {view.drive} · turns {matchTeamName(view, 'home')} {view.homeTurn}, {matchTeamName(view, 'away')} {view.awayTurn} · score {matchTeamName(view, 'home')} {view.homeScore}, {matchTeamName(view, 'away')} {view.awayScore} · turn {view.turn} ({view.turnMode}) · weather {view.weather} · rerolls {matchTeamName(view, 'home')} {view.homeRerolls}, {matchTeamName(view, 'away')} {view.awayRerolls}</p>
+      <p data-testid="setup-status" className={hosted ? 'match-technical-status' : undefined}>Revision {display.revision} · you are {display.callerRole === 'spectator' ? 'spectator' : matchTeamName(display, display.callerRole)} · decision owner {matchTeamName(display, display.actor)} · half {display.half}, drive {display.drive} · turns {matchTeamName(display, 'home')} {display.homeTurn}, {matchTeamName(display, 'away')} {display.awayTurn} · score {matchTeamName(display, 'home')} {display.homeScore}, {matchTeamName(display, 'away')} {display.awayScore} · turn {display.turn} ({display.turnMode}) · weather {display.weather} · rerolls {matchTeamName(display, 'home')} {display.homeRerolls}, {matchTeamName(display, 'away')} {display.awayRerolls}</p>
       {!hosted && <p>Ball {view.ball ? `${view.ball.x}, ${view.ball.y}` : 'off pitch'} · active player {view.activePlayerId ?? 'none'}</p>}
       {hosted && <><div className="match-layout"><div className="match-board">
-      <LivePitch view={pitchView} selectedId={kickoff && !kickoff.selected.includes(playerId) ? '' : playerId} selectedIds={kickoff?.selected ?? []}
+      <LivePitch view={pitchView} selectedId={kickoffPending || kickoff && !kickoff.selected.includes(playerId) ? '' : playerId} selectedIds={kickoffPending ? [] : kickoff?.selected ?? []}
         movement={movement}
         splash={splash}
         interactionBlocked={!connected || !!pending || playBlocked}
@@ -1181,17 +1183,17 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
         }}
         draggableIds={draggableIds} draggingPlayerId={draggingPlayerId} onStartDrag={setDraggingPlayerId} onEndDrag={() => setDraggingPlayerId('')}
         onDropPlayer={dropPlayer} onSelectPlayer={selectPlayer} onFocusPlayer={focusPlayer} onBlurPlayer={blurPlayer} onSquare={selectSquare} readOnly={playbackActive} playback={playbackActive}/>
-      </div><LiveDugouts players={view.players} homeName={view.homeTeamName} awayName={view.awayTeamName} onSelect={selectPlayer} onFocusPlayer={focusPlayer} onBlurPlayer={blurPlayer}
+      </div><LiveDugouts players={display.players} homeName={view.homeTeamName} awayName={view.awayTeamName} onSelect={selectPlayer} onFocusPlayer={focusPlayer} onBlurPlayer={blurPlayer}
         draggableIds={draggableIds} draggingPlayerId={draggingPlayerId} onStartDrag={setDraggingPlayerId} onEndDrag={() => setDraggingPlayerId('')} reserveDropIds={reserveDropIds} onDropReserve={dropReserve}/><aside className="match-side" aria-label="Match decisions and players">
         {matchControls?.error && <p role="alert">{matchControls.error}</p>}
         {abandoned && <p role="alert">This match was abandoned and can no longer be resumed.</p>}
-        <MatchHistory overlay stacked matchId={view.matchId} records={logRecords} logRange={logRange} logLoading={logLoading} logUnavailable={logUnavailable}
+        <MatchHistory overlay stacked matchId={view.matchId} records={visibleLog} logRange={logRange} logLoading={logLoading} logUnavailable={logUnavailable}
           homeTeamName={view.homeTeamName} awayTeamName={view.awayTeamName}
           messages={chatMessages} chatRange={chatRange} chatLoading={chatLoading} chatUnavailable={chatUnavailable} retryChat={retryChat}
           connected={connected} sending={chatSending} canSend={view.phase !== 'FULL_TIME'} onSend={sendChat}
           sendError={chatSendError} sent={chatSent}/>
           {debugAvailable && <button type="button" className="match-debug-toggle" aria-expanded={debugOpen} aria-controls="match-debug" onClick={() => setDebugOpen(!debugOpen)}>Debug</button>}
-        <div className="match-menu-triggers"><div ref={setCameraButtonsHost}/><GameMenu view={view} connected={connected} pending={!!pending} mutate={mutate} records={logRecords} logRange={logRange} logLoading={logLoading} logUnavailable={logUnavailable}
+        <div className="match-menu-triggers"><div ref={setCameraButtonsHost}/><GameMenu view={display} connected={connected} pending={!!pending} mutate={mutate} records={visibleLog} logRange={logRange} logLoading={logLoading} logUnavailable={logUnavailable}
           computerSpeed={computerSpeed} skillUseControls={skillUseControls} interfaceControls={<>{matchControls && <div className="interface-window-controls">
             <button type="button" onClick={matchControls.toggleFullscreen}>{matchControls.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</button>
             <button type="button" onClick={matchControls.exitMatch}>Exit match</button></div>}<button type="button" aria-pressed={targetAssist} onClick={() => { setTargetAssist(!targetAssist); setSmartIntent(null); setActionId(''); }}>Target assist: {targetAssist ? 'on' : 'off'}</button>

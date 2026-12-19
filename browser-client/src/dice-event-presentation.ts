@@ -6,6 +6,7 @@ const events: Record<string, readonly [string, string]> = {
   dodgeRoll: ['Dodge', 'dodge'],
   goForItRoll: ['Rush', 'rush'],
   catchRoll: ['Catch', 'catch'],
+  kickoffResult: ['Kick-off', 'kick-direction'],
   weather: ['Weather', 'weather'],
   pickUpRoll: ['Pick up', 'pick-up'],
   jumpUpRoll: ['Jump Up', 'jump-up'],

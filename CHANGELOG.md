@@ -4,6 +4,10 @@
 
 - Live computer coaches wait for match announcements and pause between decisions. Human coaches can adjust their speed in Game Menu → Game Settings.
 
+- During animated replays, the header, Game Menu and match log now follow the action shown on the pitch.
+
+- Kick-off dice now fade before the event announcement. Choices and effects follow the card. Changing Weather shows its new sun, rain and snow emblem before a separate weather roll and condition, even when it stays the same.
+
 - Saved formations now require three players on the central line of scrimmage. Older formations automatically move players into position during setup.
 
 - New injury reports show roll modifiers in a consistent order by name. Replays keep the recorded order.

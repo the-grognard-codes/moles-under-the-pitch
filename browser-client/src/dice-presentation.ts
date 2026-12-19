@@ -15,7 +15,7 @@ export type DiceMoment = { label: string; faces: string[]; subjectId: string | n
   rollKey?: string; rollDuration?: number; revision?: number; uphill?: boolean; chooser?: 'home' | 'away'; rolls?: PresentedRoll[]; groups?: DiceRollGroup[];
   blockContext?: BlockContext | null; outcome?: DiceOutcome; emphasized?: boolean;
   static?: boolean; exiting?: boolean; rate?: number; presentation?: DiceEventPresentation;
-  reportId?: string; continuous?: boolean; rerolledIndexes?: number[]; defenderId?: string };
+  reportId?: string; kickoffRoll?: boolean; continuous?: boolean; rerolledIndexes?: number[]; defenderId?: string };
 
 export type DiceRollGroup = DiceMoment & { key: string };
 
@@ -224,10 +224,11 @@ function reportDiceValues(report: Record<string, unknown>, players: SetupPlayer[
     const rolls: PresentedRoll[] = report.rolls.map(value => ({ kind: 'd8', face: String(value), label: 'Ball scatter' }));
     return { label: 'Ball scatter', faces: rolls.map(roll => roll.face), rolls, subjectId, selected: null };
   }
-  const groupField = id === 'weather' ? 'weatherRoll' : id === 'throwIn' ? 'distanceRoll'
+  const groupField = id === 'kickoffResult' && Array.isArray(report.kickoffRoll) && report.kickoffRoll.length === 2
+    ? 'kickoffRoll' : id === 'weather' ? 'weatherRoll' : id === 'throwIn' ? 'distanceRoll'
     : id === 'tentaclesShadowingRoll' && Array.isArray(report.tentacleRoll) ? 'tentacleRoll' : null;
   if (groupField && Array.isArray(report[groupField])) {
-    const label = id === 'weather' ? 'Weather' : id === 'throwIn' ? 'Throw-in distance' : 'Reaction test';
+    const label = id === 'kickoffResult' ? 'Kick-off' : id === 'weather' ? 'Weather' : id === 'throwIn' ? 'Throw-in distance' : 'Reaction test';
     const rolls = numericRolls({ version: 1, dice: (report[groupField] as unknown[]).map(value => ({ sides: 6, value, label })) });
     return rolls ? { label, faces: rolls.map(roll => roll.face), rolls, subjectId, selected: null } : null;
   }

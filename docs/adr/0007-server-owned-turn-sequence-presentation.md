@@ -41,6 +41,8 @@ A phase describes what caused an outcome under the BB2025 rules. It is independe
 2. In normal live play, present TOUCHDOWN or TURNOVER before its cleanup dialogs, including when the event and offer arrive in one update. A voluntary end gets no turnover.
 3. Splash reading time, fade and gap are independent of live catch-up. Each kind has a fixed live reading time. Replay speed scales timing. Reduced motion changes only the effects. Cleanup choices wait through the final gap.
 4. Keep presenting queued moves and dice while a splash plays. A required choice does not discard that backlog. Reveal only the latest offer that is still valid, after the presentation that precedes it.
+
+   Exception: the kick-off event splash and the Changing Weather result splash are presentation barriers. The client starts each after its dice have faded and holds later outcomes until it has exited, then presents them in order. Holding never discards or reorders the backlog and never delays the server, a computer coach or another client.
 5. At drive start, settle setup, the kick-off event, free turns and touchback before START OF TURN. A kick-off `TurnMode.BLITZ` is not a player's Blitz action in a regular turn.
 6. An off-turn touchdown names the scorer's team, which may not be the previous actor. A last-turn touchdown and its cleanup come before any halftime or full-time presentation. These rules create no choice that the native rules would omit.
 
@@ -114,3 +116,7 @@ Revisit if the native tests expose a decision that fits no phase, format require
 - **Previously:** Viewers could close a card early or keep it open indefinitely.
 - **Why:** Fixed durations keep local pacing predictable without synchronizing browsers.
 - **Source:** [#648](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/648), maintainer decision of 2026-11-24.
+
+### 2026-12-18 — Kick-off event order
+
+- [#647](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/647) amends ordering rule 4 so that coaches see the event before its consequences. Previously, playback could show those outcomes behind the card.

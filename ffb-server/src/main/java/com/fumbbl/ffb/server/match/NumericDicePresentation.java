@@ -20,6 +20,8 @@ final class NumericDicePresentation {
                 group(dice, report.get("casualtyRoll"), sides, "Casualty");
                 group(dice, report.get("casualtyRollDecay"), sides, "Decay casualty");
             }
+        } else if ("kickoffResult".equals(id)) {
+            group(dice, report.get("kickoffRoll"), new int[] {6, 6}, "Kick-off");
         } else if ("kickoffScatter".equals(id)) {
             int distanceSides = report.getInt("scatterDistanceSides", 0);
             boolean typedDistance = distanceSides == 3 || distanceSides == 6;

@@ -428,17 +428,127 @@ try {
   const facts = JSON.parse(readFileSync(new URL('./fixtures/match-splash-events.json', import.meta.url), 'utf8'));
   const changingWeather = facts.find(fact => fact.code === 'WEATHER_CHANGE');
   const rain = facts.find(fact => fact.code === 'POURING_RAIN');
-  const weatherKickoff = record(1, []);
+  const presented = name => page.locator('#announcement-state').getAttribute('data-' + name);
+  // The native fixture lists kick-off events in BB2025 roll order, from 2 through 12.
+  const eventDice = fact => {
+    const total = facts.filter(item => item.kind === 'kickoff').indexOf(fact) + 2;
+    const first = Math.floor(total / 2);
+    return [first, total - first];
+  };
+  const rollSync = (fact, dice = eventDice(fact)) => ({ commandNr: 11, reportList: { reports: [
+    { reportId: 'kickoffResult', kickoffRoll: dice }] }, matchAnnouncements: { version: 1, events: [fact] } });
+  const afterCard = async (rate = 1) => {
+    await page.clock.runFor(2300 / rate);
+    await page.locator('.match-splash-shade[data-exiting=true]').waitFor({ state: 'attached' });
+    await page.clock.runFor(550 / rate);
+  };
+  const reveal = async (kind, faces, rate = 1) => {
+    await page.locator('#announcement-state[data-dice="' + faces + '"]').waitFor({ state: 'attached' });
+    await page.clock.runFor(1820 / rate - 1);
+    assert.equal(await presented('dice'), faces);
+    assert.equal(await splash(kind).count(), 0);
+    await page.clock.runFor(1);
+    await splash(kind).waitFor();
+    assert.equal(await presented('dice'), '');
+  };
+  for (const fact of facts.filter(fact => fact.teamSpecific)) {
+    await reset();
+    const next = record(1);
+    next.state.actions = [{ id: 'kickoff-choice', label: 'Choose', kind: 'kickoffChoice', actor: fact.team }];
+    next.native = [rollSync(fact)];
+    await publish({ view: next.state, records: [start, next] });
+    await reveal('kickoff', eventDice(fact).join(''));
+    assert.equal(await splash('kickoff').locator('.match-splash-team').textContent(), next.state[fact.team + 'TeamName']);
+    assert.equal(await page.locator('#required-choice').count(), 0);
+    await afterCard();
+    await page.locator('#required-choice').waitFor();
+  }
+  for (const code of ['TIME_OUT', 'BRILLIANT_COACHING', 'DODGY_SNACK', 'PITCH_INVASION', 'GET_THE_REF']) {
+    await reset();
+    const next = record(1);
+    const result = record(2);
+    result.state.turn++;
+    result.state.homeRerolls++;
+    result.state.homeResources = { ...initial.homeResources, bribes: 1 };
+    result.state.players = initial.players.map((player, i) => i ? player : { ...player, state: 'Stunned' });
+    const fact = facts.find(fact => fact.code === code);
+    next.native = [rollSync(fact)];
+    result.native = [{ commandNr: 21, reportList: { reports: [{ reportId: 'dodgySnackRoll', roll: 5 }] },
+      modelChangeList: { modelChangeArray: [{ modelChangeId: 'fieldModelSetPlayerState',
+        modelChangeKey: initial.players[0].id, modelChangeValue: 4 }] } }];
+    await publish({ view: next.state, records: [start, next] });
+    await reveal('kickoff', eventDice(fact).join(''));
+    await publish({ view: result.state, records: [start, next, result] });
+    assert.equal(await presented('turn'), String(initial.turn));
+    assert.equal(await presented('rerolls'), String(initial.homeRerolls));
+    assert.equal(await presented('player'), initial.players[0].state);
+    assert.equal(await presented('dice'), '');
+    await afterCard();
+    await page.locator('#announcement-state[data-dice="5"]').waitFor({ state: 'attached' });
+    await page.clock.runFor(1000);
+    await page.clock.runFor(16);
+    await active(false);
+    assert.equal(await presented('turn'), String(result.state.turn));
+    assert.equal(await presented('rerolls'), String(result.state.homeRerolls));
+    assert.equal(await presented('bribes'), '1');
+    assert.equal(await presented('player'), 'Stunned');
+  }
+  // A fixed event has no dice. A backlog can accelerate native beats only.
+  await reset();
+  const fixed = record(1);
+  fixed.native = [rollSync(facts.find(fact => fact.code === 'CHARGE'), [])];
+  const kickoffBacklog = [start, fixed, ...Array.from({ length: 8 }, (_, index) => record(index + 2))];
+  await publish({ view: kickoffBacklog.at(-1).state, records: kickoffBacklog });
+  await splash('kickoff').waitFor();
+  assert.equal(await presented('dice'), '');
+  assert.equal(await presented('revision'), '0');
+  await afterCard();
+  await active(false);
+  assert.equal(await presented('revision'), '9');
+
+  // Charge grants a free turn. Only the server's post-touchback fact starts the regular turn.
+  await reset();
+  const charge = record(1);
+  charge.native = [rollSync(facts.find(fact => fact.code === 'CHARGE'))];
+  charge.state.turnMode = 'BLITZ';
+  charge.state.actions = [{ id: 'end-event', kind: 'kickoffEvent', label: 'End Charge', actor: 'away' }];
+  await publish({ view: charge.state, records: [start, charge] });
+  await reveal('kickoff', '55');
+  await afterCard();
+  await page.locator('#required-choice').waitFor();
+  assert.equal(await splash('turnStart').count(), 0);
+  const touchback = record(2);
+  touchback.state.turnMode = 'TOUCHBACK';
+  touchback.state.actions = [{ id: 'receive', kind: 'touchback', label: 'Give ball', actor: 'home',
+    target: { playerId: initial.players[0].id } }];
+  await publish({ view: touchback.state, records: [start, charge, touchback] });
+  await page.locator('#announcement-state[data-revision="2"]').waitFor({ state: 'attached' });
+  await page.locator('#required-choice').waitFor();
+  assert.equal(await splash('turnStart').count(), 0);
+  const regular = record(3, [event('turnStart', 'home', 1)]);
+  await publish({ view: regular.state, records: [start, charge, touchback, regular] });
+  await splash('turnStart').waitFor();
+  assert.equal(await page.locator('#required-choice').count(), 0);
+  await finishTimed(1500);
+
+  const weatherKickoff = record(1);
   weatherKickoff.state.weather = rain.code;
-  weatherKickoff.native = [{ commandNr: 11, matchAnnouncements: { version: 1,
-    events: [changingWeather, rain, event('turnStart', 'away')] } }];
+  weatherKickoff.native = [rollSync(changingWeather),
+    { commandNr: 12, reportList: { reports: [{ reportId: 'weather', weatherRoll: [5, 6] }] },
+      matchAnnouncements: { version: 1, events: [rain] } },
+    { commandNr: 13, matchAnnouncements: { version: 1, events: [event('turnStart', 'away')] } }];
   await reset();
   await publish({ view: weatherKickoff.state, records: [start, weatherKickoff] });
-  await splash('kickoff').waitFor();
+  await reveal('kickoff', '44');
   assert.equal(await splash('kickoff').getByRole('heading').textContent(), 'CHANGING WEATHER');
-  assert.equal(await splash('kickoff').locator('.match-splash-weather-condition').textContent(), rain.headline);
-  assert.match(await splash('kickoff').locator('img').getAttribute('src'), /weather_rain\.png$/);
-  await finishChained(2300);
+  assert.equal(await splash('kickoff').locator('.match-splash-weather-condition').count(), 0);
+  assert.match(await splash('kickoff').locator('img').getAttribute('src'), /\/match-events\/kickoff-changing-weather\.png$/);
+  assert.equal(await presented('weather'), initial.weather);
+  await afterCard();
+  await reveal('weather', '56');
+  assert.match(await splash('weather').locator('img').getAttribute('src'), /weather_rain\.png$/);
+  assert.equal(await presented('weather'), initial.weather);
+  await afterCard();
   await splash('turnStart').waitFor({ timeout: 1500 });
   await finishTimed(1500);
 
@@ -449,9 +559,13 @@ try {
   await showKickoffs.uncheck();
   await page.keyboard.press('Escape');
   await publish({ view: weatherKickoff.state, records: [start, weatherKickoff] });
-  await splash('weather').waitFor(); // The standalone weather card still respects its own visibility setting.
+  await active(true);
+  await page.clock.runFor(1000); // Hidden kickoff adds no barrier.
+  assert.equal(await presented('dice'), '4456');
+  await page.clock.runFor(1820);
+  await splash('weather').waitFor();
   assert.equal(await splash('weather').getByRole('heading').textContent(), rain.headline.toUpperCase());
-  await finishChained(2300);
+  await afterCard();
   await splash('turnStart').waitFor();
   await finishTimed(1500);
   await page.getByRole('button', { name: 'Game Menu', exact: true }).click();
@@ -459,6 +573,36 @@ try {
   await showKickoffs.check();
   await page.keyboard.press('Escape');
 
+  for (const speed of [1, 2, 4]) {
+    await reset();
+    await page.emulateMedia({ reducedMotion: speed === 2 ? 'reduce' : 'no-preference' });
+    const nice = structuredClone(weatherKickoff);
+    nice.state.weather = 'NICE';
+    nice.state.callerRole = 'spectator';
+    nice.state.ball = { x: 13, y: 7 };
+    nice.native[1].matchAnnouncements.events = [facts.find(fact => fact.code === 'NICE')];
+    nice.native[1].reportList.reports[0].weatherRoll = [3, 4];
+    nice.native[2].commandNr = 14;
+    nice.native.splice(2, 0, { commandNr: 13, reportList: { reports: [
+      { reportId: 'scatterBall', directionArray: ['East', 'East', 'East'], rolls: [5, 5, 5] }] },
+      modelChangeList: { modelChangeArray: [{ modelChangeId: 'fieldModelSetBallCoordinate', modelChangeValue: [13, 7] }] } });
+    const before = { ...state(0), ball: { x: 10, y: 7 } };
+    await publish({ view: before, records: [start], enabled: false });
+    await page.locator('#announcement-state[data-ball="10"]').waitFor({ state: 'attached' });
+    await publish({ view: nice.state, records: [start, nice], mode: speed === 1 ? 'live' : 'replay', speed });
+    await reveal('kickoff', '44', speed);
+    await afterCard(speed);
+    await reveal('weather', '34', speed);
+    assert.equal(await presented('ball'), '10');
+    await afterCard(speed);
+    for (const x of [11, 12, 13]) {
+      await page.clock.runFor(1000 / speed);
+      await page.locator('#announcement-state[data-ball="' + x + '"]').waitFor({ state: 'attached' });
+      await page.clock.runFor(Math.ceil(250 / speed));
+    }
+    await splash('turnStart').waitFor();
+    await finishTimed(1500, speed);
+  }
   for (const fact of [...facts, { ...event('halfTime'), reason: 'Badgers 1 – 1 Giants' },
     { ...event('fullTime'), headline: 'END OF MATCH', code: 'WIN', reason: 'Badgers 1 – 0 Giants — Badgers wins' },
     { ...event('fullTime'), headline: 'MATCH CONCEDED', code: 'CONCEDED', reason: 'Badgers 1 – 0 Giants — Giants wins' }]) {
@@ -533,6 +677,32 @@ try {
   assert.equal(await splash('turnover').evaluate(node => node.scrollWidth <= node.clientWidth), true);
   assert.ok((await splash('turnover').boundingBox()).y >= 0, 'Tall content starts within the scrollable overlay');
   await finishTimed(3000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const split of [false, true]) {
+    await reset();
+    const baseline = record(0);
+    baseline.state.homeRerolls = 1;
+    const roll = record(1);
+    roll.state.homeRerolls = 1;
+    roll.native = [rollSync(facts.find(fact => fact.code === 'BRILLIANT_COACHING'))];
+    const result = split ? record(2) : roll;
+    result.state.homeRerolls = 2;
+    result.native.push({ commandNr: 22, reportList: { reports: [{ reportId: 'dodgySnackRoll', roll: 5 }] } });
+    const rerolls = page.locator('.live-resources.home .reroll b');
+    await publish({ hosted: true, view: baseline.state, records: [baseline] });
+    await rerolls.waitFor({ state: 'attached' });
+    await publish({ hosted: true, view: roll.state, records: [baseline, roll] });
+    await page.locator('.match-command-bar').waitFor({ state: 'detached' });
+    await page.clock.runFor(1820);
+    await splash('kickoff').waitFor();
+    if (split) await publish({ hosted: true, view: result.state, records: [baseline, roll, result] });
+    assert.equal(await rerolls.textContent(), '1');
+    await afterCard();
+    await page.clock.runFor(500);
+    assert.equal(await rerolls.textContent(), '1', 'Follow-up dice precede the scoreboard update');
+    await page.clock.runFor(500);
+    await rerolls.filter({ hasText: '2' }).waitFor({ state: 'attached' });
+  }
   assert.deepEqual(errors, []);
   console.log('PASS match announcements: animation, reading/fade/gap, fixed timing, choices after splashes, score timing, catch-up, replay and recovery');
 } finally { await browser.close(); await server.close(); }

@@ -36,7 +36,7 @@ export type PlaybackBeat = { kind: 'move'; move: ConfirmedMove; ballChanges?: Ba
   | { kind: 'ball'; ballChanges: BallChanges } | { kind: 'dice'; dice: DiceMoment }
   | { kind: 'block'; context: BlockContext | null }
   | { kind: 'player'; playerId: string; changes: Partial<SetupPlayer> }
-  | { kind: 'announcement'; announcement: MatchAnnouncement };
+  | { kind: 'announcement'; announcement: MatchAnnouncement; barrier?: boolean };
 
 /** Preserve native injury/removal resolution before a transition, without exposing the next setup snapshot. */
 export function withConfirmedPlayerChanges(view: SetupState, playerId: string, changes: Partial<SetupPlayer>): SetupState {
@@ -99,15 +99,26 @@ export function groupedPlaybackBeats(beats: PlaybackBeat[]): PlaybackBeat[] {
     ? diceRollGroups(beat.dice).map(dice => ({ kind: 'dice' as const, dice })) : [beat]);
 }
 
+/** Only an authoritative Changing Weather event makes the next weather card a barrier.
+ * Older recordings already include the condition on their kick-off card. */
+export function awaitsKickoffWeather(pending: boolean, event: MatchAnnouncement): boolean {
+  if (event.kind === 'kickoff') return event.code === 'WEATHER_CHANGE' && !event.weather;
+  return pending && event.kind !== 'weather' && event.kind !== 'turnStart';
+}
+
 /** The native sync stream is ordered by command number inside each durable decision. */
-export function playbackBeats(record: TranscriptRecord, initialBall?: { x: number; y: number } | null, retainedGate = false): PlaybackBeat[] {
+export function playbackBeats(record: TranscriptRecord, initialBall?: { x: number; y: number } | null, retainedGate = false, changingWeather = false): PlaybackBeat[] {
   const beats: PlaybackBeat[] = [];
   let previousDice: DiceMoment | null = null;
   let knownBall = initialBall;
   const known = new Set(record.state.players.map(player => player.id));
   let failedGate = retainedGate;
   for (const sync of record.native) {
-    const announcements = () => syncAnnouncements(record, sync).forEach(announcement => beats.push({ kind: 'announcement', announcement }));
+    const cards = syncAnnouncements(record, sync).map(announcement => {
+      const barrier = announcement.kind === 'kickoff' || (changingWeather && announcement.kind === 'weather');
+      changingWeather = awaitsKickoffWeather(changingWeather, announcement);
+      return { kind: 'announcement' as const, announcement, ...(barrier && { barrier }) };
+    });
     const hasBlock = Object.hasOwn(sync, 'blockContext');
     const context = hasBlock && sync.blockContext !== null ? decodeBlockContext(sync.blockContext, record.state.players) : null;
     if (hasBlock) beats.push({ kind: 'block', context });
@@ -121,6 +132,8 @@ export function playbackBeats(record: TranscriptRecord, initialBall?: { x: numbe
       else if (report.reportId === 'block' || report.reportId === 'blockReRoll' || report.reRolled === true) failedGate = false;
       const dice = reportedDice(value as Record<string, unknown>, record.state.players);
       if (dice) {
+        if (dice.reportId === 'kickoffResult' || (dice.reportId === 'weather' && cards.some(card => card.barrier)))
+          dice.kickoffRoll = true;
         // Reopening the block dialog repeats its full pool without rolling it.
         if (failedGate && dice.reportId === 'blockRoll') continue;
         // Native partial rerolls are followed by a full-pool decision report.
@@ -139,6 +152,10 @@ export function playbackBeats(record: TranscriptRecord, initialBall?: { x: numbe
         }
       }
     }
+    // Reveal kick-off results before any board mutations in the same sync.
+    const split = cards.reduce((end, card, index) => card.barrier ? index + 1 : end, 0);
+    beats.push(...cards.slice(0, split));
+    const announcements = () => beats.push(...cards.slice(split));
     const changes = (sync.modelChangeList as { modelChangeArray?: unknown[] } | undefined)?.modelChangeArray;
     if (!Array.isArray(changes)) { announcements(); continue; }
     const moves: ConfirmedMove[] = [], ballSteps: BallChanges[] = [];

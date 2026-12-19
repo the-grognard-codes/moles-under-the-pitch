@@ -12,14 +12,17 @@ import com.fumbbl.ffb.dialog.DialogSkillUseParameter;
 import com.fumbbl.ffb.factory.InducementTypeFactory;
 import com.fumbbl.ffb.inducement.Inducement;
 import com.fumbbl.ffb.kickoff.bb2025.KickoffResult;
+import com.fumbbl.ffb.kickoff.bb2025.KickoffResultMapping;
 import com.fumbbl.ffb.mechanics.PassResult;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.model.Team;
 import com.fumbbl.ffb.model.TurnData;
+import com.fumbbl.ffb.net.commands.ServerCommandModelSync;
 import com.fumbbl.ffb.option.GameOptionBoolean;
 import com.fumbbl.ffb.option.GameOptionId;
+import com.fumbbl.ffb.report.ReportKickoffResult;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.factory.SequenceGeneratorFactory;
 import com.fumbbl.ffb.server.step.StepId;
@@ -771,17 +774,35 @@ class MatchAnnouncementPresentationTest {
         assertEquals("A rules-triggered turnover ended the turn.", events.getFirst().getString("reason", null));
     }
 
-    @Test void everyKickoffWaitsForPlayableTurnAndSurvivesRecovery() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
-        fixture.advanceToTurn();
-        Game game = state(fixture.session).getGame();
+    @Test void everyKickoffIsRecordedBeforeRecoveryAndNeverRepeated() throws Exception {
+        Game game = new Game(null, null);
+        game.setHomePlaying(false);
+        game.getTurnDataAway().setTurnNr(1);
         JsonArray contracts = new JsonArray();
-        for (KickoffResult result : KickoffResult.values()) {
+        KickoffResultMapping table = new KickoffResultMapping();
+        for (int total = 2; total <= 12; total++) {
+            KickoffResult result = table.getResult(total);
             MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
             game.setTurnMode(TurnMode.KICKOFF);
             presentation.kickoff(game, result);
-            game.getFieldModel().setWeather(Weather.POURING_RAIN);
-            if (result == KickoffResult.WEATHER_CHANGE) presentation.weather(game);
+            ServerCommandModelSync command = new ServerCommandModelSync();
+            command.setCommandNr(1);
+            int first = Math.min(6, total - 1);
+            command.getReportList().add(new ReportKickoffResult(result, new int[] {first, total - first}));
+            presentation.observe(command);
+            JsonObject roll = command.toJsonValue();
+            JsonObject report = roll.get("reportList").asObject().get("reports").asArray().get(0).asObject();
+            assertEquals("kickoffResult", report.getString("reportId", null));
+            new NumericDicePresentation().decorate(report);
+            assertEquals(2, report.get("numericDice").asObject().get("dice").asArray().size());
+            JsonObject effects = new JsonObject().add("commandNr", 2);
+            presentation.decorate(List.of(roll, effects));
+            assertNull(effects.get("matchAnnouncements"));
+            List<JsonObject> kickoff = events(new JsonArray().add(roll));
+            assertEquals(1, kickoff.size());
+            assertEquals(result.getName(), kickoff.getFirst().getString("headline", null));
+            assertEquals(result.getDescription(), kickoff.getFirst().getString("reason", null));
+            contracts.add(kickoff.getFirst());
             for (TurnMode mode : new TurnMode[] {TurnMode.SETUP, TurnMode.KICKOFF, TurnMode.QUICK_SNAP, TurnMode.BLITZ}) {
                 game.setTurnMode(mode);
                 presentation.playable(game);
@@ -797,18 +818,13 @@ class MatchAnnouncementPresentationTest {
             JsonObject sync = new JsonObject().add("commandNr", 2);
             recovered.decorate(List.of(sync));
             List<JsonObject> actual = events(new JsonArray().add(sync));
-            assertEquals(result == KickoffResult.WEATHER_CHANGE
-                ? List.of("kickoff", "weather", "turnStart") : List.of("kickoff", "turnStart"),
-                actual.stream().map(e -> e.getString("kind", null)).toList());
-            assertEquals(result.getName(), actual.getFirst().getString("headline", null));
-            assertEquals(result.getDescription(), actual.getFirst().getString("reason", null));
-            contracts.add(actual.getFirst());
+            assertEquals(List.of("turnStart"), actual.stream().map(e -> e.getString("kind", null)).toList());
         }
         MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
         for (Weather weather : Weather.values()) {
             game.getFieldModel().setWeather(weather);
-            presentation.weather(game);
-            presentation.weather(game);
+            presentation.weather(game, false);
+            presentation.weather(game, false);
             JsonObject sync = new JsonObject().add("commandNr", 3);
             presentation.decorate(List.of(sync));
             List<JsonObject> actual = events(new JsonArray().add(sync));
@@ -823,6 +839,51 @@ class MatchAnnouncementPresentationTest {
         Path browserFixture = Path.of("../browser-client/test/fixtures/match-splash-events.json");
         assertEquals(contracts, JsonArray.readFrom(Files.readString(browserFixture)),
             "Refresh the committed browser fixture from ffb-server/target/match-splash-events.json");
+    }
+
+    @Test void everyNativeKickoffAnnouncesOnTheRollSync() throws Exception {
+        KickoffResultMapping table = new KickoffResultMapping();
+        for (int total = 2; total <= 12; total++) {
+            KickoffResult result = table.getResult(total);
+            var fixture = fixture();
+            GameState engine = state(fixture.session);
+            int firstDie = Math.min(6, total - 1);
+            int secondDie = total - firstDie;
+            List<Integer> kickRevisions = new ArrayList<>();
+            fixture.advanceToTurn("receive", view -> {
+                JsonArray actions = view.get("actions").asArray();
+                JsonObject first = actions.get(0).asObject();
+                if ("kickoff".equals(first.getString("kind", null))) {
+                    kickRevisions.add(view.getInt("revision", -1) + 1);
+                    forceGeneral(engine, 1, 1, firstDie, secondDie, 3, 4, 2, 2, 2);
+                    String target = "home".equals(first.getString("actor", null)) ? ":kick-19-7" : ":kick-6-7";
+                    for (JsonValue offered : actions)
+                        if (offered.asObject().getString("id", "").endsWith(target)) return offered.asObject();
+                }
+                for (JsonValue offered : actions) {
+                    String id = offered.asObject().getString("id", "");
+                    if (id.endsWith(":decline-event") || id.endsWith(":end-event")) return offered.asObject();
+                }
+                return first;
+            });
+            JsonArray outcomes = nativeOutcomes(fixture.session, kickRevisions.getFirst());
+            int kickoff = announcementIndex(outcomes, "kickoff");
+            assertTrue(kickoff >= 0, result.name());
+            JsonObject sync = outcomes.get(kickoff).asObject();
+            JsonArray reports = sync.get("reportList").asObject().get("reports").asArray();
+            assertEquals(1, reports.size());
+            assertEquals("kickoffResult", reports.get(0).asObject().getString("reportId", null));
+            assertEquals(result.name(), events(new JsonArray().add(sync)).getFirst().getString("code", null));
+            assertEquals(1, countEvents(fixture.session, "kickoff"));
+            if (result == KickoffResult.WEATHER_CHANGE) {
+                int weather = announcementIndex(outcomes, "weather");
+                assertTrue(weather > kickoff);
+                JsonArray weatherReports = outcomes.get(weather).asObject().get("reportList").asObject().get("reports").asArray();
+                assertEquals(1, weatherReports.size());
+                assertEquals("weather", weatherReports.get(0).asObject().getString("reportId", null));
+                assertTrue(outcomes.get(weather + 1).toString().contains("scatterBall"));
+            }
+        }
     }
 
     @Test void kickoffAttributionUsesTheKickingAndReceivingSides() throws Exception {
@@ -868,23 +929,44 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void unchangedKickoffWeatherStillCarriesTheEngineLabel() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
-        fixture.advanceToTurn();
-        Game game = state(fixture.session).getGame();
+        Game game = new Game(null, null);
+        game.setHomePlaying(false);
+        game.getTurnDataAway().setTurnNr(1);
         MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
         game.getFieldModel().setWeather(Weather.NICE);
-        presentation.weather(game);
+        presentation.weather(game, false);
         presentation.recorded();
         game.setTurnMode(TurnMode.KICKOFF);
         presentation.kickoff(game, KickoffResult.WEATHER_CHANGE);
-        presentation.weather(game);
+        presentation.weather(game, true);
         game.setTurnMode(TurnMode.REGULAR);
         presentation.playable(game);
         JsonObject sync = new JsonObject().add("commandNr", 1);
         presentation.decorate(List.of(sync));
         List<JsonObject> facts = events(new JsonArray().add(sync));
-        assertEquals(List.of("kickoff", "turnStart"), facts.stream().map(e -> e.getString("kind", null)).toList());
-        assertEquals(Weather.NICE.getName(), facts.getFirst().get("weather").asObject().getString("headline", null));
+        assertEquals(List.of("kickoff", "weather", "turnStart"), facts.stream().map(e -> e.getString("kind", null)).toList());
+        assertNull(facts.getFirst().get("weather"));
+        assertEquals(Weather.NICE.getName(), facts.get(1).getString("headline", null));
+
+        JsonObject legacy = new MatchAnnouncementPresentation().checkpoint()
+            .set("pendingKickoff", facts.getFirst()).set("deferredWeather", facts.get(1));
+        MatchAnnouncementPresentation restored = new MatchAnnouncementPresentation();
+        restored.restore(legacy);
+        restored.playable(game);
+        JsonObject resumed = new JsonObject().add("commandNr", 2);
+        restored.decorate(List.of(resumed));
+        assertEquals(facts, events(new JsonArray().add(resumed)));
+        restored.restore(restored.checkpoint());
+        restored.playable(game);
+        assertTrue(restored.checkpoint().get("pending").asArray().isEmpty());
+
+        restored.restore(legacy.set("deferredWeather", JsonValue.NULL));
+        restored.playable(game);
+        JsonObject unchanged = new JsonObject().add("commandNr", 3);
+        restored.decorate(List.of(unchanged));
+        List<JsonObject> recovered = events(new JsonArray().add(unchanged));
+        assertEquals(List.of("kickoff", "turnStart"), recovered.stream().map(e -> e.getString("kind", null)).toList());
+        assertEquals(Weather.NICE.getName(), recovered.getFirst().get("weather").asObject().getString("headline", null));
     }
 
     @Test void compactCheckpointRetainsTheLastAnnouncementBoundary() throws Exception {
