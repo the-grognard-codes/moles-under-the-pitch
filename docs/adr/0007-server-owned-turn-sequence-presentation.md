@@ -7,6 +7,8 @@ The server records phase and boundary markers with each accepted native outcome.
 
 ## Decision and boundaries
 
+The live computer coach schedules its own decisions in its worker process using the published presentation time, without waiting for a browser acknowledgement.
+
 ### Phase model
 
 A phase describes what caused an outcome under the BB2025 rules. It is independent of the browser's `phase` field and the engine's transient `TurnMode`.

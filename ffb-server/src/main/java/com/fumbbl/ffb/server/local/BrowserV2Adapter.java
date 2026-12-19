@@ -493,7 +493,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			}
 			String authorizationMatchId = switch (type) {
 				case SETUP -> setupMatchId;
-				case MATCH_RESULT -> request.getString("matchId", null);
+				case MATCH_RESULT, COMPUTER -> request.getString("matchId", null);
 				case PREPARED_MATCH -> switch (request.getString("operation", "")) {
 					case "activate", "load", "release" -> request.getString("matchId", null);
 					default -> null;
@@ -503,8 +503,9 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			principal = requirePlayerScope(connection, principal, authorizationMatchId);
 			request.set("version", 1); // Internal R2 contract remains version 1.
 			JsonObject response;
+			Double soakSpeed = null;
 			if (type == BrowserV2RequestType.COMPUTER) {
-				handleComputer(connection, request);
+				handleComputer(connection, principal, request);
 				return;
 			} else if (type == BrowserV2RequestType.SETUP) {
 				String id = request.get("matchId").asString();
@@ -563,6 +564,12 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					response = preparation.releaseAbandoned(principal.accountId(), id, requestId, disconnected);
 				} else if ("activate".equals(operation) || "load".equals(operation)) {
 					String role = playerRole(connection, principal, request.get("matchId").asString());
+					if ("activate".equals(operation) && request.get("soakSpeed") != null) {
+						if (!diagnosticsAllowed) throw new IllegalArgumentException();
+						soakSpeed = request.get("soakSpeed").asDouble();
+						if (soakSpeed != 0 && !new PresentationBudget().validSpeed(soakSpeed)) throw new IllegalArgumentException();
+						request.remove("soakSpeed");
+					}
 					response = "activate".equals(operation) ? setup.activate(role, request.toString())
 						: new MatchJson().handle(matches, role, request.toString());
 				} else response = preparation.handle(principal.accountId(), request);
@@ -585,6 +592,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				if (!"load".equals(request.getString("operation", ""))) preparationChanged(id, connection);
 				if ("activate".equals(request.getString("operation", "")) && !response.getBoolean("duplicate", false)
 					&& preparation.isComputerMatch(id)) {
+					if (soakSpeed != null) publisher.computerSpeed(id, soakSpeed);
 					dispatcher.advertise(id);
 				}
 			}
@@ -623,9 +631,28 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		}
 	}
 
-	private void handleComputer(BrowserConnection connection, JsonObject request) {
+	private void handleComputer(BrowserConnection connection, AuthenticatedPrincipal principal, JsonObject request) throws SQLException {
 		String operation = request.getString("operation", "");
 		String id = request.getString("requestId", null);
+		if ("speedStatus".equals(operation) || "speed".equals(operation)) {
+			String matchId = request.get("matchId").asString();
+			String role = playerRole(connection, principal, matchId);
+			String opponent = preparation.activeComputerRole(matchId);
+			boolean human = role != null && opponent != null && !opponent.equals(role);
+			if ("speedStatus".equals(operation)) {
+				fields(request, "version", "type", "operation", "requestId", "matchId");
+				send(connection, computerResponse(id, !human ? "SPEED_UNAVAILABLE"
+					: publisher.unpaced(matchId) ? "SPEED_UNPACED" : "SPEED_AVAILABLE"));
+				return;
+			}
+			fields(request, "version", "type", "operation", "requestId", "matchId", "speed");
+			if (!human || publisher.unpaced(matchId)) throw new MatchService.Failure("AUTHORIZATION");
+			double speed = request.get("speed").asDouble();
+			if (!new PresentationBudget().validSpeed(speed)) throw new IllegalArgumentException();
+			publisher.computerSpeed(matchId, speed);
+			send(connection, computerResponse(id, "ACCEPTED"));
+			return;
+		}
 		if (!"status".equals(operation)) throw new IllegalArgumentException();
 		fields(request, "version", "type", "operation", "requestId");
 		send(connection, computerResponse(id, dispatcher.connected() ? "READY" : "UNAVAILABLE"));
@@ -662,17 +689,25 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				throw new MatchService.Failure("NOT_FOUND");
 			}
 			request.set("version", 1);
+			boolean pacing = "load".equals(request.getString("operation", "")) && JsonValue.TRUE.equals(request.get("pacing"));
+			if (pacing) request.remove("pacing");
 			SetupApplication.HandleOutcome outcome = setup.handleComputerWithOutcome(role, request);
 			JsonObject response = outcome.response();
 			boolean supportsProbes = publisher.supportsComputerProbes(connection, matchId)
 				|| "load".equals(request.getString("operation", "")) && request.get("seenGeneration") != null;
 			if (!supportsProbes) response.remove("storageGeneration");
-			if ("ACCEPTED".equals(response.getString("code", ""))) publisher.enrollComputer(connection, matchId, supportsProbes);
+			LiveMatchTranscript transcript = publisher.transcript(matchId,
+				response.get("state") instanceof JsonObject state ? state : new JsonObject());
+			if ("ACCEPTED".equals(response.getString("code", ""))) {
+				publisher.enrollComputer(connection, matchId, supportsProbes);
+				if (pacing) publisher.enablePacing(connection);
+				publisher.addTiming(connection, matchId, response, transcript);
+			}
 			send(connection, response);
 			publisher.publishStopped(matchId, connection, response.getString("code", ""));
 			notifyComputerOfSetupOutcome(matchId, request, outcome, true);
 			if (outcome.staged()) publisher.publishPlacement(matchId, connection, outcome.placement());
-			if (outcome.publish()) publisher.publish(matchId, connection, response.get("state").asObject());
+			if (outcome.publish()) publisher.publish(matchId, connection, response.get("state").asObject(), transcript);
 		} else { fail(connection, id, "UNSUPPORTED_MESSAGE"); }
 	}
 
@@ -700,7 +735,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		}
 	}
 
-	private boolean isSuspended(JsonObject state) {
+	static boolean isSuspended(JsonObject state) {
 		JsonValue save = state.get("saveResume");
 		return save != null && save.isObject() && "SUSPENDED".equals(save.asObject().getString("status", null));
 	}
