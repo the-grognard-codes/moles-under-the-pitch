@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The training benchmark now runs Gobbo matches to full time and reports incomplete pairs as failures. Gobbo no longer repeatedly selects and deselects the same player during kick-off training.
+- The training benchmark now runs three full Gobbo pairs, shares a configurable 180-second budget between them and reports incomplete comparisons. Training Gobbo confirms kick-off selections as soon as allowed after one pick and skips optional positioning to avoid repeated toggles.
 
 - During animated replays, the header, Game Menu and match log now follow the action shown on the pitch.
 

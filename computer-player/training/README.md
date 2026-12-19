@@ -67,8 +67,8 @@ No additional Maven/npm dependency or production entry point is introduced.
 
 ## Resource controls
 
-The default is **low**, not an overnight run. Every runner invocation has a
-120-second wall-clock budget. `--profile low|balanced|high` chooses roughly
+The default is **low**. `run.mjs` defaults to a 120-second wall-clock
+budget. `--profile low|balanced|high` chooses roughly
 one-eighth, one-quarter, or one-half of logical cores, constrained by RAM.
 The run prints detected cores, total/free RAM, GPU name/VRAM/utilisation,
 contention, and its effective settings. PyTorch's separate `ml.check` verifies
@@ -94,16 +94,29 @@ guard. An already busy machine can therefore refuse even the low profile;
 wait for its other work to finish or reduce workers. No process belonging to
 another session is stopped. No power, sleep, driver, or system setting changes.
 
-The two-match multiplexed benchmark improved startup throughput, but a 384 MiB
-full-game experiment hit the known server heap problem. One 768 MiB JVM with
-one match in flight remains the conservative default. Use `benchmark.mjs` to
-measure the target machine before increasing concurrency. Its capped workloads
-measure decisions/second; they are not completed-match throughput estimates.
+One 768 MiB JVM with one match in flight remains the conservative default.
+Use `benchmark.mjs` to measure the target machine before increasing concurrency.
+It runs a full Gobbo vs Gobbo pair per configuration, swapping rosters with
+the same seed. The configurations use one JVM per match in sequence, two
+matches sharing one JVM, then two JVMs in parallel. The usual 4,000-decision
+and 180-second per-match limits still apply.
 
 ```powershell
-node computer-player/training/benchmark.mjs --budget-seconds 60 --heap-mib 768
+node computer-player/training/benchmark.mjs --budget-seconds 180 --heap-mib 768
 node computer-player/training/run.mjs --profile balanced --workers 2 --heap-mib 1024 --matches-per-jvm 2 --games 4 --budget-seconds 180
 ```
+
+The [reference run](../../docs/specs/engine-performance-baseline.md#full-matches)
+took about 18, 14 and 11 seconds per pair. The benchmark splits the remaining
+budget (180 seconds total by default) across the remaining configurations.
+Increase `--budget-seconds` on a slower machine. Setup and shutdown can add
+time. In `benchmark.json`, compare `sample.matchesPerHour` only for complete
+pairs. This rate includes JVM startup, and match lengths can vary even with
+the same seed. `sample.decisionsPerSecond` measures decision throughput.
+Exit 0 requires all six matches to finish. Exit 1 signals an incomplete
+comparison. Check each configuration's `status` and `failures` for
+`budget_exhausted` (including `skipped: true` when no full second remains),
+`failed` (for example, `harness_failure`) or `unavailable` with its reason.
 
 CPU telemetry is whole-machine utilisation; GPU telemetry is device utilisation.
 Contention detection is conservative (existing Java/Node processes). Keep a
@@ -120,6 +133,13 @@ crash fails its in-flight matches and the next batch starts a fresh process.
 control fixtures. Consecutive matches share a seed and swap both coach and roster
 assignments. Recklessness defaults off (`--recklessness on` enables it).
 `--home-params file.json` and `--away-params file.json` accept `{ "parameters": {...} }`.
+
+Training Gobbo confirms after one kick-off participant when allowed, selecting
+more only if required. It finishes Quick Snap, High Kick and Solid Defence
+without optional moves. Staged edits can leave the revision unchanged, so a
+revision-seeded draw could otherwise toggle the same player indefinitely.
+This limits kick-off variety in training trajectories and evaluations against
+Gobbo. Charge movement still uses Gobbo's ordinary draw. Live Gobbo is unchanged.
 
 Each run gets a fresh `.tools/training/<timestamp>-<pid>/` directory containing
 hardware/config metadata, rotating `matches-*.jsonl.gz` shards and a checksummed

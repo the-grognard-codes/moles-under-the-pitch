@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { decodeSetupStateValue } from '../../browser-client/src/setup-protocol.ts';
 import { chooseBogrukDecision, policyRandom } from '../src/bogruk-policy.mjs';
+import { kickoffAction, kickoffSelection } from '../src/kickoff-choice.mjs';
 import { chooseDecision } from '../src/policy.mjs';
 import { isComputerGameOperation } from '../src/computer-operations.mjs';
 import { encode, offeredCandidates } from './features.mjs';
@@ -12,14 +13,9 @@ import { DiagnosticTrace } from './diagnostics.mjs';
 export function trainingGobboDecision(view, random, count, variant) {
   if (view.kickoff && !view.prompt && !view.reaction) {
     const actions = view.actions.filter(action => action.actor === view.callerRole);
-    const named = suffix => actions.find(action => action.id.endsWith(':' + suffix));
-    let choice;
-    if (view.kickoff.stage === 'selection') {
-      const pick = actions.find(action => action.id.includes(':event-pick:') && /^Select /i.test(action.label));
-      choice = (view.kickoff.selected && named('event-confirm')) || pick || named('event-confirm') || named('decline-event');
-    } else {
-      choice = named('confirm-solid-defence') ?? named('end-event');
-    }
+    const choice = view.kickoff.stage === 'selection'
+      ? kickoffSelection(actions, view.kickoff.selected > 0)
+      : kickoffAction(actions, 'confirm-solid-defence') ?? kickoffAction(actions, 'end-event');
     if (choice) return { operation: 'action', actionId: choice.id };
   }
   return chooseDecision(view, random, count, variant);

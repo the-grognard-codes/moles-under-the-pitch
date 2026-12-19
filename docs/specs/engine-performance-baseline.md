@@ -2,34 +2,56 @@
 
 [Issue #793](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/793) · [Engine separation #550](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/550) · 19 December 2026
 
-Use the local storage workload to check for regressions in **coach-offer construction** on Jacob-PC. Flag a run when the nearest-rank median of nonterminal move `coachOfferMs` exceeds **10.8 ms**. Keep the storage report's independent ADR verdict. A fast offer cannot clear a slow delivery. This is a local regression signal with no new accepted budget or CI requirement.
+Use the local storage workload to check for regressions in **coach-offer construction**. On the reference desktop at `cbd1dcc4`, flag a run when the nearest-rank median of nonterminal move `coachOfferMs` exceeds **10.8 ms**. Keep the storage report's independent ADR verdict. A fast offer cannot clear a slow delivery. For changes to step execution, also inspect the [broader timings](#command-application-and-worker-time). This is a local regression signal with no new accepted budget or CI requirement.
 
 ## Reference and procedure
 
-All new measurements below use Jacob-PC, Ryzen 7 5700X (8 cores, 16 threads), 32 GiB installed (nominal), 20,001 MiB visible in Ubuntu 26.04.1 on WSL2 3.0.5.0, kernel 6.18.58.1-microsoft-standard-WSL2. The clone was under ~/mutp-793 on Linux storage. Temurin 21.0.11, Maven 3.9.9, Node 26.7.0, Chromium 151.0.7922.34. Docker Compose 5.8.1 with the pinned MariaDB 11.8.9 image and a fresh database per gate. No competing builds, soaks, Codex sessions or containers observed at preflight. Run serially.
+All new measurements below use the reference desktop, Ryzen 7 5700X (8 cores, 16 threads), 32 GiB installed (nominal), 20,001 MiB visible in Ubuntu 26.04.1 on WSL2 3.0.5.0, kernel 6.18.58.1-microsoft-standard-WSL2. The checkout used Linux storage. Temurin 21.0.11, Maven 3.9.9, Node 26.7.0, Chromium 151.0.7922.34. Docker Compose 5.8.1 with the pinned MariaDB 11.8.9 image and a fresh database per gate. No competing builds, soaks, Codex sessions or containers observed at preflight. Run serially.
 
 Unless specified, measurements used clean origin/main **cbd1dcc4c4003ecfabbfbc322a5497336310a093** (base). Source locations below refer to the base. M denotes `ffb-server/src/main/java/com/fumbbl/ffb/server/match/`, T the same package under src/test/java, G `tools/diagnostics/storage-gate/`. Evidence identifiers are suffixes of ignored local .tools/storage-gate-* directories. The tables preserve the results without publishing raw logs or match data.
 
 1. Follow tools/setup-ubuntu.sh, expose the pinned JDK, Maven and Node on PATH and install Chromium with its Linux dependencies. Run `mvn -B install -DskipTests`, `mvn -B -pl ffb-server -am test-compile`, `node --test tools/diagnostics/storage-gate/restore-report.test.mjs` and `npm ci --prefix browser-client`. Verify Chromium launches.
 2. Run `tools/diagnostics/storage-gate/run.sh` once per sample, allowing roughly two minutes. Check revision, checkout-status, java.exit, browser.exit, workload.json, run.log, gc.log and summary.md. Reject incomplete captures. Rebuild the summary with `node tools/diagnostics/storage-gate/report.mjs DIR`. Use the separate restore command below for cold loads. G/run.sh:12–37,67–100 and G/report.mjs:17–44,68–127 define capture, grouping and nearest ranks.
-3. For a complete gate, run this from the root with DIR set to the evidence directory. Check the ADR rows even when the screen passes. Repeat a breach on the same idle host against a clean control before attributing it to a change. Recalibrate after a machine, environment or workload change.
+3. Recalibrate whenever the base revision, machine, environment or workload changes. Run three clean gates on the PR's merge base. For each capture set `DIR` to its directory and run the command below with `LIMIT_MS=calibrate`. Use the three offer medians to set `LIMIT_MS` to `max + (max − min)`, rounded **up** to the next tenth of a millisecond. For A–C this gives `LIMIT_MS=10.8`.
+4. Rebuild the PR head and run the same workload with that numeric limit. Repeat any breach alongside a fresh clean base control on the same idle machine. If clean controls also breach the limit, investigate variability before attributing a slowdown to the PR. Check the ADR rows independently even when the screen passes.
+
+Run from the repository root. Exit 0 means within the limit or a valid calibration sample, 1 means above the limit, and 2 means unusable input. Only the offer median determines the verdict.
 
 ```sh
-python3 - "$DIR" <<'PY'
+python3 - "$DIR" "$LIMIT_MS" <<'PY'
 import json, math, pathlib, re, sys
-p = pathlib.Path(sys.argv[1])
-w = json.loads((p / 'workload.json').read_text())
-last = w['fiveRecipientRevisions']
-rows = [json.loads(s.split(' ', 1)[1]) for s in (p / 'run.log').read_text().splitlines()
-        if s.startswith('FFB_BROWSER_TIMING ')]
-moves = [r for r in rows if re.fullmatch(r'(early|late)-move-[0-9]+', r['requestId'])]
-assert w['completed'] and w['longCompleted'] and last > 1
-assert [int(r['requestId'].split('-')[-1]) for r in moves] == list(range(1, last + 1))
-values = sorted(r['coachOfferMs'] for r in moves[:-1])
-assert all(math.isfinite(v) and v > 0 for v in values)
-median = values[(len(values)-1)//2]
-print(len(values), median)
-sys.exit(int(median > 10.8))
+
+def positive(v):
+    return type(v) in (int, float) and math.isfinite(v) and v > 0
+
+try:
+    p = pathlib.Path(sys.argv[1])
+    limit = None if sys.argv[2] == 'calibrate' else float(sys.argv[2])
+    if limit is not None and not positive(limit):
+        raise ValueError('invalid offer limit')
+    for name in ('java.exit', 'browser.exit'):
+        if (p / name).read_text().strip() != '0':
+            raise ValueError(name + ' indicates failure')
+    w = json.loads((p / 'workload.json').read_text())
+    last = w['fiveRecipientRevisions']
+    if w['completed'] is not True or w['longCompleted'] is not True or type(last) is not int or last < 2:
+        raise ValueError('incomplete workload')
+    rows = [json.loads(s.split(' ', 1)[1]) for s in (p / 'run.log').read_text().splitlines()
+            if s.startswith('FFB_BROWSER_TIMING ')]
+    moves = [r for r in rows if re.fullmatch(r'(early|late)-move-[0-9]+', r['requestId'])]
+    if len(moves) != last or any(int(r['requestId'].split('-')[-1]) != i for i, r in enumerate(moves, 1)):
+        raise ValueError('missing or out-of-order moves')
+    medians = {}
+    for field in ('coachOfferMs', 'sessionApplyMs', 'handlingMs'):
+        values = [r[field] for r in moves[:-1]]
+        if not all(map(positive, values)):
+            raise ValueError('invalid ' + field)
+        medians[field] = sorted(values)[(len(values)-1)//2]
+except (OSError, KeyError, TypeError, ValueError, OverflowError) as error:
+    print('Invalid input:', error, file=sys.stderr)
+    sys.exit(2)
+print('Nonterminal moves', last - 1, 'p50', medians)
+sys.exit(int(limit is not None and medians['coachOfferMs'] > limit))
 PY
 ```
 
@@ -55,6 +77,14 @@ while (System.nanoTime() - offerStart793 < 3_000_000L) Thread.onSpinWait();
 ```
 
 Both controls passed and both slowed builds failed the offer check. The stock gate alone missed the injected cost on both F and G. The slowest clean median was 9.8454 ms and the fastest slowed median was 15.1228 ms, a gap of 5.2774 ms. Run C shows why a gate failure alone also cannot identify an engine regression. A delivery p99 over budget needs investigation even if the offer median is normal. The 10.8 ms check cannot exclude smaller changes, tail-only regressions or extra work outside reply construction.
+
+### Command application and worker time
+
+The same calculation on the recorded **worker** medians gives a secondary warning at **36.0 ms** on this base and host. A–C span 32.7179–34.3421 ms. Adding the 1.6242 ms range to 34.3421 gives 35.9663 ms before rounding. Both held-out controls (32.7406 and 33.1580) are below it and both offer perturbations (38.9744 and 39.5842) exceed it. A rise in `handlingMs` with flat offer time warrants investigation. Worker time includes storage and publication, so it cannot identify step cost. This comparison is retrospective and F/G only slowed offers.
+
+For a narrower measure, `sessionApplyMs` brackets command application through the reply, before the compact checkpoint (M/SetupApplication.java:317–333, M/SetupSession.java:853–873,1016–1031 and server/local/BrowserRequestTiming.java:85–104). The A–G tables omit that field and the private logs are unavailable in this checkout. Subtracting aggregate medians cannot recover it. The command above reports it for future captures.
+
+For the replay investigation, calibrate this field separately on three clean runs and check fresh controls. Repeat the 3 ms perturbation twice in the command path at M/SetupSession.java:1016, before handling the command and outside the reply span. Compare all three medians and check the ADR rows. No such step-side run was measured here. Until it reliably separates the controls, a passing offer screen leaves step regressions open.
 
 ### Follow-up for #550
 
@@ -131,6 +161,10 @@ The following results use **8ea7b847c65aa013c113d9189924d932027f80af**, same hos
 | 2 / 1 / 50 | 2 | 601, 710 | 11.322 | 640.2 |
 
 Each pair swaps Human and Orc, Gobbo vs Gobbo, seed 42. Rates are the runner's last samples before final bookkeeping (computer-player/training/run.mjs:24–31,41–51). They include startup and coach work. The host uses the simulated fixture with mocked services (T/TrainingEngineHost.java:29–32,48–53). One pair per configuration and unequal decision counts preclude a scaling claim or a stable throughput threshold. No accepted full-match rate.
+
+**Open reproducibility finding for replay.** The same first pairing took 544 decisions in 1/1/1 and 601 in both 1/2/50 and 2/1/50. The latter two differ in JVM reuse. Equal counts alone cannot establish identical play. The historical per-match hashes and traces are unavailable here. Compare `decisionHash` for each seed and roster order, then compare recorded requests, offers and records by revision and stage sequence to locate the first divergence before timing. [#787's modifier-order finding](engine-build-comparison-outcome.md#modifier-order-in-injury-reports) concerned report order and was fixed for new reports in #803. There is no evidence that it explains these different match lengths.
+
+To repeat with the revised harness, use the [current benchmark instructions](../../computer-player/training/README.md#resource-controls). Its default 180 s budget is shared across the three pairs. Training Gobbo selects one participant when permitted and skips optional kick-off positioning, which narrows coverage in these matches and in training evaluations.
 
 ## Sustained evidence and limits
 

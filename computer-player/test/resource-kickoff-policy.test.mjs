@@ -17,6 +17,9 @@ test('Bogruk selects kickoff participants before confirming instead of declining
     state.kickoff = { event, stage: 'selection', actor: 'away', allowed: 3, selected: 0, completed: 0 };
     assert.equal(choose(state), '37:event-pick:p1');
     state.actions[0].label = 'Deselect Player 1'; state.kickoff.selected = 1;
+    state.actions.push(action('event-pick:p2', 'kickoffChoice', 'Select Player 2', { target: { playerId: 'p2' } }));
+    assert.equal(choose(state), '37:event-pick:p2');
+    state.actions.pop();
     assert.equal(choose(state), '37:event-confirm');
   }
 });
