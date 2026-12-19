@@ -2,7 +2,6 @@ deployment/game-service/*.sh text eol=lf
 deployment/firebase/scripts/*.sh text eol=lf
 tools/*.sh text eol=lf
 tools/diagnostics/**/*.sh text eol=lf
-tools/github-app/shim/gh text eol=lf
 # The site build regenerates the Development page with LF line endings.
 site/src/development/index.html text eol=lf
 # Generated catalogs are compared byte-for-byte by assets:check.
