@@ -22,6 +22,7 @@ try {
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(({ state, records }) => {
     window.hudState = { ...state, revision: records.at(-1).revision };
+    window.hudComputer = true;
     window.hudIntents = []; window.hudMessages = []; window.hudRecords = records;
   }, { state, records });
   await page.route('**/menu-events-test', route => route.fulfill({ contentType: 'text/html', body:
@@ -63,6 +64,13 @@ try {
         .filter(child => child.scrollWidth > child.clientWidth + 3 && getComputedStyle(child).overflowX !== 'hidden')
         .map(child => `${child.tagName.toLowerCase()}.${child.className || ''}:${child.scrollWidth}/${child.clientWidth}`));
       assert.deepEqual(overflow, [], `${tab} at ${width}×${height}: all controls and content fit without horizontal scrolling`);
+      if (tab === 'Game Settings') {
+        const speed = menu.getByRole('slider', { name: 'Computer coach speed' });
+        await speed.press('Home');
+        assert.equal(await speed.getAttribute('aria-valuetext'), '0.5×');
+        await speed.press('End');
+        assert.equal(await speed.getAttribute('aria-valuetext'), '2×');
+      }
       if (tab === 'Game Options') {
         await menu.getByRole('button', { name: 'Concede match', exact: true }).click();
         const confirmation = menu.getByRole('button', { name: 'Confirm concession', exact: true });
@@ -151,7 +159,9 @@ try {
   await coin.waitFor();
   assert.equal(await coin.getByRole('button', { name: 'Heads', exact: true }).isEnabled(), true, 'Coin toss uses its dedicated prompt');
   await page.evaluate(state => window.publishHud({ ...state, callerRole: 'spectator', actions: [] }), state);
-  await opener.click(); await menu.getByRole('tab', { name: 'Game Options', exact: true }).click();
+  await opener.click(); await menu.getByRole('tab', { name: 'Game Settings', exact: true }).click();
+  assert.equal(await menu.getByRole('slider', { name: 'Computer coach speed' }).count(), 0);
+  await menu.getByRole('tab', { name: 'Game Options', exact: true }).click();
   assert.equal(await menu.getByRole('button', { name: 'Request Match Pause', exact: true }).isDisabled(), true);
   assert.equal(await menu.getByRole('button', { name: 'Concede match', exact: true }).isDisabled(), true);
   await page.keyboard.press('Escape');

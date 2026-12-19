@@ -1,0 +1,27 @@
+{
+  "milliseconds": 7575,
+  "record": {
+    "revision": 7,
+    "state": { "matchId": "fixture", "players": [{ "id": "runner" }] },
+    "native": [
+      {
+        "commandNr": 1,
+        "reportList": { "reports": [{ "reportId": "dodgeRoll", "successful": true, "roll": 5 }] },
+        "modelChangeList": { "modelChangeArray": [
+          { "modelChangeId": "fieldModelSetPlayerCoordinate", "modelChangeKey": "runner", "modelChangeValue": [5, 6] }
+        ] }
+      },
+      {
+        "commandNr": 2,
+        "reportList": { "reports": [{ "reportId": "injury", "numericDice": { "version": 1, "dice": [
+          { "sides": 6, "value": 6, "label": "Armor" }, { "sides": 6, "value": 6, "label": "Armor" },
+          { "sides": 6, "value": 3, "label": "Injury" }, { "sides": 6, "value": 4, "label": "Injury" }
+        ] } }] },
+        "matchAnnouncements": { "version": 1, "events": [
+          { "kind": "turnover", "team": "home", "half": 1, "turn": 1, "reason": null },
+          { "kind": "turnStart", "team": "away", "half": 1, "turn": 1, "reason": null }
+        ] }
+      }
+    ]
+  }
+}

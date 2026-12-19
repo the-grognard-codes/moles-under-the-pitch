@@ -28,6 +28,8 @@ final class ActiveMatchPublisher {
 	private final SetupApplication setup;
 	private final PublicationDelivery delivery;
 	private final Map<BrowserConnection, Viewer> viewers = new LinkedHashMap<>();
+	private final Map<String, ComputerPresentation> presentations = new LinkedHashMap<>();
+	private final Set<BrowserConnection> pacedWorkers = new HashSet<>();
 	private final MatchRepairNotices repairs;
 	private final MatchDriftReports drift;
 	private final Set<BrowserConnection> coachChanges = new HashSet<>();
@@ -125,6 +127,34 @@ final class ActiveMatchPublisher {
 		enroll(connection, new Viewer(principal, matchId, false));
 	}
 
+	boolean unpaced(String matchId) {
+		ComputerPresentation presentation = presentations.get(matchId);
+		return presentation != null && presentation.speed == 0;
+	}
+
+	void computerSpeed(String matchId, double speed) {
+		presentations.computeIfAbsent(matchId, key -> new ComputerPresentation()).speed = speed;
+		for (var entry : viewers.entrySet()) {
+			Viewer viewer = entry.getValue();
+			if (viewer.matchId.equals(matchId) && pacedWorkers.contains(entry.getKey())) {
+				send(entry.getKey(), new JsonObject().add("type", "computerSpeed").add("requestId", JsonValue.NULL)
+					.add("matchId", matchId).add("speed", speed));
+			}
+		}
+	}
+
+	void enablePacing(BrowserConnection connection) {
+		pacedWorkers.add(connection);
+	}
+
+	void addTiming(BrowserConnection connection, String matchId, JsonObject response, LiveMatchTranscript transcript) {
+		if (unpaced(matchId) || !pacedWorkers.contains(connection) || !(response.get("state") instanceof JsonObject state)
+			|| BrowserV2Adapter.isSuspended(state) || "FULL_TIME".equals(state.getString("phase", ""))) return;
+		ComputerPresentation presentation = presentations.computeIfAbsent(matchId, key -> new ComputerPresentation());
+		presentation.publish(state, transcript);
+		response.set("pacing", presentation.timing());
+	}
+
 	void enrollComputer(BrowserConnection connection, String matchId, boolean supportsProbes) {
 		enroll(connection, new Viewer(null, matchId, false, supportsProbes, new Object()));
 	}
@@ -145,6 +175,7 @@ final class ActiveMatchPublisher {
 	}
 
 	void remove(BrowserConnection connection) {
+		pacedWorkers.remove(connection);
 		viewers.remove(connection);
 		repairs.remove(connection);
 	}
@@ -273,6 +304,7 @@ final class ActiveMatchPublisher {
 
 	/** Publish a match-local stop through the same bounded, locally authorized delivery path. */
 	void publishStopped(String matchId, BrowserConnection source, String code) {
+		if ("MATCH_ABANDONED".equals(code) || "MATCH_QUARANTINED".equals(code)) presentations.remove(matchId);
 		if (!"MATCH_QUARANTINED".equals(code)) return;
 		List<PublicationDelivery.Recipient> targets = new ArrayList<>();
 		for (Recipient recipient : recipients(matchId, source, false)) targets.add(new DeliveryRecipient(recipient) {
@@ -348,6 +380,8 @@ final class ActiveMatchPublisher {
 		String retainedAbandonedAwayState) {
 		List<Recipient> recipients = recipients(matchId, source, false);
 		boolean terminal = "FULL_TIME".equals(publicState.getString("phase", ""));
+		if (terminal || retainedAbandonedAwayState != null || BrowserV2Adapter.isSuspended(publicState)) presentations.remove(matchId);
+		else if (presentations.containsKey(matchId)) presentations.get(matchId).publish(publicState, transcript);
 		PublicMatchView projection = new PublicMatchView();
 		boolean spectators = recipients.stream().anyMatch(r -> r.viewer.spectator);
 		boolean keyframes = transcript.keyframeRevision() && recipients.stream()
@@ -417,6 +451,7 @@ final class ActiveMatchPublisher {
 						JsonObject response = setup.publishedState(matchId, role, true);
 						if (response == null) response = setup.handleComputerWithOutcome(role, load).response();
 						if (!recipient.viewer.supportsProbes) response.remove("storageGeneration");
+						addTiming(recipient.connection, matchId, response, transcript);
 						if (response.get("state") instanceof JsonObject view) projection.carryChatWatermark(publicState, view);
 						response.set("requestId", JsonValue.NULL);
 						ActiveMatchPublisher.this.send(recipient.connection, response, () -> access.publicationRole(authorization, target(), slot));
