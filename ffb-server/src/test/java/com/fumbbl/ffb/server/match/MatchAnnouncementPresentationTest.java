@@ -12,6 +12,7 @@ import com.fumbbl.ffb.dialog.DialogSkillUseParameter;
 import com.fumbbl.ffb.factory.InducementTypeFactory;
 import com.fumbbl.ffb.inducement.Inducement;
 import com.fumbbl.ffb.kickoff.bb2025.KickoffResult;
+import com.fumbbl.ffb.kickoff.bb2025.KickoffResultMapping;
 import com.fumbbl.ffb.mechanics.PassResult;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
@@ -778,13 +779,14 @@ class MatchAnnouncementPresentationTest {
         game.setHomePlaying(false);
         game.getTurnDataAway().setTurnNr(1);
         JsonArray contracts = new JsonArray();
-        for (KickoffResult result : KickoffResult.values()) {
+        KickoffResultMapping table = new KickoffResultMapping();
+        for (int total = 2; total <= 12; total++) {
+            KickoffResult result = table.getResult(total);
             MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
             game.setTurnMode(TurnMode.KICKOFF);
             presentation.kickoff(game, result);
             ServerCommandModelSync command = new ServerCommandModelSync();
             command.setCommandNr(1);
-            int total = result.ordinal() + 2;
             int first = Math.min(6, total - 1);
             command.getReportList().add(new ReportKickoffResult(result, new int[] {first, total - first}));
             presentation.observe(command);
@@ -840,18 +842,20 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void everyNativeKickoffAnnouncesOnTheRollSync() throws Exception {
-        for (KickoffResult result : KickoffResult.values()) {
+        KickoffResultMapping table = new KickoffResultMapping();
+        for (int total = 2; total <= 12; total++) {
+            KickoffResult result = table.getResult(total);
             var fixture = fixture();
             GameState engine = state(fixture.session);
-            int total = result.ordinal() + 2;
+            int firstDie = Math.min(6, total - 1);
+            int secondDie = total - firstDie;
             List<Integer> kickRevisions = new ArrayList<>();
             fixture.advanceToTurn("receive", view -> {
                 JsonArray actions = view.get("actions").asArray();
                 JsonObject first = actions.get(0).asObject();
                 if ("kickoff".equals(first.getString("kind", null))) {
                     kickRevisions.add(view.getInt("revision", -1) + 1);
-                    int die = Math.min(6, total - 1);
-                    forceGeneral(engine, 1, 1, die, total - die, 3, 4, 2, 2, 2);
+                    forceGeneral(engine, 1, 1, firstDie, secondDie, 3, 4, 2, 2, 2);
                     String target = "home".equals(first.getString("actor", null)) ? ":kick-19-7" : ":kick-6-7";
                     for (JsonValue offered : actions)
                         if (offered.asObject().getString("id", "").endsWith(target)) return offered.asObject();

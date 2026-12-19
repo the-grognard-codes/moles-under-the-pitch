@@ -429,6 +429,7 @@ try {
   const changingWeather = facts.find(fact => fact.code === 'WEATHER_CHANGE');
   const rain = facts.find(fact => fact.code === 'POURING_RAIN');
   const presented = name => page.locator('#announcement-state').getAttribute('data-' + name);
+  // The native fixture lists kick-off events in BB2025 roll order, from 2 through 12.
   const eventDice = fact => {
     const total = facts.filter(item => item.kind === 'kickoff').indexOf(fact) + 2;
     const first = Math.floor(total / 2);
@@ -513,7 +514,7 @@ try {
     { commandNr: 13, matchAnnouncements: { version: 1, events: [event('turnStart', 'away')] } }];
   await reset();
   await publish({ view: weatherKickoff.state, records: [start, weatherKickoff] });
-  await reveal('kickoff', '34');
+  await reveal('kickoff', '44');
   assert.equal(await splash('kickoff').getByRole('heading').textContent(), 'CHANGING WEATHER');
   assert.equal(await splash('kickoff').locator('.match-splash-weather-condition').count(), 0);
   assert.match(await splash('kickoff').locator('img').getAttribute('src'), /weather\.svg$/);
@@ -534,7 +535,7 @@ try {
   await publish({ view: weatherKickoff.state, records: [start, weatherKickoff] });
   await active(true);
   await page.clock.runFor(1000); // Hidden kickoff adds no barrier.
-  assert.equal(await presented('dice'), '3456');
+  assert.equal(await presented('dice'), '4456');
   await page.clock.runFor(1820);
   await splash('weather').waitFor();
   assert.equal(await splash('weather').getByRole('heading').textContent(), rain.headline.toUpperCase());
@@ -554,7 +555,7 @@ try {
     nice.state.callerRole = 'spectator';
     nice.state.ball = { x: 13, y: 7 };
     nice.native[1].matchAnnouncements.events = [facts.find(fact => fact.code === 'NICE')];
-    nice.native[1].reportList.reports[0].weatherRoll = [4, 4];
+    nice.native[1].reportList.reports[0].weatherRoll = [3, 4];
     nice.native[2].commandNr = 14;
     nice.native.splice(2, 0, { commandNr: 13, reportList: { reports: [
       { reportId: 'scatterBall', directionArray: ['East', 'East', 'East'], rolls: [5, 5, 5] }] },
@@ -563,9 +564,9 @@ try {
     await publish({ view: before, records: [start], enabled: false });
     await page.locator('#announcement-state[data-ball="10"]').waitFor({ state: 'attached' });
     await publish({ view: nice.state, records: [start, nice], mode: speed === 1 ? 'live' : 'replay', speed });
-    await reveal('kickoff', '34', speed);
+    await reveal('kickoff', '44', speed);
     await afterCard(speed);
-    await reveal('weather', '44', speed);
+    await reveal('weather', '34', speed);
     assert.equal(await presented('ball'), '10');
     await afterCard(speed);
     for (const x of [11, 12, 13]) {
