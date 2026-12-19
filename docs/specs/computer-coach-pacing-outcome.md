@@ -16,10 +16,23 @@
 - Three Java presentation tests and two isolated adapter tests passed via Surefire. The browser parity tests use the same beat delays and announcement transitions as the playback hook. Browser and Java budgets agree at 7,575 ms for a dodge, movement, injury and chained turnover and turn-start splashes, and 3,750 ms for three alternating scatter rolls and ball steps. These are scheduled durations. Browser rendering and live backlog need separate measurements. The other 46 adapter tests hit ClassGraph directory access denial on both revisions. The Maven reactor failed closing a dependency archive in ffb-common on both revisions. All 21 native shard tooling checks passed. Shard report validation lacked complete Surefire reports on both revisions.
 - Overnight soak syntax and simulated activation and acknowledgement checks passed for off and all five speeds.
 
-### Training evidence still needed
+### Training and full matches before the walking fix
 
-On both `3a175efdd` and the revised code, two games with seed 42 and one worker failed before the first decision. Packaging the compiled classes as jars and preloading the Byte Buddy agent allowed the harness to reach engine creation. ClassGraph could not resolve the working directory on this Windows worker. The latest retry completed 0 of 2 games on each revision. Neither run produced usable hashes or throughput. On a runner with directory access, prepare the training host in each revision and run `node computer-player/training/run.mjs --games 2 --seed 42 --workers 1 --priority normal`. Compare the two decision hashes by match and repeat to measure throughput variation.
+The [local validation report](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/807#issuecomment-7875420479) includes hashes, per-turn times and recovery details. With seed 42 and one worker, two runs each on `35436db8f` and `d031c440c` produced identical decision hashes for both games (705 and 874 decisions). The PR measured 30.55–31.81 decisions/s within the base range of 24.70–33.05.
 
-## Live evidence still needed
+On `87e5ac160`, Gobbo and Bogruk each finished a local game at 0.5×, Normal and 2×. The longest of 32 slowest-speed computer turns took 103.02 s of 120 s. Normal backlog peaked at three and four revisions respectively, below the eight-revision threshold. Maximum worker queue wait with four matches was 0.171 ms against 0.310 ms on base. Short soaks confirmed the default unpaced mode and explicit Normal. Android and Linux theme checks remain unverified.
 
-The local dev server refused connections on port 5000 and Docker denied access to its daemon. The signed-in dev stack and saved teams were unavailable. Neither short overnight run nor the six full games against Bugman and Bogruk at Normal and both extremes ran. Foreground backlog, continuous walk appearance, slowest turn lengths and four-match worker queue times before and after remain unmeasured. Android and Linux theme checks require those platforms.
+### Walking between squares
+
+The worker waited a full animation after the server published each move. That added server processing to every 200 ms step even with zero decision gap. For adjacent ordinary moves by the same player with a single step of presentation, the worker now starts the interval when it sends the previous move. It still needs the next authoritative state. A late response releases one ready move and the interval starts again from that send. Rolls and announcements retain their full presentation time.
+
+For the focused retest, run a Normal local-dev match against a saved Human team. Record worker sends, server publication and browser movement starts in the live playback hook. Match by revision and count only adjacent computer moves for the same player with a confirmed 200 ms presentation budget on both results. The figures below are short Windows runs in headless Chrome 158 with visible, unthrottled pages. They measure animation starts in the playback hook.
+
+| Normal speed | Pairs | Median send interval | Median browser interval | Maximum browser interval |
+|---|---:|---:|---:|---:|
+| Bogruk alone, `d031c440c` | 9 | 297 ms | 296 ms | 327 ms |
+| Bogruk alone, fixed | 28 | 204.5 ms | 214 ms | 223 ms |
+| Bogruk with overlapping matches, fixed | 37 | 207 ms | 252 ms | 394 ms |
+| Gobbo with overlapping matches, fixed | 17 | 208 ms | 223 ms | 261 ms |
+
+The isolated retest recovered from one driver timeout. Under load, all ten sampled Bogruk steps where publication and policy work consumed the interval incurred zero additional timer wait. Server and browser delays can still interrupt walking. Peak playback backlog was two revisions across the patched samples. These focused runs did not repeat the six full matches or training.

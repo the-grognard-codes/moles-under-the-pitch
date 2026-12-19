@@ -105,3 +105,50 @@ test('training, ML and policies never import live pacing', () => {
     }
   }
 });
+
+test('a confirmed walk keeps its cadence across server round trips', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+  const pacing = new LivePacing();
+  const sent = [];
+  // A late reply should release one step immediately without speeding up the next.
+  for (const [revision, roundTrip] of [0, 75, 75, 260, 75].entries()) {
+    t.mock.timers.tick(roundTrip);
+    const actionId = revision + ':move';
+    const state = { ...view, revision, actions: [{ id: actionId, kind: 'move' }] };
+    pacing.observe(state, { publishedAt: Date.now(), presentationMs: revision ? 200 : 0, speed: 1 });
+    pacing.schedule(state, { operation: 'action', actionId }, () => sent.push(Date.now()));
+    const wait = revision ? 200 - roundTrip : 1000;
+    if (wait > 0) {
+      t.mock.timers.tick(wait - 1);
+      assert.equal(sent.length, revision);
+      t.mock.timers.tick(1);
+    }
+    assert.equal(sent.length, revision + 1);
+  }
+  assert.deepEqual(sent, [11000, 11200, 11400, 11660, 11860]);
+});
+
+test('walking never borrows time from rolls, a new player or a skipped revision', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+  for (const [revision, activePlayerId, presentationMs, expectedWait] of [
+    [2, 'runner', 1200, 1200],
+    [2, 'other', 200, 1200],
+    [3, 'runner', 200, 200],
+  ]) {
+    const pacing = new LivePacing();
+    const move = { operation: 'action', actionId: 'walk' };
+    const runner = { ...view, revision: 1, actions: [{ id: 'walk', kind: 'move' }] };
+    pacing.observe(runner, { publishedAt: Date.now(), presentationMs: 0, speed: 1 });
+    pacing.schedule(runner, move, () => {});
+    t.mock.timers.tick(1000);
+    t.mock.timers.tick(75);
+    const next = { ...runner, revision, activePlayerId };
+    pacing.observe(next, { publishedAt: Date.now(), presentationMs, speed: 1 });
+    let sent = false;
+    pacing.schedule(next, move, () => { sent = true; });
+    t.mock.timers.tick(expectedWait - 1);
+    assert.equal(sent, false);
+    t.mock.timers.tick(1);
+    assert.equal(sent, true);
+  }
+});

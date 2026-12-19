@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Live computer coaches wait for match announcements and pause between decisions. Human coaches can adjust their speed in Game Menu → Game Settings.
+- Live computer coaches wait for match announcements and pause between decisions. Consecutive walking steps count server response time toward the animation so players move more smoothly. Human coaches can adjust their speed in Game Menu → Game Settings.
 
 - The training benchmark now runs three full Gobbo pairs, shares a configurable 180-second budget between them and reports incomplete comparisons. The command exits 1 for an incomplete comparison and 2 for malformed arguments or an invalid time budget. Training Gobbo confirms kick-off selections as soon as allowed after one pick and skips optional positioning to avoid repeated toggles.
 
