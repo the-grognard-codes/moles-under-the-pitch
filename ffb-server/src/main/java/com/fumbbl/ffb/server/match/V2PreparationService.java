@@ -89,6 +89,20 @@ public final class V2PreparationService {
 		}
 	}
 
+	/** Only a running computer game can retain live presentation settings. */
+	public String activeComputerRole(String matchId) throws SQLException {
+		try (Connection db = connections.open(); var query = db.prepareStatement(
+			"SELECT m.role FROM ffb_v2_match_members m JOIN compact_state s ON s.match_id=m.matchid "
+			+ "WHERE m.matchid=? AND m.account_id=? AND s.terminal=0 AND s.computer_work_until=?")) {
+			query.setString(1, matchId);
+			query.setString(2, computers.memberId());
+			query.setLong(3, Long.MAX_VALUE);
+			try (var rows = query.executeQuery()) {
+				return rows.next() ? rows.getString(1) : null;
+			}
+		}
+	}
+
 	private String computerMembershipRole(Connection connection, String matchId) throws SQLException {
 		try (PreparedStatement query = connection.prepareStatement(
 			"SELECT role FROM ffb_v2_match_members WHERE matchid=? AND account_id=?")) {

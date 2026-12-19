@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { playbackBeats, failedRerollGate, withConfirmedBallChanges, withConfirmedMove, withBlockContext, withConfirmedPlayerChanges } from './pitch-playback.ts';
-import { blockFaceLabel, diceRollGroups, offeredBlockDice, isOfferedPartialReroll } from './dice-presentation.ts';
+import { groupedPlaybackBeats, playbackBeats, failedRerollGate, withConfirmedBallChanges, withConfirmedMove, withBlockContext, withConfirmedPlayerChanges } from './pitch-playback.ts';
+import { blockFaceLabel, offeredBlockDice, isOfferedPartialReroll } from './dice-presentation.ts';
 import { MultipleBlockDiceReveals, multipleBlockRoll, isBlockPoolFor } from './multiple-block-dice.ts';
 import { DiceStream } from './dice-stream.ts';
 import { provisionalMoves, remainingConfirmedBeats, movementBeatMillis } from './provisional-movement.ts';
@@ -339,8 +339,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     }
     // Armour/injury/casualty in one report are separate logical rolls. Keep
     // simultaneous dice together while using the same queue as board events.
-    beats = beats.flatMap<PlaybackBeat>(beat => beat.kind === 'dice'
-      ? diceRollGroups(beat.dice).map(dice => ({ kind: 'dice' as const, dice })) : [beat]);
+    beats = groupedPlaybackBeats(beats);
     const token = generation.current;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const finalDiceIndex = beats.reduce((last, beat, index) => beat.kind === 'dice' ? index : last, -1);

@@ -1,3 +1,4 @@
+import { computerSpeeds } from './computer-speed.ts';
 import { decodeBrowseGames } from './browse-protocol.ts';
 import { decodeCurrentMatches } from './current-matches-protocol.ts';
 import { decodeSkillUsePreferences } from './skill-use-preferences.ts';
@@ -58,12 +59,13 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
   }
   if ((message.type === 'coachRecord' || message.type === 'spectatorChange') && Object.hasOwn(message, 'keyframe'))
     allowed.push('keyframe');
-  const validSpeed = (value: unknown) => typeof value === 'number' && [0, 0.5, 0.75, 1, 1.5, 2].includes(value);
+  const validSpeed = (value: unknown) => typeof value === 'number' && computerSpeeds.includes(value);
   if (message.type === 'computerSpeed' && (!computer || message.requestId !== null
     || typeof message.matchId !== 'string' || !validSpeed(message.speed))) throw Error('Invalid computer speed');
   if (computer && message.type === 'setupState' && Object.hasOwn(message, 'pacing')) {
     const timing = message.pacing as Record<string, unknown>;
-    if (!timing || Object.keys(timing).length !== 3 || !validSpeed(timing.speed)
+    if (!timing || Object.keys(timing).length !== (Object.hasOwn(timing, 'serverNow') ? 4 : 3)
+      || Object.hasOwn(timing, 'serverNow') && (!Number.isSafeInteger(timing.serverNow) || Number(timing.serverNow) < 0) || !validSpeed(timing.speed)
       || !Number.isSafeInteger(timing.publishedAt) || Number(timing.publishedAt) < 0
       || !Number.isSafeInteger(timing.presentationMs) || Number(timing.presentationMs) < 0) throw Error('Invalid computer timing');
     allowed.push('pacing');

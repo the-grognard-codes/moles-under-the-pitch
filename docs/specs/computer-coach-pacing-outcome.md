@@ -4,18 +4,21 @@
 
 ## Delivered
 
-- The daemon opts live workers into pacing. The publisher attaches the publication time, normal presentation duration and speed outside the state. The browser and server share the timing resource. Matching weather cards count once. When no public frame is available, the worker has only the decision gap.
+- The daemon opts live workers into pacing. The publisher attaches the publication time, normal presentation duration and speed outside the state. The browser and server share the timing resource. The worker estimates the clock offset at receipt using the server timestamp. Matching weather cards count once. Consecutive numeric dice with the same label form one group, with a separate roll for stat injuries. When no public frame is available, the worker has only the decision gap.
 - The worker uses the proposed 1,000, 600 and 150 ms gaps. It keeps walking through intervening rolls, replaces stale decisions, and reschedules an unsent choice when the speed changes. Match controls bypass the wait. Opponent-turn responses are capped at 600 ms and timed reactions reserve three seconds.
-- Game Settings offers 0.5×, 0.75×, 1×, 1.5× and 2× to the human coach. The browser restores the preference on authentication. The server keeps it in memory. Policy input, training, stored records and engine decisions are unchanged.
-- The overnight latency soak defaults to off and accepts `--pace off|slowest|slow|normal|fast|fastest`. It records the mode and multiplier and checks that the server accepted the setting. The integrated soak is unchanged.
+- Game Settings offers 0.5×, 0.75×, 1×, 1.5× and 2× to the human coach. The browser restores the preference on authentication. The server accepts only the five shared stops for a running match and clears the in-memory setting at suspension or completion. Policy input, training, stored records and engine decisions are unchanged.
+- The overnight latency soak defaults to off and accepts `--pace off|slowest|slow|normal|fast|fastest`. It sets the mode at activation before the dispatcher advertises the match. Only servers with diagnostics enabled accept this override. Off omits worker timing from the first load. The soak records the mode and multiplier and checks the server response. The integrated soak is unchanged.
 
-## Validation on Windows
+## Validation on Windows after review
 
-- Browser build and all 675 unit tests passed. The game-menu suite passed at four viewport sizes with keyboard and spectator checks. Playback-burst passed with both motion settings.
-- Six focused worker tests passed, including the fake-clock worker transport, deadline changes, movement and import isolation. The full computer-player run needed Node's force-exit option after Windows denied process cleanup. 86 tests passed. The same 16 tests failed on base `3a175efdd` due to retention path access and Windows process controls.
-- Both presentation budget tests passed via Maven Surefire. Maven reactor tests failed on both revisions when javac closed a dependency archive in ffb-common. The adapter suite and the base computer adapter case encountered ClassGraph directory access denial.
-- Two games with seed 42 and one worker were attempted on each revision. ClassGraph failed during engine creation on both. No decision hashes or throughput comparison was available.
-- The overnight script passed syntax checking. A simulated socket verified off and Normal overrides and acknowledgement handling.
+- Browser build and 676 unit tests passed. The game-menu suite passed across four viewports. Playback-burst passed both motion settings with 31 revisions, 15 rolls and three splashes before the deferred choice.
+- All seven focused worker tests passed, including the 150 ms gap for `20:event-pick:p1`, skewed clocks, stale choices and import isolation. The full suite needed Node's force-exit option. 87 tests passed and all 16 filesystem and process-control failures reproduced on base `3a175efdd`.
+- Three Java presentation tests and two isolated adapter tests passed via Surefire. The browser and Java both measured 7,575 ms for the shared dodge, movement, injury and turnover fixture. This covers a representative sequence, not every possible native report. The other 46 adapter tests hit ClassGraph directory access denial on both revisions. The Maven reactor failed closing a dependency archive in ffb-common on both revisions. All 21 native shard tooling checks passed. Shard report validation lacked complete Surefire reports on both revisions.
+- Overnight soak syntax and simulated activation and acknowledgement checks passed for off and all five speeds.
+
+### Training evidence still needed
+
+On both `3a175efdd` and the revised code, two games with seed 42 and one worker failed before the first decision. Packaging the compiled classes as jars and preloading the Byte Buddy agent allowed the harness to reach engine creation. ClassGraph could not resolve the working directory on this Windows worker. Neither run produced usable hashes or throughput. On a runner with directory access, prepare the training host in each revision and run `node computer-player/training/run.mjs --games 2 --seed 42 --workers 1 --priority normal`. Compare the two decision hashes by match and repeat to measure throughput variation.
 
 ## Live evidence still needed
 

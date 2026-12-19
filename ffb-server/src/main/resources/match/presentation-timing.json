@@ -1,4 +1,5 @@
 {
+  "computerSpeeds": { "slowest": 0.5, "slow": 0.75, "normal": 1, "fast": 1.5, "fastest": 2 },
   "PLAYER_STEP_MS": 200,
   "BALL_STEP_MS": 250,
   "DICE_GROUP_INTERVAL_MS": 1000,

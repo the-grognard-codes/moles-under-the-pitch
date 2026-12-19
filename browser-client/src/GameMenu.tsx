@@ -99,7 +99,7 @@ export function GameMenu({ view, connected, pending, mutate, records, logLoading
           {tab === 'Game Settings' && <>
           {!neutral && computerSpeed && <section className="threat-settings">
             <label className="skill-marker-size">Computer coach speed
-              <input aria-label="Computer coach speed" type="range" min="0" max="4" step="1"
+              <input aria-label="Computer coach speed" type="range" min="0" max={computerSpeeds.length - 1} step="1"
                 aria-valuetext={computerSpeed.speed === 1 ? 'Normal, 1×' : computerSpeed.speed + '×'}
                 value={computerSpeeds.indexOf(computerSpeed.speed)}
                 onChange={event => computerSpeed.change(computerSpeeds[Number(event.target.value)])}/>

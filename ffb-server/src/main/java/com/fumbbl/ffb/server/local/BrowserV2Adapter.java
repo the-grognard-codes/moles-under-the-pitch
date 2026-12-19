@@ -503,6 +503,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			principal = requirePlayerScope(connection, principal, authorizationMatchId);
 			request.set("version", 1); // Internal R2 contract remains version 1.
 			JsonObject response;
+			Double soakSpeed = null;
 			if (type == BrowserV2RequestType.COMPUTER) {
 				handleComputer(connection, principal, request);
 				return;
@@ -563,6 +564,12 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 					response = preparation.releaseAbandoned(principal.accountId(), id, requestId, disconnected);
 				} else if ("activate".equals(operation) || "load".equals(operation)) {
 					String role = playerRole(connection, principal, request.get("matchId").asString());
+					if ("activate".equals(operation) && request.get("soakSpeed") != null) {
+						if (!diagnosticsAllowed) throw new IllegalArgumentException();
+						soakSpeed = request.get("soakSpeed").asDouble();
+						if (soakSpeed != 0 && !new PresentationBudget().validSpeed(soakSpeed)) throw new IllegalArgumentException();
+						request.remove("soakSpeed");
+					}
 					response = "activate".equals(operation) ? setup.activate(role, request.toString())
 						: new MatchJson().handle(matches, role, request.toString());
 				} else response = preparation.handle(principal.accountId(), request);
@@ -585,6 +592,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				if (!"load".equals(request.getString("operation", ""))) preparationChanged(id, connection);
 				if ("activate".equals(request.getString("operation", "")) && !response.getBoolean("duplicate", false)
 					&& preparation.isComputerMatch(id)) {
+					if (soakSpeed != null) publisher.computerSpeed(id, soakSpeed);
 					dispatcher.advertise(id);
 				}
 			}
@@ -629,17 +637,18 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		if ("speedStatus".equals(operation) || "speed".equals(operation)) {
 			String matchId = request.get("matchId").asString();
 			String role = playerRole(connection, principal, matchId);
-			String opponent = preparation.computerMembershipRole(matchId);
+			String opponent = preparation.activeComputerRole(matchId);
 			boolean human = role != null && opponent != null && !opponent.equals(role);
 			if ("speedStatus".equals(operation)) {
 				fields(request, "version", "type", "operation", "requestId", "matchId");
-				send(connection, computerResponse(id, human ? "SPEED_AVAILABLE" : "SPEED_UNAVAILABLE"));
+				send(connection, computerResponse(id, !human ? "SPEED_UNAVAILABLE"
+					: publisher.unpaced(matchId) ? "SPEED_UNPACED" : "SPEED_AVAILABLE"));
 				return;
 			}
 			fields(request, "version", "type", "operation", "requestId", "matchId", "speed");
-			if (!human) throw new MatchService.Failure("AUTHORIZATION");
+			if (!human || publisher.unpaced(matchId)) throw new MatchService.Failure("AUTHORIZATION");
 			double speed = request.get("speed").asDouble();
-			if (!Set.of(0.0, 0.5, 0.75, 1.0, 1.5, 2.0).contains(speed)) throw new IllegalArgumentException();
+			if (!new PresentationBudget().validSpeed(speed)) throw new IllegalArgumentException();
 			publisher.computerSpeed(matchId, speed);
 			send(connection, computerResponse(id, "ACCEPTED"));
 			return;
@@ -726,7 +735,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		}
 	}
 
-	private boolean isSuspended(JsonObject state) {
+	static boolean isSuspended(JsonObject state) {
 		JsonValue save = state.get("saveResume");
 		return save != null && save.isObject() && "SUSPENDED".equals(save.asObject().getString("status", null));
 	}

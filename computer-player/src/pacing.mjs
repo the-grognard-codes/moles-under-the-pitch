@@ -7,7 +7,7 @@ const walking = new Set(['move', 'jump', 'reactionMove']);
 function gap(state, decision, moving, speed) {
   const action = state.actions.find(item => item.id === decision.actionId);
   const kind = action?.kind ?? decision.operation;
-  if (kind === 'place' || kind === 'touchback' || kind === 'kickoffMove' || action?.id.startsWith('event-pick:')) return 150 / speed;
+  if (kind === 'place' || kind === 'touchback' || kind === 'kickoffMove' || (action && /(^|:)event-pick:/.test(action.id))) return 150 / speed;
   if (walking.has(kind) && moving) return 0;
   const long = kind === 'confirm' || commitments.has(kind) || walking.has(kind)
     || kind.startsWith('declare') || kind.startsWith('select')
@@ -24,6 +24,7 @@ export class LivePacing {
   #walker;
   #timing;
   #speed = 1;
+  #clockOffset = 0;
 
   get waiting() { return !!this.#choice; }
 
@@ -31,6 +32,9 @@ export class LivePacing {
     this.cancel();
     if (!state.activePlayerId || this.#walker !== state.activePlayerId) this.#walker = undefined;
     this.#timing = timing;
+    // Capture once so policy time and speed changes consume the same budget.
+    const serverNow = timing?.serverNow ?? state.reaction?.serverNow;
+    this.#clockOffset = serverNow == null ? 0 : Date.now() - serverNow;
     this.#speed = timing?.speed ?? 1;
   }
 
@@ -54,6 +58,7 @@ export class LivePacing {
     if (timing && speed && isComputerGameOperation(decision.operation)) {
       deadline = timing.publishedAt + timing.presentationMs + gap(state, decision, !!this.#walker, speed);
       if (state.reaction) deadline = Math.min(deadline, state.reaction.expiresAt - 3000);
+      deadline += this.#clockOffset;
     }
     const deliver = () => {
       this.#choice = undefined;

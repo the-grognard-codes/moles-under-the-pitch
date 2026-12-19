@@ -26,6 +26,6 @@ final class ComputerPresentation {
 	}
 
 	JsonObject timing() {
-		return new JsonObject().add("publishedAt", publishedAt).add("presentationMs", presentationMs).add("speed", speed);
+		return new JsonObject().add("publishedAt", publishedAt).add("serverNow", System.currentTimeMillis()).add("presentationMs", presentationMs).add("speed", speed);
 	}
 }

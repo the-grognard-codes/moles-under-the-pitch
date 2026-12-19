@@ -15,6 +15,7 @@
 //
 // Sign-in uses a dedicated Chrome profile under .tools/overnight-soak/chrome-profile.
 // Chrome is started normally and attached over CDP, so provider sign-in pages work.
+import timing from '../../ffb-server/src/main/resources/match/presentation-timing.json' with { type: 'json' };
 import { spawn, execFileSync } from 'node:child_process';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { cpus, totalmem } from 'node:os';
@@ -36,7 +37,7 @@ const every = { export: Number(option('export-every', 50)) * 1000, pan: Number(o
   trace: Number(option('trace-every', 1800)) * 1000, traceLength: Number(option('trace-seconds', 20)) * 1000,
   metrics: 30_000, docker: 60_000, status: 60_000 };
 const pace = option('pace', 'off');
-const speeds = { off: 0, slowest: 0.5, slow: 0.75, normal: 1, fast: 1.5, fastest: 2 };
+const speeds = { off: 0, ...timing.computerSpeeds };
 if (!Object.hasOwn(speeds, pace)) throw Error('Unknown --pace setting');
 async function installInstrumentation() {
   await context.addInitScript(instrument, speeds[pace]);
@@ -155,6 +156,7 @@ function instrument(computerSpeed) {
       let precedingRecord;
       this.addEventListener('message', event => {
         let message; try { message = JSON.parse(event.data); } catch { return; }
+        if (message.type === 'computer' && message.code === 'SPEED_UNPACED') soak.speedAccepted = computerSpeed === 0;
         if (message.requestId && message.requestId === this.speedRequest) {
           soak.speedAccepted = message.type === 'computer' && message.code === 'ACCEPTED';
         }
@@ -196,6 +198,9 @@ function instrument(computerSpeed) {
     send(raw) {
       try {
         const message = JSON.parse(raw);
+        if (message.type === 'preparedMatch' && message.operation === 'activate') {
+          raw = JSON.stringify({ ...message, soakSpeed: computerSpeed });
+        }
         if (message.type === 'computer' && message.operation === 'speed') {
           this.speedRequest = message.requestId;
           raw = JSON.stringify({ ...message, speed: computerSpeed });

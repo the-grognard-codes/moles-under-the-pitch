@@ -127,6 +127,11 @@ final class ActiveMatchPublisher {
 		enroll(connection, new Viewer(principal, matchId, false));
 	}
 
+	boolean unpaced(String matchId) {
+		ComputerPresentation presentation = presentations.get(matchId);
+		return presentation != null && presentation.speed == 0;
+	}
+
 	void computerSpeed(String matchId, double speed) {
 		presentations.computeIfAbsent(matchId, key -> new ComputerPresentation()).speed = speed;
 		for (var entry : viewers.entrySet()) {
@@ -143,8 +148,8 @@ final class ActiveMatchPublisher {
 	}
 
 	void addTiming(BrowserConnection connection, String matchId, JsonObject response, LiveMatchTranscript transcript) {
-		if (!pacedWorkers.contains(connection) || !(response.get("state") instanceof JsonObject state)
-			|| "FULL_TIME".equals(state.getString("phase", ""))) return;
+		if (unpaced(matchId) || !pacedWorkers.contains(connection) || !(response.get("state") instanceof JsonObject state)
+			|| BrowserV2Adapter.isSuspended(state) || "FULL_TIME".equals(state.getString("phase", ""))) return;
 		ComputerPresentation presentation = presentations.computeIfAbsent(matchId, key -> new ComputerPresentation());
 		presentation.publish(state, transcript);
 		response.set("pacing", presentation.timing());
@@ -299,6 +304,7 @@ final class ActiveMatchPublisher {
 
 	/** Publish a match-local stop through the same bounded, locally authorized delivery path. */
 	void publishStopped(String matchId, BrowserConnection source, String code) {
+		if ("MATCH_ABANDONED".equals(code) || "MATCH_QUARANTINED".equals(code)) presentations.remove(matchId);
 		if (!"MATCH_QUARANTINED".equals(code)) return;
 		List<PublicationDelivery.Recipient> targets = new ArrayList<>();
 		for (Recipient recipient : recipients(matchId, source, false)) targets.add(new DeliveryRecipient(recipient) {
@@ -374,7 +380,7 @@ final class ActiveMatchPublisher {
 		String retainedAbandonedAwayState) {
 		List<Recipient> recipients = recipients(matchId, source, false);
 		boolean terminal = "FULL_TIME".equals(publicState.getString("phase", ""));
-		if (terminal || retainedAbandonedAwayState != null) presentations.remove(matchId);
+		if (terminal || retainedAbandonedAwayState != null || BrowserV2Adapter.isSuspended(publicState)) presentations.remove(matchId);
 		else if (presentations.containsKey(matchId)) presentations.get(matchId).publish(publicState, transcript);
 		PublicMatchView projection = new PublicMatchView();
 		boolean spectators = recipients.stream().anyMatch(r -> r.viewer.spectator);

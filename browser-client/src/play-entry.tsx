@@ -703,7 +703,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         && !currentMatchesFailure
         && !chatFailure
         && !(message.type === 'error' && message.code === 'REPLAY_UNSUPPORTED')
-        && !['READY', 'SPEED_AVAILABLE', 'SPEED_UNAVAILABLE', 'INVITED', 'UNAVAILABLE', 'ILLEGAL_SETUP'].includes(message.code)) setError(message.code === 'NOT_FOUND' && matchRoute
+        && !['READY', 'SPEED_AVAILABLE', 'SPEED_UNAVAILABLE', 'SPEED_UNPACED', 'INVITED', 'UNAVAILABLE', 'ILLEGAL_SETUP'].includes(message.code)) setError(message.code === 'NOT_FOUND' && matchRoute
           ? 'This match is unavailable for this account. Return to game setup and choose one of your current games.'
           : message.code === 'RELOAD_REQUIRED' ? 'Reload this tab to use the current match client.'
           : message.code === 'MATCH_QUARANTINED' ? "This match is unavailable after a server memory failure. Reloads are paused for up to 30 minutes; an administrator can clear the pause. Other matches are available."

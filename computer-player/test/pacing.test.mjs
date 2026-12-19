@@ -27,6 +27,20 @@ test('the published result and gap include decision time and use only the select
   }
 });
 
+test('revision-prefixed kick-off picks use the placement gap even with host clock skew', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 60000 });
+  const pacing = new LivePacing();
+  const actionId = '20:event-pick:p1';
+  const state = { ...view, actions: [{ id: actionId, kind: 'kickoffChoice' }] };
+  pacing.observe(state, { ...timing, serverNow: 10100, presentationMs: 200 });
+  let sent = false;
+  pacing.schedule(state, { operation: 'action', actionId }, () => { sent = true; });
+  t.mock.timers.tick(249);
+  assert.equal(sent, false);
+  t.mock.timers.tick(1);
+  assert.equal(sent, true);
+});
+
 test('replace stale work, adjust an unsent choice, walk across rolls and answer controls immediately', t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: timing.publishedAt });
   const pacing = new LivePacing();
@@ -60,7 +74,7 @@ test('replace stale work, adjust an unsent choice, walk across rolls and answer 
 test('slow reactions retain a safety margin and unpaced play is synchronous', t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: timing.publishedAt });
   const pacing = new LivePacing();
-  const reaction = { ...view, reaction: { expiresAt: Date.now() + 30000 } };
+  const reaction = { ...view, reaction: { serverNow: 5000, expiresAt: 35000 } };
   let count = 0;
   for (const speed of [0, 0.5]) {
     pacing.observe(reaction, { ...timing, speed, presentationMs: 29000 });
@@ -78,6 +92,7 @@ test('timing is a strict computer-only envelope extension', () => {
   assert.throws(() => assertV2Projection({ ...message, pacing: { ...timing, speed: 3 } }, false, true));
   const speed = { version: 2, type: 'computerSpeed', requestId: null, matchId: 'game', speed: 2 };
   assertV2Projection(speed, false, true);
+  assert.throws(() => assertV2Projection({ ...speed, speed: 0 }, false, true));
   assert.throws(() => assertV2Projection(speed));
 });
 

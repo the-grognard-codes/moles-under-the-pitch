@@ -1,5 +1,5 @@
 import type { TranscriptRecord } from './transcript-protocol.ts';
-import { reportedDice } from './dice-presentation.ts';
+import { diceRollGroups, reportedDice } from './dice-presentation.ts';
 import type { DiceMoment } from './dice-presentation.ts';
 import type { SetupState } from './setup-protocol.ts';
 import { decodeBlockContext, currentBlockContext } from './block-context.ts';
@@ -92,6 +92,11 @@ export function withConfirmedMove(view: SetupState, move: ConfirmedMove): SetupS
     players: view.players.map(player => player.id === move.playerId ? { ...player, x: move.x, y: move.y, offPitch: 'pitch' as const } : player),
     ball: view.ball && view.ballState?.carrierPlayerId === move.playerId ? { x: move.x, y: move.y } : view.ball };
   return withBlockContext(withConfirmedBallChanges(next, {}), currentBlockContext(next));
+}
+
+export function groupedPlaybackBeats(beats: PlaybackBeat[]): PlaybackBeat[] {
+  return beats.flatMap<PlaybackBeat>(beat => beat.kind === 'dice'
+    ? diceRollGroups(beat.dice).map(dice => ({ kind: 'dice' as const, dice })) : [beat]);
 }
 
 /** The native sync stream is ordered by command number inside each durable decision. */

@@ -32,7 +32,7 @@ let pending;
 let loadId;
 let probe;
 let supportsProbes = true;
-let requestTiming = !!pacing;
+let pacingNegotiated = !!pacing;
 let authenticationId;
 let retryDelay = 1000;
 let stopped = false;
@@ -80,7 +80,7 @@ function requestLoad() {
   if (pacing?.waiting || !authenticated || !socket || socket.readyState !== WebSocket.OPEN || loadId || pending) return;
   loadId = randomUUID();
   probe = idleTimeoutMs && supportsProbes ? { seenGeneration: storageGeneration, seenRevision } : undefined;
-  send({ version: 2, type: 'setup', operation: 'load', requestId: loadId, matchId, ...(requestTiming ? { pacing: true } : {}), ...probe });
+  send({ version: 2, type: 'setup', operation: 'load', requestId: loadId, matchId, ...(pacingNegotiated ? { pacing: true } : {}), ...probe });
 }
 function stateKey(view) {
   return JSON.stringify([view.revision, view.stageSeq ?? 0, view.saveResume?.status, view.saveResume?.proposalId,
@@ -127,7 +127,7 @@ function decide() {
     if (state.computer?.opponentId === 'coach-bogruk-weak') log(outcome.reason);
     send(pending);
   }
-  if (requestTiming) pacing.schedule(state, decision, submit);
+  if (pacingNegotiated) pacing.schedule(state, decision, submit);
   else submit();
 }
 function applyState(raw, timing) {
@@ -180,9 +180,9 @@ function receive(raw) {
     if (message.requestId === pending?.requestId) { yieldToDaemon(); return; }
     if (loadId && message.requestId === loadId) { yieldToDaemon(); return; }
   }
-  if (loadId && message.requestId === loadId && (requestTiming || probe)
+  if (loadId && message.requestId === loadId && (pacingNegotiated || probe)
     && ['INVALID_REQUEST', 'MALFORMED_MESSAGE'].includes(message.code)) {
-    if (requestTiming) requestTiming = false;
+    if (pacingNegotiated) pacingNegotiated = false;
     else supportsProbes = false;
     loadId = null;
     requestLoad();
@@ -220,7 +220,7 @@ function receive(raw) {
     || (message.code === 'ACCEPTED' && !message.state)) throw Error('Invalid setup response');
   if (message.requestId === null && message.code !== 'ACCEPTED') throw Error('Invalid setup response');
   if (message.state && applyState(message.state, message.pacing)) {
-    if (loadId && message.requestId === loadId && !message.pacing) requestTiming = false;
+    if (loadId && message.requestId === loadId && !message.pacing) pacingNegotiated = false;
     storageGeneration = message.storageGeneration ?? 0;
     seenRevision = state.revision;
   }
@@ -231,7 +231,7 @@ function receive(raw) {
     if (message.code === 'ACCEPTED') {
       if (old.operation === 'action') actionsThisTurn++;
       // A retry after reconnect authenticates on a new socket before its first load.
-      if (requestTiming && !message.pacing && state?.phase !== 'FULL_TIME') {
+      if (pacingNegotiated && !message.pacing && state?.phase !== 'FULL_TIME') {
         state = null;
         requestLoad();
         return;

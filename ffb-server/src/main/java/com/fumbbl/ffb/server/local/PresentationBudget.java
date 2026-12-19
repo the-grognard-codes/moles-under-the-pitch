@@ -22,6 +22,13 @@ final class PresentationBudget {
 	private static final Set<String> CONTINUOUS = Set.of("dodgeRoll", "goForItRoll", "pickUpRoll",
 		"catchRoll", "leapRoll", "jumpUpRoll", "standUpRoll");
 
+	boolean validSpeed(double speed) {
+		for (var stop : TIMING.get("computerSpeeds").asObject()) {
+			if (stop.getValue().asDouble() == speed) return true;
+		}
+		return false;
+	}
+
 	private static JsonObject loadTiming() {
 		try (InputStream input = PresentationBudget.class.getResourceAsStream("/match/presentation-timing.json")) {
 			if (input == null) throw new IllegalStateException("Missing presentation timings");
@@ -43,7 +50,7 @@ final class PresentationBudget {
 				if (!hasDice(report)) continue;
 				chained = false;
 				if (!CONTINUOUS.contains(id) || !JsonValue.TRUE.equals(report.get("successful")))
-					duration += DICE_GROUP_INTERVAL_MS;
+					duration += diceGroups(report) * DICE_GROUP_INTERVAL_MS;
 				if ("scatterBall".equals(id)) scatter = array(report, "directionArray").size();
 			}
 			int moves = 0, balls = 0;
@@ -88,6 +95,31 @@ final class PresentationBudget {
 			y = square.getInt("y", -1);
 		} else return false;
 		return x >= 0 && x <= 25 && y >= 0 && y <= 14;
+	}
+
+	private int diceGroups(JsonObject report) {
+		if ("scatterBall".equals(report.getString("reportId", "")))
+			return Math.max(1, array(report, "directionArray").size());
+		JsonArray dice = array(report.get("numericDice"), "dice");
+		if (dice.isEmpty()) return 1;
+		int groups = 0;
+		String previous = null;
+		for (JsonValue value : dice) {
+			JsonObject die = value.asObject();
+			String label = die.getString("label", "");
+			if (!label.equals(previous)) groups++;
+			else if (die.getInt("sides", 0) == 6 && label.toLowerCase(java.util.Locale.ROOT).contains("casualty")) {
+				boolean decay = label.toLowerCase(java.util.Locale.ROOT).contains("decay");
+				if (statInjury(report.get(decay ? "seriousInjuryDecay" : "seriousInjury"))
+					|| !decay && statInjury(report.get("seriousInjuryOld"))) groups++;
+			}
+			previous = label;
+		}
+		return groups;
+	}
+
+	private boolean statInjury(JsonValue value) {
+		return value != null && value.isString() && value.asString().matches("(?i).*\\(-(?:1\\s*)?(?:MA|ST|AG|AV|PA)\\).*");
 	}
 
 	private boolean hasDice(JsonObject report) {

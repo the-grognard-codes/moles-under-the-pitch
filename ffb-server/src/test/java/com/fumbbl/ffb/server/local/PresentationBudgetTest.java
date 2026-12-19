@@ -3,11 +3,22 @@ package com.fumbbl.ffb.server.local;
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class PresentationBudgetTest {
+	@Test void matchesBrowserPlaybackFixture() throws IOException {
+		try (var input = getClass().getResourceAsStream("/presentation-budget.json")) {
+			JsonObject fixture = JsonObject.readFrom(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+			assertEquals(fixture.getInt("milliseconds", -1),
+				new PresentationBudget().milliseconds(fixture.get("record").asObject()));
+		}
+	}
+
 	@Test void turnoverChainsIntoStartAndPairedWeatherIsOnlyReadOnce() {
 		assertEquals(5375, duration("turnover", "turnStart"));
 		assertEquals(3550, duration("touchdown"));

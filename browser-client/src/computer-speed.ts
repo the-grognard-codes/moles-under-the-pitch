@@ -1,4 +1,6 @@
-export const computerSpeeds = [0.5, 0.75, 1, 1.5, 2];
+import timing from '../../ffb-server/src/main/resources/match/presentation-timing.json' with { type: 'json' };
+
+export const computerSpeeds = Object.values(timing.computerSpeeds);
 export type ComputerSpeedControl = { speed: number; change: (speed: number) => void };
 
 const key = 'mutp.computerSpeed';
