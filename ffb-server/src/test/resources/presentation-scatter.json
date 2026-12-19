@@ -1,0 +1,17 @@
+{
+  "milliseconds": 3750,
+  "initialBall": { "x": 5, "y": 6 },
+  "record": {
+    "revision": 8,
+    "state": { "matchId": "fixture", "players": [] },
+    "native": [{
+      "commandNr": 1,
+      "reportList": { "reports": [{
+        "reportId": "scatterBall", "rolls": [5, 2, 5], "directionArray": ["East", "North", "East"]
+      }] },
+      "modelChangeList": { "modelChangeArray": [
+        { "modelChangeId": "fieldModelSetBallCoordinate", "modelChangeValue": [7, 5] }
+      ] }
+    }]
+  }
+}

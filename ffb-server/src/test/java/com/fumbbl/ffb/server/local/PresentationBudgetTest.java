@@ -12,7 +12,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class PresentationBudgetTest {
 	@Test void matchesBrowserPlaybackFixture() throws IOException {
-		try (var input = getClass().getResourceAsStream("/presentation-budget.json")) {
+		assertBudget("/presentation-budget.json");
+		assertBudget("/presentation-scatter.json");
+	}
+
+	private void assertBudget(String resource) throws IOException {
+		try (var input = getClass().getResourceAsStream(resource)) {
 			JsonObject fixture = JsonObject.readFrom(new String(input.readAllBytes(), StandardCharsets.UTF_8));
 			assertEquals(fixture.getInt("milliseconds", -1),
 				new PresentationBudget().milliseconds(fixture.get("record").asObject()));
