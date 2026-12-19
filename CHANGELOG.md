@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Seeded training games now also seed the opening fan and weather rolls. Use `node tools/validation/training-determinism.mjs matrix` to compare seed 42 across worker configurations and locate the first difference.
+
 - The training benchmark now runs three full Gobbo pairs, shares a configurable 180-second budget between them and reports incomplete comparisons. The command exits 1 for an incomplete comparison and 2 for malformed arguments or an invalid time budget. Training Gobbo confirms kick-off selections as soon as allowed after one pick and skips optional positioning to avoid repeated toggles.
 
 - During animated replays, the header, Game Menu and match log now follow the action shown on the pitch.

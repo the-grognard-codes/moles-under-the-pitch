@@ -21,7 +21,7 @@ Use a single build for each comparison. No credentials, live service,
 training model or private game data are needed.
 
 The focused checks cover the fixture, comparison, format-4 parity and
-training runner. All five Java tests and 23 Node tests passed locally.
+training runner. All six Java tests and 27 Node tests passed locally.
 
 ```sh
 mvn -pl ffb-server -am "-Dtest=TrainingEngineHostTest,EngineComparisonTest,Format4ParityTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
@@ -35,6 +35,7 @@ node tools/validation/training-determinism.mjs matrix --trace off --repeat 2
 node tools/validation/training-determinism.mjs matrix
 node tools/validation/training-determinism.mjs controls
 node tools/validation/training-determinism.mjs solo
+node tools/validation/training-determinism.mjs load
 ```
 
 The following commands exercise failures. The first restores fresh randomness
@@ -53,6 +54,13 @@ on two printed directories containing the same jobs. The first mismatch
 names the match, previous common revision/stage and digest (or job submission),
 event index and field. Jobs are matched by ID with seed, seat order, coaches,
 parameter hashes, build and caps checked separately from scheduling.
+Different opening overrides (including `legacy`) are input differences.
+Only the `weather` suite deliberately compares across opening overrides.
+The build check includes the revision, dirty flag and
+`config.investigation.buildHash`. This SHA-256 fingerprint covers classpath
+entries in order, including compiled engine classes, resources and dependency
+JARs, plus training and coach modules and browser protocol TypeScript sources.
+Dirty runs from before this field was recorded need recapturing.
 Untraced comparisons check the decision hash, length, score, turns,
 casualties and result. Incomplete games fail either comparison.
 
@@ -67,6 +75,14 @@ sequence, actor and caller, prompt, ordered action IDs, actual policy draws
 with seed, key, action count and setup variant, request, response code,
 weather, score and ordered dice requests with values. A draw list can be
 empty. The observer never requests another draw.
+
+If the host closes a failed fixture, its reply has no roll buffer. The
+event records `rolls: null` and keeps the host code and exception. Successful
+traces still require an array on every reply. The result's `engineMs` times
+the command round trip. The observer's `traceMs` covers event construction
+and shard writes during play and is excluded from that game's timeout.
+Elapsed duration and the trial deadline still include tracing. Host-side
+probes and contention on a shared worker can still affect latency.
 
 The digest covers the returned projection including movement and reaction
 offers, sorting object keys and preserving array order. It is a view digest,
@@ -94,6 +110,64 @@ JDK 21, started the Mockito agent up front and retained absolute accessible
 classpath paths when ClassGraph could not resolve an ancestor. Runs used
 fixed compiled inputs. Aborted host setup and a classpath interrupted by a
 rebuild were repeated before counting playable trials.
+
+### Verification after review
+
+I exported the engine, coach, protocol and validation sources directly from
+PR head `6a40a6dad207fea89731e5f56be6b4e6c3b6ffc2` with `git archive` and
+built that export with `prepare.ps1` on the Windows worker. The runner's
+dirty flag reflects the enclosing checkout. The exported sources were
+unchanged. WSL denied access, so this run cannot verify the reference
+Linux environment or the historical weather.
+
+Both the export and the review fixes used the pinned JDK's release 21
+compiler, Maven 3.9.9 and Node 26.12.1. A local Java agent used normalized
+absolute paths for compiler, ZIP and ClassGraph lookups because Windows
+denied ancestor resolution. Mockito and Byte Buddy loaded at startup.
+Node preserved symlink paths. No source edits were needed for these
+adaptations. The full input fingerprints were
+`9549b4b89579dcdbc6c24793f7d238adba67f7c76f83bbea953cec480cb73894`
+for the exported head (calculated afterwards using the same algorithm) and
+`c2182836d5d59e84adf3e5bba7895c44dda126cb1a4bbcbc204233ec4b8181cb`
+for the fixes in this checkout.
+
+On the export, the traced matrix and isolation controls agreed by seat
+(0/12 failed games, 601/710 decisions). The two weather games completed
+0–0 and the comparison exited 1 at `event[0].rolls[3].value` (3 versus 1),
+with 601 and 544 decisions. The decision hashes matched the table below.
+
+With the fixes, two ordinary pairs and one traced pair per configuration
+again gave 601/710 (0/18 failed games). All six isolation games agreed by
+seat. The scripted load control gave 601 both times (14.2 and 15.9 s).
+Both weather comparisons detected the 601/544 split, with tracing on and
+off. Using `compare` on the same traced weather directories flagged
+`match-0.input.opening` before comparing events. All 30 games finished
+0–0 with 8/8 turns. The 16 traced games also matched the exported head's
+normalized events for their seat and opening. The observer took 269–357 ms
+per traced matrix game on this busy worker. That measures the Node observer
+during play, excluding the final flush and the Java probe.
+
+One additional `matrix --opening legacy` run reproduced the original WSL
+counts **and hashes** across all three configurations, with fresh opening
+randomness (0/6 failed games, all 0–0). In configuration order, the
+Human-home openings were `2211` (SWELTERING_HEAT, 544), `1321` (VERY_SUNNY,
+601) and `2141` (NICE, 601). The reversed games opened `3342`, `1352` and
+`2143` (all NICE, 710). The first differences from 1/1/1 came on fan
+rolls 0 and 1 respectively for Human home. All 583 normalized events of
+the 544-decision game matched the opening-666 heat control, including the
+five extra rolls at event 300. The random openings will vary on rerun.
+This reproduces the pattern without establishing the original WSL rolls.
+
+I also passed `-Dffb.training.opening=bad` to the fixed test host for two
+solo starts, one traced and one untraced. Both failed at create with
+`HARNESS_FAILURE` and the original `NumberFormatException`. The traced
+event, diagnostic tail and comparison output retained the exception. Sending
+a null request on the first apply in a third run also preserved the host's
+`UnsupportedOperationException`, including the failed decision's policy
+draws in the trace. These intentional failures are separate from the
+playable trials.
+
+### Original samples
 
 All local jobs used the BB2025 catalog, Gobbo on both seats, default
 parameters (hash prefix `11323d74610c`), no recklessness or trajectories,
@@ -199,6 +273,10 @@ the comparison harness clock starting at 1700000000000 ms and advancing
 the ordinary clock. Two further solo trials with and without two extra
 CPU-bound Node workers sorting arrays of 10,000 numbers matched too
 (20.0 and 22.0 s without and with load). Other build activity overlapped.
+Repeat this control with `node tools/validation/training-determinism.mjs load`.
+It runs the same solo job twice, waiting for both workers to finish their
+first sort before starting the second game. Each summary records
+`config.investigation.loadWorkers` (0 or 2).
 
 FR5 held for this corrected matrix. There was no observed cross-match
 effect on decisions or dice. This sample cannot exclude shared-state bugs

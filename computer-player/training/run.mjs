@@ -6,12 +6,13 @@ import { pathToFileURL } from 'node:url';
 import os from 'node:os';
 import { argumentsOf, configuration, hardware } from './config.mjs';
 import { atomicJson, Shards, hash } from './records.mjs';
+import { trainingBuildHash } from './seed-trace.mjs';
 import { validateParameters } from '../src/bogruk-parameters.mjs';
 
 export async function run(input = {}, suppliedJobs = null, investigation = null) {
   const machine = hardware(), config = configuration(input, machine);
   if (investigation) {
-    config.investigation = investigation;
+    config.investigation = { ...investigation, buildHash: trainingBuildHash(config.classpath) };
     config.jvmArguments = investigation.jvmArguments;
   }
   config.engineCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();

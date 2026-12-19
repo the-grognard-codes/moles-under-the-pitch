@@ -21,30 +21,35 @@ export function trainingGobboDecision(view, random, count, variant) {
   return chooseDecision(view, random, count, variant);
 }
 
-export async function play(engine, job, config, trajectories, progress = () => {}, diagnostic = async () => false, observe = null) {
-  const started = Date.now(), digest = createHash('sha256');
+export async function play(engine, job, config, trajectories, { progress = () => {}, diagnostic = async () => false, observe } = {}) {
+  const started = performance.now(), digest = createHash('sha256');
   const record = { schemaVersion: 1, ...job, engineCommit: config.engineCommit, hostBuildHash: config.hostBuildHash, sourceDirty: config.sourceDirty, parameters: job.parameters,
     parameterHashes: job.parameters.map(hash), modelHashes: job.modelHashes ?? [null, null], decisions: 0, completed: false, failureCode: null,
     fallbackCount: 0, inferenceCount: 0, policyMs: 0, engineMs: 0, trajectoryRows: 0, trajectoryDroppedRows: 0,
     trajectoryComplete: config.trajectories === 'on', engineHeapPeakMiB: 0, engineHeapCommittedPeakMiB: 0 };
   const trace = new DiagnosticTrace();
+  if (observe) record.traceMs = 0;
   const memory = { home: null, away: null }, counts = { home: 0, away: 0 }, turnKeys = {};
   let state, setupKey, variant = 0, stagnant = 0;
   const command = async (body, policy) => {
-    const remaining = config.timeoutMs - (Date.now() - started);
+    const remaining = config.timeoutMs - (performance.now() - started - (record.traceMs ?? 0));
     if (remaining <= 0) throw Object.assign(Error('Match timeout'), { code: 'timeout' });
+    trace.add({ operation: body.operation, role: body.role, request: body.request });
+    const request = { match: job.id, ...body };
+    let response;
     const before = performance.now();
     try {
-      trace.add({ operation: body.operation, role: body.role, request: body.request });
-      const request = { match: job.id, ...body };
-      const response = await engine.command(request, Math.min(30000, remaining));
-      if (observe) await observe(request, response, policy);
-      record.engineHeapPeakMiB = Math.max(record.engineHeapPeakMiB, response.trainingResources?.heapUsedMiB ?? 0);
-      record.engineHeapCommittedPeakMiB = Math.max(record.engineHeapCommittedPeakMiB, response.trainingResources?.heapCommittedMiB ?? 0);
-      trace.add({ code: response.code, error: response.error, revision: response.state?.revision });
-      return response;
+      response = await engine.command(request, Math.min(30000, remaining));
+    } finally { record.engineMs += performance.now() - before; }
+    trace.add({ code: response.code, error: response.error, revision: response.state?.revision });
+    record.engineHeapPeakMiB = Math.max(record.engineHeapPeakMiB, response.trainingResources?.heapUsedMiB ?? 0);
+    record.engineHeapCommittedPeakMiB = Math.max(record.engineHeapCommittedPeakMiB, response.trainingResources?.heapCommittedMiB ?? 0);
+    if (observe) {
+      const traceStart = performance.now();
+      try { await observe(request, response, policy); }
+      finally { record.traceMs += performance.now() - traceStart; }
     }
-    finally { record.engineMs += performance.now() - before; }
+    return response;
   };
   const accepted = response => {
     if (response.code !== 'ACCEPTED') throw Object.assign(Error(`${response.code}: ${response.error ?? ''}`), { code: response.code === 'HARNESS_FAILURE' ? 'harness_failure' : 'invalid_action' });
@@ -128,7 +133,7 @@ export async function play(engine, job, config, trajectories, progress = () => {
   finally {
     if (!engine.error) try { await engine.command({ operation: 'close', match: job.id }, 1000); } catch { /* Host is already being recycled. */ }
   }
-  record.durationMs = Date.now() - started; record.decisionHash = digest.digest('hex');
+  record.durationMs = Math.round(performance.now() - started); record.decisionHash = digest.digest('hex');
   record.score = [state?.homeScore ?? 0, state?.awayScore ?? 0]; record.turns = [state?.homeTurn ?? 0, state?.awayTurn ?? 0];
   record.casualties = ['home', 'away'].map(role => state?.players.filter(p => p.role === role && p.offPitch === 'casualty').length ?? 0);
   record.result = record.completed ? record.score[0] === record.score[1] ? 'draw' : record.score[0] > record.score[1] ? 'home' : 'away' : null;

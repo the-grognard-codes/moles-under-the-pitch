@@ -173,19 +173,25 @@ decision hashes, outcomes, seeds, rosters, and failure codes can be compared.
 
 After preparing the host, run these from the repository root with Node 26.
 The first command runs two ordinary pairs per benchmark configuration.
-The second compares every command with tracing enabled. The last adds a
-single game, JVM reuse in both job orders and an isolated clock control.
+The second compares every command with tracing enabled. The controls cover
+a single game, JVM reuse in both job orders and a fixed clock. The load
+trial compares a solo game before and during two CPU-bound Node workers
+sorting arrays of 10,000 numbers. It stops both workers on exit.
 
 ```powershell
 node tools/validation/training-determinism.mjs matrix --trace off --repeat 2
 node tools/validation/training-determinism.mjs matrix
 node tools/validation/training-determinism.mjs controls
+node tools/validation/training-determinism.mjs load
 ```
 
 Each trial has a separate 120-second budget. The tool prints run directories
 and exits nonzero for incomplete games or mismatches, including two completed
 games with different decisions. To recheck two directories with the same jobs,
 use `node tools/validation/training-determinism.mjs compare DIR_A DIR_B`.
+Keep the same prepared classpath, sources and opening control. The tool
+checks the revision, dirty flag and a fingerprint of the compiled classpath
+and Node inputs. Rerun older dirty builds that lack this fingerprint.
 Event comparison requires two traced runs. Otherwise it compares inputs and
 full-time results including the decision hash. Traces are local, synthetic
 and bounded to 16 MiB uncompressed per game. See the

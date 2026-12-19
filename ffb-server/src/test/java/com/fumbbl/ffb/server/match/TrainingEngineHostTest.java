@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
+import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 
 import java.io.ByteArrayInputStream;
@@ -10,13 +11,47 @@ import java.nio.charset.StandardCharsets;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockingDetails;
 
 class TrainingEngineHostTest {
+
+	@Test
+	@ResourceLock(Resources.SYSTEM_PROPERTIES)
+	void tracingDrainsEachReplyWithoutChangingOpeningOrPlayDice() throws Exception {
+		String property = "ffb.training.trace";
+		String previous = System.clearProperty(property);
+		try (var ordinary = new BogrukEngineFixture("Human", "Orc", 42, true)) {
+			assertNull(ordinary.reply("away").get("trainingRolls"));
+			System.setProperty(property, "true");
+			try (var traced = new BogrukEngineFixture("Human", "Orc", 42, true)) {
+				var opening = traced.reply("away").get("trainingRolls").asArray();
+				var dice = JsonObject.readFrom(traced.session.snapshot()).get("dice").asObject();
+				assertEquals(JsonObject.readFrom(ordinary.session.snapshot()).get("dice"), dice);
+				assertEquals(4, opening.size());
+				assertEquals(dice.getInt("counter", -1), opening.size());
+				assertEquals(new JsonArray().add(roll(3, 2)).add(roll(3, 2)).add(roll(6, 1)).add(roll(6, 2)), opening);
+
+				int play = ordinary.nativeState().getDiceRoller().rollDice(6);
+				assertEquals(play, traced.nativeState().getDiceRoller().rollDice(6));
+				assertEquals(new JsonArray().add(roll(6, play)), traced.reply("home").get("trainingRolls"));
+				assertEquals(new JsonArray(), traced.reply("away").get("trainingRolls"));
+			}
+		} finally {
+			if (previous == null) System.clearProperty(property);
+			else System.setProperty(property, previous);
+		}
+	}
+
+	private JsonObject roll(int sides, int value) {
+		return new JsonObject().add("sides", sides).add("value", value);
+	}
 
 	@Test
 	void seededSimulationStartsBeforeFanAndWeatherRollsEvenWhenInterleaved() throws Exception {

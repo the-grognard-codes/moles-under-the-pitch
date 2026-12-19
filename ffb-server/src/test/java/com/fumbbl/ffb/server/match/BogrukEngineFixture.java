@@ -20,9 +20,7 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
 import java.lang.reflect.Field;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -253,7 +251,7 @@ final class BogrukEngineFixture implements AutoCloseable {
 	private RecoveryDice trainingOpening(long seed) {
 		String control = System.getProperty("ffb.training.opening");
 		var opening = "legacy".equals(control) ? new RecoveryDice()
-			: seededDice(control == null ? seed : Long.parseLong(control), true);
+			: EngineComparison.seededDice(control == null ? seed : Long.parseLong(control), true);
 		if (!Boolean.getBoolean("ffb.training.trace")) return opening;
 		trainingRolls = new JsonArray();
 		openingProbe = mock(RecoveryDice.class, withSettings().stubOnly().defaultAnswer(delegatesTo(opening)));
@@ -284,16 +282,9 @@ final class BogrukEngineFixture implements AutoCloseable {
 		gameState = nativeState();
 		Field diceField = SetupSession.class.getDeclaredField("recoveryDice");
 		diceField.setAccessible(true);
-		RecoveryDice recovery = seededDice(seed, false);
+		RecoveryDice recovery = EngineComparison.seededDice(seed, false);
 		diceField.set(session.engine(), recovery);
 		gameState.getDiceRoller().setRecoveryRoll(recovery::roll);
-	}
-
-	// Same independent activation stream as the format-4 comparison. Never consume play dice here.
-	private RecoveryDice seededDice(long seed, boolean opening) {
-		byte[] bytes = ByteBuffer.allocate(32).putLong(seed).put((byte) (opening ? 1 : 0)).array();
-		return new RecoveryDice(new JsonObject().add("version", 1)
-			.add("seed", Base64.getEncoder().encodeToString(bytes)).add("counter", 0));
 	}
 
 	/** Same visible movement budget as the away computer projection, for the synthetic home coach. */

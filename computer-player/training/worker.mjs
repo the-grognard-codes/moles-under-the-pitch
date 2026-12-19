@@ -24,7 +24,9 @@ try {
       // Only the bounded seed matrix requests full traces. Keep interleaved games in separate files.
       const events = config.investigation?.trace && new Shards(config.output, `events-${job.id}`, 2 * 1048576, 16 * 1048576);
       const observe = events && ((...args) => events.add(trainingEvent(...args)));
-      const record = await play(engine, job, config, sink, progress => parentPort.postMessage({ progress }), diagnostic, observe);
+      const record = await play(engine, job, config, sink, {
+        progress: progress => parentPort.postMessage({ progress }), diagnostic, observe,
+      });
       if (events) await events.flush();
       parentPort.postMessage({ record }); completed++;
     }));
