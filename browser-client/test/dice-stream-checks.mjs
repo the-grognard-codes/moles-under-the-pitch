@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { DICE_EXIT_MS, DICE_GROUP_INTERVAL_MS } from '../src/presentation-timing.ts';
 
 export async function verifyDiceStream(browser, url) {
   const evidence = process.env.DICE_UI_EVIDENCE;
@@ -51,7 +52,8 @@ export async function verifyDiceStream(browser, url) {
     await page.waitForFunction(() => !!window.publishPlayback);
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
     const publish = input => page.evaluate(input => window.publishPlayback(input), { enabled: true, mode: 'live', ...input });
-    const faces = () => page.locator('.live-dice-overlay .pitch-dice-lifetime:not(.exiting) .match-die').evaluateAll(dice => dice.map(die => die.dataset.face));
+    const activeDice = page.locator('.live-dice-overlay .pitch-dice-lifetime:not(.exiting) .match-die');
+    const faces = () => activeDice.evaluateAll(dice => dice.map(die => die.dataset.face));
     await publish({ view: state(1), records: [record(0), record(1, [report])] });
     await page.waitForFunction(() => document.querySelectorAll('.live-dice-overlay .pitch-dice-lifetime:not(.exiting) .match-die').length === 2);
     assert.equal(await page.locator('#playback-state').getAttribute('data-active'), 'true', 'Playback owns logical roll timing');
@@ -141,7 +143,11 @@ export async function verifyDiceStream(browser, url) {
       await publish({ view: rolled, records: records.slice(0, 2) });
       await page.waitForFunction(() => document.querySelectorAll('.live-dice-overlay .pitch-dice-lifetime:not(.exiting) .match-die').length === 1);
       assert.deepEqual(await faces(), ['POW']);
-      await page.clock.runFor(1200);
+      // The single-pool exit timer starts when React commits the second roll.
+      await page.clock.runFor(DICE_GROUP_INTERVAL_MS);
+      await page.waitForFunction(() => window.playbackFrames.at(-1)?.faces.length === 3);
+      await page.clock.runFor(DICE_EXIT_MS);
+      await activeDice.nth(2).waitFor({ state: 'attached' });
       assert.deepEqual(await faces(), ['POW', 'SKULL', 'BOTH DOWN'], JSON.stringify({
         role, frames: await page.evaluate(() => window.playbackFrames.slice(-6)),
       }));
