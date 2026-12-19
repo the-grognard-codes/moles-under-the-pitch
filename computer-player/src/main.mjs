@@ -5,7 +5,9 @@ import { assertV2Projection } from '../../browser-client/src/v2-projection.ts';
 import { parseV2Response } from '../../browser-client/src/v2-response.ts';
 import { chooseComputerDecision, isComputerGameOperation } from './computer-policy.mjs';
 import { abandonedWorkerExitCode, idleWorkerExitCode, persistenceUnavailableExitCode, suspendedWorkerExitCode } from './worker-lifecycle.mjs';
+import { LivePacing } from './pacing.mjs';
 
+const pacing = process.argv.includes('--pace') ? new LivePacing() : null;
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const matchId = value('--match');
 const url = value('--url');
@@ -30,6 +32,7 @@ let pending;
 let loadId;
 let probe;
 let supportsProbes = true;
+let requestTiming = !!pacing;
 let authenticationId;
 let retryDelay = 1000;
 let stopped = false;
@@ -74,10 +77,15 @@ function yieldIdleWorker() {
   stop();
 }
 function requestLoad() {
-  if (!authenticated || !socket || socket.readyState !== WebSocket.OPEN || loadId || pending) return;
+  if (pacing?.waiting || !authenticated || !socket || socket.readyState !== WebSocket.OPEN || loadId || pending) return;
   loadId = randomUUID();
   probe = idleTimeoutMs && supportsProbes ? { seenGeneration: storageGeneration, seenRevision } : undefined;
-  send({ version: 2, type: 'setup', operation: 'load', requestId: loadId, matchId, ...probe });
+  send({ version: 2, type: 'setup', operation: 'load', requestId: loadId, matchId, ...(requestTiming ? { pacing: true } : {}), ...probe });
+}
+function stateKey(view) {
+  return JSON.stringify([view.revision, view.stageSeq ?? 0, view.saveResume?.status, view.saveResume?.proposalId,
+    view.phase, view.actor, view.prompt?.id, view.reaction?.id, view.gateRef, view.decisionKind, view.activePlayerId,
+    view.actions.map(action => action.id)]);
 }
 function decide() {
   if (!state || pending || loadId || !authenticated || socket?.readyState !== WebSocket.OPEN) return;
@@ -91,7 +99,7 @@ function decide() {
   }
   if (!waitingForHuman()) clearIdleTimer();
   else if (idleTimeoutMs && !idleTimer) idleTimer = setTimeout(yieldIdleWorker, idleTimeoutMs);
-  const decisionKey = `${state.revision}:${state.stageSeq ?? 0}:${state.saveResume?.status ?? ''}:${state.saveResume?.proposalId ?? ''}`;
+  const decisionKey = stateKey(state);
   if (decisionKey === lastDecisionKey) return;
   const key = `${state.half}:${state.drive}:${state.homeTurn}:${state.awayTurn}:${state.actor}`;
   if (key !== turnKey) { turnKey = key; actionsThisTurn = 0; }
@@ -107,20 +115,30 @@ function decide() {
     return;
   }
   clearIdleTimer();
-  pending = { version: 2, type: 'setup', requestId: randomUUID(), matchId, expectedRevision: state.revision, ...decision };
-  if (state.computer?.opponentId === 'coach-bogruk-weak' && isComputerGameOperation(decision.operation)) pending.computerDecision = {
+  const request = { version: 2, type: 'setup', requestId: randomUUID(), matchId, expectedRevision: state.revision, ...decision };
+  if (state.computer?.opponentId === 'coach-bogruk-weak' && isComputerGameOperation(decision.operation)) request.computerDecision = {
     policyVersion: state.computer.policyVersion, reason: outcome.reason, nextPolicyState: outcome.nextPolicyState
   };
   lastDecisionKey = decisionKey;
-  log(`Revision ${state.revision}: ${decision.operation}${decision.actionId ? ` ${decision.actionId}` : decision.optionId ? ` ${decision.optionId}` : ''}`);
-  if (state.computer?.opponentId === 'coach-bogruk-weak') log(outcome.reason);
-  send(pending);
+  function submit() {
+    if (stopped || !state || stateKey(state) !== decisionKey || socket?.readyState !== WebSocket.OPEN) return;
+    pending = request;
+    log(`Revision ${state.revision}: ${decision.operation}${decision.actionId ? ` ${decision.actionId}` : decision.optionId ? ` ${decision.optionId}` : ''}`);
+    if (state.computer?.opponentId === 'coach-bogruk-weak') log(outcome.reason);
+    send(pending);
+  }
+  if (requestTiming) pacing.schedule(state, decision, submit);
+  else submit();
 }
-function applyState(raw) {
+function applyState(raw, timing) {
   const next = decodeSetupStateValue(raw, 'computer');
   if (next.matchId !== matchId || next.callerRole === 'spectator') throw Error('Unexpected match or role');
   if (!state || next.revision > state.revision
     || next.revision === state.revision && (next.stageSeq ?? 0) >= (state.stageSeq ?? 0)) {
+    if (!state || stateKey(state) !== stateKey(next)) {
+      pacing?.observe(next, timing);
+      lastDecisionKey = undefined;
+    } else if (timing) pacing?.reschedule(timing.speed);
     state = next;
     return true;
   }
@@ -151,8 +169,10 @@ function receive(raw) {
     if (pending) send(pending); else requestLoad();
     return;
   }
+  if (message.type === 'computerSpeed' && message.matchId === matchId) { pacing?.reschedule(message.speed); return; }
   if (message.type === 'publicationDelayed') {
     if (message.requestId !== null || message.code !== 'PUBLICATION_DELAYED' || message.matchId !== matchId || message.family !== 'STATE') throw Error('Invalid publication notification');
+    pacing?.cancel(); state = null; lastDecisionKey = undefined;
     requestLoad(); return;
   }
   if ((message.type === 'error' || message.type === 'setupState')
@@ -160,8 +180,10 @@ function receive(raw) {
     if (message.requestId === pending?.requestId) { yieldToDaemon(); return; }
     if (loadId && message.requestId === loadId) { yieldToDaemon(); return; }
   }
-  if (loadId && message.requestId === loadId && probe && ['INVALID_REQUEST', 'MALFORMED_MESSAGE'].includes(message.code)) {
-    supportsProbes = false;
+  if (loadId && message.requestId === loadId && (requestTiming || probe)
+    && ['INVALID_REQUEST', 'MALFORMED_MESSAGE'].includes(message.code)) {
+    if (requestTiming) requestTiming = false;
+    else supportsProbes = false;
     loadId = null;
     requestLoad();
     return;
@@ -197,7 +219,8 @@ function receive(raw) {
   if (typeof message.code !== 'string' || typeof message.duplicate !== 'boolean'
     || (message.code === 'ACCEPTED' && !message.state)) throw Error('Invalid setup response');
   if (message.requestId === null && message.code !== 'ACCEPTED') throw Error('Invalid setup response');
-  if (message.state && applyState(message.state)) {
+  if (message.state && applyState(message.state, message.pacing)) {
+    if (loadId && message.requestId === loadId && !message.pacing) requestTiming = false;
     storageGeneration = message.storageGeneration ?? 0;
     seenRevision = state.revision;
   }
@@ -207,6 +230,12 @@ function receive(raw) {
     sentAt = 0;
     if (message.code === 'ACCEPTED') {
       if (old.operation === 'action') actionsThisTurn++;
+      // A retry after reconnect authenticates on a new socket before its first load.
+      if (requestTiming && !message.pacing && state?.phase !== 'FULL_TIME') {
+        state = null;
+        requestLoad();
+        return;
+      }
     } else if (message.code === 'ILLEGAL_SETUP' && old.operation === 'confirm') {
       setupVariant++;
       lastDecisionKey = undefined;
@@ -241,6 +270,7 @@ async function connect() {
   current.addEventListener('close', () => {
     if (current !== socket || stopped) return;
     clearIdleTimer();
+    pacing?.cancel();
     socket = null; loadId = null; state = null; sentAt = 0; authenticated = false;
     const delay = retryDelay;
     retryDelay = Math.min(retryDelay * 2, 30000);
@@ -253,7 +283,7 @@ function fail(error) {
   stop();
   process.exitCode = 1;
 }
-function stop() { stopped = true; clearIdleTimer(); try { socket?.close(); } catch { /* A connecting socket may already be closing. */ } socket = null; }
+function stop() { stopped = true; pacing?.cancel(); clearIdleTimer(); try { socket?.close(); } catch { /* A connecting socket may already be closing. */ } socket = null; }
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
 setInterval(requestLoad, 30000).unref();

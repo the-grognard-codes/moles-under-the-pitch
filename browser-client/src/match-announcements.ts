@@ -1,3 +1,4 @@
+import { announcementReadingMs } from './presentation-timing.ts';
 import type { SetupState } from './setup-protocol.ts';
 import type { TranscriptRecord } from './transcript-protocol.ts';
 import { matchTeamName } from './match-team-name.ts';
@@ -124,8 +125,5 @@ export function announcementText(event: MatchAnnouncement, surface: 'log' | 'spl
 
 export function announcementReadingDuration(event: MatchAnnouncementEvent, rate: number): number {
   // Core splashes get their full reading time before exit. Other cards retain their animated timing.
-  const milliseconds: Record<MatchAnnouncementEvent['kind'], number> = {
-    turnStart: 1500, turnover: 3000, kickoff: 2300, weather: 2300, touchdown: 3000, halfTime: 2800, fullTime: 3800,
-  };
-  return milliseconds[event.kind] / rate;
+  return announcementReadingMs[event.kind] / rate;
 }

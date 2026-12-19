@@ -1,3 +1,4 @@
+import { type ComputerSpeedControl } from './computer-speed.ts';
 import { TeamColorArtProvider } from './TeamColorArtProvider.tsx';
 import { DiagnosticsBoundary, PerformanceControls, PerformanceOverlay, useDiagnostics, useDiagnosticPresentation } from './PerformanceDiagnostics.tsx';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -60,10 +61,11 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
   playbackBaseline, logRecords = [], logRange, playbackRecords = logRecords, logLoading = false, logUnavailable = false, playbackUnavailable = logUnavailable, chatMessages = [], chatRange, chatLoading = false,
   chatUnavailable = false, retryChat, chatSendError = '', chatSent = null, chatSending = false, sendChat = () => {},
   routePreview = null, routeError = '', requestRoutePreview, movementPlan = null,
-  movementError = '', requestMovementPreview, movementRange = null, requestMovementRange, matchControls, setupErrors = [], skillUseControls }: {
+  movementError = '', requestMovementPreview, movementRange = null, requestMovementRange, matchControls, setupErrors = [], skillUseControls, computerSpeed }: {
   view: SetupState; connected: boolean; pending: string | null; results?: boolean; resultUrl?: string; hosted?: boolean;
   acceptedActionId?: string | null;
   skillUseControls?: SkillUseControls;
+  computerSpeed?: ComputerSpeedControl;
   playbackBaseline?: SetupState; playbackRecords?: TranscriptRecord[]; playbackUnavailable?: boolean;
   logRange?: MatchHistoryRange; chatRange?: MatchHistoryRange; logRecords?: TranscriptRecord[]; logLoading?: boolean; logUnavailable?: boolean;
   chatMessages?: ChatMessage[]; chatLoading?: boolean; chatUnavailable?: boolean; chatSendError?: string;
@@ -1190,7 +1192,7 @@ function GameViewContent({ view, connected, pending: requestPending, mutate, acc
           sendError={chatSendError} sent={chatSent}/>
           {debugAvailable && <button type="button" className="match-debug-toggle" aria-expanded={debugOpen} aria-controls="match-debug" onClick={() => setDebugOpen(!debugOpen)}>Debug</button>}
         <div className="match-menu-triggers"><div ref={setCameraButtonsHost}/><GameMenu view={view} connected={connected} pending={!!pending} mutate={mutate} records={logRecords} logRange={logRange} logLoading={logLoading} logUnavailable={logUnavailable}
-          skillUseControls={skillUseControls} interfaceControls={<>{matchControls && <div className="interface-window-controls">
+          computerSpeed={computerSpeed} skillUseControls={skillUseControls} interfaceControls={<>{matchControls && <div className="interface-window-controls">
             <button type="button" onClick={matchControls.toggleFullscreen}>{matchControls.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</button>
             <button type="button" onClick={matchControls.exitMatch}>Exit match</button></div>}<button type="button" aria-pressed={targetAssist} onClick={() => { setTargetAssist(!targetAssist); setSmartIntent(null); setActionId(''); }}>Target assist: {targetAssist ? 'on' : 'off'}</button>
             <div className="interface-pitch-zoom" role="group" aria-label="Pitch size">

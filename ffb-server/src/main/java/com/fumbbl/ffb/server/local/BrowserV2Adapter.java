@@ -493,7 +493,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			}
 			String authorizationMatchId = switch (type) {
 				case SETUP -> setupMatchId;
-				case MATCH_RESULT -> request.getString("matchId", null);
+				case MATCH_RESULT, COMPUTER -> request.getString("matchId", null);
 				case PREPARED_MATCH -> switch (request.getString("operation", "")) {
 					case "activate", "load", "release" -> request.getString("matchId", null);
 					default -> null;
@@ -504,7 +504,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			request.set("version", 1); // Internal R2 contract remains version 1.
 			JsonObject response;
 			if (type == BrowserV2RequestType.COMPUTER) {
-				handleComputer(connection, request);
+				handleComputer(connection, principal, request);
 				return;
 			} else if (type == BrowserV2RequestType.SETUP) {
 				String id = request.get("matchId").asString();
@@ -623,9 +623,27 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		}
 	}
 
-	private void handleComputer(BrowserConnection connection, JsonObject request) {
+	private void handleComputer(BrowserConnection connection, AuthenticatedPrincipal principal, JsonObject request) throws SQLException {
 		String operation = request.getString("operation", "");
 		String id = request.getString("requestId", null);
+		if ("speedStatus".equals(operation) || "speed".equals(operation)) {
+			String matchId = request.get("matchId").asString();
+			String role = playerRole(connection, principal, matchId);
+			String opponent = preparation.computerMembershipRole(matchId);
+			boolean human = role != null && opponent != null && !opponent.equals(role);
+			if ("speedStatus".equals(operation)) {
+				fields(request, "version", "type", "operation", "requestId", "matchId");
+				send(connection, computerResponse(id, human ? "SPEED_AVAILABLE" : "SPEED_UNAVAILABLE"));
+				return;
+			}
+			fields(request, "version", "type", "operation", "requestId", "matchId", "speed");
+			if (!human) throw new MatchService.Failure("AUTHORIZATION");
+			double speed = request.get("speed").asDouble();
+			if (!Set.of(0.0, 0.5, 0.75, 1.0, 1.5, 2.0).contains(speed)) throw new IllegalArgumentException();
+			publisher.computerSpeed(matchId, speed);
+			send(connection, computerResponse(id, "ACCEPTED"));
+			return;
+		}
 		if (!"status".equals(operation)) throw new IllegalArgumentException();
 		fields(request, "version", "type", "operation", "requestId");
 		send(connection, computerResponse(id, dispatcher.connected() ? "READY" : "UNAVAILABLE"));
@@ -662,17 +680,25 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				throw new MatchService.Failure("NOT_FOUND");
 			}
 			request.set("version", 1);
+			boolean pacing = "load".equals(request.getString("operation", "")) && JsonValue.TRUE.equals(request.get("pacing"));
+			if (pacing) request.remove("pacing");
 			SetupApplication.HandleOutcome outcome = setup.handleComputerWithOutcome(role, request);
 			JsonObject response = outcome.response();
 			boolean supportsProbes = publisher.supportsComputerProbes(connection, matchId)
 				|| "load".equals(request.getString("operation", "")) && request.get("seenGeneration") != null;
 			if (!supportsProbes) response.remove("storageGeneration");
-			if ("ACCEPTED".equals(response.getString("code", ""))) publisher.enrollComputer(connection, matchId, supportsProbes);
+			LiveMatchTranscript transcript = publisher.transcript(matchId,
+				response.get("state") instanceof JsonObject state ? state : new JsonObject());
+			if ("ACCEPTED".equals(response.getString("code", ""))) {
+				publisher.enrollComputer(connection, matchId, supportsProbes);
+				if (pacing) publisher.enablePacing(connection);
+				publisher.addTiming(connection, matchId, response, transcript);
+			}
 			send(connection, response);
 			publisher.publishStopped(matchId, connection, response.getString("code", ""));
 			notifyComputerOfSetupOutcome(matchId, request, outcome, true);
 			if (outcome.staged()) publisher.publishPlacement(matchId, connection, outcome.placement());
-			if (outcome.publish()) publisher.publish(matchId, connection, response.get("state").asObject());
+			if (outcome.publish()) publisher.publish(matchId, connection, response.get("state").asObject(), transcript);
 		} else { fail(connection, id, "UNSUPPORTED_MESSAGE"); }
 	}
 

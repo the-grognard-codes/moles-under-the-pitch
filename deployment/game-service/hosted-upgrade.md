@@ -68,6 +68,7 @@ computer-player/package.json
 browser-client/src
 browser-client/package.json
 ffb-server/src/main/resources/match/format-4.json
+ffb-server/src/main/resources/match/presentation-timing.json
 ```
 
 Copy the existing Node 26 runtime into the staged directory, write the SHA

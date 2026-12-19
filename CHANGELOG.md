@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Live computer coaches wait for match announcements and pause between decisions. Human coaches can adjust their speed in Game Menu → Game Settings.
+
 - Saved formations now require three players on the central line of scrimmage. Older formations automatically move players into position during setup.
 
 - New injury reports show roll modifiers in a consistent order by name. Replays keep the recorded order.

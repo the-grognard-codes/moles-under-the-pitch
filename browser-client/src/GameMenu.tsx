@@ -1,3 +1,4 @@
+import { computerSpeeds, type ComputerSpeedControl } from './computer-speed.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -18,12 +19,13 @@ import { useDicePreferences } from './use-dice-preferences.ts';
 
 type Tab = 'Game Options' | 'Game Settings' | 'Skills & Traits' | 'Interface' | 'Key Bindings' | 'Game Log';
 
-export function GameMenu({ view, connected, pending, mutate, records, logLoading, logUnavailable, logRange, interfaceControls, replay = false, skillUseControls }: {
+export function GameMenu({ view, connected, pending, mutate, records, logLoading, logUnavailable, logRange, interfaceControls, replay = false, skillUseControls, computerSpeed }: {
   view: SetupState; connected: boolean; pending: boolean; mutate: (operation: string, fields?: Record<string, unknown>) => void;
   records: TranscriptRecord[]; logLoading: boolean; logUnavailable: boolean;
   logRange?: MatchHistoryRange;
   interfaceControls?: ReactNode; replay?: boolean;
   skillUseControls?: SkillUseControls;
+  computerSpeed?: ComputerSpeedControl;
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('Game Options');
@@ -94,7 +96,17 @@ export function GameMenu({ view, connected, pending, mutate, records, logLoading
             </label>
             <p>The Big Guy toggle controls Bone Head, Really Stupid, Always Hungry, Animal Savagery, Unchannelled Fury, and Secret Weapon. It does not hide Loner.</p>
           </section></>}
-          {tab === 'Game Settings' && <><section><h3>Match announcements</h3>
+          {tab === 'Game Settings' && <>
+          {!neutral && computerSpeed && <section className="threat-settings">
+            <label className="skill-marker-size">Computer coach speed
+              <input aria-label="Computer coach speed" type="range" min="0" max="4" step="1"
+                aria-valuetext={computerSpeed.speed === 1 ? 'Normal, 1×' : computerSpeed.speed + '×'}
+                value={computerSpeeds.indexOf(computerSpeed.speed)}
+                onChange={event => computerSpeed.change(computerSpeeds[Number(event.target.value)])}/>
+              <output>{computerSpeed.speed === 1 ? 'Normal' : computerSpeed.speed + '×'}</output>
+            </label>
+          </section>}
+          <section><h3>Match announcements</h3>
             <fieldset><legend>Show match announcements</legend>{announcementOptions.map(option => <label key={option.kind} className="announcement-preference"><input type="checkbox" checked={!hiddenAnnouncements.includes(option.kind)} onChange={event => changeAnnouncementVisible(option.kind, event.target.checked)}/><span>{option.label}</span></label>)}</fieldset>
           </section><section className="threat-settings"><h3>Opposing player threats</h3>
             <p>Show threats when selecting an unfinished friendly player during your turn or Charge!.</p>

@@ -9,6 +9,7 @@
 //   node test/overnight-soak.mjs --sign-in            # once: sign in by hand in the soak Chrome profile
 //   node test/overnight-soak.mjs --hours 7            # unattended run
 //   node test/overnight-soak.mjs --minutes 10         # short smoke run
+//          --pace off|slowest|slow|normal|fast|fastest (default off)
 // Options: --origin http://localhost:5000  --output <dir>  --opponent <AI coach button name>
 //          --export-every 50  --pan-every 300  --trace-every 1800  --trace-seconds 20  (seconds)
 //
@@ -34,6 +35,12 @@ const runMs = (Number(option('hours', 0)) * 60 + Number(option('minutes', 0))) *
 const every = { export: Number(option('export-every', 50)) * 1000, pan: Number(option('pan-every', 300)) * 1000,
   trace: Number(option('trace-every', 1800)) * 1000, traceLength: Number(option('trace-seconds', 20)) * 1000,
   metrics: 30_000, docker: 60_000, status: 60_000 };
+const pace = option('pace', 'off');
+const speeds = { off: 0, slowest: 0.5, slow: 0.75, normal: 1, fast: 1.5, fastest: 2 };
+if (!Object.hasOwn(speeds, pace)) throw Error('Unknown --pace setting');
+async function installInstrumentation() {
+  await context.addInitScript(instrument, speeds[pace]);
+}
 const opponent = option('opponent', null);
 const chromePath = option('chrome', process.env.SOAK_CHROME ?? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe');
 const debugPort = Number(option('port', 9333));
@@ -119,7 +126,7 @@ mkdirSync(resolve(output, 'traces'), { recursive: true });
 mkdirSync(resolve(output, 'screenshots'), { recursive: true });
 
 // Bounded, payload-free observer: latest state for decisions plus a revision arrival log.
-function instrument() {
+function instrument(computerSpeed) {
   const prefs = (() => { try { return JSON.parse(localStorage.getItem('moles.diagnostics.preferences') ?? '{}') ?? {}; } catch { return {}; } })();
   try { localStorage.setItem('moles.diagnostics.preferences', JSON.stringify({ ...prefs, window: 60, details: true, probes: true })); } catch { /* optional */ }
   const soak = window.__soak = { state: null, revision: -1, verifiedRevision: -1, checking: 0, arrivals: [], outgoing: [], receipts: [], failures: [], seq: 0, exports: [], sockets: 0 };
@@ -148,6 +155,9 @@ function instrument() {
       let precedingRecord;
       this.addEventListener('message', event => {
         let message; try { message = JSON.parse(event.data); } catch { return; }
+        if (message.requestId && message.requestId === this.speedRequest) {
+          soak.speedAccepted = message.type === 'computer' && message.code === 'ACCEPTED';
+        }
         if (message.type === 'authentication' && message.coachChanges) {
           playSocket = this; checks.clear(); lastChecked = -1; soak.checking = 0; soak.verifiedRevision = -1;
         }
@@ -184,10 +194,17 @@ function instrument() {
       });
     }
     send(raw) {
-      try { const message = JSON.parse(raw); if (message.type === 'setup') {
-        soak.outgoing.push({ seq: ++soak.seq, requestId: message.requestId, operation: message.operation, at: performance.now() });
-        if (soak.outgoing.length > 200) soak.outgoing.splice(0, 100);
-      } } catch { /* not JSON */ }
+      try {
+        const message = JSON.parse(raw);
+        if (message.type === 'computer' && message.operation === 'speed') {
+          this.speedRequest = message.requestId;
+          raw = JSON.stringify({ ...message, speed: computerSpeed });
+        }
+        if (message.type === 'setup') {
+          soak.outgoing.push({ seq: ++soak.seq, requestId: message.requestId, operation: message.operation, at: performance.now() });
+          if (soak.outgoing.length > 200) soak.outgoing.splice(0, 100);
+        }
+      } catch { /* not JSON */ }
       super.send(raw);
     }
   };
@@ -469,7 +486,9 @@ async function createMatch() {
   await page.getByRole('button', { name: 'Start game', exact: true }).click({ timeout: 60_000 });
   await page.waitForURL(/\/play\/match/, { timeout: 60_000 });
   await page.getByLabel('Live match pitch').waitFor({ timeout: 60_000 });
-  recordMatch('match-started', { url: page.url() });
+  await page.waitForFunction(() => window.__soak?.speedAccepted !== undefined, null, { timeout: 10000 });
+  if (!await page.evaluate(() => window.__soak.speedAccepted)) throw Error('Computer pacing request rejected');
+  recordMatch('match-started', { url: page.url(), pace, speed: speeds[pace] });
 }
 
 // ---------------------------------------------------------------- recorders
@@ -558,9 +577,9 @@ async function screenshot(name) {
 
 const started = Date.now(), deadline = started + runMs;
 writeFileSync(resolve(output, 'run.json'), JSON.stringify({ origin, startedAt: new Date(started).toISOString(), plannedMinutes: runMs / 60_000,
-  every, cpu: cpus()[0]?.model, cores: cpus().length, memoryGiB: Math.round(totalmem() / 2 ** 30), node: process.version }, null, 2));
+  pacing: { enabled: pace !== 'off', pace, speed: speeds[pace] }, every, cpu: cpus()[0]?.model, cores: cpus().length, memoryGiB: Math.round(totalmem() / 2 ** 30), node: process.version }, null, 2));
 await launchChrome('about:blank');
-await context.addInitScript(instrument);
+await installInstrumentation();
 log('run-started', { output: output.replace(root, ''), plannedMinutes: runMs / 60_000, browser: browser.version() });
 await page.evaluate(() => { window.scrollTo(0, 0); }).catch(() => {});
 const viewportInfo = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, pixelRatio: devicePixelRatio, userAgent: navigator.userAgent }));
@@ -570,7 +589,7 @@ const due = { export: 0, pan: Date.now() + 60_000, trace: Date.now() + 120_000, 
 let consecutiveFailures = 0, needMatch = true, unavailableSince = null;
 while (Date.now() < deadline) {
   try {
-    if (!browser.isConnected()) { log('browser-reconnect'); await closeChrome(); await launchChrome('about:blank'); await context.addInitScript(instrument); cdp = null; needMatch = true; }
+    if (!browser.isConnected()) { log('browser-reconnect'); await closeChrome(); await launchChrome('about:blank'); await installInstrumentation(); cdp = null; needMatch = true; }
     await retainedRequests.captureRefusals();
     if (needMatch) { await createMatch(); await ensureDiagnostics(); needMatch = false; unavailableSince = null; lastChange = Date.now(); lastView = null; }
     const drift = await page.evaluate(() => window.__soak?.drift);

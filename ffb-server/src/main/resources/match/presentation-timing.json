@@ -1,0 +1,17 @@
+{
+  "PLAYER_STEP_MS": 200,
+  "BALL_STEP_MS": 250,
+  "DICE_GROUP_INTERVAL_MS": 1000,
+  "DICE_EXIT_MS": 200,
+  "ANNOUNCEMENT_GAP_MS": 350,
+  "ANNOUNCEMENT_CHAIN_GAP_MS": 125,
+  "readingMs": {
+    "turnStart": 1500,
+    "turnover": 3000,
+    "kickoff": 2300,
+    "weather": 2300,
+    "touchdown": 3000,
+    "halfTime": 2800,
+    "fullTime": 3800
+  }
+}

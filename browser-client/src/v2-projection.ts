@@ -13,6 +13,7 @@ const fields: Record<string, string[]> = {
   currentMatches: ['code', 'matches', 'next'],
   acknowledgeExpired: ['code', 'matchId'],
   skillUsePreferences: ['code', 'preferences'],
+  computerSpeed: ['matchId', 'speed'],
   computer: ['code'], computerAuthentication: ['code'], computerJobs: ['code', 'matches'],
   computerJobChanged: ['matchId', 'revision', 'saveResumeChanged'],
   computerJobEnded: ['matchId'], computerJobSuspended: ['matchId'],
@@ -57,6 +58,16 @@ export function assertV2Projection(message: Record<string, unknown>, includeResu
   }
   if ((message.type === 'coachRecord' || message.type === 'spectatorChange') && Object.hasOwn(message, 'keyframe'))
     allowed.push('keyframe');
+  const validSpeed = (value: unknown) => typeof value === 'number' && [0, 0.5, 0.75, 1, 1.5, 2].includes(value);
+  if (message.type === 'computerSpeed' && (!computer || message.requestId !== null
+    || typeof message.matchId !== 'string' || !validSpeed(message.speed))) throw Error('Invalid computer speed');
+  if (computer && message.type === 'setupState' && Object.hasOwn(message, 'pacing')) {
+    const timing = message.pacing as Record<string, unknown>;
+    if (!timing || Object.keys(timing).length !== 3 || !validSpeed(timing.speed)
+      || !Number.isSafeInteger(timing.publishedAt) || Number(timing.publishedAt) < 0
+      || !Number.isSafeInteger(timing.presentationMs) || Number(timing.presentationMs) < 0) throw Error('Invalid computer timing');
+    allowed.push('pacing');
+  }
   if (computer && message.type === 'setupState' && Object.hasOwn(message, 'storageGeneration')) {
     if (!Number.isSafeInteger(message.storageGeneration) || Number(message.storageGeneration) < 1) throw Error('Invalid storage generation');
     allowed.push('storageGeneration');
