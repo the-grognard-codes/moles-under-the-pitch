@@ -12,7 +12,25 @@ import { chooseBogrukDecision, createBogrukPolicy } from '../src/bogruk-policy.m
 import { encode, offeredCandidates, FEATURE_SCHEMA } from '../training/features.mjs';
 import { infer, withFallback } from '../training/inference.mjs';
 import { train } from '../training/train.mjs';
-import { play } from '../training/match.mjs';
+import { play, trainingGobboDecision } from '../training/match.mjs';
+
+test('training Gobbo selects once, then confirms at the same kick-off revision', () => {
+  const actor = 'home';
+  const pick = { id: '5:event-pick:player4', label: 'Select Player 4', actor };
+  const confirm = { id: '5:event-confirm', actor };
+  const state = { callerRole: actor, actor, revision: 5, phase: 'PLAY', actions: [confirm, pick],
+    kickoff: { event: 'SOLID_DEFENCE', stage: 'selection', selected: 0 } };
+  const decide = () => trainingGobboDecision(state, () => 0.66, 5, 0).actionId;
+  assert.equal(decide(), pick.id);
+  state.kickoff.selected = 1;
+  pick.label = 'Deselect Player 4';
+  assert.equal(decide(), confirm.id);
+  state.actions = [pick, { id: '5:event-pick:player5', label: 'Select Player 5', actor }];
+  assert.equal(decide(), '5:event-pick:player5');
+  state.kickoff.stage = 'placement';
+  state.actions = [{ id: '6:confirm-solid-defence', actor }, { id: '6:solid-place:player4:1:2', actor }];
+  assert.equal(decide(), '6:confirm-solid-defence');
+});
 
 test('training accepts computer projections on create and rejected setup responses', async () => {
   const state = JSON.parse(await readFile(new URL('./fixtures/casualty-setup.json', import.meta.url), 'utf8'));

@@ -8,6 +8,23 @@ import { infer, withFallback } from './inference.mjs';
 import { hash } from './records.mjs';
 import { DiagnosticTrace } from './diagnostics.mjs';
 
+// Staged kick-off picks toggle without changing the revision used by Gobbo's random draw.
+export function trainingGobboDecision(view, random, count, variant) {
+  if (view.kickoff && !view.prompt && !view.reaction) {
+    const actions = view.actions.filter(action => action.actor === view.callerRole);
+    const named = suffix => actions.find(action => action.id.endsWith(':' + suffix));
+    let choice;
+    if (view.kickoff.stage === 'selection') {
+      const pick = actions.find(action => action.id.includes(':event-pick:') && /^Select /i.test(action.label));
+      choice = (view.kickoff.selected && named('event-confirm')) || pick || named('event-confirm') || named('decline-event');
+    } else {
+      choice = named('confirm-solid-defence') ?? named('end-event');
+    }
+    if (choice) return { operation: 'action', actionId: choice.id };
+  }
+  return chooseDecision(view, random, count, variant);
+}
+
 export async function play(engine, job, config, trajectories, progress = () => {}, diagnostic = async () => false) {
   const started = Date.now(), digest = createHash('sha256');
   const record = { schemaVersion: 1, ...job, engineCommit: config.engineCommit, hostBuildHash: config.hostBuildHash, sourceDirty: config.sourceDirty, parameters: job.parameters,
@@ -53,7 +70,7 @@ export async function play(engine, job, config, trajectories, progress = () => {
         ? chooseBogrukDecision(view, { parameters: job.parameters[roleIndex], recklessness: config.recklessness === 'on', setupVariant: variant, onCandidates: list => scored.push(...list) })
         : { decision: null, nextPolicyState: { version: 1, turnKey: key, actions: Math.min(256, counts[owner] + 1), mistakeUsed: false, plan: null } };
       let outcome = teacher, features, candidates, inference;
-      if (coach === 'gobbo') outcome = { decision: chooseDecision(view, () => policyRandom(job.seed, `${owner}:${state.revision}`), counts[owner], variant), reason: 'Training Gobbo.', nextPolicyState: { ...teacher.nextPolicyState, plan: null } };
+      if (coach === 'gobbo') outcome = { decision: trainingGobboDecision(view, () => policyRandom(job.seed, `${owner}:${state.revision}`), counts[owner], variant), reason: 'Training Gobbo.', nextPolicyState: { ...teacher.nextPolicyState, plan: null } };
       if (config.trajectories === 'on' || coach === 'learned') {
         candidates = offeredCandidates(view, teacher, scored);
         if (teacher.decision && candidates.length) features = encode(view, candidates);

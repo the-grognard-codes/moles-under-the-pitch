@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The training benchmark now runs Gobbo matches to full time and reports incomplete pairs as failures. Gobbo no longer repeatedly selects and deselects the same player during kick-off training.
+
 - During animated replays, the header, Game Menu and match log now follow the action shown on the pitch.
 
 - Kick-off dice now fade before the event announcement. Choices and effects follow the card. Changing Weather shows its new sun, rain and snow emblem before a separate weather roll and condition, even when it stays the same.
