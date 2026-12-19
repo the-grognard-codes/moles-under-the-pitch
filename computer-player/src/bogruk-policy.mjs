@@ -1,6 +1,7 @@
 import { BogrukBoard, distance, hasSkill, onPitch, playerValue, probability, prone, standing } from './bogruk-board.mjs';
 import { isComputerGameOperation } from './computer-operations.mjs';
 import { BOGRUK_PARAMETERS, validateParameters } from './bogruk-parameters.mjs';
+import { kickoffAction, kickoffSelection } from './kickoff-choice.mjs';
 import { resourceDecision } from './resource-decision.mjs';
 
 export const BOGRUK_SETTINGS = Object.freeze({ riskChances: Object.freeze([0.3, 0.5, 0.7]), maxActions: 192, maxPathExpansions: 1800 });
@@ -194,15 +195,12 @@ function planFor(player, kind, target, targetPlayerId = null) {
 function kickoffDecision(state, actions, plan) {
   const kickoff = state.kickoff;
   if (!kickoff || !['CHARGE', 'QUICK_SNAP', 'SOLID_DEFENCE'].includes(kickoff.event)) return null;
-  const named = suffix => actions.find(action => action.id.endsWith(suffix));
   if (kickoff.stage === 'selection') {
-    const select = actions.find(action => action.kind === 'kickoffChoice' && /^Select /i.test(action.label));
-    const confirm = named('event-confirm');
-    const action = select ?? confirm ?? named('decline-event');
+    const action = kickoffSelection(actions);
     return action ? { action, plan: null } : null;
   }
   if (kickoff.event === 'QUICK_SNAP') {
-    const action = actions.find(action => action.kind === 'kickoffMove') ?? named('end-event');
+    const action = actions.find(action => action.kind === 'kickoffMove') ?? kickoffAction(actions, 'end-event');
     return action ? { action, plan: null } : null;
   }
   const moved = plan && state.players.some(player => player.id === plan.playerId && distance(player, plan.target) === 0);
@@ -219,7 +217,7 @@ function kickoffDecision(state, actions, plan) {
         && !state.players.some(item => item.x === action.target.x && item.y === action.target.y);
     });
     const player = move && state.players.find(item => item.id === move.sourcePlayerId);
-    const action = move ?? named('confirm-solid-defence');
+    const action = move ?? kickoffAction(actions, 'confirm-solid-defence');
     return action ? { action, plan: move ? planFor(player, 'move', move.target) : null } : null;
   }
   // Charge needs no tactical search: activate each offered player, move once, finish.

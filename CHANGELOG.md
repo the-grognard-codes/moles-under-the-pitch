@@ -4,6 +4,8 @@
 
 - Live computer coaches wait for match announcements and pause between decisions. Human coaches can adjust their speed in Game Menu → Game Settings.
 
+- The training benchmark now runs three full Gobbo pairs, shares a configurable 180-second budget between them and reports incomplete comparisons. The command exits 1 for an incomplete comparison and 2 for malformed arguments or an invalid time budget. Training Gobbo confirms kick-off selections as soon as allowed after one pick and skips optional positioning to avoid repeated toggles.
+
 - During animated replays, the header, Game Menu and match log now follow the action shown on the pitch.
 
 - Kick-off dice now fade before the event announcement. Choices and effects follow the card. Changing Weather shows its new sun, rain and snow emblem before a separate weather roll and condition, even when it stays the same.
