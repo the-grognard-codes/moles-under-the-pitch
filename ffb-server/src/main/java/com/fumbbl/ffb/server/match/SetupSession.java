@@ -214,7 +214,9 @@ public final class SetupSession {
 				announcements.flush(this);
 			}
 			@Override public void observeKickoffResult(KickoffResult result) { announcements.kickoff(getGame(), result); }
-			@Override protected void observeWeather() { announcements.weather(getGame()); }
+			@Override protected void observeWeather() {
+				announcements.weather(getGame(), getCurrentStep() != null && getCurrentStep().getId() == StepId.APPLY_KICKOFF_RESULT);
+			}
 			@Override public void observeMatchFinished() {
 				phases.enter("matchEnd", getGame());
 				announcements.finished(getGame());

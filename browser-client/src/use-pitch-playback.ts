@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { playbackBeats, failedRerollGate, withConfirmedBallChanges, withConfirmedMove, withBlockContext, withConfirmedPlayerChanges } from './pitch-playback.ts';
+import { awaitsKickoffWeather, playbackBeats, failedRerollGate, withConfirmedBallChanges, withConfirmedMove, withBlockContext, withConfirmedPlayerChanges } from './pitch-playback.ts';
 import { blockFaceLabel, diceRollGroups, offeredBlockDice, isOfferedPartialReroll } from './dice-presentation.ts';
 import { MultipleBlockDiceReveals, multipleBlockRoll, isBlockPoolFor } from './multiple-block-dice.ts';
 import { DiceStream } from './dice-stream.ts';
@@ -76,6 +76,9 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
   const announcementTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const announcementTransitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const announcementExitComplete = useRef<(() => void) | null>(null);
+  const resumeAfterCards = useRef<(() => void) | null>(null);
+  const changingWeather = useRef(false);
+  const [kickoffPending, setKickoffPending] = useState(false);
   const announced = useRef(new Set<string>());
   const presented = useRef(initial), received = useRef(initial), latest = useRef(view);
   // Observation only: the revision whose first beat is being committed can be
@@ -119,6 +122,9 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     if (timer.current) clearTimeout(timer.current);
     pendingBeat.current = null;
     announcementQueue.current = [];
+    resumeAfterCards.current = null;
+    changingWeather.current = false;
+    setKickoffPending(false);
     canChainAnnouncement.current = false;
     pendingAnnouncement.current = null; setAnnouncement(null);
     announcementExitComplete.current = null;
@@ -146,6 +152,9 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     if (!next) {
       canChainAnnouncement.current = false;
       if (shadeHeld) setAnnouncementFading(true);
+      const resume = resumeAfterCards.current;
+      resumeAfterCards.current = null;
+      resume?.();
       setTick(value => value + 1);
       return;
     }
@@ -193,7 +202,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
       const target = view.activePlayerAction === 'multipleBlock' ? view.blockContext?.activeTargetPlayerId : undefined;
       if (target && (view.decisionKind === 'blockDie' || offered))
         return multipleBlockRoll(view, byRevision, target) ?? offered;
-      return report ?? offered;
+      return report?.kickoffRoll ? offered : report ?? offered;
     };
     const restoreResponse = () => {
       const dice = responseDice();
@@ -308,7 +317,8 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     setSynchronizing(false);
     multipleReveals.current.update(record.state);
     const inheritedGate = failedRerollGate({ ...record, native: [] }, records);
-    let beats = playbackBeats(record, presented.current.ball, inheritedGate);
+    let beats = playbackBeats(record, presented.current.ball, inheritedGate, changingWeather.current);
+    setKickoffPending(beats.some(beat => beat.kind === 'announcement' && beat.barrier));
     if (prediction) {
       const remaining = remainingConfirmedBeats(beats, prediction.shown);
       provisional.current = null;
@@ -353,6 +363,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
       const visible = scoreBeforeQueuedTouchdown(final);
       presented.current = visible; setPitchView(visible);
       completed.current = record.revision;
+      setKickoffPending(false);
       running.current = false; timer.current = null;
       setActive(completed.current < latest.current.revision);
       clearMovement();
@@ -370,7 +381,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
         && !beats.slice(index + 1).some(beat => beat.kind === 'dice' && isBlockPoolFor(beat.dice, target))
         : index === finalDiceIndex);
       const retainActivePool = !!target && responseDiceKey.current === responseKey && pinnedDice.current;
-      const keep = responseRoll && keepsResponseDice(latest.current);
+      const keep = !dice.kickoffRoll && responseRoll && keepsResponseDice(latest.current);
       if (responseRoll) {
         responseDiceKey.current = responseKey;
         pinnedDice.current = keep;
@@ -387,6 +398,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
         if (beat.kind === 'announcement') {
           if (announced.current.has(beat.announcement.id)) continue;
           announced.current.add(beat.announcement.id);
+          changingWeather.current = awaitsKickoffWeather(changingWeather.current, beat.announcement);
           if (hiddenAnnouncements.current.includes(beat.announcement.kind)) continue;
           const next = beats[index + 1];
           // A displayed Changing Weather card already includes this exact weather fact.
@@ -395,12 +407,23 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
             && next.announcement.id === beat.announcement.kickoffWeather?.pairedEventId;
           if (pairedWeather) announced.current.add(next.announcement.id);
           presentationRevision.current = record.revision;
-          announcementQueue.current.push({
-            card: beat.announcement, chained: canChainAnnouncement.current,
-            score: { homeScore: record.state.homeScore, awayScore: record.state.awayScore },
-          });
-          canChainAnnouncement.current = true;
-          if (!pendingAnnouncement.current) startNextAnnouncement();
+          const enqueue = () => {
+            announcementQueue.current.push({
+              card: beat.announcement, chained: canChainAnnouncement.current,
+              score: { homeScore: record.state.homeScore, awayScore: record.state.awayScore },
+            });
+            canChainAnnouncement.current = true;
+            if (!pendingAnnouncement.current) startNextAnnouncement();
+          };
+          if (beat.barrier) {
+            const nextIndex = index + 1;
+            diceStream.current!.whenEmpty(() => {
+              resumeAfterCards.current = () => advance(nextIndex);
+              enqueue();
+            });
+            return;
+          }
+          enqueue();
           continue;
         }
         if (beat.kind === 'dice') {
@@ -522,7 +545,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
   const touchdownPending = pendingAnnouncement.current?.kind === 'touchdown'
     || announcementQueue.current.some(queued => queued.card.kind === 'touchdown');
   return { pitchView, presentationRevision: playbackActive ? Math.max(pitchView.revision, presentationRevision.current, diceMoment?.revision ?? -1) : pitchView.revision, provisionalActive: !!provisional.current,
-    playbackActive, diceMoment, synchronizing, movement: playbackActive ? movement : null, beginProvisional,
+    playbackActive, kickoffPending, diceMoment, synchronizing, movement: playbackActive ? movement : null, beginProvisional,
     splash, announcement, announcementExiting, touchdownPending,
     diceSnapshot: pitchView.revision === snapshotRevision.current };
 }

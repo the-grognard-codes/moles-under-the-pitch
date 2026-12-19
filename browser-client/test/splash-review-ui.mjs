@@ -60,15 +60,10 @@ try {
     }
     if (kind === 'kickoff') {
      await control.selectOption('WEATHER_CHANGE');
-     const condition = page.getByLabel('Resulting weather', {exact:true});
-     for (const value of await condition.locator('option').evaluateAll(nodes => nodes.map(node => node.value))) {
-      await condition.selectOption(value);
-      const splash = page.locator(`.match-splash-kickoff[data-weather="${value}"]`);
-      await splash.locator('.match-splash-icon img').evaluate(img => img.decode());
-      await splash.evaluate(node => { for (const animation of node.getAnimations({subtree:true})) { animation.pause(); animation.currentTime=900; } });
-      assert.equal(await splash.getByRole('heading').textContent(), 'CHANGING WEATHER');
-      await page.screenshot({path:`${output}/kickoff-${width}-changing-${value}.png`});
-     }
+     const splash = page.locator('.match-splash-kickoff[data-code="WEATHER_CHANGE"]');
+     assert.equal(await splash.getByRole('heading').textContent(), 'CHANGING WEATHER');
+     assert.equal(await splash.getAttribute('data-weather'), null);
+     assert.match(await splash.locator('.match-splash-icon img').getAttribute('src'), /changing-weather-review\.png$/);
     }
    }
    await page.getByRole('button',{name:'Exit',exact:true}).click();

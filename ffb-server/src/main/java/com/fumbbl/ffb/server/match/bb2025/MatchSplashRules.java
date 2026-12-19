@@ -32,10 +32,6 @@ public final class MatchSplashRules {
         };
     }
 
-    public boolean isChangingWeather(String code) {
-        return com.fumbbl.ffb.kickoff.bb2025.KickoffResult.WEATHER_CHANGE.name().equals(code);
-    }
-
     public JsonObject replayCatalogue() {
         JsonObject kickoffs = new JsonObject(), weather = new JsonObject();
         for (var result : com.fumbbl.ffb.kickoff.bb2025.KickoffResult.values())

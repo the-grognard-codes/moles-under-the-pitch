@@ -41,6 +41,7 @@ final class MatchAnnouncementPresentation {
     private String reason;
     private String lastTurn;
     private String lastWeather;
+    // Only older checkpoints can have announcements waiting for playable().
     private JsonObject pendingKickoff;
     private JsonObject deferredWeather;
     private JsonObject pendingHalfTime;
@@ -48,14 +49,14 @@ final class MatchAnnouncementPresentation {
     void kickoff(Game game, KickoffResult result) {
         KickoffPresentation kickoff = rules.kickoffPresentation(result);
         KickoffSide side = kickoff.side();
-        pendingKickoff = event("kickoff", game, (side == KickoffSide.RECEIVING) != game.isHomePlaying(), result.getDescription())
+        pending.add(event("kickoff", game, (side == KickoffSide.RECEIVING) != game.isHomePlaying(), result.getDescription())
             .add("headline", result.getName()).add("code", kickoff.code())
-            .add("teamSpecific", side != KickoffSide.NEUTRAL);
+            .add("teamSpecific", side != KickoffSide.NEUTRAL));
     }
 
-    void weather(Game game) {
+    void weather(Game game, boolean kickoffRoll) {
         Weather weather = game.getFieldModel().getWeather();
-        if (weather == null || weather == Weather.INTRO || weather.name().equals(lastWeather)) return;
+        if (weather == null || weather == Weather.INTRO || (!kickoffRoll && weather.name().equals(lastWeather))) return;
         lastWeather = weather.name();
         JsonObject announcement = event("weather", game, game.isHomePlaying(), rules.weatherReminder(weather))
             .add("headline", weather.getName()).add("code", weather.name());
@@ -148,11 +149,6 @@ final class MatchAnnouncementPresentation {
         if (identity.equals(lastTurn)) return;
         lastTurn = identity;
         if (pendingKickoff != null) {
-            Weather weather = game.getFieldModel().getWeather();
-            if (rules.isChangingWeather(pendingKickoff.getString("code", "")) && weather != null && weather != Weather.INTRO) {
-                pendingKickoff.add("weather", new JsonObject().add("code", weather.name())
-                    .add("headline", weather.getName()).add("reason", rules.weatherReminder(weather)));
-            }
             pending.add(pendingKickoff);
             pendingKickoff = null;
         }
