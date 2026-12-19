@@ -11,13 +11,13 @@ The shorthand for Moles Under the Pitch, the project and its public site.
 The underlying mechanics of a game edition, such as BB2025.
 
 **Game mode**:
-A variation of a ruleset, such as Sevens, that changes how a match is played.
+A variation of a ruleset, such as Sevens, that sets match limits and pitch dimensions and can vary specific procedures the ruleset allows.
 
 **Competition configuration**:
 The choices a competition or league makes within a ruleset and game mode, such as team budgets, eligible rosters and skill allowances.
 
 **Match configuration**:
-The ruleset, game mode and competition settings that apply to one match. They stay fixed for that match, even if the league changes its settings before play resumes.
+The ruleset, game mode and competition settings fixed when a match is created. Both coaches play under the same terms even if the league changes them before the opponent joins or play resumes.
 
 **Team catalog**:
 The versioned set of roster choices and constraints available for creating a team and entering a match.
@@ -26,8 +26,11 @@ The versioned set of roster choices and constraints available for creating a tea
 An unfinished selection of players and resources that has not yet been accepted as a saved team.
 
 **Saved team**:
-A validated team owned by one account and available for that account to select when creating or joining a match.
+A validated team owned by one account. It can remain valid and editable even when it no longer qualifies for a particular competition.
 _Avoid_: Exported team, local roster
+
+**Competition eligibility**:
+Whether a team meets the entry requirements for a match under its fixed competition configuration.
 
 **Match team**:
 A frozen copy of a saved team selected for one match, including its team and player names. Changes to the saved team do not change this copy.
@@ -75,6 +78,9 @@ What every viewer of a match may know at one point in it.
 
 **Coach's offer**:
 The choices the server currently offers one coach, private to that coach.
+
+**Computer coach**:
+A coach that chooses from its offers automatically for the rulesets and game modes it supports.
 
 **Turn play (`turnPlay`)**:
 The playable part of a numbered team turn, including its player activations and pending decisions that determine how play ends.
