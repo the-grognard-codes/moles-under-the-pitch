@@ -80,7 +80,7 @@ async function driverProvenance() {
   for (const file of ['engine-comparison.mjs', 'format-4-games.mjs', 'format-4-parity-verifier.mjs',
     '../../computer-player/training/engine.mjs', '../../computer-player/training/match.mjs',
     '../../computer-player/src/bogruk-policy.mjs', '../../computer-player/src/bogruk-board.mjs',
-    '../../computer-player/src/bogruk-parameters.mjs']) {
+    '../../computer-player/src/bogruk-parameters.mjs', '../../computer-player/src/kickoff-choice.mjs']) {
     hash.update(file).update('\0').update(await readFile(new URL(file, import.meta.url)));
   }
   return { head: git('rev-parse', 'HEAD'), dirty: !!git('status', '--porcelain'), sha256: hash.digest('hex') };

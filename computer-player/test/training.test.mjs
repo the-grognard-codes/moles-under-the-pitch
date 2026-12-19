@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,10 +11,97 @@ import { Shards, atomicJson, hash } from '../training/records.mjs';
 import { mutate, fitness, promotion, completePairs } from '../training/evolution.mjs';
 import { BOGRUK_PARAMETERS, validateParameters } from '../src/bogruk-parameters.mjs';
 import { chooseBogrukDecision, createBogrukPolicy } from '../src/bogruk-policy.mjs';
+import { chooseDecision } from '../src/policy.mjs';
+import { benchmark } from '../training/benchmark.mjs';
 import { encode, offeredCandidates, FEATURE_SCHEMA } from '../training/features.mjs';
 import { infer, withFallback } from '../training/inference.mjs';
 import { train } from '../training/train.mjs';
-import { play } from '../training/match.mjs';
+import { play, trainingGobboDecision } from '../training/match.mjs';
+
+test('training Gobbo selects once, then confirms at the same kick-off revision', () => {
+  const actor = 'home';
+  const pick = { id: '5:event-pick:player4', kind: 'kickoffChoice', label: 'Select Player 4', actor };
+  const other = { ...pick, id: '5:event-pick:player5', label: 'Select Player 5' };
+  const confirm = { id: '5:event-confirm', kind: 'kickoffChoice', actor };
+  const state = { callerRole: actor, actor, revision: 5, phase: 'PLAY', actions: [confirm, pick],
+    kickoff: { event: 'SOLID_DEFENCE', stage: 'selection', selected: 0 } };
+  const decide = () => trainingGobboDecision(state, () => 0.66, 5, 0).actionId;
+  assert.equal(decide(), pick.id);
+  state.kickoff.selected = 1;
+  pick.label = 'Deselect Player 4';
+  state.actions.push(other);
+  assert.equal(decide(), confirm.id);
+  state.actions = [pick, other];
+  assert.equal(decide(), other.id);
+  state.kickoff.stage = 'movement';
+  state.revision = 6;
+  state.actions = [{ id: '6:confirm-solid-defence', kind: 'kickoffChoice', actor }, { id: '6:solid-place:player4:1:2', kind: 'kickoffMove', actor }];
+  assert.equal(decide(), '6:confirm-solid-defence');
+});
+
+test('training Gobbo uses its normal draw for Charge movement without an event confirmation', () => {
+  const state = view();
+  state.kickoff = { event: 'CHARGE', stage: 'movement', selected: 1 };
+  state.actions = ['left', 'right'].map(id => ({ id, actor: 'home', kind: 'move' }));
+  for (const draw of [0, 0.9]) {
+    const random = () => draw;
+    assert.deepEqual(trainingGobboDecision(state, random, 5, 0), chooseDecision(state, random, 5, 0));
+  }
+});
+
+test('benchmark CLI distinguishes invalid input from an incomplete comparison and preserves prior results', async t => {
+  const output = await mkdtemp(join(tmpdir(), 'benchmark-cli-'));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL('../training/benchmark.mjs', import.meta.url));
+  const invoke = (...args) => spawnSync(process.execPath, [script, '--output', output, ...args], { encoding: 'utf8' });
+  const file = join(output, 'benchmark.json');
+  const incomplete = invoke('--classpath-file', join(output, 'missing'));
+  assert.equal(incomplete.status, 1, incomplete.stderr);
+  const prior = await readFile(file, 'utf8');
+  assert.deepEqual(JSON.parse(prior).map(row => row.status), ['unavailable', 'unavailable', 'unavailable']);
+  for (const args of [[], ['0'], ['1.5'], ['abc']]) {
+    const invalid = invoke('--budget-seconds', ...args);
+    assert.equal(invalid.status, 2, invalid.stderr);
+    assert.match(invalid.stderr.trim(), args.length ? /^Invalid budgetSeconds$/ : /^Expected --option value: --budget-seconds$/);
+    assert.equal(invalid.stdout, '');
+    assert.equal(await readFile(file, 'utf8'), prior);
+  }
+});
+
+test('benchmark shares remaining seconds across full pairs and accepts a larger overall budget', async () => {
+  for (const [input, expected] of [[{}, [60, 70, 100]], [{ budgetSeconds: '300' }, [100, 130, 220]]]) {
+    let elapsed = 0;
+    const results = await benchmark(input, async config => {
+      assert.deepEqual([config.games, config.home, config.away], [2, 'gobbo', 'gobbo']);
+      assert.equal(configuration({ ...config, classpath: 'test' }, machine).maxDecisions, 4000);
+      elapsed += 40000;
+      return { durationMs: 40000, samples: [{ completed: 2 }], failures: {}, machine };
+    }, () => elapsed);
+    assert.deepEqual(results.map(r => r.budgetSeconds), expected);
+    assert.deepEqual(results.map(r => r.status), ['complete', 'complete', 'complete']);
+  }
+});
+
+test('benchmark reports all remaining configurations when a completed pair reaches the deadline', async () => {
+  let elapsed = 0;
+  const results = await benchmark({ budgetSeconds: 3 }, async () => {
+    elapsed += 3000;
+    return { durationMs: 3000, samples: [{ completed: 2 }], failures: {}, machine };
+  }, () => elapsed);
+  assert.deepEqual(results.map(r => r.status), ['complete', 'budget_exhausted', 'budget_exhausted']);
+  assert.ok(results.slice(1).every(r => r.skipped && !r.sample));
+});
+
+test('benchmark distinguishes budget exhaustion, harness failure and an unavailable configuration', async () => {
+  const results = await benchmark({}, async ({ workers, matchesPerJvm }) => {
+    if (workers === 2) throw Error('Worker count exceeds available CPU budget');
+    const failures = matchesPerJvm === 1 ? { budget_exhausted: 1 } : { harness_failure: 1 };
+    return { samples: [{ completed: 1 }], failures, machine };
+  });
+  assert.deepEqual(results.map(r => r.status), ['budget_exhausted', 'failed', 'unavailable']);
+  assert.deepEqual(results[1].failures, { harness_failure: 1 });
+  assert.match(results[2].unavailable, /CPU/);
+});
 
 test('training accepts computer projections on create and rejected setup responses', async () => {
   const state = JSON.parse(await readFile(new URL('./fixtures/casualty-setup.json', import.meta.url), 'utf8'));
