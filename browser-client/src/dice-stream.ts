@@ -1,6 +1,6 @@
 import { diceRollGroups } from './dice-presentation.ts';
 import type { DiceMoment, DiceRollGroup } from './dice-presentation.ts';
-import { DICE_GROUP_INTERVAL_MS, DICE_ENTRANCE_MS, DICE_EXIT_MS, DICE_RETENTION_MS, EMPHASIZED_DICE_RETENTION_MS } from './presentation-timing.ts';
+import { DICE_GROUP_INTERVAL_MS, DICE_ENTRANCE_MS, DICE_EXIT_MS, DICE_RETENTION_MS, KICKOFF_DICE_RETENTION_MS, EMPHASIZED_DICE_RETENTION_MS } from './presentation-timing.ts';
 
 export { DICE_GROUP_INTERVAL_MS } from './presentation-timing.ts';
 
@@ -21,7 +21,17 @@ export class DiceStream {
 
   constructor(present: (moment: DiceMoment | null) => void) { this.present = present; }
 
+  private drained: (() => void) | null = null;
+
+  whenEmpty(resume: () => void) {
+    // A fixed event can follow a recovered choice without enqueueing a new roll.
+    if (this.snapshot || this.pinned) this.release();
+    if (this.visible.length || this.pending.length) this.drained = resume;
+    else resume();
+  }
+
   clear() {
+    this.drained = null;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null; this.sequence = null; this.pending = []; this.visible = [];
     this.nextAt = 0; this.pinned = false; this.snapshot = false;
@@ -65,9 +75,11 @@ export class DiceStream {
     if (this.pending.length && now >= this.nextAt) {
       const group = this.pending.shift()!;
       const rate = group.rate ?? 1;
-      const exits = now + ((group.static ? 0 : DICE_ENTRANCE_MS)
-        + (group.emphasized ? EMPHASIZED_DICE_RETENTION_MS : DICE_RETENTION_MS)) / rate;
-      this.visible.push({ group, exits, removes: exits + (group.static ? 0 : DICE_EXIT_MS / rate) });
+      const retention = group.kickoffRoll ? KICKOFF_DICE_RETENTION_MS
+        : group.emphasized ? EMPHASIZED_DICE_RETENTION_MS : DICE_RETENTION_MS;
+      const timed = !group.static || group.kickoffRoll;
+      const exits = now + ((timed ? DICE_ENTRANCE_MS : 0) + retention) / rate;
+      this.visible.push({ group, exits, removes: exits + (timed ? DICE_EXIT_MS / rate : 0) });
       this.nextAt = now + this.interval;
     }
     const groups = this.visible.map(item => item.group);
@@ -75,6 +87,12 @@ export class DiceStream {
     this.present(last ? { ...last, groups, label: groups.map(group => group.label).join('; '),
       faces: groups.flatMap(group => group.faces), rolls: groups.flatMap(group => group.rolls
         ?? group.faces.map(face => ({ label: group.label, face, rollKey: group.rollKey }))) } : null);
+    if (!last && !this.pending.length && this.drained) {
+      const resume = this.drained;
+      this.drained = null;
+      resume();
+      return;
+    }
     const next = Math.min(this.pending.length ? this.nextAt : Infinity,
       ...this.visible.map(item => item.group.exiting ? item.removes : item.exits));
     if (Number.isFinite(next)) this.timer = setTimeout(this.advance, Math.max(0, next - now));

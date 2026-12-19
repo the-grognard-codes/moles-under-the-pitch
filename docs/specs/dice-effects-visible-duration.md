@@ -12,6 +12,13 @@ Improve result readability and visual emphasis with the chosen half-speed
 presentation while preserving native results and decision lifetimes. The third
 review supersedes the initial timing with the values below.
 
+## Kick-off exception (#647)
+
+Kick-off and Changing Weather groups settle at 620 ms, hold for 1,000 ms
+and fade for 200 ms. At 1,820 ms the group is gone and its visible splash
+can begin. Replay speed scales this timing. Initial weather and other dice
+keep their existing lifetimes.
+
 ## Context / Existing Behavior
 
 Dice groups currently expire 1,200 ms after reveal, including their tumble.

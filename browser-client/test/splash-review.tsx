@@ -17,7 +17,6 @@ function Review() {
     return kinds.find(kind => kind === event) ?? 'touchdown';
   });
   const [variant, setVariant] = useState('');
-  const [weatherResult, setWeatherResult] = useState('POURING_RAIN');
   const [outcome, setOutcome] = useState('WIN');
   const [serial, setSerial] = useState(0);
   const [exiting, setExiting] = useState(false);
@@ -25,8 +24,6 @@ function Review() {
   const [pair, setPair] = useState('gold');
   const [rate, setRate] = useState(1);
   const detail = facts.find(fact => fact.kind === kind && fact.code === variant) ?? facts.find(fact => fact.kind === kind);
-  const isChangingWeather = detail?.code === 'WEATHER_CHANGE';
-  const resultingWeather = isChangingWeather ? facts.find(fact => fact.kind === 'weather' && fact.code === weatherResult) : undefined;
   const scorer = kind === 'touchdown' ? (team === 'home' ? { name: 'Catcher', number: 4 } : { name: 'Throwie', number: 6 }) : undefined;
   const homePoints = kind === 'touchdown' && team === 'away' ? 0 : 1;
   const winningPoint = kind === 'fullTime' && outcome !== 'DRAW';
@@ -45,10 +42,6 @@ function Review() {
     <nav aria-label="Splash review controls">
       <label>Event<select aria-label="Event" value={kind} onChange={e => { setKind(e.target.value as MatchAnnouncement['kind']); restart(); }}>{kinds.map(value => <option key={value}>{value}</option>)}</select></label>
       {(kind === 'kickoff' || kind === 'weather') && <label>Variant<select aria-label="Variant" value={detail?.code} onChange={e => { setVariant(e.target.value); restart(); }}>{facts.filter(fact => fact.kind === kind).map(fact => <option key={fact.code} value={fact.code}>{fact.code === 'WEATHER_CHANGE' ? 'Changing Weather' : fact.headline}</option>)}</select></label>}
-      {isChangingWeather && <label>Resulting weather<select aria-label="Resulting weather" value={weatherResult}
-        onChange={event => { setWeatherResult(event.target.value); restart(); }}>
-        {facts.filter(fact => fact.kind === 'weather').map(fact => <option key={fact.code} value={fact.code}>{fact.headline}</option>)}
-      </select></label>}
       <label>Team<select aria-label="Team" value={team} onChange={e => { setTeam(e.target.value as 'home' | 'away'); restart(); }}><option value="home">Human</option><option value="away">Orc</option></select></label>
       <label>Colours<select aria-label="Colours" value={pair} onChange={e => { setPair(e.target.value); restart(); }}><option value="gold">Gold / blue</option><option value="black">Black / black</option><option value="white">White / ivory</option></select></label>
       {kind === 'fullTime' && <label>Outcome<select aria-label="Outcome" value={outcome} onChange={e => { setOutcome(e.target.value); restart(); }}><option value="WIN">Winner</option><option value="DRAW">Draw</option><option value="CONCEDED">Conceded</option></select></label>}
@@ -59,7 +52,6 @@ function Review() {
     <TeamColorArtProvider home={{ rosterId: 'human', league: null, colors: savedColors }} away={{ rosterId: 'orc', league: null, colors: savedColors }}><div className="review-stage" ref={stage}><MatchSplash key={serial} announcement={{ id: String(serial), kind, team, turn: 3, half: 1,
       teamName: score?.[team].name ?? (team === 'home' ? 'Altdorf Blue Badgers' : 'Blackwater Green Giants'),
       helmet: team === 'home' ? 'human' : 'orc', score, scorer,
-      kickoffWeather: resultingWeather ? { code: resultingWeather.code, label: resultingWeather.headline, detail: resultingWeather.reason } : undefined,
       reason: kind === 'turnover' ? 'Pippin failed to dodge.' : null,
       ...(detail ? { headline: detail.headline, code: detail.code, reason: detail.reason, teamSpecific: detail.teamSpecific }
         : kind === 'fullTime' ? { code: outcome, headline: outcome === 'CONCEDED' ? 'MATCH CONCEDED' : 'END OF MATCH' } : {}) }} exiting={exiting} rate={rate} cameraEnd={cameraEnd}/></div></TeamColorArtProvider>

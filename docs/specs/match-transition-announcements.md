@@ -109,14 +109,14 @@ The maintainer decided these rules. Turn-start, turnover and touchdown announcem
 2. **End of activation.** The activation ends when the ball carrier ends in the end zone able to score legally, a turnover occurs, or the coach ends the turn. This starts end-of-turn cleanup (server: `StepEndTurn`).
 3. **Cleanup: splash first.** The TOUCHDOWN or TURNOVER splash is presented first and plays for its full duration. A touchdown is celebratory and is shown as soon as it occurs.
 4. **Cleanup: then decisions.** Decisions raised by cleanup come after the splash. Examples: Star of the Show; a Secret Weapon send-off with Argue the Call, a Bribe or a Bribery and Corruption re-roll. A required choice never interrupts or shortens a splash.
-5. **Start of drive (mirror image).** Setup and kick-off decisions come first (kick-off event choices, touchback). The START OF TURN splash follows when the first playable turn begins.
+5. **Start of drive (#647).** After setup, kick and deviation, show the kick-off dice, then the event splash, then its choices and effects. Changing Weather has its own subsequent roll and condition splash, even for unchanged weather, before any Nice scatter. Show START OF TURN after the ball lands and any touchback is resolved.
 
-In short: **end of turn = splash, then decisions; start of drive = decisions, then splash.**
+**Both cleanup and kick-off announcements precede their decisions. START OF TURN follows all of them.**
 
 ### Timing
 - Playback catch-up never shortens an announcement. Its duration is independent of the catch-up rate, and a banner that starts during catch-up keeps its normal length after catch-up ends.
 - With the animated splashes from #569, the 3 s and 1.5 s reading times are followed by the 200 ms exit. Reduced motion uses an opacity fade. The clear gap is 350 ms, or 125 ms with the shade held between consecutive cards.
-- Catch-up and background processing continue while a splash plays. Queued moves and dice are presented, never skipped, to reach a required choice.
+- Catch-up and background processing continue while a splash plays. Kick-off and Changing Weather result splashes hold later moves and dice until exit. Present every queued outcome in order.
 - [#648](fixed-splash-durations.md) fixes the live duration for coaches and spectators. Replay speed and seeking remain available.
 
 ### Edge cases

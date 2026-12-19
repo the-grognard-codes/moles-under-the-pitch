@@ -677,6 +677,7 @@ public final class StepApplyKickoffResult extends AbstractStep implements Kickof
 		}
 
 		if (!fTouchback && (Weather.NICE == game.getFieldModel().getWeather())) {
+			UtilServerGame.syncGameModel(this);
 			FieldCoordinate lastValidCoordinate = game.getFieldModel().getBallCoordinate();
 			List<Direction> directions = new ArrayList<>();
 			List<Integer> rolls = new ArrayList<>();

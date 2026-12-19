@@ -19,7 +19,8 @@ Grouped and directional reports require the following separate mappings.
 | Report and field | Dice | Native source or interpretation |
 | --- | --- | --- |
 | `scatterBall.rolls` | D8 per entry | `DiceRoller.rollScatterDirection()` uses `DirectionDiceCategory`; these are raw rolls, not transformed direction enums. |
-| `weather.weatherRoll` | D6 per entry | Native `rollWeather()` returns two D6s. |
+| `kickoffResult.kickoffRoll` | 2D6 | One Kick-off group. Fixed or chosen events have an empty array and show no dice. |
+| `weather.weatherRoll` | D6 per entry | Native `rollWeather()` returns two D6s. Changing Weather and kick-off dice last 1,820 ms at live speed (#647). |
 | `throwIn.distanceRoll` | D6 per entry | Native throw-in distance retains its individual D6s. Direction is omitted because corner throw-ins can use D3 and the public report does not identify that variant. |
 | Legacy `tentaclesShadowingRoll.tentacleRoll` | D6 per entry | BB2016 reports retain both raw dice. Modern reports have the scalar D6 field instead. |
 | `injury.armorRoll`, `injury.injuryRoll` | D6/D6 per group | Optional native presentation metadata honors `SkipInjuryParts` so repeated injury stages do not re-present omitted groups. |

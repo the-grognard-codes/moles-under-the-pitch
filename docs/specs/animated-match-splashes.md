@@ -96,7 +96,7 @@ easing.
 | Touchdown | `TOUCHDOWN!` | Scorer's name and number, team name, new score | Scoring team | Ribbon sweeps from the scoring team's end; headline drops in large with a 2-frame overshoot; pixel confetti burst in team colours; scoreboard plate ticks the score | 3000 ms |
 | Turnover | `TURNOVER` | The existing authoritative reason | Affected team, desaturated | Headline slams and the card shakes for 3 stepped frames; ribbon cracks or tears | 3000 ms |
 | Start of turn | `START OF TURN n` | Team name | Active team | Quick ribbon slide and headline fade-scale; no burst | 1500 ms |
-| Kick-off event | Engine display name (for example `QUICK SNAP`), or `CHANGING WEATHER` | Engine effect summary, or the resulting condition and its rules reminder for Changing Weather | Kicking or affected team when relevant, otherwise neutral | Emblem spins/flips into place (stepped), then headline. Changing Weather uses the resulting condition's artwork and motion. | 2300 ms |
+| Kick-off event | Engine display name (for example `QUICK SNAP`), or `CHANGING WEATHER` | Engine effect summary | Kicking or affected team when relevant, otherwise neutral | Emblem spins/flips into place (stepped), then headline. | 2300 ms |
 | Weather | Condition name | Short rules reminder (for example "Pouring rain: −1 to catch, pick up and hand-off") | Neutral, tinted per condition (heat orange, sun gold, rain blue-grey, blizzard white) | Weather emblem with a looping 4–6 frame pixel effect (heat shimmer, sun rays, rain streaks, snow) behind the card | 2300 ms |
 | Half-time | `HALF-TIME` | Team columns with the score beneath each name | Both teams split | Sports whistle and starburst | 2800 ms |
 | Final whistle | `END OF MATCH` (or `MATCH CONCEDED`), from the same server headline as the log | Team columns with the score beneath each name, and the outcome | Winner's colours, or split for a draw | Sports whistle, with a starburst for a win | 3800 ms |
@@ -128,14 +128,14 @@ behaviour; prefer the engine's own description text when it exists.
    the V2 projection or event stream, add the smallest compatible field with
    protocol contract tests on both server and browser sides. Never infer from
    dice, logs or client-side counters. `INTRO` weather never shows.
-3. **Ordering.** New kinds join the existing queue: initial weather before the
-   first kick-off; kick-off result after the kick and its event resolve (after
-   any staged placements are confirmed for Solid Defence / Quick Snap / Charge)
-   and before the receiving team's first turn start. Changing Weather is one
-   2500 ms card with the authoritative resulting condition, even when the roll
-   leaves the condition unchanged. If kick-off splashes are hidden, a changed
-   condition still shows as its own weather card when weather splashes are
-   enabled. A touchdown that ends a half shows Touchdown then Half-time or
+3. **Ordering (#647).** Initial weather precedes the first kick-off. After
+   deviation, the kick-off 2D6 fade before the event card. Fixed and chosen
+   events skip the dice. Choices, effects and follow-up rolls wait for the
+   card to exit. Changing Weather names the event first, then rolls weather
+   and shows a separate condition card even for unchanged weather. A Nice
+   scatter follows that card. Hiding either kind removes only its own wait.
+   The first playable turn follows ball settlement and touchback.
+   A touchdown that ends a half shows Touchdown then Half-time or
    End of Match. The final whistle is always last, including after a concession.
    Overtime and its announcements are a separate feature.
 4. **Existing guarantees kept.** Dim the pitch and block pitch input; prevent
@@ -275,8 +275,13 @@ main PC.
   `--splash-rate`.
 - Tint one greyscale ribbon/burst sheet through custom properties or the
   existing team-colour recolouring path rather than authoring per-team art.
-- Weather emblems can reuse or extend the #161 weather icon work if it has
-  landed; otherwise create small emblems and note it.
+- Changing Weather uses the [approved](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/808#issuecomment-7861851296)
+  `kickoff-changing-weather.png` emblem in both the game and splash review.
+  These captures compare it with Time-out and Pouring Rain at four sizes.
+  [1440×900](references/kickoff-splash-before-resolution/1440x900.png),
+  [1024×768](references/kickoff-splash-before-resolution/1024x768.png),
+  [390×844](references/kickoff-splash-before-resolution/390x844.png) and
+  [844×390](references/kickoff-splash-before-resolution/844x390.png).
 
 ## Validation
 

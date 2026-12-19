@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { DiceStream } from '../src/dice-stream.ts';
-import { diceRollGroups } from '../src/dice-presentation.ts';
+import { diceRollGroups, reportedDice } from '../src/dice-presentation.ts';
 import type { DiceMoment } from '../src/dice-presentation.ts';
 
 const roll = (face: string, label = 'Dodge'): DiceMoment => ({ label, faces: [face], subjectId: 'runner',
@@ -157,4 +157,27 @@ test('reduced motion uses static symbols and no entrance or exit delay', context
   assert.equal(current()?.static, true);
   context.mock.timers.tick(2400);
   assert.equal(current(), null);
+});
+
+test('kick-off 2D6 expire together after one settled second, and fixed events have no roll', context => {
+  context.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+  assert.equal(reportedDice({ reportId: 'kickoffResult', kickoffRoll: [] }), null);
+  const dice = reportedDice({ reportId: 'kickoffResult', kickoffRoll: [2, 6], kickoffResult: 'Brilliant Coaching' })!;
+  assert.deepEqual(diceRollGroups(dice).map(group => [group.label, group.faces]), [['Kick-off', ['2', '6']]]);
+  assert.equal(dice.presentation?.result, undefined);
+  for (const rate of [1, 2, 4]) {
+    const shown: (DiceMoment | null)[] = [];
+    const stream = new DiceStream(moment => shown.push(moment));
+    let done = false;
+    stream.enqueue({ ...dice, kickoffRoll: true }, 'kick', false, false, rate);
+    stream.whenEmpty(() => { done = true; });
+    context.mock.timers.tick(1620 / rate - 1);
+    assert.ok(!shown.at(-1)?.exiting);
+    context.mock.timers.tick(1);
+    assert.ok(shown.at(-1)?.exiting);
+    assert.equal(done, false);
+    context.mock.timers.tick(200 / rate);
+    assert.equal(shown.at(-1), null);
+    assert.equal(done, true);
+  }
 });
