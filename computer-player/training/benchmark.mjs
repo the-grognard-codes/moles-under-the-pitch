@@ -34,10 +34,19 @@ export async function benchmark(input, runPair = run, now = Date.now) {
   return results;
 }
 
-if (import.meta.main) {
-  const input = argumentsOf();
-  const results = await benchmark(input);
+async function main() {
+  let input, results;
+  try {
+    input = argumentsOf();
+    results = await benchmark(input);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 2;
+    return;
+  }
   await atomicJson(`${input.output ?? '.tools/training'}/benchmark.json`, results);
   console.log(JSON.stringify(results, null, 2));
   if (results.some(result => result.status !== 'complete')) process.exitCode = 1;
 }
+
+if (import.meta.main) await main();

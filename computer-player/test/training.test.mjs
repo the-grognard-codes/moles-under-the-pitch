@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -44,6 +46,25 @@ test('training Gobbo uses its normal draw for Charge movement without an event c
   for (const draw of [0, 0.9]) {
     const random = () => draw;
     assert.deepEqual(trainingGobboDecision(state, random, 5, 0), chooseDecision(state, random, 5, 0));
+  }
+});
+
+test('benchmark CLI distinguishes invalid input from an incomplete comparison and preserves prior results', async t => {
+  const output = await mkdtemp(join(tmpdir(), 'benchmark-cli-'));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL('../training/benchmark.mjs', import.meta.url));
+  const invoke = (...args) => spawnSync(process.execPath, [script, '--output', output, ...args], { encoding: 'utf8' });
+  const file = join(output, 'benchmark.json');
+  const incomplete = invoke('--classpath-file', join(output, 'missing'));
+  assert.equal(incomplete.status, 1, incomplete.stderr);
+  const prior = await readFile(file, 'utf8');
+  assert.deepEqual(JSON.parse(prior).map(row => row.status), ['unavailable', 'unavailable', 'unavailable']);
+  for (const args of [[], ['0'], ['1.5'], ['abc']]) {
+    const invalid = invoke('--budget-seconds', ...args);
+    assert.equal(invalid.status, 2, invalid.stderr);
+    assert.match(invalid.stderr.trim(), args.length ? /^Invalid budgetSeconds$/ : /^Expected --option value: --budget-seconds$/);
+    assert.equal(invalid.stdout, '');
+    assert.equal(await readFile(file, 'utf8'), prior);
   }
 });
 

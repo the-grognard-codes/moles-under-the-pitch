@@ -12,9 +12,9 @@ or a port. This investigation adds no accepted budget, CI gate or runtime tuning
 | Question | Result |
 | --- | --- |
 | Can the check distinguish a slowdown from normal variation? | [Five clean gates and two offer perturbations](engine-performance-baseline.md#sensitivity) on `cbd1dcc4`. The first three medians gave a 10.8 ms limit. Both held-out controls passed and both slowed builds exceeded 15 ms. The stock gate passed both slowed builds. |
-| What did the accepted checks show? | [Latency, memory and other-match reads](engine-performance-baseline.md#accepted-budgets-and-local-observations) include one early live delivery miss. [Two cold restore runs](engine-performance-baseline.md#cold-restore) passed in both halves. [Sustained evidence](engine-performance-baseline.md#sustained-evidence-and-limits) predates #797. No hosted capacity claim. |
-| Which measurements remain descriptive? | [Creation and serialization](engine-performance-baseline.md#creation-and-serialization) use fixtures. [Full matches](engine-performance-baseline.md#full-matches) needed the training fix at `8ea7b847`. The 544 versus 601 decisions for one pairing leave a reproducibility question. |
-| What should cover step refactors? | [Whole-worker medians](engine-performance-baseline.md#command-application-and-worker-time) also separated these runs but include storage. The engine team should track [portable format-4 replay](engine-performance-baseline.md#follow-up-for-550) separately. Compare decisions, offers and records before timings and test an independent step slowdown. |
+| What did the accepted checks show? | [Latency, memory and other-match reads](engine-performance-baseline.md#accepted-budgets-and-local-observations) include one early live delivery miss under investigation in [#813](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/813). [Two cold restore runs](engine-performance-baseline.md#cold-restore) passed in both halves. [Sustained evidence](engine-performance-baseline.md#sustained-evidence-and-limits) predates #797. No hosted capacity claim. |
+| Which measurements remain descriptive? | [Creation and serialization](engine-performance-baseline.md#creation-and-serialization) use fixtures. [Full matches](engine-performance-baseline.md#full-matches) needed the training fix at `8ea7b847`. [Issue #812](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/812) tracks the different decision hashes for the 544 and 601 decision runs. |
+| What should cover step refactors? | [Whole-worker medians](engine-performance-baseline.md#command-application-and-worker-time) also separated these runs but include storage. [Issue #811](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/811) tracks [portable format-4 replay](engine-performance-baseline.md#follow-up-for-550). Compare decisions, offers and records before timings and test an independent step slowdown. |
 
 ## Changes during review
 
@@ -52,9 +52,17 @@ and Maven 3.9.9. The following checks apply to the review changes.
   groups passed 72/76 and 93/96 with identical link and Git Bash failures.
   The local Static delivery check failed because the asset fixture could
   not create hard links. The sync check independently verified all 595 assets.
-- The A–G logs and original match traces were unavailable for retrospective
+- During the Windows rerun, the A–G logs and original match traces were unavailable for retrospective
   session timings and first-divergence analysis. The worker had no local
   MariaDB tools or access to Docker or WSL for new storage and restore runs.
+
+### WSL evidence recovered during follow-up
+
+The revised screen passed on the five original clean captures and failed on
+both offer slowdowns. The [session medians](engine-performance-baseline.md#command-application-and-worker-time)
+also separate those runs. Step sensitivity remains untested. The original
+[training summaries](engine-performance-baseline.md#full-matches) confirm
+different decision hashes but cannot identify the first divergent action.
 
 ### Browser verification after review
 

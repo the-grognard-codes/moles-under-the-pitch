@@ -117,6 +117,9 @@ Exit 0 requires all six matches to finish. Exit 1 signals an incomplete
 comparison. Check each configuration's `status` and `failures` for
 `budget_exhausted` (including `skipped: true` when no full second remains),
 `failed` (for example, `harness_failure`) or `unavailable` with its reason.
+Exit 2 means malformed command-line arguments or an invalid overall budget.
+Supply a positive whole number of seconds. No results are written on exit 2.
+Ignore any existing `benchmark.json` because it belongs to an earlier run.
 
 CPU telemetry is whole-machine utilisation; GPU telemetry is device utilisation.
 Contention detection is conservative (existing Java/Node processes). Keep a
