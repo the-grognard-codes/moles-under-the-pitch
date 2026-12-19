@@ -22,18 +22,23 @@ public final class TeamFormations {
 			players = List.copyOf(players);
 			if (players.size() != 11) throw new IllegalArgumentException("A formation requires eleven assignments.");
 			Set<Integer> numbers = new HashSet<>(), squares = new HashSet<>();
-			int los = 0, left = 0, right = 0;
+			// Stored templates historically required three anywhere in the front row.
+			int frontRow = 0, left = 0, right = 0;
 			for (Assignment player : players) {
 				if (player.jerseyNumber() < 1 || player.jerseyNumber() > 99 || player.column() < 0 || player.column() > 14
 					|| player.depth() < 0 || player.depth() > 12 || !numbers.add(player.jerseyNumber())
 					|| !squares.add(player.depth() * 15 + player.column()))
 					throw new IllegalArgumentException("Invalid or duplicate formation assignment.");
-				if (player.depth() == 0) los++;
+				if (player.depth() == 0) frontRow++;
 				if (player.column() < 4) left++;
 				if (player.column() > 10) right++;
 			}
-			if (los < 3 || left > 2 || right > 2)
-				throw new IllegalArgumentException("A formation needs at least three on the LoS and at most two in each wide zone.");
+			if (frontRow < 3 || left > 2 || right > 2)
+				throw new IllegalArgumentException("A formation needs at least three on the central line of scrimmage and at most two in each wide zone.");
+		}
+
+		boolean hasLegalLine() {
+			return players.stream().filter(player -> player.depth() == 0 && player.column() >= 4 && player.column() <= 10).count() >= 3;
 		}
 	}
 

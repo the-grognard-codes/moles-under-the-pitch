@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Saved formations now require three players on the central line of scrimmage. Older formations automatically move players into position during setup.
+
 - New injury reports show roll modifiers in a consistent order by name. Replays keep the recorded order.
 
 - Match announcements now close automatically after a fixed time. You can still hide individual kinds in Game Settings or change replay speed.

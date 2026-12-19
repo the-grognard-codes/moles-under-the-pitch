@@ -48,6 +48,28 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 class SetupSessionPlacementTest {
+    @Test
+    void legacyWideFrontIsRepairedBeforeBothCoachesConfirm() {
+        Fixture fixture = new Fixture("human", "human", 11, true);
+        JsonObject view = fixture.setup();
+        Set<String> remaining = new java.util.HashSet<>(Set.of("home", "away"));
+        for (int i = 0; i < 2; i++) {
+            String actor = view.getString("actor", null);
+            assertTrue(remaining.remove(actor));
+            JsonObject staged = fixture.session.apply(actor, fixture.request("formation", "wide-" + i, view).add("formationIndex", 0));
+            assertEquals("ACCEPTED", staged.getString("code", null));
+            view = staged.get("state").asObject();
+            int front = actor.equals("home") ? 12 : 13;
+            for (int index = 0; index < 11; index++) {
+                JsonObject player = fixture.pitchPlayer(view, actor, index);
+                if (player.getInt("x", -1) == front) assertTrue(Set.of(6, 7, 8).contains(player.getInt("y", -1)));
+            }
+            JsonObject confirmed = fixture.session.apply(actor, fixture.request("confirm", "confirm-" + i, view));
+            assertEquals("ACCEPTED", confirmed.getString("code", null));
+            view = confirmed.get("state").asObject();
+        }
+    }
+
 	@Test
 	void stagedPlacementRevisionLeavesRoomForTheHistoryCount() {
 		var message = new StagedPlacementMessage();
@@ -551,10 +573,27 @@ class SetupSessionPlacementTest {
         }
 
         Fixture(String homeRoster, String awayRoster, int players) {
+            this(homeRoster, awayRoster, players, false);
+        }
+
+        Fixture(String homeRoster, String awayRoster, int players, boolean legacyFormation) {
             FrozenTeam home = frozen("00000000-0000-0000-0000-000000000011", "home", homeRoster, players);
             FrozenTeam away = frozen("00000000-0000-0000-0000-000000000012", "away", awayRoster, players);
-            document = new MatchDocument("00000000-0000-0000-0000-000000000021", 3, "away", MatchDocument.Lifecycle.ACTIVATED,
+            MatchDocument match = new MatchDocument("00000000-0000-0000-0000-000000000021", 3, "away", MatchDocument.Lifecycle.ACTIVATED,
                 new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away));
+            if (legacyFormation) {
+                MatchJson json = new MatchJson();
+                JsonObject frozen = json.frozenIdentity(match);
+                JsonArray assignments = new JsonArray();
+                int[] columns = {0, 7, 14, 4, 5, 6, 7, 8, 9, 10, 7};
+                for (int i = 0; i < columns.length; i++)
+                    assignments.add(new JsonObject().add("jerseyNumber", i + 1).add("column", columns[i]).add("depth", i < 3 ? 0 : i < 10 ? 1 : 2));
+                JsonArray group = new JsonArray().add(new JsonObject().add("name", "Wide").add("players", assignments));
+                for (String role : List.of("home", "away"))
+                    frozen.get(role).asObject().add("formations", new JsonObject().add("offense", group).add("defense", group));
+                match = json.readFrozenMatch(match.matchId, frozen);
+            }
+            document = match;
             FactoryManager manager = new FactoryManager();
             when(server.getFactoryManager()).thenReturn(manager);
             when(server.getFactorySource()).thenReturn(server);

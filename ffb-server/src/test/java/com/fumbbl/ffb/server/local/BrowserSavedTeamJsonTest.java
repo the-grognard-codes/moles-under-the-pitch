@@ -33,6 +33,31 @@ class BrowserSavedTeamJsonTest {
 	private MemoryRepository repository;
 	private BrowserSavedTeamJson adapter;
 	private RosterCatalog catalog;
+
+	@Test void legacyWideFrontLoadsButSavingRequiresThreeCentralPlayers() {
+		BrowserSavedTeamJson accounts = new BrowserSavedTeamJson(new SavedTeamService(repository, catalog), true);
+		String owner = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+		JsonObject document = accounts.handle(owner, request("create").add("draft", namedDraft()).toString()).get("document").asObject();
+		String id = document.getString("teamId", null);
+		JsonObject draft = document.get("draft").asObject();
+		JsonArray players = new JsonArray();
+		int[] columns = {0, 7, 14, 4, 5, 6, 7, 8, 9, 10, 7};
+		for (int i = 0; i < columns.length; i++)
+			players.add(new JsonObject().add("jerseyNumber", i + 1).add("column", columns[i]).add("depth", i < 3 ? 0 : i < 10 ? 1 : 2));
+		draft.set("formations", new JsonObject().add("offense", new JsonArray().add(new JsonObject()
+			.add("name", "Wide").add("players", players))).add("defense", new JsonArray()));
+		repository.rows.put(id, new SavedTeamRepository.Record(id, owner, 1, RosterCatalog.VERSION, document.toString()));
+		assertEquals(document, accounts.handle(owner, request("load").add("teamId", id).toString()).get("document"));
+		assertEquals("Wide", new BrowserTeamJson(catalog).decodeDraft(draft).formations.offense().getFirst().name());
+
+		JsonObject rejected = accounts.handle(owner, update(document, draft).toString());
+		assertEquals("VALIDATION_FAILED", rejected.getString("code", null));
+		assertTrue(rejected.get("validation").toString().contains("central line of scrimmage"));
+		players.get(3).asObject().set("depth", 0);
+		players.get(9).asObject().set("depth", 0);
+		assertEquals("OK", accounts.handle(owner, update(document, draft).toString()).getString("code", null));
+	}
+
 	@Test void accountTeamProjectionContainsOnlyOwnedDocumentAndForeignReadIsRedacted() {
 		BrowserSavedTeamJson accountAdapter = new BrowserSavedTeamJson(new SavedTeamService(repository, catalog), true);
 		String owner = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";

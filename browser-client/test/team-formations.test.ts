@@ -4,6 +4,18 @@ import { readFileSync } from 'node:fs';
 import { decodeTeamFormations, formationErrors, placeFormationPlayer, starterFormations } from '../src/team-formations.ts';
 
 const roster = Array.from({ length: 16 }, (_, index) => ({ jerseyNumber: 35 - index }));
+test('wide front-row players count only when reading legacy formations', () => {
+  const players = [0, 7, 14, 4, 5, 6, 7, 8, 9, 10, 7].map((column, index) => ({
+    jerseyNumber: index + 1, column, depth: index < 3 ? 0 : index < 10 ? 1 : 2
+  }));
+  const formation = { name: 'Wide', players };
+  const saved = { offense: [formation], defense: [] };
+  assert.deepEqual(decodeTeamFormations(saved), saved);
+  assert.match(formationErrors(formation)[0], /central line of scrimmage.*Wide-zone players do not count/);
+  players[3].depth = players[9].depth = 0;
+  assert.deepEqual(formationErrors(formation), []);
+});
+
 test('starters use actual jerseys and match the supplied layouts', () => {
   const approved = JSON.parse(readFileSync(new URL('./fixtures/starter-formations.json', import.meta.url), 'utf8'));
   assert.deepEqual(starterFormations(Array.from({ length: 11 }, (_, index) => ({ jerseyNumber: index + 1 }))), approved);
