@@ -55,3 +55,33 @@ and Maven 3.9.9. The following checks apply to the review changes.
 - The A–G logs and original match traces were unavailable for retrospective
   session timings and first-divergence analysis. The worker had no local
   MariaDB tools or access to Docker or WSL for new storage and restore runs.
+
+### Browser verification after review
+
+[Interaction shard 4](https://github.com/the-grognard-codes/moles-under-the-pitch/actions/runs/50526900431/job/155904773226)
+exited 1 on Ubuntu at `b33eca93`. The same shard passed in isolation on Windows, but
+`npm run test:browser --prefix site` caught an intermittent failure in
+`browser-client/test/dice-stream-checks.mjs:145`. Repeating the playback
+check on `cbd1dcc4` reproduced it on the ninth run. The Ubuntu failure
+could not be attributed to this assertion from the public evidence.
+
+The Multiple Block check advanced 1,200 ms in one call. React could commit
+the second roll at the end of that jump. The frame then contained POW,
+SKULL and BOTH DOWN while the overlay still showed only the exiting POW.
+The test now waits for that commit at 1,000 ms before advancing the 200 ms
+exit timer. It checks the exact faces for both coaches and the spectator
+at the same simulated time. Production timing is unchanged.
+
+The corrected dice check passed 30 consecutive runs in Chromium 151 and
+the full playback suite also passed in Chrome Headless Shell. After a
+site rebuild, all 13 hosted suites and all 76 interaction suites across
+four shards passed. The browser coverage gate confirmed zero skips.
+
+### Benchmark failure reporting
+
+The benchmark comparison used the classes emitted before the JDK failed
+to close its JARs. On both revisions Mockito's dynamic attachment hit a
+Windows pipe permission error and the run stalled past its budget. Loading
+Mockito at JVM startup exposed the ClassGraph failure. With two failed
+starts per configuration, the base exited 0 and the revised benchmark
+exited 1 with three `failed` results. This verifies failure reporting only.
