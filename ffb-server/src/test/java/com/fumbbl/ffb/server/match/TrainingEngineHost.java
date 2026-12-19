@@ -27,6 +27,14 @@ public final class TrainingEngineHost {
 		if (format4 && capacity != 1) throw new IllegalArgumentException("Format-4 parity needs an isolated match");
 		if (capacity < 1 || capacity > 32) throw new IllegalArgumentException("Capacity must be 1..32");
 		if (comparison != null) comparison.install(System.getProperty("ffb.engine.revision"));
+		// Isolated clock control for the seeded training investigation. The fixture supplies both dice streams.
+		EngineComparison clock = Boolean.getBoolean("ffb.training.clock") ? new EngineComparison() : null;
+		long commandIndex = 0;
+		if (clock != null) {
+			if (capacity != 1 || format4 || System.getProperty("ffb.training.opening") != null)
+				throw new IllegalArgumentException("Training clock control needs an isolated seeded simulation");
+			clock.install(null);
+		}
 		BogrukEngineFixture.Mode mode = format4 ? BogrukEngineFixture.Mode.FORMAT4
 			: BogrukEngineFixture.Mode.MOCKED;
 		Format4ParityCapture parity = format4 ? new Format4ParityCapture() : null;
@@ -41,6 +49,10 @@ public final class TrainingEngineHost {
 					matchId = command.getString("match", "");
 					if (comparison != null) comparison.begin(command);
 					String operation = command.getString("operation", "");
+					if (clock != null) {
+						if ("create".equals(operation)) commandIndex = 0;
+						clock.begin(command.add("clockMs", 1_700_000_000_000L + 100 * commandIndex++));
+					}
 					String role = command.getString("role", "away");
 					if (matchId.isEmpty() || !("home".equals(role) || "away".equals(role)))
 						throw new IllegalArgumentException("Invalid match or role");
@@ -68,6 +80,7 @@ public final class TrainingEngineHost {
 						response.add("format4", parity.commit(active.session.engine(), workerStart, comparison != null));
 					if (active != null && "home".equals(role)) response.add("trainingMovement", active.homeMovement());
 					if (active != null && comparison != null) comparison.capture(response, active);
+					if (clock != null) response.add("clockMs", EngineComparison.now());
 				} catch (Exception failure) {
 					closeMatch(matchId);
 					failure.printStackTrace(System.err);

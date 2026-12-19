@@ -129,6 +129,11 @@ public final class SetupSession {
 
 	SetupSession(FantasyFootballServer server, MatchDocument document, long engineId,
 		boolean defaultSetup, boolean saveResume) {
+		this(server, document, engineId, defaultSetup, saveResume, new RecoveryDice());
+	}
+
+	SetupSession(FantasyFootballServer server, MatchDocument document, long engineId,
+		boolean defaultSetup, boolean saveResume, RecoveryDice initialDice) {
 		this.defaultSetup = defaultSetup;
 		this.saveResume = saveResume;
 		if (saveResume) saveResumeState = new SaveResumeState(0L);
@@ -141,7 +146,7 @@ public final class SetupSession {
 		}
 		state = newGameState(server);
 		staging = new SetupStaging(state, document, this::mechanic);
-		recoveryDice = new RecoveryDice();
+		recoveryDice = initialDice;
 		state.getDiceRoller().setRecoveryRoll(recoveryDice::roll);
 		Game game = state.getGame();
 		game.setId(engineId);

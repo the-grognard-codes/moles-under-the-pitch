@@ -7,14 +7,32 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockingDetails;
 
 class TrainingEngineHostTest {
+
+	@Test
+	void seededSimulationStartsBeforeFanAndWeatherRollsEvenWhenInterleaved() throws Exception {
+		try (var first = new BogrukEngineFixture("Human", "Orc", 42, true);
+			var unrelated = new BogrukEngineFixture("Orc", "Human", 43, true);
+			var repeated = new BogrukEngineFixture("Human", "Orc", 42, true)) {
+			var opening = JsonObject.readFrom(first.session.snapshot()).get("dice");
+			assertEquals(opening, JsonObject.readFrom(repeated.session.snapshot()).get("dice"));
+			assertNotEquals(opening, JsonObject.readFrom(unrelated.session.snapshot()).get("dice"));
+			assertEquals("VERY_SUNNY", first.reply("away").get("state").asObject().getString("weather", null));
+			assertEquals(4, opening.asObject().getInt("counter", -1));
+			int firstPlayDie = new Random(42).nextInt(6) + 1;
+			assertEquals(firstPlayDie, first.nativeState().getDiceRoller().rollDice(6));
+			assertEquals(firstPlayDie, repeated.nativeState().getDiceRoller().rollDice(6));
+		}
+	}
 
 	@Test
 	void simulationMocksDoNotRetainCallsButOrdinaryFixturesRemainVerifiable() throws Exception {

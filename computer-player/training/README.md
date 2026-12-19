@@ -111,8 +111,9 @@ took about 18, 14 and 11 seconds per pair. The benchmark splits the remaining
 budget (180 seconds total by default) across the remaining configurations.
 Increase `--budget-seconds` on a slower machine. Setup and shutdown can add
 time. In `benchmark.json`, compare `sample.matchesPerHour` only for complete
-pairs. This rate includes JVM startup, and match lengths can vary even with
-the same seed. `sample.decisionsPerSecond` measures decision throughput.
+pairs. This rate includes JVM startup. The reference pairs had different
+opening rolls despite the common seed. Check decision hashes and lengths
+before comparing rates. `sample.decisionsPerSecond` measures decision throughput.
 Exit 0 requires all six matches to finish. Exit 1 signals an incomplete
 comparison. Check each configuration's `status` and `failures` for
 `budget_exhausted` (including `skipped: true` when no full second remains),
@@ -167,6 +168,29 @@ can select a BC metrics file or another trainer's progress record.
 Use the recorded parameters and model hashes when reproducing tuned/learned
 failures. Timing and machine utilisation are intentionally nondeterministic;
 decision hashes, outcomes, seeds, rosters, and failure codes can be compared.
+
+### Check seed 42 across workers
+
+After preparing the host, run these from the repository root with Node 26.
+The first command runs two ordinary pairs per benchmark configuration.
+The second compares every command with tracing enabled. The last adds a
+single game, JVM reuse in both job orders and an isolated clock control.
+
+```powershell
+node tools/validation/training-determinism.mjs matrix --trace off --repeat 2
+node tools/validation/training-determinism.mjs matrix
+node tools/validation/training-determinism.mjs controls
+```
+
+Each trial has a separate 120-second budget. The tool prints run directories
+and exits nonzero for incomplete games or mismatches, including two completed
+games with different decisions. To recheck two directories with the same jobs,
+use `node tools/validation/training-determinism.mjs compare DIR_A DIR_B`.
+Event comparison requires two traced runs. Otherwise it compares inputs and
+full-time results including the decision hash. Traces are local, synthetic
+and bounded to 16 MiB uncompressed per game. See the
+[seed-42 investigation](../../docs/specs/seeded-gobbo-training-outcome.md)
+for the deliberate weather mismatch, trace fields and historical limits.
 
 ## CPU evolution strategy
 

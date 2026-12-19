@@ -21,7 +21,7 @@ export function trainingGobboDecision(view, random, count, variant) {
   return chooseDecision(view, random, count, variant);
 }
 
-export async function play(engine, job, config, trajectories, progress = () => {}, diagnostic = async () => false) {
+export async function play(engine, job, config, trajectories, progress = () => {}, diagnostic = async () => false, observe = null) {
   const started = Date.now(), digest = createHash('sha256');
   const record = { schemaVersion: 1, ...job, engineCommit: config.engineCommit, hostBuildHash: config.hostBuildHash, sourceDirty: config.sourceDirty, parameters: job.parameters,
     parameterHashes: job.parameters.map(hash), modelHashes: job.modelHashes ?? [null, null], decisions: 0, completed: false, failureCode: null,
@@ -30,13 +30,15 @@ export async function play(engine, job, config, trajectories, progress = () => {
   const trace = new DiagnosticTrace();
   const memory = { home: null, away: null }, counts = { home: 0, away: 0 }, turnKeys = {};
   let state, setupKey, variant = 0, stagnant = 0;
-  const command = async body => {
+  const command = async (body, policy) => {
     const remaining = config.timeoutMs - (Date.now() - started);
     if (remaining <= 0) throw Object.assign(Error('Match timeout'), { code: 'timeout' });
     const before = performance.now();
     try {
       trace.add({ operation: body.operation, role: body.role, request: body.request });
-      const response = await engine.command({ match: job.id, ...body }, Math.min(30000, remaining));
+      const request = { match: job.id, ...body };
+      const response = await engine.command(request, Math.min(30000, remaining));
+      if (observe) await observe(request, response, policy);
       record.engineHeapPeakMiB = Math.max(record.engineHeapPeakMiB, response.trainingResources?.heapUsedMiB ?? 0);
       record.engineHeapCommittedPeakMiB = Math.max(record.engineHeapCommittedPeakMiB, response.trainingResources?.heapCommittedMiB ?? 0);
       trace.add({ code: response.code, error: response.error, revision: response.state?.revision });
@@ -66,7 +68,17 @@ export async function play(engine, job, config, trajectories, progress = () => {
         ? chooseBogrukDecision(view, { parameters: job.parameters[roleIndex], recklessness: config.recklessness === 'on', setupVariant: variant, onCandidates: list => scored.push(...list) })
         : { decision: null, nextPolicyState: { version: 1, turnKey: key, actions: Math.min(256, counts[owner] + 1), mistakeUsed: false, plan: null } };
       let outcome = teacher, features, candidates, inference;
-      if (coach === 'gobbo') outcome = { decision: trainingGobboDecision(view, () => policyRandom(job.seed, `${owner}:${state.revision}`), counts[owner], variant), reason: 'Training Gobbo.', nextPolicyState: { ...teacher.nextPolicyState, plan: null } };
+      let policy;
+      if (coach === 'gobbo') {
+        const drawKey = `${owner}:${state.revision}`;
+        if (observe) policy = { seed: job.seed, drawKey, count: counts[owner], variant, draws: [] };
+        const random = () => {
+          const draw = policyRandom(job.seed, drawKey);
+          policy?.draws.push(draw);
+          return draw;
+        };
+        outcome = { decision: trainingGobboDecision(view, random, counts[owner], variant), reason: 'Training Gobbo.', nextPolicyState: { ...teacher.nextPolicyState, plan: null } };
+      }
       if (config.trajectories === 'on' || coach === 'learned') {
         candidates = offeredCandidates(view, teacher, scored);
         if (teacher.decision && candidates.length) features = encode(view, candidates);
@@ -89,7 +101,7 @@ export async function play(engine, job, config, trajectories, progress = () => {
       const request = { version: 2, type: 'setup', requestId: `${job.id}-${record.decisions}`, matchId: state.matchId, expectedRevision: state.revision, ...outcome.decision };
       if (owner === 'away' && isComputerGameOperation(request.operation)) request.computerDecision = {
         policyVersion: 'bogruk-v1', reason: outcome.reason, nextPolicyState: outcome.nextPolicyState };
-      const response = await command({ operation: 'apply', role: owner, request });
+      const response = await command({ operation: 'apply', role: owner, request }, policy);
       digest.update(JSON.stringify({ owner, revision: state.revision, decision: outcome.decision, code: response.code }));
       record.decisions++;
       if (record.decisions % 20 === 0) progress({ id: job.id, decisions: record.decisions });

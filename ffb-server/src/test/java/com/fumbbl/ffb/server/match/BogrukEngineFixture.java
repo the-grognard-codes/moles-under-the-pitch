@@ -15,6 +15,7 @@ import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 import com.fumbbl.ffb.server.team.bb2025.TeamValidation;
 
+import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
@@ -29,7 +30,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.framework;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
@@ -53,6 +57,8 @@ final class BogrukEngineFixture implements AutoCloseable {
 	final MatchDocument document;
 	CompactSessionFixture session;
 	private final Random dice;
+	private JsonArray trainingRolls;
+	private RecoveryDice openingProbe;
 	private GameState gameState;
 
 	BogrukEngineFixture(String homeRoster, String awayRoster, long seed) throws Exception {
@@ -112,7 +118,13 @@ final class BogrukEngineFixture implements AutoCloseable {
 		when(server.getDebugLog()).thenReturn(debugLog);
 		when(server.getCommunication()).thenReturn(communication);
 		dice = new Random(seed);
-		session = new CompactSessionFixture(server, document, -2, true, true, mode != Mode.FORMAT4);
+		if (simulation && mode == Mode.MOCKED) {
+			// Activation rolls fan factors and weather before pinDice installs the play stream.
+			var opening = trainingOpening(seed);
+			session = new CompactSessionFixture(server, document, new SetupSession(server, document, -2, true, true, opening));
+		} else {
+			session = new CompactSessionFixture(server, document, -2, true, true, mode != Mode.FORMAT4);
+		}
 		session.recordPlayerActivity("home", System.currentTimeMillis());
 		if (mode.realCommunication()) seedRecoveryDice(seed);
 		else pinDice();
@@ -121,6 +133,7 @@ final class BogrukEngineFixture implements AutoCloseable {
 	@Override
 	public void close() {
 		if (simulation) {
+			if (openingProbe != null) framework().clearInlineMock(openingProbe);
 			if (mockingDetails(communication).isMock()) framework().clearInlineMock(communication);
 			framework().clearInlineMock(debugLog);
 			framework().clearInlineMock(server);
@@ -237,9 +250,28 @@ final class BogrukEngineFixture implements AutoCloseable {
             .filter(action -> kind.equals(action.getString("kind", null)));
     }
 
+	private RecoveryDice trainingOpening(long seed) {
+		String control = System.getProperty("ffb.training.opening");
+		var opening = "legacy".equals(control) ? new RecoveryDice()
+			: seededDice(control == null ? seed : Long.parseLong(control), true);
+		if (!Boolean.getBoolean("ffb.training.trace")) return opening;
+		trainingRolls = new JsonArray();
+		openingProbe = mock(RecoveryDice.class, withSettings().stubOnly().defaultAnswer(delegatesTo(opening)));
+		doAnswer(call -> {
+			int sides = call.getArgument(0);
+			return observeRoll(sides, opening.roll(sides));
+		}).when(openingProbe).roll(anyInt());
+		return openingProbe;
+	}
+
+	private int observeRoll(int sides, int value) {
+		if (trainingRolls != null) trainingRolls.add(new JsonObject().add("sides", sides).add("value", value));
+		return value;
+	}
+
 	private void pinDice() throws Exception {
 		gameState = nativeState();
-		gameState.getDiceRoller().setRecoveryRoll(sides -> dice.nextInt(sides) + 1);
+		gameState.getDiceRoller().setRecoveryRoll(sides -> observeRoll(sides, dice.nextInt(sides) + 1));
 	}
 
 	GameState nativeState() throws ReflectiveOperationException {
@@ -252,11 +284,16 @@ final class BogrukEngineFixture implements AutoCloseable {
 		gameState = nativeState();
 		Field diceField = SetupSession.class.getDeclaredField("recoveryDice");
 		diceField.setAccessible(true);
-		byte[] bytes = ByteBuffer.allocate(32).putLong(seed).array();
-		RecoveryDice recovery = new RecoveryDice(new JsonObject().add("version", 1)
-			.add("seed", Base64.getEncoder().encodeToString(bytes)).add("counter", 0));
+		RecoveryDice recovery = seededDice(seed, false);
 		diceField.set(session.engine(), recovery);
 		gameState.getDiceRoller().setRecoveryRoll(recovery::roll);
+	}
+
+	// Same independent activation stream as the format-4 comparison. Never consume play dice here.
+	private RecoveryDice seededDice(long seed, boolean opening) {
+		byte[] bytes = ByteBuffer.allocate(32).putLong(seed).put((byte) (opening ? 1 : 0)).array();
+		return new RecoveryDice(new JsonObject().add("version", 1)
+			.add("seed", Base64.getEncoder().encodeToString(bytes)).add("counter", 0));
 	}
 
 	/** Same visible movement budget as the away computer projection, for the synthetic home coach. */
@@ -282,6 +319,10 @@ final class BogrukEngineFixture implements AutoCloseable {
 	}
 
 	JsonObject decorate(JsonObject response, String role) {
+		if (trainingRolls != null) {
+			response.add("trainingRolls", trainingRolls);
+			trainingRolls = new JsonArray();
+		}
 		JsonValue view = response.get("state");
 		if ("away".equals(role) && view != null && view.isObject()) view.asObject().add("computer", session.computerProjection());
 		return response.set("version", 2);
