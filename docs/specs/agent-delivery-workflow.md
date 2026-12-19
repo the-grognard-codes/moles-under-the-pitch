@@ -36,7 +36,7 @@ Make the repository's agent instructions describe one default workflow, with cle
 ## Out of Scope
 
 - Changing the GitHub ruleset, app permissions or bypass actors.
-- Changing the token tooling in `tools/github-app/`. This includes:
+- Changing the [shared GitHub App tooling in the-grognards-agent-configs](https://github.com/the-grognard-codes/the-grognards-agent-configs/blob/main/github-app/README.md). This includes:
   - `-Mode env` not emitting `MUTP_GITHUB_APP_HOME`;
   - the Claude desktop app replacing a `PATH` set in `.claude/settings.local.json`, which keeps the `gh` shim off `PATH`.
 
