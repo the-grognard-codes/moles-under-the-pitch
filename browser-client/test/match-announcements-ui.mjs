@@ -506,6 +506,31 @@ try {
   await active(false);
   assert.equal(await presented('revision'), '9');
 
+  // Charge grants a free turn. Only the server's post-touchback fact starts the regular turn.
+  await reset();
+  const charge = record(1);
+  charge.native = [rollSync(facts.find(fact => fact.code === 'CHARGE'))];
+  charge.state.turnMode = 'BLITZ';
+  charge.state.actions = [{ id: 'end-event', kind: 'kickoffEvent', label: 'End Charge', actor: 'away' }];
+  await publish({ view: charge.state, records: [start, charge] });
+  await reveal('kickoff', '55');
+  await afterCard();
+  await page.locator('#required-choice').waitFor();
+  assert.equal(await splash('turnStart').count(), 0);
+  const touchback = record(2);
+  touchback.state.turnMode = 'TOUCHBACK';
+  touchback.state.actions = [{ id: 'receive', kind: 'touchback', label: 'Give ball', actor: 'home',
+    target: { playerId: initial.players[0].id } }];
+  await publish({ view: touchback.state, records: [start, charge, touchback] });
+  await page.locator('#announcement-state[data-revision="2"]').waitFor({ state: 'attached' });
+  await page.locator('#required-choice').waitFor();
+  assert.equal(await splash('turnStart').count(), 0);
+  const regular = record(3, [event('turnStart', 'home', 1)]);
+  await publish({ view: regular.state, records: [start, charge, touchback, regular] });
+  await splash('turnStart').waitFor();
+  assert.equal(await page.locator('#required-choice').count(), 0);
+  await finishTimed(1500);
+
   const weatherKickoff = record(1);
   weatherKickoff.state.weather = rain.code;
   weatherKickoff.native = [rollSync(changingWeather),
@@ -517,10 +542,11 @@ try {
   await reveal('kickoff', '44');
   assert.equal(await splash('kickoff').getByRole('heading').textContent(), 'CHANGING WEATHER');
   assert.equal(await splash('kickoff').locator('.match-splash-weather-condition').count(), 0);
-  assert.match(await splash('kickoff').locator('img').getAttribute('src'), /weather\.svg$/);
+  assert.match(await splash('kickoff').locator('img').getAttribute('src'), /\/match-events\/kickoff-changing-weather\.png$/);
   assert.equal(await presented('weather'), initial.weather);
   await afterCard();
   await reveal('weather', '56');
+  assert.match(await splash('weather').locator('img').getAttribute('src'), /weather_rain\.png$/);
   assert.equal(await presented('weather'), initial.weather);
   await afterCard();
   await splash('turnStart').waitFor({ timeout: 1500 });

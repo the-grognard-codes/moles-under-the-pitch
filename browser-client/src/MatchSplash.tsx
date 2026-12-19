@@ -15,7 +15,7 @@ const kickoffEmblems: Record<string, string> = {
   SOLID_DEFENCE: 'match-events/kickoff-solid-defence.png',
   HIGH_KICK: 'match-events/kickoff-high-kick.png',
   CHEERING_FANS: 'match-events/kickoff-cheering-fans.png',
-  WEATHER_CHANGE: 'dice-events-v1/weather.svg',
+  WEATHER_CHANGE: 'match-events/kickoff-changing-weather.png',
   BRILLIANT_COACHING: 'match-events/kickoff-tactics.png',
   QUICK_SNAP: 'match-events/kickoff-quick-snap.png',
   CHARGE: 'match-events/kickoff-charge.png',

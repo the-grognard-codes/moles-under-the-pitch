@@ -24,7 +24,6 @@ function Review() {
   const [pair, setPair] = useState('gold');
   const [rate, setRate] = useState(1);
   const detail = facts.find(fact => fact.kind === kind && fact.code === variant) ?? facts.find(fact => fact.kind === kind);
-  const isChangingWeather = detail?.code === 'WEATHER_CHANGE';
   const scorer = kind === 'touchdown' ? (team === 'home' ? { name: 'Catcher', number: 4 } : { name: 'Throwie', number: 6 }) : undefined;
   const homePoints = kind === 'touchdown' && team === 'away' ? 0 : 1;
   const winningPoint = kind === 'fullTime' && outcome !== 'DRAW';
@@ -50,8 +49,7 @@ function Review() {
       <details><summary>Inspect frames</summary><label>Frame at 1× (ms)<input aria-label="Frame time" type="range" min="0" max="1500" step="50" value={frame ?? 700} onChange={event => { setExiting(false); setSerial(value => value + 1); setFrame(Number(event.target.value)); }}/><output>{frame ?? 'Playing'}</output></label><label>Camera<select aria-label="Camera" value={cameraEnd} onChange={event => { setCameraEnd(event.target.value as 'home' | 'away'); restart(); }}><option value="home">Home end</option><option value="away">Away end</option></select></label></details>
       <button onClick={restart}>Replay animation</button><button onClick={() => setExiting(true)}>Exit</button>
     </nav>
-    <TeamColorArtProvider home={{ rosterId: 'human', league: null, colors: savedColors }} away={{ rosterId: 'orc', league: null, colors: savedColors }}><div className="review-stage" ref={stage}><MatchSplash key={serial}
-      icon={isChangingWeather ? <img className="match-art" src="/test/fixtures/changing-weather-review.png" alt=""/> : undefined} announcement={{ id: String(serial), kind, team, turn: 3, half: 1,
+    <TeamColorArtProvider home={{ rosterId: 'human', league: null, colors: savedColors }} away={{ rosterId: 'orc', league: null, colors: savedColors }}><div className="review-stage" ref={stage}><MatchSplash key={serial} announcement={{ id: String(serial), kind, team, turn: 3, half: 1,
       teamName: score?.[team].name ?? (team === 'home' ? 'Altdorf Blue Badgers' : 'Blackwater Green Giants'),
       helmet: team === 'home' ? 'human' : 'orc', score, scorer,
       reason: kind === 'turnover' ? 'Pippin failed to dodge.' : null,

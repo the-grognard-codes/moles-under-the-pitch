@@ -63,7 +63,7 @@ try {
      const splash = page.locator('.match-splash-kickoff[data-code="WEATHER_CHANGE"]');
      assert.equal(await splash.getByRole('heading').textContent(), 'CHANGING WEATHER');
      assert.equal(await splash.getAttribute('data-weather'), null);
-     assert.match(await splash.locator('.match-splash-icon img').getAttribute('src'), /changing-weather-review\.png$/);
+     assert.match(await splash.locator('.match-splash-icon img').getAttribute('src'), /\/match-events\/kickoff-changing-weather\.png$/);
     }
    }
    await page.getByRole('button',{name:'Exit',exact:true}).click();

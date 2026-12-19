@@ -1,6 +1,6 @@
 # Match event emblems
 
-These assets are used in the #565 match splashes. The existing mole referee from Argue the Call is reused for Get the Ref. Weather cards and Changing Weather soften the edges of the existing condition sprites over the animated effects. Half-time and End of Match share a metal sports whistle and starburst animation.
+These assets are used in the #565 match splashes. The existing mole referee from Argue the Call is reused for Get the Ref. Weather cards soften the edges of the existing condition sprites over the animated effects. Half-time and End of Match share a metal sports whistle and starburst animation.
 
 `whistle.png` was created with the built-in ImageGen tool and exported to a transparent 192×192 canvas. The generation prompt follows.
 
@@ -32,5 +32,9 @@ Preserve the reference image's exact centered clipboard scale, warm parchment, b
 High Kick follow-up edit:
 
 Edit only the player figure of this existing original pixel-art High Kick emblem. Render the entire helmet, torso, arms and gloved hands as one flat solid readable slate-blue player silhouette. Use at most one lighter slate-blue edge highlight, with zero interior detail, zero visible skin color, and no colored jersey stripes. Preserve the player outline and its reaching pose, hands silhouette and clear spacing to the ball. Keep the small brown football and gold downward motion marks as they are. Keep the centered square framing, crisp block pixels, and truly transparent background. No text or new objects.
+
+## Changing Weather (#647)
+
+`kickoff-changing-weather.png` combines a rising sun, a cloud, rain and a snowflake in one neutral emblem. The [approved review image](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/808#issuecomment-7861851296) was already a transparent 192×192 PNG. We used it unchanged and mirrored it with `npm run assets:sync`. The separate weather card uses the resulting condition’s sprite.
 
 Burst and weather masks are shared geometric pixel assets. CSS tints them and animates transform and opacity.

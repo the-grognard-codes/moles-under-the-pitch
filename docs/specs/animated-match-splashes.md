@@ -275,10 +275,9 @@ main PC.
   `--splash-rate`.
 - Tint one greyscale ribbon/burst sheet through custom properties or the
   existing team-colour recolouring path rather than authoring per-team art.
-- Changing Weather uses the neutral weather icon pending maintainer approval
-  on [#647](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/647).
-  The splash review page previews the proposed emblem alongside the existing
-  Time-out and Pouring Rain artwork at four viewport sizes.
+- Changing Weather uses the [approved](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/808#issuecomment-7861851296)
+  `kickoff-changing-weather.png` emblem in both the game and splash review.
+  These captures compare it with Time-out and Pouring Rain at four sizes.
   [1440×900](references/kickoff-splash-before-resolution/1440x900.png),
   [1024×768](references/kickoff-splash-before-resolution/1024x768.png),
   [390×844](references/kickoff-splash-before-resolution/390x844.png) and
