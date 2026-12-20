@@ -1,20 +1,17 @@
 # Stage placement-style actions in memory and make only their confirmation durable
 
-Status: accepted on 2026-11-15 ([approval](../specs/staged-placements-adr.md#maintainer-acceptance)). Last changed on 2026-11-25. See [Changes](#changes).
+Status: accepted on 2026-11-15 ([approval](../specs/staged-placements-adr.md#maintainer-acceptance)). Last changed on 2026-12-20. See [Changes](#changes).
 Sources: [#555](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/555) · [request](../specs/staged-placements-adr.md) · [implementation outcome](../specs/staged-placements-outcome.md)
 
-During setup and kick-off events, moving a player has no rules consequence until the coach confirms. Each placement therefore updates the in-memory board and is shown live to every viewer, and only the confirming action is durable.
+An eligible placement or selection during setup or a kick-off event changes the in-memory overlay and is visible live to enrolled viewers. Confirmation records the final positions.
 
 ## Decision and boundaries
 
 ### What is staged
 
-A **staged action** changes player positions, or selects players, within a stage that ends in an explicit confirming action, and:
-- rolls no dice and reveals no hidden information;
-- offers the opponent no decision or reaction;
-- is either validated, or wholly superseded, by the confirming action.
+A **staged action** changes only player positions or selections on the in-memory overlay. It rolls no dice, reveals no hidden information and offers the opponent no decision or reaction. An explicit confirming action validates or wholly supersedes each adjustment. Any action that fails a criterion takes the durable path. Reject a staged classification that cannot cite its confirming action.
 
-Any action that fails one of these tests is durable. A reviewer must reject a staged classification that cannot cite its confirming action.
+The table maps those shared criteria to BB2025.
 
 | Stage | Staged actions | Confirming durable action |
 | --- | --- | --- |
@@ -24,23 +21,25 @@ Any action that fails one of these tests is durable. A reviewer must reject a st
 | Quick Snap | One-square moves, except onto a trap door, which can roll dice | End the event |
 | High Kick | The placement | End the event |
 
-**Not staged:** Charge movement, because its moves are real actions, and kicking, touchback and every other action. Browser V2 offers no Swarming actions. If it adds them, their placements are staged under this rule.
+Charge movement, kicking and touchback take the durable path. Browser V2 offers no Swarming actions. If it adds them, their placements are staged under the shared criteria.
 
 **Base positions.** A default deployment is part of the durable action that started the stage. It forms the stage's base positions.
 
+**Stage declaration.** Stage 4 of the engine separation must move staging rules into the selected rules session. For each procedure, including a permitted mode override, the session must declare eligible participants, legal adjustments, base positions and the stage kind (setup or kick-off event). It must declare the available actions that end the stage, including confirm or decline where applicable, and the outcome of each. The application must commit final positions, pass a confirmed selection to the engine or discard pending changes according to that outcome. The session must supply the confirming action's legality check for use at the adjustment limit and on forced confirmation. The application owns authorization, revision checks, deduplication, publication, durability, limits and fallback. [ADR 0015](0015-engine-separation.md#staged-placements-and-revoked-access)
+
 ### Live delivery: best effort
 
-- **Message.** A staged action sends a small `stagedPlacement` message to both coaches and all observers. It carries:
-  - `matchId`;
-  - `baseRevision`, the durable revision the stage belongs to;
-  - `stageSeq`, a counter that rises within that base revision;
-  - the players touched during the stage, each as a player ID and square (or reserve);
+- **Message.** A staged action sends a small `stagedPlacement` message to enrolled coaches and observers who pass the delivery checks below. The message contains the following fields.
+  - `matchId`
+  - `baseRevision`, the durable revision the stage belongs to
+  - `stageSeq`, a counter that rises within that base revision
+  - The players touched during the stage, each as a player ID and square (or reserve)
   - `selectedPlayerIds`, the full current set of staged participants. During kick-off selection an empty list clears the highlight.
 - **Revision.** It never advances `revision`. Stale checks, playback and the announcement queue use `revision` only.
 - **Ordering.** Clients apply a message only if its `baseRevision` equals their current revision and its `stageSeq` is higher than the last one applied. A well-formed message that no longer fits the local stage is ignored in full.
 - **No catch-up.** There are no acknowledgements, retries or gap detection. A missed message is corrected by a later one, by the confirm, or by a reconnect.
 - **Reconnect.** A reconnecting or new viewer receives the durable state plus the current staged positions and selection in its normal state response.
-- **Cost.** Publication runs on the engine worker under [ADR 0006](0006-single-engine-worker.md). It makes no provider, service or database calls.
+- **Delivery checks.** Before each standalone `stagedPlacement` frame, check current enrollment, token expiry and the remaining worker budget. The frame carries no private offer. Its publication makes no database, provider or service calls. All incoming requests and other deliveries, including reconnect responses that carry staged positions, require a fresh local check. [ADR 0005](0005-bounded-provider-revalidation.md#pushes) · [ADR 0006](0006-single-engine-worker.md#blocking-work-and-fan-out)
 
 ### Durability
 
@@ -67,7 +66,7 @@ In a Solid Defence, Quick Snap or High Kick stage with illegal positions, the bo
 
 **Rules limits** apply to every staged action. A placement that breaks one is rejected with `INVALID_OPTION` and broadcasts nothing.
 
-**Adjustment limits** are a technical guard against runaway loops, not a BB2025 rule. They apply to human and computer coaches alike, and are set high enough that a coach rearranging by hand never reaches them in normal play.
+**Adjustment limits** are an application-owned technical guard against runaway loops. They apply to human and computer coaches alike. The application selects the limit from the stage kind. A mode cannot raise it.
 
 | Stage | Accepted adjustments |
 | --- | ---: |
@@ -92,11 +91,13 @@ In a Solid Defence, Quick Snap or High Kick stage with illegal positions, the bo
 - A setup or kick-off event costs one durable write per stage, whatever the number of placements.
 - A crash or release during a stage loses unconfirmed placements. This is accepted.
 - The forced-confirmation routine is built and tested, but nothing triggers it. Clock enforcement needs a worker deadline for staged stages, and a way to show a coach a forced confirmation or revert.
+- A locally revoked viewer can keep receiving standalone staged frames until a fresh check detects the denial and removes the viewer or the token expires.
 
 ## Revisit conditions
 
 - A rules feature makes a placement-like action reveal information or offer the opponent a decision, or a dispute needs interim placements in a replay.
 - Best-effort delivery proves visibly unreliable for spectators on real networks.
+- Reconsider a bounded local check for staged broadcasts if delivery after revocation causes an incident or moderation requires immediate cutoff.
 
 ## Changes
 
@@ -141,3 +142,10 @@ In a Solid Defence, Quick Snap or High Kick stage with illegal positions, the bo
 - **Previously:** [the full earlier text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/4108cd2d5165759583e5e13045d46d56da7e655a/docs/adr/0008-staged-placements.md)
 - **Why:** the maintainer asked for ADRs that read as current references, with their history at the bottom.
 - **Source:** [PR #783](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/783)
+
+### 2026-12-20T06:57:01Z — Stage declarations, limits and live delivery
+
+- **Changed:** the BB2025 mapping illustrates shared eligibility rules. The selected rules session must declare each stage and its ending outcomes and legality check. The application owns the limits and fallback. Standalone staged frames check enrollment, expiry and worker budget without a local refresh.
+- **Previously:** the ADR listed BB2025 stages and their confirmations without a rules-session declaration. It set technical limits and prohibited provider, service and database calls for staged publication without spelling out the recipient checks or the delayed local cutoff. [Prior text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/a989d3aec887364056124594ab448b8790ac8a6d/docs/adr/0008-staged-placements.md).
+- **Why:** shared code needs enough information to run permitted mode variations without inspecting concrete BB2025 Steps, turn modes or action IDs. Skipping local refresh keeps interim updates bounded and makes the revocation window explicit.
+- **Source:** [maintainer acceptance](../specs/game-engine-review-adr.md#maintainer-acceptance)

@@ -1,6 +1,6 @@
 # Store a match as its current state and append-only records, and send live changes from the same records
 
-Status: accepted by the maintainer on 2026-11-25 ([approval](../specs/match-state-sync-adr.md#maintainer-acceptance)). Last decision change on 2026-12-15. See [Changes](#changes).
+Status: accepted by the maintainer on 2026-11-25 ([approval](../specs/match-state-sync-adr.md#maintainer-acceptance)). Last decision change on 2026-12-20. See [Changes](#changes).
 Supersedes: [ADR 0002](0002-bounded-match-transcript.md) and [ADR 0004](0004-durable-recovery-journal.md)
 Sources: [#611](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/611) · [request](../specs/match-state-sync-adr.md) · [plan and tickets](../specs/match-state-sync-tickets.md) · [#650 measurements](../specs/match-state-sync-measurement-outcome.md)
 
@@ -209,6 +209,24 @@ These are the D29 targets. **Each must hold separately in each half (D6)**, on t
 - A published match in older storage is refused with `RECOVERY_UNSUPPORTED`.
 - Moving an environment to format 4 clears all its existing matches: active, saved and completed (D5). The [schema procedure](../operations/recovery-journal-schema.md) covers the backup, the clear and the paired rollback.
 
+Under [ADR 0015](0015-engine-separation.md#match-configuration-ownership),
+the application must freeze the resolved configuration and versioned
+definition identities at creation. Keep the selection through activation
+and native restore. Choosing the storage version at activation leaves those
+terms intact. Record writer provenance and version the affected contracts
+independently. Preserve the original data on failure and [distinguish
+unsupported versions from corruption](0015-engine-separation.md#stored-identities-and-failures).
+Every build must support its own saves, recovery, retries, reconnect and replay.
+
+**Development exception.** Before entry to the [pre-release gate](../roadmap.md#before-public-release-match-compatibility-and-recovery),
+an incompatible transition may start with no earlier matches or replays.
+The maintainer must [approve each reset separately](0015-engine-separation.md#a-reset-requires-its-own-approval),
+including its environment, versions, loss and recovery point. Preserve
+accounts, saved teams, required catalogs and unrelated data. Verify the
+match-only inventory, backup and [paired rollback](../specs/game-engine-review-adr.md#reset-and-rollback-checks)
+before proceeding. Ordinary retention continues. A deployment, restart,
+unknown version or failed restore never triggers a reset.
+
 ## Alternatives considered
 
 | Alternative | Reason not chosen |
@@ -248,7 +266,7 @@ These are the D29 targets. **Each must hold separately in each half (D6)**, on t
 - Drift reports show browsers disagreeing with the server, which would reopen the state digest (D12).
 - Interior damage to history has to be found at restore rather than on read or audit.
 - Matches run in parallel, which is ADR 0006's own condition.
-- The project leaves build status, after which clearing matches is no longer available.
+- The project enters the pre-release gate. The development reset exception ends then.
 
 ## Changes
 
@@ -345,3 +363,16 @@ This table records the outcome as accepted on 2026-11-25.
 | Migration preserves the checkpoint's format version | Replace: cleared at the cutover |
 | Native restore and the computer's stored-view path require recovery version 7 | Replace: a new version. The stored per-role view is rebuilt, or answered as unchanged (D18) |
 | **0008** (its amendments to both) Staged placements create no record, and recovery returns to the stage's base positions | Keep |
+
+### 2026-12-20T06:57:01Z — Frozen configuration and development compatibility
+
+- **Changed** the formats and compatibility rules to carry the frozen
+  selection through restore and allow separately approved match-only
+  transitions until entry to the pre-release gate.
+- **Previously** the [format policy](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/a989d3aec887364056124594ab448b8790ac8a6d/docs/adr/0014-match-state-records-and-live-sync.md#L206-L210)
+  described the format-4 cutover and storage version at activation.
+  The revisit condition referred to leaving build status.
+- **Reason** — Engine separation needs stable terms from creation and
+  a bounded way to change incompatible match formats during development
+  while protecting accounts, teams and same-build continuity.
+- [Maintainer acceptance](../specs/game-engine-review-adr.md#maintainer-acceptance) · [ADR 0015](0015-engine-separation.md#recovery-and-development-upgrades)

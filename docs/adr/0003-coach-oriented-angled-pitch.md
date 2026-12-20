@@ -1,6 +1,6 @@
 # A coach-oriented angled pitch with pixel sprites
 
-Status: accepted by the owner on 2026-10-03. Last changed on 2026-11-24. See [Changes](#changes).
+Status: accepted by the owner on 2026-10-03. Last changed on 2026-12-20. See [Changes](#changes).
 Sources: [playable-match specification](../specs/coach-oriented-playable-match-ui.md) · [integration outcome](../specs/coach-oriented-match-ui-outcome.md) · [acceptance report](../specs/coach-oriented-match-ui-acceptance.md)
 
 Each coach sees the pitch from their own end, looking along its length toward the opposing half. The default view is a **40-degree perspective** with upright pixel sprites. A **90-degree top-down** view is available for crowded scrums. This sets Moles Under the Pitch (MUTP) apart from the traditional overhead board.
@@ -19,7 +19,9 @@ Elevation is measured above the pitch plane. Every view looks straight along the
 
 ### Pitch and orientation
 
-- **The pitch** has 26 by 15 squares, 390 in all, including one-square end zones at `x=0` and `x=25`. Midfield is the boundary `x=13`. The wide and central zones divide 4/7/4 at boundaries `y=4` and `y=11`. Canonical `x` runs along the length and `y` across the width.
+The [game mode defines the pitch dimensions and regions](0015-engine-separation.md#match-configuration-ownership) for the engine. The standard pitch is the supported presentation layout. Other pitch layouts require separate presentation work.
+
+- **The standard pitch** has 26 by 15 squares, 390 in all, including one-square end zones at `x=0` and `x=25`. Midfield is the boundary `x=13`. The wide and central zones divide 4/7/4 at boundaries `y=4` and `y=11`. Canonical `x` runs along the length and `y` across the width.
 - **Opposite ends.** Home looks from `x=0` toward `x=25`, and away from `x=25` toward `x=0`. The two cameras are 180 degrees apart, which reverses both axes. It is not a mirrored image. Text, numbers and sprites stay upright.
 - **Choosing the end.** The initial end comes from the coach's match membership, not from the acting team. The view does not flip on turn changes, touchdowns or halftime. Spectators and replay viewers can choose either end.
 
@@ -128,3 +130,10 @@ The [current gallery](references/0003-angled-pitch-v4/index.html), [camera viewe
 - **Previously:** [the full earlier text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/4108cd2d5165759583e5e13045d46d56da7e655a/docs/adr/0003-coach-oriented-angled-pitch.md), which required a replacement ADR for a different renderer.
 - **Why:** the maintainer asked for ADRs that read as current references, with their history at the bottom, and [directed that ADRs change in place](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/774#issuecomment-7689126651).
 - **Source:** [PR #783](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/783)
+
+### 2026-12-20T06:57:01Z — Pitch dimensions and presentation
+
+- **Changed:** The game mode defines the engine's pitch dimensions and regions. The standard pitch measures 26 by 15 and is the supported presentation layout.
+- **Previously:** The pitch dimensions were stated as 26 by 15 without a standard-mode qualifier. [Earlier ADR](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/a989d3aec887364056124594ab448b8790ac8a6d/docs/adr/0003-coach-oriented-angled-pitch.md)
+- **Why:** The server must support other pitch geometries independently of browser presentation work.
+- **Source:** [maintainer acceptance](../specs/game-engine-review-adr.md#maintainer-acceptance)
