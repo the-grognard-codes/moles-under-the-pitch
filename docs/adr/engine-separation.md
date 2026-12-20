@@ -2,10 +2,6 @@
 
 Status: proposed · [Strategy #792](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792) · [Map #550](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/550) · [ADR request](../specs/game-engine-review-adr.md)
 
-The maintainer chose selective replacement on 2026-12-19. The
-[independent feasibility review](../specs/game-engine-review-adr.md#independent-feasibility-review)
-covered the proposed strategy. Final maintainer acceptance is pending.
-
 Keep the native step executor and continuation stack. They already preserve
 pending choices and ordered parameters across pauses. Keep the
 [single engine worker](0006-single-engine-worker.md). Replace components where
@@ -13,13 +9,19 @@ a traced dependency prevents independent rulesets or game modes. For example,
 the application currently inspects a concrete dodge Step to interpret a prompt.
 The selected ruleset should describe that decision to the application.
 
+[PR #815](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/815)
+reports agreement to draft this approach. The request records the
+[feasibility findings and limits of the evidence](../specs/game-engine-review-adr.md#independent-feasibility-review).
+**Final maintainer acceptance is pending.**
+
 ## Before any production restructuring
 
 **No production restructuring starts until all three investigations below
 are resolved and their targeted measurements are consolidated on one clean
-revision of `main`.** This includes the first boundary change. The design,
-backlog and investigations can proceed. Keep [#793](../specs/engine-performance-baseline.md)
-intact as the historical reference.
+revision of `main` with a regression rule for each operation.** This includes
+the first boundary change and any Maven module extraction. Design, backlog
+planning and test-only work can proceed alongside the investigations.
+Keep [#793](../specs/engine-performance-baseline.md) as the historical reference.
 
 | Investigation | Evidence required for the new baseline |
 | --- | --- |
@@ -27,22 +29,30 @@ intact as the historical reference.
 | [#812 · Training determinism](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/812) | Establish determinism, compare decision hashes across worker configurations and repeat full-match throughput measurements with equivalent workloads. |
 | [#813 · Live delivery](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/813) | Repeat the storage gates during the investigation. If a fix changes performance, recalibrate the affected regression thresholds. Keep the accepted [per-half budgets](0014-match-state-records-and-live-sync.md#budgets) in force. |
 
-Record the common commit, environment, workload, measurements and links to
-the evidence in the implementation handoff. Repeat the targeted checks needed
-to put the results on that revision. Repeat the sustained soak only if an
-investigation identifies a reason. Track this prerequisite under #792.
+Record the commit, environment, workload, measurements and evidence links
+in the #792 handoff. Repeat the targeted checks on that revision. Repeat
+the sustained soak only if an investigation identifies a reason.
+
+For each measured operation, including offers, step execution, engine-only
+replay, full-match throughput, storage and delivery, record the metric,
+direction of regression, sampling method, trial count and limit formula
+or repeatable decision rule. Calibrate against clean controls and show
+which slowdowns each check detects. Use the [#793 procedure](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-performance-baseline.md#L7-L17)
+for offers. If noise masks a regression or a rule is missing, stage 0
+remains open. An absolute budget alone cannot detect drift below its ceiling.
 
 The historical offer check caught both injected offer slowdowns. It did not
 establish sensitivity to step cost. The same training fixture took 544 or 601
 decisions depending on the run configuration, and one of five clean storage
-runs exceeded the 5 ms live-delivery target. Those results cannot supply a
+runs exceeded the live-delivery target. Those results cannot supply a
 single reliable performance comparison for the first replacement.
 
 ### Reference machines
 
-The maintainer will run the common baseline on a laptop, a desktop and an
-older Intel NUC. Use the same clean commit, corpus, workload and procedure
-on all three. Record each host’s hardware, operating system, runtime, database
+The [proposed measurement plan](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/815)
+uses a laptop, a desktop and an older Intel NUC for the common baseline.
+Use the same clean commit, corpus, workload and procedure on all three.
+Record each host’s hardware, operating system, runtime, database
 mode, warm-up, trial count, spread, decision hashes and results separately.
 The historical 10.8 ms offer threshold was specific to one desktop and revision.
 
@@ -62,31 +72,13 @@ after a separately authorized deployment.
 
 ### Measuring a slice
 
-For each production slice, the author identifies the affected operations
-and runs the following checks on the desktop before merge.
-
-1. Prove equivalent decisions, draws, offers and outcomes on the fixed inputs
-   before comparing timings. Verify the affected paths with the
-   [minimum regression checks](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-rules-coverage.md#L5-L17),
-   subject to the [checkpoint comparison rule](#recovery-and-development-upgrades).
-   An intentional rules change needs its own expected outcomes.
-2. Run the affected operations on the candidate and a clean merge base under
-   equivalent conditions. Compare both with the corresponding host’s baseline
-   to catch cumulative drift. Use the [calibration procedure](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-performance-baseline.md#L7-L17)
-   for offers. Set other numerical thresholds only after the investigations
-   show how well clean controls separate from the injected slowdowns.
-3. Check the [worker limits](0006-single-engine-worker.md#aggregate-budget)
-   and [storage and delivery budgets](0014-match-state-records-and-live-sync.md#budgets)
-   independently. Keep whole-worker p99 at most 100 ms and failure occupancy
-   at most 2,000 ms. Check ordinary and keyframe work separately. In each
-   half, write and cold restore p99 must each stay within 60 ms, delivery to
-   five recipients within 5 ms and full time within 100 ms. Use at least
-   100 qualifying cold restores per half for restore claims. Limit late
-   snapshot growth to 25% over early size.
-4. Repeat a breach with a fresh base control. Investigate reproducible
-   regressions before merge even inside the absolute budgets. Report noisy
-   controls or mismatched workloads as inconclusive. Recalibration cannot
-   waive an accepted budget.
+Apply the [per-slice checks](../specs/game-engine-review-adr.md#checks-for-each-production-slice)
+to every affected operation. Independently enforce all [ADR 0006 worker
+limits and investigation triggers](0006-single-engine-worker.md#aggregate-budget)
+and [ADR 0014 per-half budgets and sampling requirements](0014-match-state-records-and-live-sync.md#budgets).
+Check ordinary and keyframe work separately. Repeat a breach with a fresh
+base control. Investigate reproducible regressions before merge even inside
+the absolute budgets. Recalibration cannot waive an accepted budget.
 
 ## Match configuration ownership
 
@@ -111,8 +103,8 @@ flowchart TD
     E --> D[Presentation data]
 ```
 
-The arrows show how the settings reach each consumer. The ruleset defines
-mechanics and the places where a game mode may vary them. A mode supplies
+The arrows show data flow. The ruleset defines mechanics and the places
+where a game mode may vary them. A mode supplies
 pitch dimensions and regions, player limits and turns per half. It can also
 supply a different procedure, such as a kick-off variation, at an extension
 point the ruleset declares. Competition configuration may select supported
@@ -126,7 +118,15 @@ both coaches. A newly created match uses the lower budget. Waiting until
 activation, as [#791 initially suggested](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-persistence-boundaries.md#L7-L12),
 would leave the invitation open to a change of terms after the first selection.
 
-Persist the resolved values and versioned definition identities. Execution,
+The match application resolves the inputs together and persists one immutable
+match configuration with the preparation. It contains the versioned definition
+IDs, the resolved play settings and the competition configuration validated
+by Teams. The arrow into the engine carries only the play settings (geometry,
+regions, limits, periods and selected rule options) and the rules session
+bound to those IDs. Only Teams interprets budgets and roster eligibility.
+
+Store the values and IDs, never the live session. On activation or cold
+restore, the application binds a session using the stored selection. Execution,
 each coach's offer and public presentation data use those same settings.
 Recovery requires the corresponding behavior and restores the frozen values.
 A missing implementation cannot be replaced with current league defaults.
@@ -150,13 +150,14 @@ services can call an adapter without importing its concrete class.
 
 | Area | Owns | May depend on |
 | --- | --- | --- |
-| Shared engine | Execution, sequencing, suspending and resuming play, common game primitives and extension contracts | No other area |
+| Shared engine | Execution, sequencing, suspending and resuming play, common game primitives, play settings and rules session contracts | No other area |
 | Ruleset and game mode | Mechanics, legal decisions, ordered outcomes and supported mode variations | Engine contracts and model. A mode may use its ruleset’s declared extension points. |
-| Teams | Catalogs, saved teams, validation, competition eligibility and freezing match teams | Engine contracts for skills and definitions |
-| Match application | Creation, joining, activation, request authorization, lifecycle, deadlines and retries | Engine contracts and team validation and frozen values. Defines interfaces for storage and projection. |
-| Presentation | Public views, private offers and presentation data for each audience | Read-only engine facts, application projection contracts and team display data |
-| Persistence | Durable writes, checkpoints, receipts, match records and recovery | Application and team storage contracts, engine snapshot contracts and immutable recorded values |
-| Transport and startup | V2 messages, connections, enrollment, recipient checks and live publication | Application services, presentation data and team catalog interfaces. Only startup wiring may select concrete implementations across all areas. |
+| Teams | Competition configuration and eligibility, catalogs, saved teams, validation and freezing match teams | Engine contracts for play settings, skills and definitions |
+| Match application | Validation and configuration resolution, immutable match configuration, creation, joining, activation, authorization, lifecycle, deadlines and retries | Engine contracts and Teams validation, policy and frozen values. Defines lookup, storage and projection interfaces. |
+| Shared Presentation | Public views, private offers, server presenter interfaces and presenter lookup contract | Read-only engine facts, application projection contracts and team display data |
+| Ruleset-specific server presenters within Presentation | Mapping edition reports, skill markers and splash facts to presentation data | Presentation interfaces, read-only engine facts and read-only reports of their own ruleset |
+| Persistence | Durable writes, checkpoints, receipts, match records and recovery | Application and Teams storage contracts and values, engine snapshot contracts and immutable recorded values |
+| Transport and startup | V2 messages, connections, enrollment, recipient checks and live publication. Startup owns the registry. | Application services, presentation data and team catalog interfaces. Only startup wiring may import concrete implementations across all areas. |
 
 The selected rules session supplies the decision owner, legal choices,
 outcomes and phase boundaries. The application checks the caller and request,
@@ -166,6 +167,12 @@ Publication follows a successful commit. A rollback publishes nothing.
 [Private offers](0014-match-state-records-and-live-sync.md#public-view-and-coach-offers)
 derive from the pending decision and stay out of records and keyframes.
 A presentation callback cannot advance the engine to obtain a missing fact.
+
+Isolate the BB2025 parts of `NativeRollPresentation`, `SkillMarkerProjection`
+and `MatchSplashRules` in the ruleset-specific presenter package. Register
+them behind Presentation interfaces. Package tests must prevent shared
+Presentation from importing concrete edition reports or presenters. Rules
+must never import presenters.
 
 ### Enforcement and registration
 
@@ -177,19 +184,24 @@ goes away. A rename requires review of the new location. The
 [equal-count substitution](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-explicit-ruleset-dependencies.md#L543-L561)
 demonstrates why a total alone fails.
 
-Extract Maven modules progressively when the dependency direction is clean
-and the module can compile without a reverse dependency. Extracting all
+After [stages 0 and 1](#delivery-order), extract Maven modules progressively
+when the module can compile without a reverse dependency. Extracting all
 seven at once would require breaking the current cycles in one change.
 Keep both structural and behavioral checks after extraction. A compiler
 cannot detect a shared comparison against the name of a BB2025 ability.
 
-Use explicit registrations for shared defaults, rulesets, game modes and
-their supported overrides. Validate required keys, uniqueness and allowed
-overrides before use. Resolve only the selected implementations for each
-match. Reject missing, ambiguous or unsupported combinations on creation
-and restore. A declared default is valid only where the definition permits
-it. Never cache the selected implementation globally or let classpath order
-choose it. [The current discovery paths](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-explicit-ruleset-dependencies.md#L187-L214)
+Startup builds and seals an explicit registry of versioned definitions,
+factories, defaults, permitted mode overrides and presenters. Validate
+required keys, uniqueness and override permissions at startup. Only startup
+accesses the whole registry. Inject a read-only lookup of definitions and
+session factories into the application resolver and a presenter lookup
+into Presentation, both keyed by the same selection. All other consumers
+receive bound contracts or values. Teams validates the competition options
+against the selected definitions. Reject missing, ambiguous or unsupported
+combinations on creation and restore. A declared default is valid only
+where the definition permits it. Never cache the selected implementation
+globally or let classpath order choose it.
+[The current discovery paths](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-explicit-ruleset-dependencies.md#L187-L214)
 can skip a failed load or overwrite a key. An explicit list costs maintenance
 but makes omissions testable. No runtime plugin loader is required.
 
@@ -203,11 +215,13 @@ competition lowers its budget to 1,000,000. It cannot enter a new match on
 those terms. An invitation issued under the earlier budget keeps that budget.
 
 When a coach creates or joins a match, the application verifies ownership,
-the selected team revision and the right to enter. The team service validates
-each selection against the same frozen match configuration and produces a
-match team. The application persists the selection. Later edits to a saved
-team cannot alter that copy. Give the team data its own versioned representation
-so a browser response change cannot break a saved team or a preparation.
+the selected team revision and the right to enter. It passes Teams the
+frozen competition configuration and applicable play settings for both
+selections. Teams validates each selection and produces a match team without
+importing the application or reading current league settings. The application
+persists the selection. Later edits to a saved team cannot alter that copy.
+Give team data its own versioned representation so a browser response
+change cannot break a saved team or a preparation.
 See [admission and stored constraints](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-implicit-ruleset-assumptions.md#L377-L394).
 
 Before changing the serializer, capture synthetic documents using the
@@ -231,6 +245,13 @@ Clients schedule presentation and replay recorded outcomes. A display label
 cannot select a rule. [Current decoders](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-explicit-ruleset-dependencies.md#L400-L437)
 show why server and browser support must agree.
 
+On acceptance, clarify [ADR 0007's phase model](0007-server-owned-turn-sequence-presentation.md#phase-model)
+in place. The phase names and boundary markers are shared. The listed skills
+and decisions describe BB2025's mapping. Each ruleset maps its own decisions
+and outcomes to those phases as they settle. The worker records the markers
+and saves the phase cursor with the same revision. Recovery resumes from
+that cursor. The turn index and replay seek use the recorded markers.
+
 Each computer coach declares the rulesets and modes it supports. Reject an
 unsupported pairing before creating a match. Keep matchmaking and execution
 independent of individual tactics. For example, a policy that assumes eleven
@@ -240,20 +261,36 @@ depends on extending Bogruk or another [computer coach](https://github.com/the-g
 
 ## Staged placements and revoked access
 
-Keep [ADR 0008's existing delivery rule](0008-staged-placements.md#live-delivery-best-effort)
-for unconfirmed placements and selections. Keep expiry checks and make no
-additional database or provider calls for these broadcasts. A viewer whose
-local access was revoked can receive transient public positions or selections
-until another check detects the revocation or the grant expires. The maintainer
-accepts this limited window for now. Existing checks for durable state, private
-offers, chat and preparation remain in force under [ADR 0001](0001-active-match-publication.md)
-and [ADR 0005](0005-bounded-provider-revalidation.md#pushes).
+[Finding D1](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-structure-review.md#L41-L72)
+identifies a conflict. [ADR 0005](0005-bounded-provider-revalidation.md#pushes)
+requires a fresh local authorization check for each state push. The
+[architecture map](../agents/architecture-map.md#invariants-to-check-in-review)
+extends that requirement to every operation. [ADR 0008](0008-staged-placements.md#live-delivery-best-effort)
+forbids database, provider and service calls for staged broadcasts.
 
-The review proposed one bounded local authorization query per staged
-broadcast. That would catch revocations visible when the query runs at a cost
-on the shared worker. Defer the change. Revisit stricter removal if continued
-delivery after revocation becomes a problem. The review identified the
-window from code and tests and reported no incident.
+**Exclude only standalone `stagedPlacement` frames from ADR 0005 state
+pushes.** These frames show unconfirmed public positions and selections.
+They carry no offer and do not advance the durable revision. The publisher
+checks current enrollment, token expiry and the remaining worker budget
+without refreshing local permissions. A locally revoked viewer can keep
+receiving these frames until a check detects the denial and removes the
+viewer or the token expires. D1 documents the exposure from code and tests.
+It reports no incident.
+
+Incoming requests, including staged actions, still require a local refresh.
+The same applies to confirmations, state updates, private offers, chat,
+preparation notices and reconnect responses even when they include staged
+positions. Keep the recipient checks in [ADR 0001](0001-active-match-publication.md)
+and the [bounded publication query](0006-single-engine-worker.md#blocking-work-and-fan-out)
+for those state pushes.
+
+On acceptance, state this exception in ADR 0005 **Pushes** and the map's
+identity invariant. Clarify the scope of public-state changes in ADR 0001
+and immediate local revocation in ADR 0006. Record the window under
+[ADR 0008's known gaps](0008-staged-placements.md#consequences-and-known-gaps)
+and the [trigger for reconsideration](#revisit-conditions) under its revisit
+conditions. A bounded local query per staged broadcast would detect earlier
+revocations but add blocking work on the shared worker.
 
 ## Recovery and development upgrades
 
@@ -311,26 +348,13 @@ allow a match-only exception during development. This saves the cost of
 repeated historical migrations while the design changes. Each use loses
 match history and requires a reversible operational procedure.
 
-- The maintainer approves each incompatible transition, environment,
-  affected versions, losses and recovery point separately. Normal retention
-  continues. A restart, ordinary deploy or failed restore cannot trigger a
-  reset. This proposal authorizes no deletion.
-- Inventory the environment. Include pending preparations, invitations,
-  unpublished seeds, active, suspended, expired, abandoned and finished
-  matches, match chat, receipts, history, replays, match memberships and
-  expiry acknowledgements. Verify any orphaned rows belong to those matches.
-  Stop on unknown dependencies. Invalidate stale invitations and pending
-  requests so old clients cannot recreate cleared matches.
-- Stop writers. Back up the entire database and matching server, worker,
-  browser, configuration and definitions. Restore and verify the backup in
-  isolation. Rehearse the scoped change and failures before promotion.
-  Compare protected content and verify sign-in, saved teams and new match
-  recovery before reopening.
-- On failure preserve the candidate data and restore the verified database
-  with its matching software and configuration. A whole-database rollback
-  rewinds account and team edits too. If writes intervened, stop and reconcile
-  them with the maintainer before rollback. The existing cutover tools cannot
-  certify this procedure. See [the inventory and rollback analysis](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-persistence-boundaries.md#L374-L454).
+The maintainer approves each incompatible transition, environment, affected
+versions, losses and recovery point separately. Normal retention continues.
+A restart, ordinary deploy or failed restore cannot trigger a reset.
+**This proposal authorizes no deletion.** Require a verified match-only
+inventory, a tested backup of the database and matching software, and a
+rehearsed [reset and paired rollback](../specs/game-engine-review-adr.md#reset-and-rollback-checks).
+Stop if ownership is unclear or intervening writes remain unreconciled.
 
 ### Before public release
 
@@ -366,8 +390,9 @@ legal offers, prompt ownership and spectator privacy. A roll of 3 fails a
 the new ability, take the team reroll and roll 4. Compare the clock, next
 decision and ordered records with uninterrupted play. Reject stale, wrong
 actor and unoffered requests without drawing dice or recording a decision.
-Finish both halves and seek through replay using recorded outcomes. Changing
-a display label must preserve choices. Reintroducing a literal Dodge check
+Finish both halves. Compare the restored phase cursor, ordered markers,
+turn index and replay seek with uninterrupted play. Changing a display
+label must preserve choices. Reintroducing a literal Dodge check
 in a negative control must produce a detectable difference.
 [Detailed fixture](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-implicit-ruleset-assumptions.md#L454-L492)
 
@@ -384,10 +409,12 @@ affect the other match. No parallel execution or new browser layout is needed.
 [Detailed fixture](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-implicit-ruleset-assumptions.md#L494-L538)
 
 **Executable override.** In a separate focused test, register a mode that
-replaces one kick-off procedure at a declared BB2025 extension point. Assert
-its distinct offer, execution, mid-choice recovery and recorded outcome.
-Check standard BB2025 retains its original behavior. Keep this override out
-of the configuration-only match.
+replaces the High Kick procedure at the BB2025 kick-off result extension
+point declared in [stage 6](../specs/game-engine-review-adr.md#implementation-stages).
+Assert its distinct offer and execution. Cold restore at the pending choice
+before any staged placement. Verify that the same procedure resumes and
+compare the next offer and recorded outcome with uninterrupted execution.
+Check that standard BB2025 and the configuration-only mode use the default.
 
 **Competition change.** Change the budget and eligible rosters between
 creation and joining, then again during a save. Cold restore must preserve
@@ -403,31 +430,20 @@ remain future presentation work.
 
 ## Delivery order
 
-Each stage can contain several independently releasable PRs. Start with the
-preceding stage’s verified contracts. Extract modules earlier wherever the
-dependency direction already permits it. Each change carries the applicable
-regression, recovery and performance checks above.
+Use the [implementation stages and exit checks](../specs/game-engine-review-adr.md#implementation-stages)
+to order independently releasable changes. Stage 1 can inventory dependencies
+and add tests alongside stage 0 if it changes no production code. Both
+must finish before any production restructuring, including module extraction.
+Keep Java, Maven, MariaDB and the current browser stack. A technology change
+needs a separate decision.
 
-| Stage | Owner and work | Exit evidence |
-| --- | --- | --- |
-| 0 | Measurement owners and maintainer consolidate #811–813. | [One clean revision](#before-any-production-restructuring), desktop checks and separate [baseline examples](#reference-machines) for the laptop and NUC. |
-| 1 | Engine and test maintainers inventory current dependencies and add missing behavioral tests. | Equal-count substitutions fail. Focused fixtures catch changed outcomes and resume every affected pause. |
-| 2 | Worker, transport and team owners separate deadlines, transport adapters and team serialization. | One absolute deadline survives nested work. Existing accounts retain access. [Pre-change team fixtures](#team-validity-and-competition-eligibility) pass across all four formats. |
-| 3 | Engine and team owners introduce explicit registration and immutable match configuration. | Invalid bindings fail. Creation, joining and cold restore agree after a league edit. |
-| 4 | Rules and application owners move decision semantics into the selected rules session. | Compare actual dispatch, actions, actors, clocks, rolls and ordered outcomes before and after each move. |
-| 5 | Presentation, publication and storage owners separate projection, commit and delivery. | One durable result, no publication after rollback, exact retry after an uncertain commit, private offers and bounded reconnect repair. |
-| 6 | Engine and BB2025 owners replace fixed geometry and regions, then setup and player limits, then period lengths and related thresholds. | Both layers consume the same settings. Check coordinates, setup, saved formations, transitions and record indexes. |
-| 7 | Browser and computer coach owners register specialized interactions and supported combinations. | Test live, spectator, reconnect and replay behavior. Reject unsupported computer matches before creation. |
-| 8 | Engine, rules and browser owners add the [proofs](#proofs-of-separation). | Complete both matches, isolate the mode override and verify which files changed when each fixture was added. |
-| 9 | Module owners finish Maven extraction and remove remaining architectural exceptions. | The build and permanent dependency and behavioral checks pass with no temporary exemptions. |
-
-The [review map](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/550) ends after
-the accepted ADR merges and the ordered backlog is linked. Roadmap stage 1
-ends after the implementation slices merge and enforcement passes. Keep Java,
-Maven, MariaDB and the current browser stack. A technology change needs a
-separate decision. Revisit the strategy if a proof still needs a shared edit,
-a replacement cannot preserve recovery or a measured regression cannot be
-resolved within the accepted budgets.
+Before adding the proofs, remove fixed assumptions from shared code and
+BB2025. In stage 6, BB2025 must declare High Kick as an overridable kick-off
+result and register [its existing behavior](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepApplyKickoffResult.java#L526-L555)
+as the default. Prove unchanged standard play and recovery before adding
+any override. In stage 8, inspect each proof's diff independently.
+If a fixture needs another shared change or a mode needs a BB2025 edit,
+return that work to the prerequisite stage.
 
 ## Alternatives considered
 
@@ -437,6 +453,27 @@ resolved within the accepted budgets.
 | Selective replacement | Test one replacement against its predecessor, including the next decision after cold restore. Adapters introduce new failure points. | Pay for explicit contracts and comparison fixtures. Retire old dependencies in independently releasable slices. | Measure each replacement and its adapter overhead against the same workload. |
 | Boundary and test hardening alone | Catches new dependencies and protects existing behavior. Leaves current assumptions in offers and recovery. | Lowest initial disruption. Adding another edition would still require changes to shared code. | Little runtime change. Existing costs remain. |
 | Complete rewrite | Must reproduce pauses, dice, retries, records, recovery and viewer boundaries across the whole engine. The measured tests leave gaps. | Freedom to redesign every dependency at the highest replacement and cutover cost. | No measured speed advantage. Requires comparable workloads before cutover. |
+
+## Consequences and known gaps
+
+The executor keeps its continuation and recovery paths. Explicit contracts
+let us check each replacement separately. Adapters can still misroute a
+decision or expose a private offer. Import checks miss literal selectors,
+and the [measured coverage](#evidence-and-acceptance) leaves untested paths.
+The full-match proofs and focused comparisons remain implementation work.
+
+Staged delivery can outlast a local revocation. A whole-database rollback
+can rewind account and saved-team edits. The [baseline investigations](#before-any-production-restructuring)
+remain prerequisites, and local results cannot establish hosted capacity.
+
+## Revisit conditions
+
+- Reconsider selective replacement if a proof still requires shared edits
+  after preparation, recovery cannot be preserved or a measured regression
+  cannot be resolved within the accepted budgets.
+- Reconsider a bounded local check for staged broadcasts if delivery after
+  revocation causes an incident or moderation requires immediate cutoff.
+- End the development reset exception at the [pre-release gate](#before-public-release).
 
 ## Evidence and acceptance
 
