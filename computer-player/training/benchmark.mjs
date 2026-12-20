@@ -3,7 +3,7 @@ import { run } from './run.mjs';
 import { argumentsOf } from './config.mjs';
 import { atomicJson } from './records.mjs';
 
-const configurations = [
+export const configurations = [
   { workers: 1, matchesPerJvm: 1, recycle: 1 },
   { workers: 1, matchesPerJvm: 2, recycle: 50 },
   { workers: 2, matchesPerJvm: 1, recycle: 50 },

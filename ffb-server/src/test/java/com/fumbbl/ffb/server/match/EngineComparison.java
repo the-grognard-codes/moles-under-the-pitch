@@ -77,7 +77,12 @@ public final class EngineComparison {
 
     // Spectators and weather run inside the session constructor, before the fixture seeds play.
     public static RecoveryDice openingDice() {
-        byte[] bytes = ByteBuffer.allocate(32).putLong(active.seed).put((byte) 1).array();
+        return seededDice(active.seed, true);
+    }
+
+    // The comparison overlay must also compile against fixtures from older revisions.
+    static RecoveryDice seededDice(long seed, boolean opening) {
+        byte[] bytes = ByteBuffer.allocate(32).putLong(seed).put((byte) (opening ? 1 : 0)).array();
         return new RecoveryDice(new JsonObject().add("version", 1)
             .add("seed", Base64.getEncoder().encodeToString(bytes)).add("counter", 0));
     }
