@@ -1,8 +1,8 @@
 # Check Firebase revocation at authentication
 
-Status: accepted on 2026-10-22 for [#337](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/337). Last decision change on 2026-12-14. See [Changes](#changes).
+Status: accepted on 2026-10-22 for [#337](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/337). Last decision change on 2026-12-20. See [Changes](#changes).
 
-Firebase checks revocation when a connection authenticates and when its token is renewed. Every other operation uses local authorization and the token's own expiry. A provider call on the single engine worker holds up every match, so routine play makes none.
+Firebase checks revocation when a connection authenticates and when its token is renewed. Routine operations use the token's own expiry and the local checks below. A provider call on the single engine worker holds up every match, so routine play makes none.
 
 ## Decision and boundaries
 
@@ -21,9 +21,9 @@ Incoming requests make no provider calls. Each checks token expiry and refreshes
 
 ### Pushes
 
-- State publication, chat publication and preparation-change notifications make no provider calls. Before each push, they refresh local account, identity, scopes and relevant membership or role state, and check the recipient's token expiry.
-- Local authorization or database failure denies delivery. Local suspension or scope or membership removal stops subsequent pushes.
-- Enrollment alone never grants lasting authority.
+- Before sending a confirmation, state update, private offer, chat publication, preparation notification or reconnect response, refresh local account, identity, scopes and relevant membership or role state, and check token expiry. The refresh applies even when the message carries staged positions. These checks make no provider calls.
+- Local authorization or database failure denies delivery. A local check that detects suspension or loss of scope or membership denies access and removes the viewer from the publication enrollment.
+- Only standalone `stagedPlacement` frames skip the local refresh. They carry public unconfirmed positions and selections, leave the durable revision unchanged and carry no private offer. Check current enrollment, token expiry and the remaining worker budget before each send. These checks make no database, provider or service calls. [ADR 0015](0015-engine-separation.md#staged-placements-and-revoked-access)
 - A provider outage alone does not stop eligible pushes.
 
 Neither requests nor pushes extend the original token's lifetime.
@@ -36,8 +36,8 @@ Neither requests nor pushes extend the original token's lifetime.
 ## Consequences and known gaps
 
 - Firebase-only disablement or revocation can take effect as late as the next authentication or token expiry, whichever comes first. That permits continued play and viewing for up to about one hour with standard Firebase ID tokens ([Firebase session documentation](https://firebase.google.com/docs/auth/admin/manage-sessions)).
-- A suspended or compromised session could keep playing and receiving its permitted match state and chat during that window. Use local account and scope controls for prompt moderation or emergency cutoff.
-- [ADR 0006](0006-single-engine-worker.md) still bounds local JDBC and aggregate publication work.
+- A session affected only at Firebase can keep playing and receiving permitted match state and chat during that window. Local account and scope controls take effect at a fresh local check. A locally revoked viewer can keep receiving standalone staged frames until a check detects the denial and removes the viewer or the token expires.
+- Local JDBC and aggregate publication work follow [ADR 0006](0006-single-engine-worker.md).
 
 ## Changes
 
@@ -84,3 +84,10 @@ The request rule in force from 2026-10-22 to 2026-12-14:
 > Remote Firebase account checks contribute about 102 ms to each measured gameplay operation; reuse a successful check for at most five seconds from its start, measured on a monotonic clock, without extending it on hits. Initial authentication still verifies revocation, and every incoming request checks token expiry and refreshes local account, identity and scopes; an expired provider check must refresh successfully before authorization proceeds.
 >
 > For incoming requests, this deliberately changes Firebase-only disablement/revocation visibility from per-operation lookup to a maximum five-second cache window. Local lifecycle and permissions remain immediate. A lookup failure or rejection invalidates cached sessions for that provider identity, never authorizes from expired data, and is not cached as success. Entries are bounded to 1,024 per authenticator, keyed by account, issuer, subject, authentication time and token expiry; bearer tokens are never retained. Monotonic timing prevents wall-clock changes from extending the provider window, while token expiry uses UTC wall time. A process restart simply loses positive checks and requires fresh verification.
+
+### 2026-12-20T06:57:01Z — Authorization for staged broadcasts
+
+- **Changed:** only standalone staged frames rely on current enrollment, token expiry and the worker budget. Requests and other deliveries require a fresh local check.
+- **Previously:** every state push required a fresh local check, and the push policy said suspension or scope or membership removal stopped subsequent pushes. [Prior text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/a989d3aec887364056124594ab448b8790ac8a6d/docs/adr/0005-bounded-provider-revalidation.md).
+- **Why:** the scoped exception keeps staged broadcasts free of blocking database work on the shared worker.
+- **Source:** [maintainer acceptance](../specs/game-engine-review-adr.md#maintainer-acceptance)

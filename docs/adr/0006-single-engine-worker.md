@@ -1,6 +1,6 @@
 # Keep one engine worker and bound its blocking dependencies
 
-Status: accepted on 2026-11-09 ([approval](../specs/single-engine-worker-adr.md#maintainer-acceptance)). Last decision change on 2026-12-14. See [Changes](#changes).
+Status: accepted on 2026-11-09 ([approval](../specs/single-engine-worker-adr.md#maintainer-acceptance)). Last decision change on 2026-12-20. See [Changes](#changes).
 Sources: [#509](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/509) · [request](../specs/single-engine-worker-adr.md) · [request review](../specs/engine-worker-requests-review.md) · [maintainer decisions](../specs/single-engine-worker-adr-0006-review.md#maintainer-decisions-2026-11-09-in-chat-with-the-reviewer)
 
 Each game-server process has one `browser-engine` worker. It owns native game state and runs browser operations for all matches, one at a time. Every blocking dependency on it has an explicit time bound, and publication makes no external provider or service call per recipient.
@@ -25,8 +25,9 @@ This keeps state ownership and durable action order simple, and contains depende
 - **Blocking I/O** covers network, database, filesystem, diagnostics, initialization, and error and cleanup paths, including I/O hidden inside native Steps or dependency SDKs. Waiting on a future counts as blocking, and timing out that wait does not cancel the underlying operation. The only exception is [local logging](#local-logging-allowance).
 - **Remote calls** are calls to external identity providers or other external services. `ActiveMatchPublisher.publish`, `publishChat` and `BrowserV2Adapter.preparationChanged` make none per recipient, even with a timeout.
 - **Socket delivery** is asynchronous, with bounded queues and write-stall handling. The worker never waits for a recipient's write to complete.
-- **Local authorization may use the database.** This keeps local revocation immediate. It is blocking I/O, within the dependency and fan-out budgets: one batched query per publication with recipients, for at most 16 targets.
-- **Firebase** is called only when a connection authenticates or renews its token, under [ADR 0005](0005-bounded-provider-revalidation.md). Requests and pushes use local checks and token expiry.
+- **Local authorization may use the database.** Fresh local checks on requests and publications detect local revocation. The publication query is blocking I/O within the dependency and fan-out budgets. Use one batched query for at most 16 recipients when a publication requires a fresh local check.
+- **Standalone staged broadcasts** check current enrollment, token expiry and the remaining worker budget. They make no database, provider or service calls. Other publications use the batched check even when they carry staged positions. [ADR 0015](0015-engine-separation.md#staged-placements-and-revoked-access)
+- **Firebase** is called only when a connection authenticates or renews its token. Incoming requests and outgoing messages follow the authorization and expiry rules in [ADR 0005](0005-bounded-provider-revalidation.md).
 
 ### Local-logging allowance
 
@@ -187,3 +188,10 @@ The order planned on 2026-11-09. All of this work is complete.
 | Then | #508 lobby reads | #505 B |
 | Then | #507 publication | #504 and #505 B |
 | Last | #39 integrated measurement | All of the above |
+
+### 2026-12-20T06:57:01Z — Worker bounds for staged broadcasts
+
+- **Changed:** fresh checks use the bounded publication query. Standalone staged frames skip that query and check current enrollment, expiry and remaining worker budget.
+- **Previously:** the policy described local revocation as immediate for publication and allowed one bounded batched query per publication with recipients. [Prior text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/a989d3aec887364056124594ab448b8790ac8a6d/docs/adr/0006-single-engine-worker.md).
+- **Why:** staged broadcasts are transient public updates. Their exception avoids a blocking call per broadcast while retaining the shared worker limits.
+- **Source:** [maintainer acceptance](../specs/game-engine-review-adr.md#maintainer-acceptance)

@@ -12,6 +12,12 @@ For rollback, restore the pre-clear database with its matching build.
 The marker 9–13 instructions below document earlier upgrade steps.
 [Live cutover report](../specs/match-state-sync-11b-outcome.md)
 
+For engine separation, preserve the [configuration fixed at match creation](../adr/0015-engine-separation.md#match-configuration-ownership)
+through activation and recovery. The marker procedures here cover specific
+schema transitions. Any incompatible development reset needs its own
+[approval, inventory and rollback rehearsal](../adr/0015-engine-separation.md#a-reset-requires-its-own-approval).
+The exception ends at the [pre-release gate](../roadmap.md#before-public-release-match-compatibility-and-recovery).
+
 ## Historical marker 9 and 10 upgrades
 
 Schema marker **9** adds compact
