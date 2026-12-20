@@ -88,6 +88,9 @@ For the replay investigation, calibrate this field separately on three clean run
 
 ### Follow-up for #550
 
+See the [portable replay contract and commands](engine-recorded-replay.md) and
+[step and offer experiments](engine-recorded-replay-outcome.md) for #811.
+
 [Issue #811](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/811) tracks a portable, in-process replay check before relying on this baseline for broad step refactors or a language port. No replay prototype was measured here. Freeze versioned recorded format-4 matches with initial state and teams, rules and catalogue versions, ordered actor requests, staged edits, clock and dice inputs, accepted decisions, expected offers for both roles, records and restorable checkpoints. Include normal play, choices and rare actions. Retain inputs that the public transcript omits in a sanitized companion file. Pin a schema and corpus digest. Do not reconstruct missing choices from a Java policy.
 
 Run without database or network. Compare decisions, offers and decoded records by revision and stage sequence, verifying final scores and continuation after checkpoint reload. Normalize only declared volatile fields. Stop at first mismatch before comparing timings. Report independent decision, offer, record encode, record decode and restore distributions and complete matches per second over repeated warm runs with fixed inputs. Recalibrate with clean controls and step and offer perturbations. Only the current adapter, JVM warm-up and instrumentation need Java (T/BogrukEngineFixture.java:38–67, T/TrainingEngineHost.java:24–69, T/Format4ParityCapture.java:14–31). A port supplies its own adapter and consumes the same data.

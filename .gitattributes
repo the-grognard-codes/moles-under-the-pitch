@@ -18,6 +18,10 @@ browser-client/public/assets/game/ui/player-skill-markers-v1/text/*.svg -text wh
 assets/game/proofs/**/delivery/**/*.json text eol=lf
 browser-client/public/assets/game/proofs/**/*.json text eol=lf
 
+# The replay corpus digest covers the uncompressed UTF-8 JSON Lines.
+tools/fixtures/engine-replay-v1/*.jsonl text eol=lf
+tools/fixtures/engine-replay-v1/*.gz binary
+
 browser-client/src/generated-team-colors.ts text eol=lf
 assets/game/team-colors/**/*.json text eol=lf
 browser-client/public/assets/game/team-colors/**/*.json text eol=lf
