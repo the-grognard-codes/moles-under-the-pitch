@@ -33,6 +33,11 @@ public final class CompactSessionFixture {
         if (autoCommit) snapshot();
     }
 
+    CompactSessionFixture(FantasyFootballServer server, MatchDocument document, SetupSession activated) {
+        this(server, document, activated, true);
+        snapshot();
+    }
+
     public CompactSessionFixture(FantasyFootballServer server, MatchDocument document, String snapshot) {
         this(server, document, new SetupSession(server, document, checkedSnapshot(snapshot)), true);
     }
