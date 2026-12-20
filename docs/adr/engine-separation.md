@@ -9,8 +9,9 @@ a traced dependency prevents independent rulesets or game modes. For example,
 the application currently inspects a concrete dodge Step to interpret a prompt.
 The selected ruleset should describe that decision to the application.
 
-[PR #815](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/815)
-reports agreement to draft this approach. The request records the
+The [maintainer’s design decisions](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7881747414)
+guide [PR #815](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/815).
+The request records the
 [feasibility findings and limits of the evidence](../specs/game-engine-review-adr.md#independent-feasibility-review).
 **Final maintainer acceptance is pending.**
 
@@ -47,9 +48,16 @@ decisions depending on the run configuration, and one of five clean storage
 runs exceeded the live-delivery target. Those results cannot supply a
 single reliable performance comparison for the first replacement.
 
+The [#813 investigation](../specs/live-delivery-latency.md) reproduced the
+delivery breach in one of three quiet WSL2 runs. [#817](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/817)
+tracks pause timing and [#818](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/818)
+tracks Windows watch and recovery failures. Either blocks stage 0 only if
+it prevents a reliable baseline. The desktop must meet the accepted budgets
+before production restructuring, even if both investigations close.
+
 ### Reference machines
 
-The [proposed measurement plan](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/815)
+The [measurement plan](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7881747414)
 uses a laptop, a desktop and an older Intel NUC for the common baseline.
 Use the same clean commit, corpus, workload and procedure on all three.
 Record each host’s hardware, operating system, runtime, database
@@ -78,7 +86,12 @@ limits and investigation triggers](0006-single-engine-worker.md#aggregate-budget
 and [ADR 0014 per-half budgets and sampling requirements](0014-match-state-records-and-live-sync.md#budgets).
 Check ordinary and keyframe work separately. Repeat a breach with a fresh
 base control. Investigate reproducible regressions before merge even inside
-the absolute budgets. Recalibration cannot waive an accepted budget.
+the absolute budgets. Small changes can also accumulate across merges.
+If the candidate or clean base repeatedly breaches the host’s calibrated
+baseline rule, the performance owner investigates. Hold changes affecting
+that operation until the drift is corrected or the maintainer approves
+recalibration on recorded evidence. Independent work can proceed.
+Recalibration cannot waive an accepted budget.
 
 ## Match configuration ownership
 
@@ -152,7 +165,8 @@ services can call an adapter without importing its concrete class.
 | --- | --- | --- |
 | Shared engine | Execution, sequencing, suspending and resuming play, common game primitives, play settings and rules session contracts | No other area |
 | Ruleset and game mode | Mechanics, legal decisions, ordered outcomes and supported mode variations | Engine contracts and model. A mode may use its ruleset’s declared extension points. |
-| Teams | Competition configuration and eligibility, catalogs, saved teams, validation and freezing match teams | Engine contracts for play settings, skills and definitions |
+| Shared Teams | Competition configuration and eligibility, catalog lookup contract, saved teams, validation and freezing match teams | Engine contracts for play settings, skills and definitions |
+| Ruleset-specific catalogs and validators within Teams | Edition roster data, costs and legality checks | Teams interfaces and engine contracts for skills and definitions |
 | Match application | Validation and configuration resolution, immutable match configuration, creation, joining, activation, authorization, lifecycle, deadlines and retries | Engine contracts and Teams validation, policy and frozen values. Defines lookup, storage and projection interfaces. |
 | Shared Presentation | Public views, private offers, server presenter interfaces and presenter lookup contract | Read-only engine facts, application projection contracts and team display data |
 | Ruleset-specific server presenters within Presentation | Mapping edition reports, skill markers and splash facts to presentation data | Presentation interfaces, read-only engine facts and read-only reports of their own ruleset |
@@ -160,7 +174,8 @@ services can call an adapter without importing its concrete class.
 | Transport and startup | V2 messages, connections, enrollment, recipient checks and live publication. Startup owns the registry. | Application services, presentation data and team catalog interfaces. Only startup wiring may import concrete implementations across all areas. |
 
 The selected rules session supplies the decision owner, legal choices,
-outcomes and phase boundaries. The application checks the caller and request,
+outcomes, phase boundaries and [staging rules](#staged-placements-and-revoked-access).
+The application checks the caller and request,
 then asks the session to execute. Presentation builds the recorded view
 before the [atomic commit](0014-match-state-records-and-live-sync.md#the-transaction).
 Publication follows a successful commit. A rollback publishes nothing.
@@ -191,12 +206,13 @@ Keep both structural and behavioral checks after extraction. A compiler
 cannot detect a shared comparison against the name of a BB2025 ability.
 
 Startup builds and seals an explicit registry of versioned definitions,
-factories, defaults, permitted mode overrides and presenters. Validate
+factories, defaults, permitted mode overrides, team catalogs and presenters. Validate
 required keys, uniqueness and override permissions at startup. Only startup
 accesses the whole registry. Inject a read-only lookup of definitions and
 session factories into the application resolver and a presenter lookup
-into Presentation, both keyed by the same selection. All other consumers
-receive bound contracts or values. Teams validates the competition options
+into Presentation, both keyed by the same selection. Inject a read-only
+catalog lookup into Teams keyed by ruleset and catalog version. All other
+consumers receive bound contracts or values. Teams validates the competition options
 against the selected definitions. Reject missing, ambiguous or unsupported
 combinations on creation and restore. A declared default is valid only
 where the definition permits it. Never cache the selected implementation
@@ -214,6 +230,20 @@ rewrite a saved team. A team costing 1,150,000 remains editable when a
 competition lowers its budget to 1,000,000. It cannot enter a new match on
 those terms. An invitation issued under the earlier budget keeps that budget.
 
+Teams resolves the catalog for a new draft or an existing saved team
+without requiring a match. Use the draft’s ruleset and catalog version.
+All four saved formats also carry those fields in the envelope. Reject
+inconsistent metadata. Preserve owner access, editing rights and the
+[existing migration rules](../team-builder-contract.md#team-data-and-visibility).
+Never silently substitute the latest catalog. Keep BB2025 catalogs and
+validators behind Teams interfaces. Package tests must reject imports of
+edition implementations from shared Teams code.
+
+Keep the current team creation screen. BB2025 and its standard mode are
+the only production choices, and leagues have yet to be designed. Defer
+ruleset, game mode and league selectors. The server-side lookup applies
+to new and existing teams regardless of when those controls are added.
+
 When a coach creates or joins a match, the application verifies ownership,
 the selected team revision and the right to enter. It passes Teams the
 frozen competition configuration and applicable play settings for both
@@ -227,9 +257,10 @@ See [admission and stored constraints](https://github.com/the-grognard-codes/mol
 Before changing the serializer, capture synthetic documents using the
 [existing writer](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/ffb-server/src/main/java/com/fumbbl/ffb/server/team/SavedTeamJson.java#L32-L71).
 Cover format 1 with both local owners and formats 2–4 with account owners.
-Load those documents with the candidate. Compare team ID, owner, revision,
-players, colors and formations, including defaults where the format omits
-them. Test an authorized edit and reload for every editable case. Reject a
+Load those documents with the candidate. Compare ruleset, catalog version,
+team ID, owner, revision, players, colors and formations, including defaults
+where the format omits them. Test an authorized edit and reload for every
+editable case. Reject a
 stale revision and a different account. Preserve existing read-only and
 [migration-required states](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/ffb-server/src/main/java/com/fumbbl/ffb/server/team/SavedTeamService.java#L120-L136).
 Documents written only by the candidate cannot prove preservation.
@@ -260,6 +291,21 @@ Use controlled decisions and dice for both separation proofs so neither
 depends on extending Bogruk or another [computer coach](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-implicit-ruleset-assumptions.md#L437-L452).
 
 ## Staged placements and revoked access
+
+The selected rules session declares the eligible participants, legal
+adjustments, base positions and confirming action for each procedure,
+including a permitted mode override. The application uses that declaration
+without inspecting BB2025 Steps or turn modes. It enforces the shared
+[staging criteria](0008-staged-placements.md#what-is-staged). A placement
+or selection may be staged only if confirmation validates or supersedes it
+and it rolls no dice, reveals no hidden information and offers the opponent
+no decision or reaction. All other actions are durable.
+
+The application enforces authorization, revision checks, deduplication,
+[technical adjustment limits](0008-staged-placements.md#limits), publication
+and [durability](0008-staged-placements.md#durability). A mode cannot raise
+the limits or make confirmation unavailable at the limit. On acceptance,
+clarify ADR 0008’s stage table as the BB2025 mapping of the shared criteria.
 
 [Finding D1](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-structure-review.md#L41-L72)
 identifies a conflict. [ADR 0005](0005-bounded-provider-revalidation.md#pushes)
@@ -411,9 +457,13 @@ affect the other match. No parallel execution or new browser layout is needed.
 **Executable override.** In a separate focused test, register a mode that
 replaces the High Kick procedure at the BB2025 kick-off result extension
 point declared in [stage 6](../specs/game-engine-review-adr.md#implementation-stages).
-Assert its distinct offer and execution. Cold restore at the pending choice
-before any staged placement. Verify that the same procedure resumes and
-compare the next offer and recorded outcome with uninterrupted execution.
+Give the override a different legal placement. Verify the offer and the
+server’s handling of both the new choice and a now-illegal default choice.
+Cold restore at the pending choice before any placement and check that the
+same procedure resumes. Stage the placement. It must produce no durable
+revision or record. Cold restore again and verify the base positions.
+Repeat the placement and confirm. Compare the single new revision, record,
+receipt, replay and next offer with uninterrupted execution.
 Check that standard BB2025 and the configuration-only mode use the default.
 
 **Competition change.** Change the budget and eligible rosters between
@@ -438,8 +488,11 @@ Keep Java, Maven, MariaDB and the current browser stack. A technology change
 needs a separate decision.
 
 Before adding the proofs, remove fixed assumptions from shared code and
-BB2025. In stage 6, BB2025 must declare High Kick as an overridable kick-off
-result and register [its existing behavior](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepApplyKickoffResult.java#L526-L555)
+BB2025. In stage 4, move staging and offer decisions out of
+[SetupStaging](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35a6182315475d5e6defbc456bef89c38c5fa07d/ffb-server/src/main/java/com/fumbbl/ffb/server/match/SetupStaging.java#L58-L71)
+and [KickoffActions](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35a6182315475d5e6defbc456bef89c38c5fa07d/ffb-server/src/main/java/com/fumbbl/ffb/server/match/KickoffActions.java#L100-L118)
+into the selected rules session. In stage 6, BB2025 must declare High Kick
+as an overridable kick-off result and register [its existing behavior](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepApplyKickoffResult.java#L526-L555)
 as the default. Prove unchanged standard play and recovery before adding
 any override. In stage 8, inspect each proof's diff independently.
 If a fixture needs another shared change or a mode needs a BB2025 edit,
