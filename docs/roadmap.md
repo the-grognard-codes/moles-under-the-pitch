@@ -1,6 +1,6 @@
 # MUTP development roadmap
 
-Date: 2026-12-13, updated 2026-12-15. Status: draft for maintainer review.
+Date: 2026-12-13, updated 2026-12-20. Status: draft for maintainer review. The engine separation strategy and its pre-release gate are [accepted](specs/game-engine-review-adr.md#maintainer-acceptance).
 
 This roadmap orders the major work after the match state overhaul (#611), which is complete. It sets direction and order, not dates. Each stage becomes one or more specs and tickets under [the feature template](agents/feature-template.md) when it starts. BB2025 is the only ruleset throughout.
 
@@ -15,7 +15,7 @@ This roadmap orders the major work after the match state overhaul (#611), which 
 
 | Lane | Order |
 |---|---|
-| Engine | 0. Match state overhaul (#611), complete → Hosted rollout (#776, then #777) and 1. Engine separation (#550) |
+| Engine | 0. Match state overhaul (#611), complete → Hosted rollout (#776, then #777) and 1. Engine separation (#550) → [Match compatibility and recovery before public release](#before-public-release-match-compatibility-and-recovery) |
 | Presentation and content | 2. 3D spike and ADR → 3. Old World Classic complete → 4. All teams → 5. Inducements and star players → 6. League teams and match summary → 7. Full 3D view |
 | Computer coach | C1. Harness integration → C2. Replay pilot → C3. Imitation baseline → C4. Decision coverage → C5. Reinforcement learning → C6. Tiers and human calibration |
 
@@ -41,14 +41,59 @@ Stages 5 and 6 also need engine work, and they start after stage 1 so the new ru
 
 ### 1. Engine separation (#550)
 
-- **Goal:** separate the engine core, rules, persistence and presentation into distinct codebase areas with enforced boundaries. A future ruleset can then be added as its own section without editing shared code.
-- **Work:**
-  - Refresh #550 against current `main`. It now builds on ADRs 0013 and 0014, and several hotspots it names were reworked by the format-4 tickets.
-  - Write the engine review report and the ruleset-boundary audit.
-  - Write the overhaul ADR.
-  - Deliver the refactoring slices in the order the ADR sets.
-- **Safety net:** match records and the #765 soak harness serve as golden transcripts, alongside `ffb-statetest`.
-- **Exit:** the ADR is accepted, its slices are merged, and an architecture test rejects `bb2025` references from shared packages.
+**Strategy accepted, implementation outstanding.** [ADR 0015](adr/0015-engine-separation.md)
+keeps the native executor, continuation stack and single worker. Replace
+coupled components selectively across the engine, rulesets and modes,
+Teams, match application, presentation, persistence and transport.
+BB2025 remains the only production ruleset. The [#792 handoff](specs/game-engine-review-adr.md#acceptance-criteria-and-handoff)
+requires an ordered backlog with owners, dependencies and exit checks.
+
+**Before production changes**, preserve #793 and [consolidate the targeted
+measurements](adr/0015-engine-separation.md#before-any-production-restructuring)
+from #811, #812 and #813 on one clean revision of `main`. Meet desktop
+budgets and calibrate a regression rule for every measured operation.
+Dependency inventory and test-only work can run in parallel. Both must
+finish before the first production change or Maven module extraction.
+
+Follow the [implementation order](specs/game-engine-review-adr.md#implementation-stages).
+Start with package tests, shrink named exceptions and extract modules
+when their dependencies permit. Freeze [match configuration](adr/0015-engine-separation.md#match-configuration-ownership)
+at creation. Check decisions, recovery, presentation and performance on
+each slice. Preserve accounts, saved teams and same-build continuity.
+
+**Exit when all three conditions hold.**
+
+1. The implementation slices have merged. Permanent dependency and behavior
+   checks pass with no temporary exemptions. Shared packages reject edition
+   imports and tests catch substitutions even when violation counts stay flat.
+2. Both [complete matches and the High Kick override](adr/0015-engine-separation.md#proofs-of-separation)
+   pass. The synthetic ruleset covers browser play and replay. The smaller
+   mode runs interleaved with standard BB2025 on one worker and survives
+   restore. Adding the proofs requires only fixtures, registration and
+   configuration. Neither mode requires BB2025 edits.
+3. The [per-slice checks](specs/game-engine-review-adr.md#checks-for-each-production-slice)
+   and final comparisons meet the accepted budgets with no unresolved drift.
+   Track deployed GCP DEV separately when available.
+
+### Before public release: match compatibility and recovery
+
+**Entry ends the development reset exception.** This gate is separate
+from stage 1 and the hosted format-4 rollout. Block public release until
+the maintainer accepts the [compatibility and recovery evidence](adr/0015-engine-separation.md#before-public-release).
+
+- Engine and persistence owners define supported reader and writer versions,
+  retention and migration policy. Keep fixtures for each supported writer.
+- The match application proves upgrades and interrupted migration for
+  pending, active, suspended and finished matches. Verify safe retries and
+  preservation of decisions, clocks, outcomes, accounts and saved teams.
+- Browser and replay owners demonstrate historical replay, seeking,
+  reconnect and access controls across supported versions.
+- Operations rehearses a forward upgrade, failed promotion, paired rollback
+  and independent backup restoration. Reconcile intervening writes and
+  verify recovery time and loss against the agreed targets.
+
+Reopen this gate when a format, rules implementation, compatibility window
+or backup dependency changes. See the [evidence checklist](specs/engine-persistence-boundaries.md#draft-roadmap-gate-before-public-release).
 
 ## Presentation and content lane
 

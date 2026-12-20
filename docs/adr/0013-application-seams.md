@@ -1,42 +1,47 @@
 # Introduce application seams around the existing rules engine
 
-Status: accepted by the owner on 2026-09-06. Last changed on 2026-11-25. See [Changes](#changes).
+Status: accepted by the owner on 2026-09-06. Last changed on 2026-12-20. See [Changes](#changes).
 Sources: [acceptance](../../.notes/overhaul-analysis/04-technology-and-decisions.md#adr-004-application-seams-not-an-engine-rewrite-prerequisite) · [founding ADR consolidation](../specs/adr-founding-records.md) · [#610](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/610)
 
-The product is built around the existing BB2025 rules and step engine, behind a small set of application seams. Rewriting the engine is not a prerequisite.
+Keep the existing step executor and continuation stack. Introduce boundaries where traced dependencies prevent independently selected rulesets and game modes. [ADR 0015](0015-engine-separation.md) sets the conditions and order for implementing these boundaries.
 
 ## Decision
 
+The diagram and table define the separation design. Server arrows show allowed source dependencies. The browser connects to transport through the versioned V2 protocol.
+
 ```mermaid
 flowchart LR
-  UI[React panels and roster builder] --> STORE[Browser view and interaction state]
-  BOARD[DOM/SVG pitch] --> STORE
-  STORE <-->|versioned JSON / WSS| APP[Java match application and browser adapter]
-  APP --> ENGINE[Existing BB2025 rules and step executor]
-  APP --> CATALOG[Local roster catalog and validation]
-  APP --> DB[(MariaDB match and roster storage)]
-  APP --> ASSETS[Curated asset manifest]
-  ENGINE --> APP
-  APP --> VIEW[Shared match records, private offers and snapshots]
-  VIEW --> STORE
+  UI[Browser state, controls and pitch] -->|V2 protocol| TRANSPORT[Transport]
+  TRANSPORT --> APP[Match application]
+  TRANSPORT --> PRESENT[Presentation data]
+  TRANSPORT --> TEAMS[Teams interfaces]
+  APP --> ENGINE[Shared engine contracts]
+  APP --> TEAMS
+  RULES[Ruleset and game mode] --> ENGINE
+  TEAMS --> ENGINE
+  PRESENT -->|Projection contracts| APP
+  PRESENT -->|Read-only facts| ENGINE
+  PRESENT -->|Team display data| TEAMS
+  PERSIST[Persistence] -->|Storage contracts| APP
+  PERSIST -->|Storage contracts| TEAMS
+  PERSIST -->|Snapshots and recorded values| ENGINE
 ```
 
-The names below are conceptual, not existing APIs.
+| Seam | Responsibility |
+| --- | --- |
+| Match application | Resolves and freezes the [match configuration](0015-engine-separation.md#match-configuration-ownership) at creation. Owns creation, joining, activation, authorization, lifecycle, deadlines and retries. Defines its lookup, storage and projection contracts. |
+| Selected rules session | Supplies the decision owner, legal choices, ordered outcomes, phase boundaries and staging rules. Executes an authorized decision through the shared step executor. |
+| Teams | Resolves versioned catalogs, validates team legality and eligibility, and produces frozen match teams. See [ADR 0009](0009-account-owned-match-ready-teams.md). |
+| Recorded projection | Maps settled facts to the public view for the match record. Runs before the [atomic commit](0014-match-state-records-and-live-sync.md#the-transaction). |
+| Private offer projection | Maps the pending decision to its deciding coach's current offer. Keeps the offer out of [records and keyframes](0014-match-state-records-and-live-sync.md#public-view-and-coach-offers). |
+| Persistence | Stores checkpoints, receipts and match records and supports recovery through storage contracts. See [ADR 0014](0014-match-state-records-and-live-sync.md). |
+| Transport | Owns versioned messages, enrollment, recipient checks and best-effort live delivery. Publishes committed outcomes only after a successful commit. See [ADR 0001](0001-active-match-publication.md). |
 
-| Seam | Responsibility | Detail |
-| --- | --- | --- |
-| `MatchApplication` | Authenticates and validates a player's intent | |
-| `RulesSession` | Invokes the existing sequence and step engine | |
-| `RosterCatalog` | Supplies immutable, versioned position data | |
-| `TeamValidation` | Computes legality and cost | |
-| `MatchRepository` | Stores match state and history behind one interface | [ADR 0014](0014-match-state-records-and-live-sync.md) |
-| `GameViewProjector` | Emits only the fields a recipient may see | [ADR 0014](0014-match-state-records-and-live-sync.md#public-view-and-coach-offers) |
-| Publication module | Owns live viewer enrollment, access checks and best-effort delivery | [ADR 0001](0001-active-match-publication.md) |
+The application checks the caller and request before invoking the session. Its source dependencies are engine contracts and Teams interfaces. It uses the selected session to interpret decisions and staging. Keep concrete steps, transient turn modes and edition action IDs out of application decisions. Presentation consumes read-only facts through projection contracts and cannot advance the engine. Ruleset-specific presenters implement Presentation interfaces. A game mode may use its ruleset's declared extension points.
 
-- Side effects at match start and end go through lifecycle adapters.
-- Add a seam where a traced dependency requires it. Do not extract every class first.
-- One engine worker changes matches one at a time, with bounded blocking I/O ([ADR 0006](0006-single-engine-worker.md)). One worker per match is a possible later change for scale.
-- Match records hold domain facts. Recorded UI commands are not a stable event schema.
+Only startup wiring imports concrete implementations across all areas. It gives the application a read-only definition and session factory lookup, Teams a catalog lookup, and Presentation a presenter lookup. The application binds the rules session from the stored selection at activation or cold restore.
+
+Side effects at match start and end go through lifecycle adapters. One engine worker changes matches one at a time with bounded blocking I/O under [ADR 0006](0006-single-engine-worker.md). Match records use a stable schema for domain facts independent of UI commands.
 
 ## Changes
 
@@ -81,3 +86,10 @@ The names below are conceptual, not existing APIs.
 - **Previously:** [the full earlier text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/4108cd2d5165759583e5e13045d46d56da7e655a/docs/adr/0013-application-seams.md)
 - **Why:** the maintainer asked for ADRs that read as current references, with their history at the bottom.
 - **Source:** [PR #783](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/783)
+
+### 2026-12-20T06:57:01Z — Application ports, rules sessions and projections
+
+- **Changed:** The application owns configuration and orchestration and calls the selected rules session through engine contracts. Presentation projects the public record before commit and builds private offers from pending decisions. Startup wires concrete implementations.
+- **Previously:** The diagram showed dependencies in both directions between the application and the combined BB2025 engine. One projector covered recipient views. [Earlier ADR](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/a989d3aec887364056124594ab448b8790ac8a6d/docs/adr/0013-application-seams.md)
+- **Why:** Explicit ports keep edition-specific step checks out of the application and make the recorded view and private offer independently testable.
+- **Source:** [maintainer acceptance](../specs/game-engine-review-adr.md#maintainer-acceptance)
