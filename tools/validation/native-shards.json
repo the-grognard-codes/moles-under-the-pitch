@@ -33,6 +33,7 @@
       "com.fumbbl.ffb.server.match.KickoffBudgetLookupTest",
       "com.fumbbl.ffb.server.match.NativeRuleFlowTest",
       "com.fumbbl.ffb.server.match.PlayerActivationAllowanceTest",
+      "com.fumbbl.ffb.server.match.RecordedDiceTest",
       "com.fumbbl.ffb.server.match.RecoveryJournalMariaDbTest",
       "com.fumbbl.ffb.server.match.ReportModifierOrderTest",
       "com.fumbbl.ffb.server.match.RoutePlannerTest",
