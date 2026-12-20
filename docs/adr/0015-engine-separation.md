@@ -1,19 +1,18 @@
 # Separate the engine through selective replacement
 
-Status: proposed · [Strategy #792](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792) · [Map #550](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/550) · [ADR request](../specs/game-engine-review-adr.md)
+Status: accepted by the maintainer on 2026-12-20 ([approval](../specs/game-engine-review-adr.md#maintainer-acceptance)). See [Changes](#changes).
+Sources: [Strategy #792](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792) · [Map #550](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/550) · [ADR request](../specs/game-engine-review-adr.md)
 
 Keep the native step executor and continuation stack. They already preserve
 pending choices and ordered parameters across pauses. Keep the
 [single engine worker](0006-single-engine-worker.md). Replace components where
 a traced dependency prevents independent rulesets or game modes. For example,
 the application currently inspects a concrete dodge Step to interpret a prompt.
-The selected ruleset should describe that decision to the application.
+The selected ruleset must describe that decision to the application.
 
-The [maintainer’s design decisions](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7881747414)
-guide [PR #815](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/815).
-The request records the
-[feasibility findings and limits of the evidence](../specs/game-engine-review-adr.md#independent-feasibility-review).
-**Final maintainer acceptance is pending.**
+This decision sets the target for [roadmap stage 1](../roadmap.md#1-engine-separation-550).
+The [feasibility review](../specs/game-engine-review-adr.md#independent-feasibility-review)
+supports the design. Implementation, measurements and proofs remain separate work.
 
 ## Before any production restructuring
 
@@ -27,7 +26,7 @@ Keep [#793](../specs/engine-performance-baseline.md) as the historical reference
 | Investigation | Evidence required for the new baseline |
 | --- | --- |
 | [#811 · Engine replay](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/811) | Verify the recorded decisions and outcomes before comparing speed. Establish engine-only timings. Inject a step slowdown and an offer slowdown separately to show which measurements detect each. |
-| [#812 · Training determinism](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/812) | Establish determinism, compare decision hashes across worker configurations and repeat full-match throughput measurements with equivalent workloads. |
+| [#812 · Training determinism](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/812) | Verify [deterministic match creation](../specs/seeded-gobbo-training-outcome.md), compare decision hashes across worker configurations and repeat full-match throughput measurements with equivalent workloads. |
 | [#813 · Live delivery](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/813) | Repeat the storage gates during the investigation. If a fix changes performance, recalibrate the affected regression thresholds. Keep the accepted [per-half budgets](0014-match-state-records-and-live-sync.md#budgets) in force. |
 
 Record the commit, environment, workload, measurements and evidence links
@@ -47,6 +46,11 @@ establish sensitivity to step cost. The same training fixture took 544 or 601
 decisions depending on the run configuration, and one of five clean storage
 runs exceeded the live-delivery target. Those results cannot supply a
 single reliable performance comparison for the first replacement.
+
+The [#811 replay study](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/8b94e45c99d6e273719945893774753a8eda7c23/docs/specs/engine-recorded-replay-outcome.md#decision)
+detected each injected slowdown in the affected phase. Total match times
+overlapped clean controls for the step experiment. The study established
+no new threshold. Calibrate the phase measurements on the common revision.
 
 The [#813 investigation](../specs/live-delivery-latency.md) reproduced the
 delivery breach in one of three quiet WSL2 runs. [#817](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/817)
@@ -149,13 +153,11 @@ cold restore cost of storing the values.
 
 ## Ownership and allowed dependencies
 
-Revise [ADR 0013](0013-application-seams.md#decision) in place when this
-proposal is accepted. Its two-way application and engine arrow leaves room
-for concrete Step checks. Its single view projector also obscures the
-difference between data needed to commit a decision and data sent privately
-to a coach. The following contracts cost adapters and comparison tests but
-make both boundaries enforceable. See [the area map](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-structure-review.md#L89-L109)
-and [the proposed changes to ADRs 0013 and 0009](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-structure-review.md#L487-L511).
+[ADR 0013](0013-application-seams.md#decision) separates the application
+from concrete Steps and distinguishes the view recorded at commit from
+the private choices sent to each coach. Adapters and comparison tests make
+both boundaries enforceable. See [the area map](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-structure-review.md#L89-L109)
+and [the boundary analysis](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-structure-review.md#L487-L511).
 
 The table lists allowed source dependencies between areas. The application
 and team services define the interfaces they need from adapters. Those
@@ -223,9 +225,9 @@ but makes omissions testable. No runtime plugin loader is required.
 
 ### Team validity and competition eligibility
 
-Extend [ADR 0009](0009-account-owned-match-ready-teams.md) in place on
-acceptance. Keep one authoritative server validator for drafts, saved teams
-and match entry. A league changing its requirements does not invalidate or
+Under [ADR 0009](0009-account-owned-match-ready-teams.md), keep one
+authoritative server validator for drafts, saved teams and match entry.
+A league changing its requirements does not invalidate or
 rewrite a saved team. A team costing 1,150,000 remains editable when a
 competition lowers its budget to 1,000,000. It cannot enter a new match on
 those terms. An invitation issued under the earlier budget keeps that budget.
@@ -276,8 +278,8 @@ Clients schedule presentation and replay recorded outcomes. A display label
 cannot select a rule. [Current decoders](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-explicit-ruleset-dependencies.md#L400-L437)
 show why server and browser support must agree.
 
-On acceptance, clarify [ADR 0007's phase model](0007-server-owned-turn-sequence-presentation.md#phase-model)
-in place. The phase names and boundary markers are shared. The listed skills
+[ADR 0007's phase model](0007-server-owned-turn-sequence-presentation.md#phase-model)
+defines the shared phase names and boundary markers. The listed skills
 and decisions describe BB2025's mapping. Each ruleset maps its own decisions
 and outcomes to those phases as they settle. The worker records the markers
 and saves the phase cursor with the same revision. Recovery resumes from
@@ -314,15 +316,12 @@ offer an opponent a decision or reaction. Under the shared
 [staging criteria](0008-staged-placements.md#what-is-staged), confirmation
 must validate or supersede every adjustment. Review each procedure for
 hidden information that a placement or selection could reveal. An action
-that fails any criterion must be durable. On acceptance, clarify ADR 0008’s
-stage table as the BB2025 mapping of these shared criteria.
+that fails any criterion must be durable. ADR 0008’s stage table maps these
+criteria to BB2025.
 
-[Finding D1](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-structure-review.md#L41-L72)
-identifies a conflict. [ADR 0005](0005-bounded-provider-revalidation.md#pushes)
-requires a fresh local authorization check for each state push. The
-[architecture map](../agents/architecture-map.md#invariants-to-check-in-review)
-extends that requirement to every operation. [ADR 0008](0008-staged-placements.md#live-delivery-best-effort)
-forbids database, provider and service calls for staged broadcasts.
+[ADR 0005](0005-bounded-provider-revalidation.md#pushes) requires a fresh
+local authorization check for each state push. [ADR 0008](0008-staged-placements.md#live-delivery-best-effort)
+forbids database, provider and service calls for standalone staged broadcasts.
 
 **Exclude only standalone `stagedPlacement` frames from ADR 0005 state
 pushes.** These frames show unconfirmed public positions and selections.
@@ -330,8 +329,8 @@ They carry no offer and do not advance the durable revision. The publisher
 checks current enrollment, token expiry and the remaining worker budget
 without refreshing local permissions. A locally revoked viewer can keep
 receiving these frames until a check detects the denial and removes the
-viewer or the token expires. D1 documents the exposure from code and tests.
-It reports no incident.
+viewer or the token expires. [Finding D1](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-structure-review.md#L41-L72)
+documents the exposure from code and tests. It reports no incident.
 
 Incoming requests, including staged actions, still require a local refresh.
 The same applies to confirmations, state updates, private offers, chat,
@@ -340,13 +339,10 @@ positions. Keep the recipient checks in [ADR 0001](0001-active-match-publication
 and the [bounded publication query](0006-single-engine-worker.md#blocking-work-and-fan-out)
 for those state pushes.
 
-On acceptance, state this exception in ADR 0005 **Pushes** and the map's
-identity invariant. Clarify the scope of public-state changes in ADR 0001
-and immediate local revocation in ADR 0006. Record the window under
-[ADR 0008's known gaps](0008-staged-placements.md#consequences-and-known-gaps)
-and the [trigger for reconsideration](#revisit-conditions) under its revisit
-conditions. A bounded local query per staged broadcast would detect earlier
-revocations but add blocking work on the shared worker.
+A bounded local query per staged broadcast would detect revocations sooner
+but add blocking work on the shared worker. The [architecture map](../agents/architecture-map.md#invariants-to-check-in-review)
+records the exception and [ADR 0008](0008-staged-placements.md#consequences-and-known-gaps)
+records the exposure and when to reconsider it.
 
 ## Recovery and development upgrades
 
@@ -397,9 +393,8 @@ A damaged public baseline blocks that path. See [the failure cases](https://gith
 
 ### A reset requires its own approval
 
-The [stored-format rule](../agents/architecture-map.md) currently requires
-an ADR to retire a format. [ADR 0014](0014-match-state-records-and-live-sync.md#formats-and-compatibility)
-covers the format-4 transition specifically. On acceptance, amend both to
+The [stored-format rule](../agents/architecture-map.md#invariants-to-check-in-review)
+and [ADR 0014](0014-match-state-records-and-live-sync.md#formats-and-compatibility)
 allow a match-only exception during development. This saves the cost of
 repeated historical migrations while the design changes. Each use loses
 match history and requires a reversible operational procedure.
@@ -407,14 +402,15 @@ match history and requires a reversible operational procedure.
 The maintainer approves each incompatible transition, environment, affected
 versions, losses and recovery point separately. Normal retention continues.
 A restart, ordinary deploy or failed restore cannot trigger a reset.
-**This proposal authorizes no deletion.** Require a verified match-only
+**This decision authorizes no deletion.** Require a verified match-only
 inventory, a tested backup of the database and matching software, and a
 rehearsed [reset and paired rollback](../specs/game-engine-review-adr.md#reset-and-rollback-checks).
 Stop if ownership is unclear or intervening writes remain unreconciled.
 
 ### Before public release
 
-End the exception on entry to a separate [roadmap gate](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-persistence-boundaries.md#L456-L470).
+End the exception on entry to the [pre-release gate](../roadmap.md#before-public-release-match-compatibility-and-recovery).
+Use the [recovery evidence checklist](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-persistence-boundaries.md#L456-L470).
 Engine and persistence owners must define supported versions and retention.
 The match application must demonstrate an upgrade and interrupted migration
 with active, pending and finished matches. Browser owners must show that
@@ -482,9 +478,9 @@ the earlier terms and private choice. New matches enforce the new terms.
 Verify that the original saved teams remain editable and that an altered
 saved team cannot change a frozen team. See [the league scenario](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-implicit-ruleset-assumptions.md#L540-L550).
 
-On acceptance, clarify [ADR 0003](0003-coach-oriented-angled-pitch.md#pitch-and-orientation)
-in place. Its 26 × 15 dimensions describe the standard pitch and supported
-presentation. Keeping those dimensions universal would block the server
+The 26 × 15 dimensions in [ADR 0003](0003-coach-oriented-angled-pitch.md#pitch-and-orientation)
+describe the standard pitch and supported presentation. Keeping those
+dimensions universal would block the server
 proof. Retain coach orientation and camera behavior. Other pitch layouts
 remain future presentation work.
 
@@ -559,8 +555,17 @@ span several revisions and have different scopes.
 | Team selection precedes activation. A frozen team alone cannot preserve mode and league settings. | [#790 preparation](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-structure-review.md#L216-L238) · [#789 ownership](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-implicit-ruleset-assumptions.md#L32-L37) · [#791 restore options](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-persistence-boundaries.md#L278-L315) |
 | The offer, live-delivery and training results each have distinct limits. | [#793 sensitivity](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-performance-baseline.md#L58-L93) · [delivery](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-performance-baseline.md#L95-L112) · [training](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-performance-baseline.md#L151-L169) |
 
-The [request](../specs/game-engine-review-adr.md#acceptance-criteria-and-handoff)
-defines the remaining acceptance and handoff work. Agreement on the design
-allows the unnumbered proposal to go to review. Only explicit acceptance
-of the final ADR triggers numbering and revisions to the related decisions,
-architecture map and roadmap.
+The [handoff](../specs/game-engine-review-adr.md#acceptance-criteria-and-handoff)
+requires an ordered implementation backlog. [Roadmap stage 1](../roadmap.md#1-engine-separation-550)
+stays open until the implementation and verification criteria are met.
+
+## Changes
+
+### 2026-12-20T06:57:01Z — Acceptance of selective replacement
+
+The maintainer [approved the final design](../specs/game-engine-review-adr.md#maintainer-acceptance)
+for #792 after the [design discussion](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7881747414)
+and review of [PR #815](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/815).
+The [unnumbered draft](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/a989d3aec887364056124594ab448b8790ac8a6d/docs/adr/engine-separation.md)
+became ADR 0015. Selective replacement preserves the native continuation
+and recovery paths while making each boundary independently testable.

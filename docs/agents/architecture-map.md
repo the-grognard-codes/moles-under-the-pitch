@@ -10,7 +10,8 @@ purposes live in [Readme.md](../../Readme.md); vocabulary lives in
 - [ADR 0010](../adr/0010-java-backend.md) retains the Java rules engine. Java 21 is the sole build and runtime baseline.
 - [ADR 0011](../adr/0011-browser-stack.md) selects TypeScript, React and Vite, with DOM/SVG for the pitch described in [ADR 0003](../adr/0003-coach-oriented-angled-pitch.md).
 - [ADR 0012](../adr/0012-versioned-browser-protocol.md) defines the versioned JSON/WebSocket boundary. V2 is the sole browser runtime.
-- [ADR 0013](../adr/0013-application-seams.md) keeps application services around the BB2025 engine, and links the publication, persistence and worker decisions.
+- [ADR 0013](../adr/0013-application-seams.md) defines application services, engine contracts, public projections, private offers and adapters.
+- [ADR 0015](../adr/0015-engine-separation.md) sets the engine separation strategy. The path below describes the current code. [Roadmap stage 1](../roadmap.md#1-engine-separation-550) tracks the work to enforce the new boundaries.
 
 Each ADR's body states the current decision. Its history is under `Changes` at the bottom.
 
@@ -51,6 +52,20 @@ canonical art synced into the browser by `npm run assets:sync`.
 
 ## Invariants to check in review
 
+- **One match configuration.** Under [ADR 0015’s ownership model](../adr/0015-engine-separation.md#match-configuration-ownership),
+  the match application freezes settings and versioned identities at creation.
+  Joining, activation, execution, offers, presentation and recovery must use
+  that selection even after a league edit. Teams validates drafts and saved
+  teams against their own catalog and checks competition eligibility at entry
+  ([ADR 0009](../adr/0009-account-owned-match-ready-teams.md)).
+- **Enforce the [allowed dependencies](../adr/0015-engine-separation.md#ownership-and-allowed-dependencies).**
+  Only startup wires concrete implementations across areas. The selected
+  rules session supplies decisions, phase mappings and staging declarations.
+  Keep the recorded projection separate from private offers. Reject new
+  dependencies even when another exemption disappears. The [baseline and
+  behavioral tests](../adr/0015-engine-separation.md#delivery-order) must
+  precede production restructuring, including module extraction.
+
 - **The server owns turn boundaries.** The server records a settled touchdown
   or turnover before raising dependent cleanup decisions. Live clients present
   the splash before those decisions, independently of engine progression.
@@ -80,18 +95,25 @@ canonical art synced into the browser by `npm run assets:sync`.
   path and does not rerun commands, dice, clocks or optional-skill decisions. The server rebuilds a match from its compact snapshot after checking its
   newest 32 records
   ([ADR 0014](../adr/0014-match-state-records-and-live-sync.md)).
-- **Stored formats stay compatible.** Transcript, recovery, saved-team and
-  catalog formats are versioned; V2 replay and recovery must read what earlier
-  builds wrote unless an ADR retires a format ([ADR 0008](../adr/0008-staged-placements.md)
-  retires the per-placement recovery format, and
-  [ADR 0014](../adr/0014-match-state-records-and-live-sync.md) retires the old
-  recovery and transcript formats at its cutover, which clears existing matches).
-- **BB2025 only.** Rules code sits in `bb2025` packages, shared infrastructure
-  in `common`; unsupported ruleset input is rejected explicitly.
-- **Identity and scope are server-owned.** Every operation checks token expiry
-  and refreshes local account, identity and scopes. Firebase checks revocation at connection
-  and token renewal. Requests and pushes use local authorization only
-  ([ADR 0005](../adr/0005-bounded-provider-revalidation.md)).
+- **Preserve stored data.** Keep formats versioned and readable across
+  builds unless an ADR retires them. Preserve accounts, saved teams and
+  their catalogs, unrelated data and same-build recovery, retries, reconnect
+  and replay. The [development exception](../adr/0014-match-state-records-and-live-sync.md#formats-and-compatibility)
+  permits only a separately approved incompatible match transition with
+  tested backup and paired rollback. It ends on entry to the
+  [pre-release gate](../roadmap.md#before-public-release-match-compatibility-and-recovery).
+  Failed restore never authorizes deletion.
+- **BB2025 only in production.** Keep edition rules in `bb2025` packages
+  and shared infrastructure in `common`. Reject test definitions and
+  unsupported ruleset or mode combinations in production.
+- **Identity and scope are server-owned.** Check expiry on every operation.
+  Refresh local account, identity, scopes and applicable membership on
+  requests and state pushes, including staged requests and reconnects.
+  Only standalone [staged placement frames](../adr/0015-engine-separation.md#staged-placements-and-revoked-access)
+  use enrollment, expiry and worker budget without a local refresh.
+  Locally revoked viewers may receive transient positions and selections
+  until removal or expiry. Firebase checks revocation at connection and
+  token renewal ([ADR 0005](../adr/0005-bounded-provider-revalidation.md)).
 - **Accepted ADRs stand.** Flag a conflict with any file in `docs/adr/` rather
   than letting the change override it silently.
 
