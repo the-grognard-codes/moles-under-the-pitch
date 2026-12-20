@@ -18,7 +18,7 @@ Three of six separate Windows controls missed at least one delivery budget.
 | Did all recipients receive the revision? | Both coaches and three spectators advanced without reload through 2,673 WSL revisions, 5,089 Windows control revisions and 1,732 diagnostic revisions. An incomplete trace attempt and a base rerun with a deferred reload are disclosed separately. One successful diagnostic request lacks the peer and spectator timing intervals. |
 | Did GC or worker activity explain the breach (AC3, FR2)? | **Unresolved on quiet WSL2.** In [C and L2](live-delivery-latency.md#what-happened-in-run-c), remarks coincided with 10/10 slow and 10/858 within-budget early ordinary requests. Queue wait preceded handling. The clock estimates differed by up to 4.01 ms and the logs lack delivery interval timestamps. |
 | What did the busy Windows traces show? | Only [T1 and T2](live-delivery-latency.md#separate-diagnostic-runs) align recipient work, GC and worker events. Connection sends took the most time. In [T2](live-delivery-latency.md#admission-or-write), 190.31 of 194.76 ms of slow send time elapsed inside write initiation, and 37 of 43 slow moves had no GC overlap during delivery. These findings cannot explain the WSL2 breach on their own. |
-| Who follows up? | [Live-sync and storage maintainers](live-delivery-latency.md#decision-and-verification) should pair clean and traced reference runs with thread scheduling, frame sizes and write callbacks before choosing a fix. |
+| Who follows up? | [Live-sync and storage maintainers](live-delivery-latency.md#decision-and-verification) should first check G1 remark overlap inside each delivery interval on quiet WSL2 ([#817](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/817)). Storage and recovery maintainers should investigate the Windows watch failure and deferred reload ([#818](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/818)). |
 
 The [#550 map](game-engine-review-adr.md#scope-and-deliverables) and
 [#793 baseline](engine-performance-baseline.md#sustained-evidence-and-limits)
@@ -128,7 +128,14 @@ Static delivery and both Hosting artifacts passed with the local copy
 fallbacks described above. The restore reporter's directory link failed
 on both the PR and base. Its malformed-input checks passed on direct invocation.
 
-## Proposed follow-up issues
+## Tracked follow-ups
+
+| Investigation | Owner | Evidence needed |
+| --- | --- | --- |
+| [#817](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/817) Quiet WSL2 reference traces | Storage and live-sync maintainers | Pair untouched gates with separate traces. Compare G1 remark overlap for both coaches, three spectators and both shared intervals on slow and typical moves. Check queue wait, scheduling, frame sizes and write callbacks. |
+| [#818](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/818) Windows storage-gate anomalies | Storage and recovery maintainers | Reproduce the full-time `PERSISTENCE_FAILED` watch and the early move 6 deferred reload independently. Trace authorization, publication retries and recipient recovery before deciding whether they share a cause. |
+
+## Other proposed follow-up issues
 
 These checks are outside #813. The first two also appear in the
 [injury report verification](injury-report-order-outcome.md). During review,
