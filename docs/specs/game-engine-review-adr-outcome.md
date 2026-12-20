@@ -4,8 +4,14 @@
 
 **The decision remains proposed.** [Claude’s second review](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/815#pullrequestreview-6428599702)
 confirmed the ten earlier findings were addressed on `35a618231`.
+The [next review](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/815#pullrequestreview-6428751674)
+confirmed all four follow-ups on `2ad2cba59` and identified one remaining
+question about the staging declaration. The revised proposal specifies
+the stage kind, the outcome of each ending action and the legality check
+at the adjustment limit and on forced confirmation.
 The [maintainer’s design record](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7881747414)
-covers the follow-up choices. [Final acceptance](game-engine-review-adr.md#acceptance-criteria-and-handoff),
+covers the choices through the second review. The maintainer also agreed
+to the staging clarification for this draft. [Final acceptance](game-engine-review-adr.md#acceptance-criteria-and-handoff),
 numbering, related revisions, review and checks still precede merge.
 
 ## What the draft now specifies
@@ -21,8 +27,10 @@ numbering, related revisions, review and checks still precede merge.
 - Each ruleset maps decisions to shared phases. The synthetic match checks
   those markers through recovery and replay. The smaller mode remains a
   configuration-only proof. The rules session declares staging and the
-  application enforces the shared safeguards. The High Kick proof checks
-  loss of unconfirmed placements on cold recovery and one durable confirmation.
+  application restricts staged changes to positions and selections in memory.
+  Stage 4 must reject a test procedure that tries to stage a die roll.
+  The High Kick proof checks loss of unconfirmed placements on cold recovery
+  and one durable confirmation.
 - The [implementation stages](game-engine-review-adr.md#implementation-stages)
   require calibrated regression rules and behavioral tests before production
   changes. Reproducible cumulative drift holds work on affected operations

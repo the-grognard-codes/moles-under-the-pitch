@@ -292,20 +292,30 @@ depends on extending Bogruk or another [computer coach](https://github.com/the-g
 
 ## Staged placements and revoked access
 
-The selected rules session declares the eligible participants, legal
-adjustments, base positions and confirming action for each procedure,
-including a permitted mode override. The application uses that declaration
-without inspecting BB2025 Steps or turn modes. It enforces the shared
-[staging criteria](0008-staged-placements.md#what-is-staged). A placement
-or selection may be staged only if confirmation validates or supersedes it
-and it rolls no dice, reveals no hidden information and offers the opponent
-no decision or reaction. All other actions are durable.
+For each procedure, including a permitted mode override, the selected
+rules session declares the eligible participants, legal adjustments and
+base positions. It also supplies three facts the application needs to
+manage the stage without inspecting BB2025 Steps, turn modes or action IDs.
 
+| Declaration | How the application uses it |
+| --- | --- |
+| Stage kind (setup or kick-off event) | Select the application-owned [adjustment limit](0008-staged-placements.md#limits). A mode cannot raise it. |
+| Confirm, decline and other actions that end the stage | Apply the declared outcome for each action. Commit final positions, pass the confirmed selection to the engine or discard the pending changes. |
+| The confirming action’s legality check | Run it at the adjustment limit and on [forced confirmation](0008-staged-placements.md#disconnect-and-clock-expiry). Apply ADR 0008’s fallback for the stage if the positions are illegal. |
+
+At the limit, stop accepting adjustments and keep the applicable confirm,
+decline or end action available. Reaching the limit never ends the stage.
 The application enforces authorization, revision checks, deduplication,
-[technical adjustment limits](0008-staged-placements.md#limits), publication
-and [durability](0008-staged-placements.md#durability). A mode cannot raise
-the limits or make confirmation unavailable at the limit. On acceptance,
-clarify ADR 0008’s stage table as the BB2025 mapping of the shared criteria.
+publication and [durability](0008-staged-placements.md#durability).
+
+The application applies staged changes only to player positions and
+selections on the in-memory overlay. This path cannot draw dice or
+offer an opponent a decision or reaction. Under the shared
+[staging criteria](0008-staged-placements.md#what-is-staged), confirmation
+must validate or supersede every adjustment. Review each procedure for
+hidden information that a placement or selection could reveal. An action
+that fails any criterion must be durable. On acceptance, clarify ADR 0008’s
+stage table as the BB2025 mapping of these shared criteria.
 
 [Finding D1](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/docs/specs/engine-structure-review.md#L41-L72)
 identifies a conflict. [ADR 0005](0005-bounded-provider-revalidation.md#pushes)
@@ -489,9 +499,15 @@ needs a separate decision.
 
 Before adding the proofs, remove fixed assumptions from shared code and
 BB2025. In stage 4, move staging and offer decisions out of
-[SetupStaging](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35a6182315475d5e6defbc456bef89c38c5fa07d/ffb-server/src/main/java/com/fumbbl/ffb/server/match/SetupStaging.java#L58-L71)
+[SetupStaging](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35a6182315475d5e6defbc456bef89c38c5fa07d/ffb-server/src/main/java/com/fumbbl/ffb/server/match/SetupStaging.java#L58-L191)
 and [KickoffActions](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35a6182315475d5e6defbc456bef89c38c5fa07d/ffb-server/src/main/java/com/fumbbl/ffb/server/match/KickoffActions.java#L100-L118)
-into the selected rules session. In stage 6, BB2025 must declare High Kick
+into the selected rules session. Include a negative control in stage 4.
+Have a test procedure declare a move that requires a die roll as staged.
+Reject the declaration before drawing dice or changing the overlay. Verify
+that the real Quick Snap move onto a trap door still takes the durable path
+when it can trigger a roll.
+
+In stage 6, BB2025 must declare High Kick
 as an overridable kick-off result and register [its existing behavior](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/35436db8f5d8df615a3b7186d47a7d0bca97dc9f/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepApplyKickoffResult.java#L526-L555)
 as the default. Prove unchanged standard play and recovery before adding
 any override. In stage 8, inspect each proof's diff independently.
