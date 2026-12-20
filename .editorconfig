@@ -1,0 +1,17 @@
+root = true
+
+[*]
+end_of_line = lf
+
+[*.[bB][aA][tT]]
+end_of_line = crlf
+
+[*.[cC][mM][dD]]
+end_of_line = crlf
+
+# Preserve approved checksums and historical review material.
+[{assets,browser-client/public/assets}/game/ui/player-skill-markers-v1/text/*.svg]
+end_of_line = unset
+
+[.notes/{player-skill-markers,preserved-skill-markers}/**]
+end_of_line = unset
