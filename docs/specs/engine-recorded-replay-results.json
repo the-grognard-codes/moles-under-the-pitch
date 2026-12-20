@@ -1,0 +1,712 @@
+{
+  "base": "35436db8f5d8df615a3b7186d47a7d0bca97dc9f",
+  "match": {
+    "sha256": "e925b72230a5d144eda98817eed6c041b4c4a2086e3e96f1f1a1b0a01d5a7453",
+    "decisions": 932,
+    "draws": 284,
+    "faces": 397,
+    "staged": 4,
+    "confirmations": 1,
+    "reactions": 8,
+    "rerolls": 13,
+    "records": 929,
+    "outcomes": 2640,
+    "keyframes": 30,
+    "score": [
+      0,
+      1
+    ]
+  },
+  "preflight": [
+    "uninterrupted",
+    "restore"
+  ],
+  "batches": [
+    {
+      "name": "clean",
+      "wallSeconds": 112.9730846,
+      "decisions": 932,
+      "draws": 284,
+      "checkpoint": {
+        "event": 466,
+        "draw": 155,
+        "revision": 465
+      },
+      "warmup": 0,
+      "trials": [
+        {
+          "elapsedNs": 17968722200,
+          "matchesPerSecond": 0.05565226001434871,
+          "phases": {
+            "activation": {
+              "samples": 1,
+              "totalNs": 13296900,
+              "p50Ns": 13296900,
+              "p95Ns": 13296900,
+              "p99Ns": 13296900,
+              "p100Ns": 13296900
+            },
+            "decision": {
+              "samples": 932,
+              "totalNs": 677895000,
+              "p50Ns": 635900,
+              "p95Ns": 1230900,
+              "p99Ns": 1741500,
+              "p100Ns": 3646000
+            },
+            "step": {
+              "samples": 1125,
+              "totalNs": 2869128700,
+              "p50Ns": 1830700,
+              "p95Ns": 6918300,
+              "p99Ns": 8655600,
+              "p100Ns": 13461100
+            },
+            "offer": {
+              "samples": 2800,
+              "totalNs": 12638164800,
+              "p50Ns": 474500,
+              "p95Ns": 18034100,
+              "p99Ns": 23909300,
+              "p100Ns": 32393300
+            },
+            "recordEncode": {
+              "samples": 929,
+              "totalNs": 259935100,
+              "p50Ns": 247400,
+              "p95Ns": 483800,
+              "p99Ns": 835700,
+              "p100Ns": 2457100
+            },
+            "checkpointWrite": {
+              "samples": 929,
+              "totalNs": 1393309900,
+              "p50Ns": 1333700,
+              "p95Ns": 2433500,
+              "p99Ns": 3368100,
+              "p100Ns": 4255500
+            },
+            "recordDecode": {
+              "samples": 929,
+              "totalNs": 106911800,
+              "p50Ns": 96000,
+              "p95Ns": 229300,
+              "p99Ns": 457200,
+              "p100Ns": 2100200
+            },
+            "restore": {
+              "samples": 1,
+              "totalNs": 10080000,
+              "p50Ns": 10080000,
+              "p95Ns": 10080000,
+              "p99Ns": 10080000,
+              "p100Ns": 10080000
+            }
+          }
+        },
+        {
+          "elapsedNs": 17515738000,
+          "matchesPerSecond": 0.057091513928787925,
+          "phases": {
+            "activation": {
+              "samples": 1,
+              "totalNs": 13501100,
+              "p50Ns": 13501100,
+              "p95Ns": 13501100,
+              "p99Ns": 13501100,
+              "p100Ns": 13501100
+            },
+            "decision": {
+              "samples": 932,
+              "totalNs": 663007500,
+              "p50Ns": 631700,
+              "p95Ns": 1220400,
+              "p99Ns": 2081500,
+              "p100Ns": 4047100
+            },
+            "step": {
+              "samples": 1125,
+              "totalNs": 2747153200,
+              "p50Ns": 1742100,
+              "p95Ns": 6371900,
+              "p99Ns": 7657600,
+              "p100Ns": 9882000
+            },
+            "offer": {
+              "samples": 2800,
+              "totalNs": 12347636500,
+              "p50Ns": 457900,
+              "p95Ns": 15629000,
+              "p99Ns": 24185900,
+              "p100Ns": 51758900
+            },
+            "recordEncode": {
+              "samples": 929,
+              "totalNs": 242327700,
+              "p50Ns": 240200,
+              "p95Ns": 441200,
+              "p99Ns": 632000,
+              "p100Ns": 1347800
+            },
+            "checkpointWrite": {
+              "samples": 929,
+              "totalNs": 1390678700,
+              "p50Ns": 1336200,
+              "p95Ns": 2292800,
+              "p99Ns": 3365000,
+              "p100Ns": 4184800
+            },
+            "recordDecode": {
+              "samples": 929,
+              "totalNs": 102165300,
+              "p50Ns": 96400,
+              "p95Ns": 228200,
+              "p99Ns": 358400,
+              "p100Ns": 667100
+            },
+            "restore": {
+              "samples": 1,
+              "totalNs": 9268000,
+              "p50Ns": 9268000,
+              "p95Ns": 9268000,
+              "p99Ns": 9268000,
+              "p100Ns": 9268000
+            }
+          }
+        },
+        {
+          "elapsedNs": 16677831000,
+          "matchesPerSecond": 0.05995983530472278,
+          "phases": {
+            "activation": {
+              "samples": 1,
+              "totalNs": 13443900,
+              "p50Ns": 13443900,
+              "p95Ns": 13443900,
+              "p99Ns": 13443900,
+              "p100Ns": 13443900
+            },
+            "decision": {
+              "samples": 932,
+              "totalNs": 633358300,
+              "p50Ns": 599500,
+              "p95Ns": 1153700,
+              "p99Ns": 2104700,
+              "p100Ns": 3632700
+            },
+            "step": {
+              "samples": 1125,
+              "totalNs": 2728267000,
+              "p50Ns": 1772100,
+              "p95Ns": 6222100,
+              "p99Ns": 8954100,
+              "p100Ns": 11761400
+            },
+            "offer": {
+              "samples": 2800,
+              "totalNs": 11633343000,
+              "p50Ns": 448000,
+              "p95Ns": 15547200,
+              "p99Ns": 25258000,
+              "p100Ns": 43868100
+            },
+            "recordEncode": {
+              "samples": 929,
+              "totalNs": 228461600,
+              "p50Ns": 217800,
+              "p95Ns": 455600,
+              "p99Ns": 664100,
+              "p100Ns": 948900
+            },
+            "checkpointWrite": {
+              "samples": 929,
+              "totalNs": 1337337900,
+              "p50Ns": 1283100,
+              "p95Ns": 2252100,
+              "p99Ns": 3086500,
+              "p100Ns": 4310000
+            },
+            "recordDecode": {
+              "samples": 929,
+              "totalNs": 97117200,
+              "p50Ns": 86300,
+              "p95Ns": 225100,
+              "p99Ns": 418100,
+              "p100Ns": 1504800
+            },
+            "restore": {
+              "samples": 1,
+              "totalNs": 6502100,
+              "p50Ns": 6502100,
+              "p95Ns": 6502100,
+              "p99Ns": 6502100,
+              "p100Ns": 6502100
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "step",
+      "wallSeconds": 114.1951646,
+      "decisions": 932,
+      "draws": 284,
+      "checkpoint": {
+        "event": 466,
+        "draw": 155,
+        "revision": 465
+      },
+      "warmup": 0,
+      "trials": [
+        {
+          "elapsedNs": 24126072000,
+          "matchesPerSecond": 0.04144893540896338,
+          "phases": {
+            "activation": {
+              "samples": 1,
+              "totalNs": 14857600,
+              "p50Ns": 14857600,
+              "p95Ns": 14857600,
+              "p99Ns": 14857600,
+              "p100Ns": 14857600
+            },
+            "decision": {
+              "samples": 932,
+              "totalNs": 782934100,
+              "p50Ns": 737300,
+              "p95Ns": 1510600,
+              "p99Ns": 2355100,
+              "p100Ns": 6307100
+            },
+            "step": {
+              "samples": 1125,
+              "totalNs": 6397124800,
+              "p50Ns": 5023900,
+              "p95Ns": 9906500,
+              "p99Ns": 11417900,
+              "p100Ns": 13893300
+            },
+            "offer": {
+              "samples": 2800,
+              "totalNs": 14957243600,
+              "p50Ns": 523800,
+              "p95Ns": 20345300,
+              "p99Ns": 30402200,
+              "p100Ns": 43414800
+            },
+            "recordEncode": {
+              "samples": 929,
+              "totalNs": 319163700,
+              "p50Ns": 307300,
+              "p95Ns": 559800,
+              "p99Ns": 835900,
+              "p100Ns": 6959900
+            },
+            "checkpointWrite": {
+              "samples": 929,
+              "totalNs": 1529616500,
+              "p50Ns": 1474900,
+              "p95Ns": 2644400,
+              "p99Ns": 3604500,
+              "p100Ns": 15076800
+            },
+            "recordDecode": {
+              "samples": 929,
+              "totalNs": 118132100,
+              "p50Ns": 110100,
+              "p95Ns": 250000,
+              "p99Ns": 473800,
+              "p100Ns": 1186100
+            },
+            "restore": {
+              "samples": 1,
+              "totalNs": 6999600,
+              "p50Ns": 6999600,
+              "p95Ns": 6999600,
+              "p99Ns": 6999600,
+              "p100Ns": 6999600
+            }
+          }
+        },
+        {
+          "elapsedNs": 23685528700,
+          "matchesPerSecond": 0.04221987242362042,
+          "phases": {
+            "activation": {
+              "samples": 1,
+              "totalNs": 20974200,
+              "p50Ns": 20974200,
+              "p95Ns": 20974200,
+              "p99Ns": 20974200,
+              "p100Ns": 20974200
+            },
+            "decision": {
+              "samples": 932,
+              "totalNs": 749647400,
+              "p50Ns": 717500,
+              "p95Ns": 1373200,
+              "p99Ns": 2066200,
+              "p100Ns": 4787900
+            },
+            "step": {
+              "samples": 1125,
+              "totalNs": 6245422100,
+              "p50Ns": 5035000,
+              "p95Ns": 9690800,
+              "p99Ns": 11751300,
+              "p100Ns": 15067600
+            },
+            "offer": {
+              "samples": 2800,
+              "totalNs": 14728715400,
+              "p50Ns": 501000,
+              "p95Ns": 20471200,
+              "p99Ns": 28374100,
+              "p100Ns": 47811400
+            },
+            "recordEncode": {
+              "samples": 929,
+              "totalNs": 303804600,
+              "p50Ns": 287300,
+              "p95Ns": 561600,
+              "p99Ns": 963900,
+              "p100Ns": 2451300
+            },
+            "checkpointWrite": {
+              "samples": 929,
+              "totalNs": 1506622800,
+              "p50Ns": 1452100,
+              "p95Ns": 2539300,
+              "p99Ns": 3686800,
+              "p100Ns": 5147300
+            },
+            "recordDecode": {
+              "samples": 929,
+              "totalNs": 116646900,
+              "p50Ns": 106600,
+              "p95Ns": 246800,
+              "p99Ns": 470000,
+              "p100Ns": 1180000
+            },
+            "restore": {
+              "samples": 1,
+              "totalNs": 13695300,
+              "p50Ns": 13695300,
+              "p95Ns": 13695300,
+              "p99Ns": 13695300,
+              "p100Ns": 13695300
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "offer",
+      "wallSeconds": 156.8106509,
+      "decisions": 932,
+      "draws": 284,
+      "checkpoint": {
+        "event": 466,
+        "draw": 155,
+        "revision": 465
+      },
+      "warmup": 0,
+      "trials": [
+        {
+          "elapsedNs": 40596163000,
+          "matchesPerSecond": 0.024632869860139246,
+          "phases": {
+            "activation": {
+              "samples": 1,
+              "totalNs": 21023800,
+              "p50Ns": 21023800,
+              "p95Ns": 21023800,
+              "p99Ns": 21023800,
+              "p100Ns": 21023800
+            },
+            "decision": {
+              "samples": 932,
+              "totalNs": 1092867600,
+              "p50Ns": 1111700,
+              "p95Ns": 2018300,
+              "p99Ns": 2811900,
+              "p100Ns": 5601300
+            },
+            "step": {
+              "samples": 1125,
+              "totalNs": 4305038800,
+              "p50Ns": 2799300,
+              "p95Ns": 9306700,
+              "p99Ns": 11905200,
+              "p100Ns": 32257700
+            },
+            "offer": {
+              "samples": 2800,
+              "totalNs": 32477747200,
+              "p50Ns": 3844400,
+              "p95Ns": 33444300,
+              "p99Ns": 43472800,
+              "p100Ns": 60060600
+            },
+            "recordEncode": {
+              "samples": 929,
+              "totalNs": 414892600,
+              "p50Ns": 406600,
+              "p95Ns": 758800,
+              "p99Ns": 1215800,
+              "p100Ns": 2426200
+            },
+            "checkpointWrite": {
+              "samples": 929,
+              "totalNs": 2095608100,
+              "p50Ns": 2140800,
+              "p95Ns": 3469300,
+              "p99Ns": 5515500,
+              "p100Ns": 21140700
+            },
+            "recordDecode": {
+              "samples": 929,
+              "totalNs": 178241100,
+              "p50Ns": 164900,
+              "p95Ns": 396100,
+              "p99Ns": 538100,
+              "p100Ns": 1283000
+            },
+            "restore": {
+              "samples": 1,
+              "totalNs": 10743800,
+              "p50Ns": 10743800,
+              "p95Ns": 10743800,
+              "p99Ns": 10743800,
+              "p100Ns": 10743800
+            }
+          }
+        },
+        {
+          "elapsedNs": 32196528200,
+          "matchesPerSecond": 0.031059249425532783,
+          "phases": {
+            "activation": {
+              "samples": 1,
+              "totalNs": 20851600,
+              "p50Ns": 20851600,
+              "p95Ns": 20851600,
+              "p99Ns": 20851600,
+              "p100Ns": 20851600
+            },
+            "decision": {
+              "samples": 932,
+              "totalNs": 862191000,
+              "p50Ns": 883800,
+              "p95Ns": 1440000,
+              "p99Ns": 2869100,
+              "p100Ns": 3848800
+            },
+            "step": {
+              "samples": 1125,
+              "totalNs": 3626550400,
+              "p50Ns": 2396200,
+              "p95Ns": 7915000,
+              "p99Ns": 10399200,
+              "p100Ns": 11987200
+            },
+            "offer": {
+              "samples": 2800,
+              "totalNs": 25523486700,
+              "p50Ns": 3635600,
+              "p95Ns": 26012000,
+              "p99Ns": 36760000,
+              "p100Ns": 55477700
+            },
+            "recordEncode": {
+              "samples": 929,
+              "totalNs": 313341500,
+              "p50Ns": 318000,
+              "p95Ns": 568500,
+              "p99Ns": 788700,
+              "p100Ns": 1449100
+            },
+            "checkpointWrite": {
+              "samples": 929,
+              "totalNs": 1704335800,
+              "p50Ns": 1799100,
+              "p95Ns": 2703900,
+              "p99Ns": 4091400,
+              "p100Ns": 5995500
+            },
+            "recordDecode": {
+              "samples": 929,
+              "totalNs": 136229600,
+              "p50Ns": 127600,
+              "p95Ns": 286900,
+              "p99Ns": 523000,
+              "p100Ns": 1291800
+            },
+            "restore": {
+              "samples": 1,
+              "totalNs": 9541600,
+              "p50Ns": 9541600,
+              "p95Ns": 9541600,
+              "p99Ns": 9541600,
+              "p100Ns": 9541600
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "control",
+      "wallSeconds": 123.9334935,
+      "decisions": 932,
+      "draws": 284,
+      "checkpoint": {
+        "event": 466,
+        "draw": 155,
+        "revision": 465
+      },
+      "warmup": 0,
+      "trials": [
+        {
+          "elapsedNs": 26900346300,
+          "matchesPerSecond": 0.03717424262304014,
+          "phases": {
+            "activation": {
+              "samples": 1,
+              "totalNs": 20557300,
+              "p50Ns": 20557300,
+              "p95Ns": 20557300,
+              "p99Ns": 20557300,
+              "p100Ns": 20557300
+            },
+            "decision": {
+              "samples": 932,
+              "totalNs": 883983200,
+              "p50Ns": 894100,
+              "p95Ns": 1509300,
+              "p99Ns": 2637000,
+              "p100Ns": 4653400
+            },
+            "step": {
+              "samples": 1125,
+              "totalNs": 3389093600,
+              "p50Ns": 2308700,
+              "p95Ns": 7308300,
+              "p99Ns": 9682000,
+              "p100Ns": 22417700
+            },
+            "offer": {
+              "samples": 2800,
+              "totalNs": 20282805600,
+              "p50Ns": 554000,
+              "p95Ns": 26617700,
+              "p99Ns": 36630900,
+              "p100Ns": 51123800
+            },
+            "recordEncode": {
+              "samples": 929,
+              "totalNs": 387989300,
+              "p50Ns": 389100,
+              "p95Ns": 669400,
+              "p99Ns": 861800,
+              "p100Ns": 3085200
+            },
+            "checkpointWrite": {
+              "samples": 929,
+              "totalNs": 1776283600,
+              "p50Ns": 1857100,
+              "p95Ns": 2771500,
+              "p99Ns": 3984400,
+              "p100Ns": 5904600
+            },
+            "recordDecode": {
+              "samples": 929,
+              "totalNs": 146898400,
+              "p50Ns": 142500,
+              "p95Ns": 290500,
+              "p99Ns": 522700,
+              "p100Ns": 1039900
+            },
+            "restore": {
+              "samples": 1,
+              "totalNs": 12735300,
+              "p50Ns": 12735300,
+              "p95Ns": 12735300,
+              "p99Ns": 12735300,
+              "p100Ns": 12735300
+            }
+          }
+        },
+        {
+          "elapsedNs": 27741118200,
+          "matchesPerSecond": 0.03604757359780832,
+          "phases": {
+            "activation": {
+              "samples": 1,
+              "totalNs": 13883900,
+              "p50Ns": 13883900,
+              "p95Ns": 13883900,
+              "p99Ns": 13883900,
+              "p100Ns": 13883900
+            },
+            "decision": {
+              "samples": 932,
+              "totalNs": 911751400,
+              "p50Ns": 930400,
+              "p95Ns": 1577600,
+              "p99Ns": 2381200,
+              "p100Ns": 3670600
+            },
+            "step": {
+              "samples": 1125,
+              "totalNs": 3629397700,
+              "p50Ns": 2522600,
+              "p95Ns": 7841900,
+              "p99Ns": 9979500,
+              "p100Ns": 12366200
+            },
+            "offer": {
+              "samples": 2800,
+              "totalNs": 20762037900,
+              "p50Ns": 601700,
+              "p95Ns": 27456500,
+              "p99Ns": 38913700,
+              "p100Ns": 59536100
+            },
+            "recordEncode": {
+              "samples": 929,
+              "totalNs": 385115900,
+              "p50Ns": 394700,
+              "p95Ns": 688700,
+              "p99Ns": 948400,
+              "p100Ns": 1510800
+            },
+            "checkpointWrite": {
+              "samples": 929,
+              "totalNs": 1878133900,
+              "p50Ns": 1995400,
+              "p95Ns": 2974000,
+              "p99Ns": 3924300,
+              "p100Ns": 8039300
+            },
+            "recordDecode": {
+              "samples": 929,
+              "totalNs": 149883200,
+              "p50Ns": 141100,
+              "p95Ns": 305600,
+              "p99Ns": 555500,
+              "p100Ns": 1321500
+            },
+            "restore": {
+              "samples": 1,
+              "totalNs": 10914300,
+              "p50Ns": 10914300,
+              "p95Ns": 10914300,
+              "p99Ns": 10914300,
+              "p100Ns": 10914300
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

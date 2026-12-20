@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A local [engine replay check](docs/specs/engine-recorded-replay.md) now replays a complete synthetic match with recorded coach requests and dice. It checks both coaches’ offers and format-4 history before reporting phase timings.
+
 - Seeded training games now also seed the opening fan and weather rolls. Use `node tools/validation/training-determinism.mjs matrix` to compare seed 42 across worker configurations and locate the first difference.
 
 - Live computer coaches wait for match announcements and pause between decisions. Consecutive walking steps count server response time toward the animation so players move more smoothly. Human coaches can adjust their speed in Game Menu → Game Settings.
