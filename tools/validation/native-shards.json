@@ -162,6 +162,7 @@
       "com.fumbbl.ffb.server.local.BrowserTeamJsonTest",
       "com.fumbbl.ffb.server.local.BrowserV2AdapterTest",
       "com.fumbbl.ffb.server.local.FirebaseOwnedTransportCandidateTest",
+      "com.fumbbl.ffb.server.local.PresentationBudgetTest",
       "com.fumbbl.ffb.server.local.PublicationAuthorizationTest",
       "com.fumbbl.ffb.server.local.PublicationDeliveryTest",
       "com.fumbbl.ffb.server.match.BlockHighlightJsonTest",

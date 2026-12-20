@@ -1,3 +1,4 @@
+import { rememberComputerSpeed, savedComputerSpeed } from './computer-speed.ts';
 import { isPermanentReadFailure, ReadBackoff } from './match-read-retry.ts';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -99,6 +100,8 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
   const [setupErrors, setSetupErrors] = useState<string[]>([]);
   const [teams, setTeams] = useState<SavedTeamSummary[]>([]);
   const [playMode, setPlayMode] = useState<'human' | 'computer'>('human');
+  const [speedEnabled, setSpeedEnabled] = useState(false);
+  const [computerSpeed, setComputerSpeed] = useState(savedComputerSpeed);
   const [computerAvailable, setComputerAvailable] = useState(false);
   const [computerId, setComputerId] = useState(computerCoaches[0].id!);
   const computerCoach = computerCoaches.find(coach => coach.id === computerId)!;
@@ -488,12 +491,13 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         chatInitialized = false; setChatReadFailed(false);
         routeRequestRef.current = null; setRoutePreview(null); setRouteError('');
         if (message.code === 'DISCONNECTED') { activationWindow.current?.popup?.close(); activationWindow.current = null; }
-        setComputerAvailable(false);
+        setComputerAvailable(false); setSpeedEnabled(false);
         setStatus(message.code === 'CONNECTING' ? 'Connecting' : 'Disconnected'); setTeams([]); setPrepared(null); setResult(null); setReplayEvent(null); setReplayIndex(null); setResultPending(false);
       }
       if (message.type === 'authentication') { setStatus('Connected'); setError(''); liveHistoryUnavailable = false; setLogUnavailable(false); setLiveReadFailed(false);
         requestCurrentMatches();
         if (resultRoute && matchIdPattern.test(matchId)) loadResult();
+        if (matchRoute && !watchRoute && matchIdPattern.test(matchId)) connection.request('computer', { operation: 'speedStatus', matchId });
         if (!matchRoute && !resultRoute) connection.request('computer', { operation: 'status' }); }
       if (message.type === 'expiredAcknowledgement') {
         if (message.accepted) {
@@ -535,6 +539,12 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         setCurrentMatchesThrottled(message.code === 'RATE_LIMITED');
         setCurrentMatchesError(message.code === 'RATE_LIMITED' ? 'Game refresh is busy. Your games are kept; the next refresh will wait briefly.' : 'Your current games could not be refreshed. Try again after reconnecting.');
         if (refreshQueued) { refreshQueued = false; if (message.code !== 'RATE_LIMITED') requestCurrentMatches(); }
+      }
+      if (message.type === 'computer' && message.code === 'SPEED_AVAILABLE') {
+        const speed = savedComputerSpeed();
+        connection.request('computer', { operation: 'speed', matchId, speed });
+        setSpeedEnabled(true);
+        setComputerSpeed(speed);
       }
       if (message.type === 'computer' && ['READY', 'UNAVAILABLE'].includes(message.code)) {
         setComputerAvailable(message.code === 'READY');
@@ -693,7 +703,7 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
         && !currentMatchesFailure
         && !chatFailure
         && !(message.type === 'error' && message.code === 'REPLAY_UNSUPPORTED')
-        && !['READY', 'INVITED', 'UNAVAILABLE', 'ILLEGAL_SETUP'].includes(message.code)) setError(message.code === 'NOT_FOUND' && matchRoute
+        && !['READY', 'SPEED_AVAILABLE', 'SPEED_UNAVAILABLE', 'SPEED_UNPACED', 'INVITED', 'UNAVAILABLE', 'ILLEGAL_SETUP'].includes(message.code)) setError(message.code === 'NOT_FOUND' && matchRoute
           ? 'This match is unavailable for this account. Return to game setup and choose one of your current games.'
           : message.code === 'RELOAD_REQUIRED' ? 'Reload this tab to use the current match client.'
           : message.code === 'MATCH_QUARANTINED' ? "This match is unavailable after a server memory failure. Reloads are paused for up to 30 minutes; an administrator can clear the pause. Other matches are available."
@@ -915,7 +925,12 @@ function Play({ options }: { options: { url: string; getToken: () => Promise<str
       })}</ul>
     </section>
     </>}
-    {matchRoute && !matchExpired && connection?.state && <GameView key={connection.state.matchId} hosted results={connection.state.callerRole !== 'spectator'} resultUrl={`/play/result?matchId=${encodeURIComponent(connection.state.matchId)}`} view={connection.state} connected={connected} pending={connection.pending?.request.requestId ?? null}
+    {matchRoute && !matchExpired && connection?.state && <GameView key={connection.state.matchId}
+        computerSpeed={speedEnabled ? { speed: computerSpeed, change: speed => run(() => {
+          connection.request('computer', { operation: 'speed', matchId, speed });
+          setComputerSpeed(speed);
+          rememberComputerSpeed(speed);
+        }) } : undefined} hosted results={connection.state.callerRole !== 'spectator'} resultUrl={`/play/result?matchId=${encodeURIComponent(connection.state.matchId)}`} view={connection.state} connected={connected} pending={connection.pending?.request.requestId ?? null}
       matchControls={{ fullscreen, toggleFullscreen, exitMatch, reconnect: () => connection.connect(), error }}
       acceptedActionId={connection.lastAcceptedActionId}
       skillUseControls={connection.state.callerRole === 'spectator' ? undefined : {

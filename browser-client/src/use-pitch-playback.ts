@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { awaitsKickoffWeather, playbackBeats, failedRerollGate, withConfirmedBallChanges, withConfirmedMove, withBlockContext, withConfirmedPlayerChanges } from './pitch-playback.ts';
-import { blockFaceLabel, diceRollGroups, offeredBlockDice, isOfferedPartialReroll } from './dice-presentation.ts';
+import { awaitsKickoffWeather, groupedPlaybackBeats, playbackBeats, failedRerollGate, withConfirmedBallChanges, withConfirmedMove, withBlockContext, withConfirmedPlayerChanges } from './pitch-playback.ts';
+import { blockFaceLabel, offeredBlockDice, isOfferedPartialReroll } from './dice-presentation.ts';
 import { MultipleBlockDiceReveals, multipleBlockRoll, isBlockPoolFor } from './multiple-block-dice.ts';
 import { DiceStream } from './dice-stream.ts';
 import { provisionalMoves, remainingConfirmedBeats, movementBeatMillis } from './provisional-movement.ts';
-import { BALL_STEP_MS, PITCH_DICE_ROLL_MS, DICE_GROUP_INTERVAL_MS, DICE_EXIT_MS, ANNOUNCEMENT_GAP_MS, ANNOUNCEMENT_CHAIN_GAP_MS, LIVE_CATCHUP_THRESHOLD, LIVE_CATCHUP_RATE, playbackRate } from './presentation-timing.ts';
+import { PITCH_DICE_ROLL_MS, DICE_EXIT_MS, LIVE_CATCHUP_THRESHOLD, LIVE_CATCHUP_RATE, playbackRate } from './presentation-timing.ts';
 import type { ConfirmedMove, PlaybackBeat } from './pitch-playback.ts';
 import type { RoutePreview } from './route-protocol.ts';
 import type { DiceMoment } from './dice-presentation.ts';
 import type { SetupState } from './setup-protocol.ts';
 import type { TranscriptRecord } from './transcript-protocol.ts';
 import { announcementReadingDuration } from './match-announcements.ts';
+import { announcementTransition, beatDelay } from './playback-delays.ts';
 import type { MatchAnnouncement } from './match-announcements.ts';
 import type { MatchSplashProps } from './MatchSplash.tsx';
 import { useAnnouncementPreferences } from './use-announcement-preferences.ts';
@@ -353,8 +354,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
     }
     // Armour/injury/casualty in one report are separate logical rolls. Keep
     // simultaneous dice together while using the same queue as board events.
-    beats = beats.flatMap<PlaybackBeat>(beat => beat.kind === 'dice'
-      ? diceRollGroups(beat.dice).map(dice => ({ kind: 'dice' as const, dice })) : [beat]);
+    beats = groupedPlaybackBeats(beats);
     const token = generation.current;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const finalDiceIndex = beats.reduce((last, beat, index) => beat.kind === 'dice' ? index : last, -1);
@@ -433,12 +433,11 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
           if (!multipleReveals.current.allows(beat.dice, record.state)) continue;
           canChainAnnouncement.current = false;
           presentDice(beat.dice, index, rate);
-          // Successful movement checks accompany their native square update;
-          // dice lifetime must not add a stop to the player's movement.
-          if (beat.dice.continuous) continue;
+          const delay = beatDelay(beat, rate, reduced);
+          if (!delay) continue;
           clearMovement();
           const nextIndex = index + 1;
-          pendingBeat.current = { view: presented.current, delay: DICE_GROUP_INTERVAL_MS / rate,
+          pendingBeat.current = { view: presented.current, delay,
             advance: () => advance(nextIndex) };
           return;
         }
@@ -448,8 +447,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
         canChainAnnouncement.current = false;
         // Start the next delay only after React commits this square. Separate
         // timer tasks alone can still be batched, especially in reduced motion.
-        const delay = beat.kind === 'block' || beat.kind === 'player' ? 16 : beat.kind === 'ball' ? BALL_STEP_MS / rate
-          : movementBeatMillis(rate, reduced);
+        const delay = beatDelay(beat, rate, reduced);
         if (reduced || beat.kind === 'block' || beat.kind === 'player') clearMovement();
         else presentMovement(current, next, delay, beat.kind === 'move' ? beat.move.playerId : undefined);
         const nextIndex = index + 1;
@@ -500,7 +498,7 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
   useLayoutEffect(() => {
     const pending = pendingAnnouncement.current;
     if (!announcementExiting || !pending) return;
-    const rate = announcementRate;
+    const { gap, exit } = announcementTransition(announcementRate, pending.chained);
     const complete = () => {
       if (pendingAnnouncement.current !== pending) return;
       announcementExitComplete.current = null;
@@ -514,10 +512,10 @@ export function usePitchPlayback(view: SetupState, records: TranscriptRecord[], 
         setAnnouncementExiting(false);
         startNextAnnouncement(pending.chained);
       };
-      announcementTransitionTimer.current = setTimeout(resume, (pending.chained ? ANNOUNCEMENT_CHAIN_GAP_MS : ANNOUNCEMENT_GAP_MS) / rate);
+      announcementTransitionTimer.current = setTimeout(resume, gap);
     };
     announcementExitComplete.current = complete;
-    announcementTransitionTimer.current = setTimeout(complete, DICE_EXIT_MS / rate);
+    announcementTransitionTimer.current = setTimeout(complete, exit);
     return () => {
       announcementExitComplete.current = null;
       if (announcementTransitionTimer.current) clearTimeout(announcementTransitionTimer.current);

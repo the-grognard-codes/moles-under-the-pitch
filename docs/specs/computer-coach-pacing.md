@@ -57,7 +57,7 @@ A human coach can follow a computer turn decision by decision, at a speed they c
 - Before each live decision, the worker waits until the previous accepted result would have finished presenting at normal live speed, then for the gap below. The result includes its dice, movement and splashes, with their exits and gaps.
 - The wait uses recorded facts and standard times. It never waits for a browser, so a slow, hidden or disconnected browser does not change it.
 - A coach who hides a kind of splash gets the same wait.
-- The time is measured from when the result was published. Time the policy spends choosing counts toward it, so a slow policy adds no extra delay.
+- Normally the wait starts when the result was published. Time the policy spends choosing counts toward it. For consecutive ordinary walking steps by the same player, count the server round trip toward the 200 ms step interval. This exception applies only when the next revision has exactly one step of presentation time. The worker still waits for the new state before choosing the next square.
 - If the state changes during the wait (a save request, a concession, an expired reaction or a newer revision), the worker drops the wait, reads the latest state and chooses again. It never sends a decision chosen from an old state.
 
 ### Gaps

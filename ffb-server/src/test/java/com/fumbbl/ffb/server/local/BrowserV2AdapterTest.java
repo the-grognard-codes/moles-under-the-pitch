@@ -20,6 +20,7 @@ import com.fumbbl.ffb.server.match.V2PreparationService;
 import com.fumbbl.ffb.server.match.V2PrincipalAuthenticator;
 import com.fumbbl.ffb.server.match.V2PrincipalDirectory;
 import com.fumbbl.ffb.server.net.ServerCommunication;
+import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -61,6 +62,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -476,6 +478,84 @@ class BrowserV2AdapterTest {
 		adapter.receive(connection, read.set("requestId", "revoked").toString());
 		assertEquals("NOT_FOUND", code(connection, connection.messages.size() - 1));
 		verify(setup, times(1)).matchRecordPage(MATCH, 1, 1);
+	}
+
+	private BrowserV2Adapter pacingAdapter(AuthenticatedPrincipal home, V2MatchAccess access,
+		SetupApplication setup, V2PreparationService preparation) {
+		// Speed requests need no roster discovery or engine initialization.
+		try (var ignored = mockConstruction(RosterCatalog.class)) {
+			return new BrowserV2Adapter(bearer -> home, access, setup,
+				mock(MatchService.class), preparation, mock(BrowserSavedTeamJson.class), new ComputerOpponentService(SERVICE_HASH));
+		}
+	}
+
+	@Test void onlyDiagnosticsActivationCanDisablePacingBeforeTheFirstWorkerLoad() throws Exception {
+		AuthenticatedPrincipal home = principal(FIRST, ApplicationScope.PLAYER);
+		V2MatchAccess access = mock(V2MatchAccess.class);
+		when(access.require(home, ApplicationScope.PLAYER)).thenReturn(home);
+		when(access.playerRole(home, MATCH)).thenReturn("home");
+		V2PreparationService preparation = mock(V2PreparationService.class);
+		when(preparation.isComputerMatch(MATCH)).thenReturn(true);
+		when(preparation.activeComputerRole(MATCH)).thenReturn("away");
+		SetupApplication setup = mock(SetupApplication.class);
+		when(setup.activate(eq("home"), any(String.class))).thenAnswer(call -> {
+			assertNull(JsonObject.readFrom((String) call.getArgument(1)).get("soakSpeed"));
+			return preparedResponse();
+		});
+		BrowserV2Adapter adapter = pacingAdapter(home, access, setup, preparation);
+		Connection player = new Connection();
+		adapter.receive(player, authenticate("auth", "human").toString());
+		JsonObject activate = request("preparedMatch", "activate").add("operation", "activate")
+			.add("matchId", MATCH).add("soakSpeed", 0);
+		adapter.receive(player, activate.toString());
+		assertEquals("MALFORMED_MESSAGE", code(player, 1));
+		adapter.configureDiagnostics(true);
+		adapter.receive(player, activate.set("requestId", "soak").toString());
+		assertEquals("ACCEPTED", code(player, 2));
+		adapter.receive(player, request("computer", "status").add("operation", "speedStatus").add("matchId", MATCH).toString());
+		assertEquals("SPEED_UNPACED", code(player, 3));
+	}
+
+	@Test void onlyHumanOpponentCanSetTransientSpeedForOptedInWorker() throws Exception {
+		AuthenticatedPrincipal home = principal(FIRST, ApplicationScope.PLAYER);
+		V2MatchAccess access = mock(V2MatchAccess.class);
+		when(access.require(home, ApplicationScope.PLAYER)).thenReturn(home);
+		when(access.playerRole(home, MATCH)).thenReturn("home");
+		when(access.playerRole(home, SECOND)).thenReturn("away");
+		V2PreparationService preparation = mock(V2PreparationService.class);
+		when(preparation.computerMembershipRole(MATCH)).thenReturn("away");
+		when(preparation.activeComputerRole(MATCH)).thenReturn("away");
+		SetupApplication setup = mock(SetupApplication.class);
+		when(setup.handleComputerWithOutcome(eq("away"), any(JsonObject.class))).thenAnswer(call -> {
+			JsonObject load = call.getArgument(1);
+			assertNull(load.get("pacing"));
+			return outcome(new JsonObject().add("type", "setupState").add("requestId", load.get("requestId"))
+				.add("code", "ACCEPTED").add("duplicate", false)
+				.add("state", new JsonObject().add("matchId", MATCH).add("revision", 0)), false);
+		});
+		BrowserV2Adapter adapter = pacingAdapter(home, access, setup, preparation);
+		Connection player = new Connection(), worker = new Connection();
+		adapter.receive(player, authenticate("auth", "human").toString());
+		adapter.receive(worker, request("authenticateComputer", "worker").add("serviceToken", SERVICE_TOKEN).toString());
+		adapter.receive(worker, setup("load").add("pacing", true).toString());
+		JsonObject envelope = JsonObject.readFrom(worker.messages.get(1));
+		assertNull(envelope.get("state").asObject().get("pacing"));
+		assertEquals(1, envelope.get("pacing").asObject().getDouble("speed", -1));
+		JsonObject speed = request("computer", "speed").add("operation", "speed").add("matchId", MATCH).add("speed", 0.75);
+		adapter.receive(player, speed.toString());
+		assertEquals("ACCEPTED", code(player, 1));
+		assertEquals(0.75, JsonObject.readFrom(worker.messages.get(2)).getDouble("speed", -1));
+		adapter.receive(worker, speed.toString());
+		assertEquals("UNSUPPORTED_MESSAGE", code(worker, 3));
+		adapter.receive(player, speed.set("matchId", SECOND).toString());
+		assertEquals("AUTHORIZATION", code(player, 2));
+		adapter.receive(player, speed.set("matchId", MATCH).set("speed", 3).toString());
+		assertEquals("MALFORMED_MESSAGE", code(player, 3));
+		adapter.receive(player, speed.set("speed", 0).toString());
+		assertEquals("MALFORMED_MESSAGE", code(player, 4));
+		when(preparation.activeComputerRole(MATCH)).thenReturn(null);
+		adapter.receive(player, speed.set("speed", 1).toString());
+		assertEquals("AUTHORIZATION", code(player, 5));
 	}
 
 	@Test void computerServiceHasSeparateAuthenticationAndCanServeConcurrentMatches() throws Exception {

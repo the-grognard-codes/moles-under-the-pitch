@@ -109,7 +109,7 @@ function startQueued() {
     if (children.has(matchId) || completed.has(matchId)
       || (failures.get(matchId)?.retryAt ?? 0) > Date.now()) continue;
     const args = [fileURLToPath(new URL('./main.mjs', import.meta.url)), '--match', matchId,
-      '--url', url, '--origin', origin, '--idle-timeout-ms', String(idleTimeoutMs)];
+      '--url', url, '--origin', origin, '--pace', '--idle-timeout-ms', String(idleTimeoutMs)];
     const parked = waiting.get(matchId);
     if (parked?.storageGeneration > 0) args.push('--seen-generation', String(parked.storageGeneration), '--seen-revision', String(parked.revision));
     if (tokenFile) args.push('--service-token-file', tokenFile);
