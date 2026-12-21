@@ -30,24 +30,35 @@ Stock had neither symptom in one attempt (1,542 watches). Each of the three forc
 
 ## Terminal WATCH control
 
-In `watch-close-f4fe0dcce2`, both adjacent requests were terminal rewatches at revision 891. Both traversed spectator transcript access, the authorized page and its two reauthorizations before the STATE grant. The four local checks aggregate multiple operations. Both watches reported zero live time.
+**The original timing comparison for `watch-close-f4fe0dcce2` is withdrawn.** It put S2 connection cleanup below both the enclosed timer and the forced sleep. The checkout supplied for review had no retained trace for `envelope-1707` and `envelope-1708`. Neither column, including the remaining budget and timer 124449, can be rechecked. The cause of the discrepancy is unknown. The original run stays in the seven-attempt record above as an incomplete HOLD.
 
-| Elapsed ms unless stated | S1 success, envelope-1707 | S2 failure, envelope-1708 |
+### Replacement forced control
+
+On 20 December 2026 a separate `watch-close-d443797b74` run used the clean `a0240e54a669c2a20d5c37336fb876fc2e33b6fa` sources and disposable probe. The Windows edition, build, CPU, memory, tools, JVM options and loopback database matched the environment above. Physical host identity remains unverified. No other builds or suites ran alongside this one forced attempt. It did not extend either no-delay search.
+
+The adjacent terminal rewatches at revision 841 both traversed spectator transcript access, the authorized page and two reauthorizations before the STATE grant. Each had four local authorization checks and zero live delivery time. The first two rows use the matching request IDs in `run.log`. The rest use the `terminal-grant` marks in `trace.tsv`. Row access runs from the first `row.next` through the last `end.row.next`, excluding result set close.
+
+| Elapsed ms unless stated | S1 success, envelope-1622 | S2 failure, envelope-1623 |
 | --- | ---: | ---: |
-| Queue / handling | 0.069 / 4.424 | 0.014 / 114.571 |
-| Local authorization | 1.995 | 112.158 |
-| Grant checkout including pooled check | 0.004 | 0.005 |
-| Pooled check (no idle query) | 0.001 | 0.002 |
-| Grant execute / first to last row access | 0.457 / 0.020 | 0.414 / 0.018 |
-| Connection cleanup | 0.174 | 105.287 |
-| 50 ms timer serial / arm to disarm | 124413 / 0.120 | 124449 / 105.647 |
-| Arm to expiry | No expiry | 50.782 |
-| Remaining at cleanup end | 1,995.868 | 1,886.396 |
+| Queue / handling | 0.074301 / 4.385800 | 0.018701 / 113.551500 |
+| Local authorization | 2.166199 | 111.733801 |
+| Grant checkout including pooled check | 0.004500 | 0.004700 |
+| Pooled check (no idle query) | 0.001200 | 0.001299 |
+| Grant execute / first to last row access | 0.457100 / 0.023699 | 0.406500 / 0.016201 |
+| Connection cleanup | 0.242 | 106.844 |
+| 50 ms timer serial / arm to disarm | 118037 / 0.174 | 118073 / 105.938 |
+| Arm to expiry | No expiry | 50.100 |
+| Forced sleep | None | 105.748 |
+| Remaining at cleanup end | 1995.916 | 1887.193 |
 | Breaker state and failure count | closed 0 → closed 0 | closed 0 → closed 1 |
 
-S2 slept 105.439 ms on `envelope-single-engine`. The deadline thread expired first. The adapter caught `java.sql.SQLTimeoutException`, “JDBC connection cleanup exceeded its deadline”, state 08000, vendor 0, no nested cause. The first project frame was `JdbcRequestConnections$Bounded.cleanup` in the probe copy, extracted from [Bounded.close](../../ffb-server/src/main/java/com/fumbbl/ffb/server/db/JdbcRequestConnections.java#L306). The socket received only `PERSISTENCE_FAILED`. S1 received full time. S3’s rewatch was never reached. The preceding long match and playback had completed.
+The [timing check](../../tools/diagnostics/storage-gate/probe/watch-timing.mjs) pairs each cleanup with its own timer and subtracts integer nanoseconds before rounding to three decimal places. The [regression fixture](../../tools/diagnostics/storage-gate/probe/watch-timing.test.mjs) retains the selected relative marks. From S2 cleanup start, the timer armed at 2,399 ns, sleep began at 29,099 ns, expiry fired at 50,101,900 ns, the worker woke at 105,777,500 ns, disarm ran at 105,940,600 ns and cleanup ended at 106,843,900 ns. The remaining budget at that final mark was 1,887,192,900 ns.
 
-The sampler saw 18 TIMED_WAITING samples during S2 and no worker CPU increment across cleanup. It saw one RUNNABLE sample during S1. Neither interval overlapped a logged GC pause or safepoint using the [uptime alignment](windows-storage-recovery.md#probe-map). A sampled state is approximate. A JVM pause can delay the timer as well as the worker.
+The deadline thread expired the socket while `envelope-single-engine` slept. The adapter caught `java.sql.SQLTimeoutException`, “JDBC connection cleanup exceeded its deadline”, state 08000, vendor 0, no nested cause. The first project frame was `JdbcRequestConnections$Bounded.cleanup` in the probe copy, extracted from [Bounded.close](../../ffb-server/src/main/java/com/fumbbl/ffb/server/db/JdbcRequestConnections.java#L306). S1 received full time. S2 received only `PERSISTENCE_FAILED`. S3's rewatch was never reached.
+
+S2 cleanup included 17 TIMED_WAITING samples, one RUNNABLE sample and no measured worker CPU increment. S1 cleanup included one RUNNABLE sample. No GC pause or safepoint overlapped S2 using the [uptime alignment](windows-storage-recovery.md#probe-map). The last full GC safepoint ended about 0.78 ms before the estimated start of S1, within the uncertainty of millisecond uptime sampling. A JVM pause can delay both timer and worker.
+
+**The replacement also held.** Java exited 1 at `repeatFullTime`. The supplemental audit confirmed all five recipients through 841, 841 changes per spectator, one successful terminal rewatch and no observed repair. The coaches read matching results and last pages, the slot was released and the workload recorded 106 bounded pages. Chromium exited 0 after playback and outside-tail recovery at both viewports. Delivery p99 values were 2.72 / 1.88 / 2.18 / 1.63 ms in the order above. Terminal repetitions, the final repair count and durable-limit checks remain incomplete. Rerunning the unchanged report reproduced the summary byte for byte.
 
 ## Move 6 controls
 
@@ -72,6 +83,16 @@ Both runs used the same synthetic recovery ID `early-move-6-delivery-repair-1`. 
 - Running `node tools/validation/browser-suites.mjs --family interaction --shard 4` from the repository root made the cadence test try to create its evidence directory above the checkout. This Windows worker denied the write. The test now resolves its default from the module location, keeping the output in `.tools/cadence-evidence` and preserving the `CADENCE_EVIDENCE` override.
 - Delaying Playwright's `pauseAt` call by 350 ms made movement flow, cadence and provisional movement fail with “Cannot fast-forward to the past” on both the PR and its base. All three tests had set a target just 100 ms ahead. They now use the [shared clock helper](../../browser-client/test/browser-test-clock.mjs) to hold wall time until the pause takes effect. All three passed with the same delay. The test assertions, animation durations and storage capture budgets are unchanged.
 
-All 25 shard 4 suites passed both independently and in the full site run. The unmodified base also passed without the delay in a nested export where the parent directory was writable. Its cadence artifacts landed outside the export. The revised default and an explicit override both produced two screenshots and frame data in the requested directories. The full run passed 13 hosted suites (44 cases) and 76 interaction suites without skips. Both local coverage gates accepted all five reports. **The GitHub result for the revision remains unverified.**
+All 25 shard 4 suites passed both independently and in the full site run. The unmodified base also passed without the delay in a nested export where the parent directory was writable. Its cadence artifacts landed outside the export. The revised default and an explicit override both produced two screenshots and frame data in the requested directories. The full run passed 13 hosted suites (44 cases) and 76 interaction suites without skips. Both local coverage gates accepted all five reports. The [subsequent review](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/858#pullrequestreview-6434260822) reports all 15 GitHub checks passing at `a0240e54a`, including Browser verification.
 
 On this rerun, `mvn clean install` and `mvn test` both passed with the documented Windows path accommodations and three forks. Each reported 19 common, 941 server and 271 state tests with 9 server and 4 state opt-in skips. The earlier Node path errors and a native socket-accept crash in `BrowserV2RouteTest` reproduced on the base. The focused run passed all 97 tests with Chromium viewer expiry enabled. The 19 MariaDB tests, 36 probe and authorization tests, both audit tests and Static delivery also passed. An extra restore-report test could not create a directory junction on either revision. Its malformed-input assertions passed with direct invocation. These checks did not extend either exhausted capture budget.
+
+## Verification of the replacement comparison
+
+All six Node probe tests passed. They include the two recipient audits, checkout and export checks, a comparison of the published rows against the relative marks, and rejection of impossible nesting, ambiguous or mismatched timers and missing evidence. Running the timing check against the private trace produced the same five rows. The runner rejected a mismatched revision and a stale probe before database startup. The revised builder produced the same Java sources as the capture copy. The 36 probe and authorization tests passed again. The new CI step runs the Node tests and checks probe placement without starting a capture. The commands passed locally. **The revised workflow has not yet run on GitHub.**
+
+With the documented Windows path accommodations, `mvn clean install` in the checkout (three forks) and `mvn test` in an isolated export of the revised sources (five forks) both passed. Each reported 19 common, 941 server and 271 state tests, with nine server and four state opt-in skips. The tools module has no tests.
+
+All 166 focused server tests passed, including Chromium viewer expiry and 19 MariaDB tests. Browser units (678), site checks and units (13), the BB2025 audit and Static delivery passed with the local Windows accommodations above. The initial site run timed out waiting for “Refresh games” in `preparation-lifecycle-ui.mjs`. The test passed alone and in the full 25-suite shard 4 rerun on both the PR and `cee783ca1`. **The cause of that timeout is unknown.** Both local coverage gates accepted the five reports covering 13 hosted suites (44 cases) and 76 interaction suites without skips.
+
+The existing local review tools and computer-player checks had identical failures on the revision and base. Git Bash could not start for four game-service fixtures and a shallow clone. Windows denied a hard link and a directory junction in two CLI tests. The computer-player runs reported three real-path failures and 13 process cleanup failures, then hung. Bounded reruns of the affected files confirmed all 16 failures on both revisions.

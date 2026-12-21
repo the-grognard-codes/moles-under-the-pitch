@@ -60,11 +60,12 @@ $gate = 'tools/diagnostics/storage-gate'
 $options = @{ MariaBin = '.tools/mariadb-11.8.9-winx64/bin'; Revision = (git rev-parse HEAD) }
 & "$gate/windows.ps1" @options -Mode stock
 
-$probe = node "$gate/probe/prepare.mjs"
+$probe = node "$gate/probe/prepare.mjs" $options.Revision
 if ($LASTEXITCODE) { throw 'Probe placement failed' }
 mvn -B -f "$probe/pom.xml" -pl ffb-server -am test '-Dtest=StorageTraceTest,PublicationAuthorizationTest' '-Dsurefire.failIfNoSpecifiedTests=false' '-DargLine=-Dstorage.trace=observe'
 if ($LASTEXITCODE) { throw 'Probe tests failed' }
-node --test "$gate/probe/audit.test.mjs"
+node --test "$gate/probe/*.test.mjs"
+if ($LASTEXITCODE) { throw 'Probe evidence tests failed' }
 
 # Run each control separately. Expect HOLD and check the reason.
 & "$gate/windows.ps1" @options -ProbeRoot $probe -Mode receipt-close
@@ -75,7 +76,15 @@ node --test "$gate/probe/audit.test.mjs"
 & "$gate/windows.ps1" @options -ProbeRoot $probe -Mode observe
 # Set $capture to the printed .tools/storage-gate-... directory for each diagnostic run.
 node "$gate/probe/audit.mjs" $capture
+
+# For watch-close only, use the adjacent S1 and S2 IDs from that run.
+# These example IDs belong to watch-close-d443797b74.
+node "$gate/probe/watch-timing.mjs" $capture envelope-1622 envelope-1623
 ```
+
+The builder records HEAD and Git status in the copy's `source.json`. The runner checks the supplied revision against HEAD and checks the probe's revision and status before database startup. Each capture records `checkout-status` and labels working tree changes. For an export without `.git`, supply the known full source revision in `$options.Revision` to both commands. The runner labels status unavailable. These checks cannot verify an export, detect edits inside the disposable copy or distinguish edits that leave the same Git status. Always prepare a fresh copy from a clean source.
+
+The [WATCH timing check](../../tools/diagnostics/storage-gate/probe/watch-timing.mjs) reads only the selected terminal grants. It locates the arm inside connection cleanup, pairs expiry and disarm by serial across threads, checks that the sleep fits inside the timer and reads the remaining budget at cleanup end. It prints the [comparison rows](windows-storage-recovery-outcome.md#replacement-forced-control) without modifying the gate. Verify the S1 full-time observation, S2 exception and adjacent request IDs against the audit and `run.log` before publishing. If any marks are missing or inconsistent, retain the evidence and withhold the comparison.
 
 The [builder](../../tools/diagnostics/storage-gate/probe/prepare.mjs) copies only the Maven inputs it needs under ignored `.tools/watch-*` and checks each source anchor. Keep the stock JVM free of the overlay. For restricted workers see [path accommodations](live-delivery-latency.md#reproduce-and-audit). The runner accepts extra Maven arguments as `-MavenOptions` and JVM flags as `-JvmOptions`. It creates a fresh random password, schema and private data directory per attempt, binds only to loopback on a free port with a 256 MiB packet limit, selects `OperatingEnvelopeTest#storageAcceptance` with G1, 768 MiB, browser timing and GC/safepoint logs, then shuts down its instance. It runs Chromium when playback input exists and calls the [unchanged report](../../tools/diagnostics/storage-gate/report.mjs) even after a failed workload. A nonzero gate exit can mean HOLD. Inspect `summary.md`, `java.exit` and `browser.exit` separately.
 
@@ -83,7 +92,7 @@ The [builder](../../tools/diagnostics/storage-gate/probe/prepare.mjs) copies onl
 
 ## Probe map
 
-[StorageTrace](../../tools/diagnostics/storage-gate/probe/StorageTrace.java) is local to the copied reactor. The ordinary gate has no probes. In observe mode logging is on, all injections are off. A separate writer drains events during the workload and on assertion failure. Sort `trace.tsv` numerically by the first column before comparing threads. Fields are monotonic ns, thread CPU ns, remaining worker budget ns, thread, synthetic request ID, slot, revision, stage and event. A negative value denotes unavailable data. The sampler records the worker's CPU, Java state and JVM uptime about every 5 ms. It cannot distinguish a runnable but descheduled thread from active CPU work on its own.
+[StorageTrace](../../tools/diagnostics/storage-gate/probe/StorageTrace.java) is local to the copied reactor. Use one Maven invocation and a fresh test JVM per capture. The worker, deadline thread and writer share a static event queue, slot map and one-shot injection state for that JVM's lifetime. The ordinary gate has no probes. In observe mode logging is on, all injections are off. A separate writer drains events during the workload and on assertion failure. Sort `trace.tsv` numerically by the first column before comparing threads. Fields are monotonic ns, thread CPU ns, remaining worker budget ns, thread, synthetic request ID, slot, revision, stage and event. A negative value denotes unavailable data. The sampler records the worker's CPU, Java state and JVM uptime about every 5 ms. It cannot distinguish a runnable but descheduled thread from active CPU work on its own.
 
 - [Adapter](../../ffb-server/src/main/java/com/fumbbl/ffb/server/local/BrowserV2Adapter.java#L601) starts correlation after request selection and records WATCH SQL exceptions before returning the normal failure. [Watch](../../ffb-server/src/main/java/com/fumbbl/ffb/server/local/ActiveMatchPublisher.java#L54) labels initial spectator transcript access, the authorized terminal page, each reauthorization callback, active access/view, watermark and STATE grant separately. A successful callback returns to the page label. [Missing snapshots](../../ffb-server/src/main/java/com/fumbbl/ffb/server/match/V2MatchAccess.java#L41) have a dedicated marker even when SQL state is absent and vendor code is zero. The [post-commit catch](../../ffb-server/src/main/java/com/fumbbl/ffb/server/local/ActiveMatchPublisher.java#L259) records the failure before the receipt. Each cause keeps its class, allowlisted message or redaction, available SQL metadata and first project frame. Stack line numbers refer to the retained copy.
 - [JDBC](../../ffb-server/src/main/java/com/fumbbl/ffb/server/db/JdbcRequestConnections.java#L306) brackets checkout, pooled checks including optional idle validation, statement operations, buffered row getters and cleanup. Breaker labels give state and failure count. Pair socket arm, expiry (including stale expiry) and disarm by serial number across worker and [timer](../../ffb-server/src/main/java/com/fumbbl/ffb/server/db/JdbcDeadlineSocketFactory.java#L42). Compare the preceding successful terminal watch using its own request ID in `run.log`. Subtract the median of sampler monotonic ns minus uptime ms × 1,000,000 from event ns to align with `gc.log`. Intersect with pause end minus duration and safepoint end minus total separately. Do not add overlapping intervals. Allow for millisecond uptime rounding, CPU counter granularity and sampling gaps.

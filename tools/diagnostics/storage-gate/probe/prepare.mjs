@@ -1,7 +1,9 @@
 // Create a throwaway Maven reactor. A moved or ambiguous probe point must stop the build.
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkout } from './checkout.mjs';
 
+const origin = checkout(process.argv[2]);
 mkdirSync('.tools', { recursive: true });
 const root = mkdtempSync('.tools/watch-');
 for (const path of ['pom.xml', 'ffb-server/pom.xml', 'ffb-common/pom.xml', 'ffb-tools/pom.xml',
@@ -157,4 +159,5 @@ instrument('match/StorageAcceptanceWorkload', ({ before, after }) => {
     'StorageTrace.observed(spectator, terminal.getString("requestId", ""), prior + 1, "full-time");');
 }, 'test');
 
+writeFileSync(join(root, 'source.json'), JSON.stringify(origin) + '\n');
 console.log(root);

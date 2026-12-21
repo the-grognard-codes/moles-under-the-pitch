@@ -19,8 +19,9 @@ if ($ProbeRoot -and !(Test-Path "$build/ffb-server/src/main/java/com/fumbbl/ffb/
 }
 $id = "storage-gate-$Mode-" + [guid]::NewGuid().ToString('N').Substring(0, 10)
 $out = (New-Item -ItemType Directory -Path ".tools/$id").FullName
+node "$PSScriptRoot/probe/checkout.mjs" $out $Mode $Revision $ProbeRoot
+if ($LASTEXITCODE) { throw 'Capture source verification failed' }
 Write-Host "Storage gate evidence $id"
-"$Revision ($Mode)" | Set-Content "$out/revision"
 $socket = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $socket.Start()
 $port = $socket.LocalEndpoint.Port
