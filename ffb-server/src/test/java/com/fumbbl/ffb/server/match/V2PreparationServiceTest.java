@@ -323,6 +323,57 @@ class V2PreparationServiceTest {
 		MatchDocument decoded = new MatchJson().decode(json.getValue(), expectedNewVersion); assertEquals(document.lifecycle, decoded.lifecycle); assertEquals(document.away == null, decoded.away == null);
 	}
 
+	@Test
+	void preparationRejectsForeignStaleAndMigrationRequiredRowsBeforeWriting() throws Exception {
+		var current = SavedTeamCompatibilityTest.row(3);
+		var legacy = SavedTeamCompatibilityTest.row(2);
+		var rows = new SavedTeamCompatibilityTest.Rows();
+		rows.insert(current);
+		rows.insert(legacy);
+		var catalog = new RosterCatalog();
+		var teams = new SavedTeamService(rows, catalog);
+		Connection db = connection(false);
+		var service = new V2PreparationService(() -> db, teams, catalog, Clock.systemUTC());
+		var request = create("select", current.teamId).set("expectedDocumentVersion", 7);
+		assertEquals("NOT_FOUND", service.handle("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", request).getString("code", null));
+		assertEquals("STALE_TEAM_REVISION", service.handle(current.owner, request.set("expectedDocumentVersion", 6)).getString("code", null));
+		assertEquals("MIGRATION_REQUIRED", service.handle(legacy.owner,
+			create("legacy", legacy.teamId).set("expectedDocumentVersion", 7)).getString("code", null));
+		verify(db, never()).prepareStatement(startsWith("INSERT"));
+		verify(db, never()).commit();
+		assertEquals(List.of(current, legacy), teams.list(current.owner));
+	}
+
+	@Test
+	void historicalTeamFreezesTheSamePrivateFactsAndSurvivesLaterEdits() throws Exception {
+		var original = SavedTeamCompatibilityTest.row(4);
+		var rows = new SavedTeamCompatibilityTest.Rows();
+		rows.insert(original);
+		var catalog = new RosterCatalog();
+		var teams = new SavedTeamService(rows, catalog);
+		Connection db = connection(false);
+		PreparedStatement stored = mock(PreparedStatement.class);
+		when(db.prepareStatement(startsWith("INSERT INTO ffb_prepared_matches"))).thenReturn(stored);
+		when(stored.executeUpdate()).thenReturn(1);
+		var service = new V2PreparationService(() -> db, teams, catalog, Clock.systemUTC());
+		var request = create("create", original.teamId).set("expectedDocumentVersion", 7);
+		var response = service.handle(original.owner, request);
+		assertEquals("ACCEPTED", response.getString("code", null));
+		ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+		verify(stored).setString(eq(3), payload.capture());
+		var json = new MatchJson();
+		String prior = SavedTeamCompatibilityTest.fixture("preparation");
+		assertEquals(prior, json.storageText(json.decode(prior, 1)));
+		var expected = JsonObject.readFrom(prior).get("home");
+		assertEquals(expected, JsonObject.readFrom(payload.getValue()).get("home"));
+		var prepared = json.decode(payload.getValue(), 1);
+		response.get("document").asObject().get("home").asObject().set("teamName", "Presentation only");
+		teams.update(original.owner, original.teamId, 7, namedDraft(catalog));
+		assertEquals("The Moles", teams.load(original.owner, original.teamId).document.draft.teamName);
+		assertEquals(payload.getValue(), json.storageText(prepared));
+		assertEquals(expected, json.encode(json.decode(payload.getValue(), 1)).get("home"));
+	}
+
 	private Connection connection(boolean failThirdWrite) throws Exception {
 		Connection connection = mock(Connection.class); ResultSet empty = mock(ResultSet.class); when(empty.next()).thenReturn(false);
 		AtomicInteger writes = new AtomicInteger();

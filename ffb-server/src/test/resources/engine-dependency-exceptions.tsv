@@ -1102,7 +1102,6 @@
 # ffb-server/src/main/java/com/fumbbl/ffb/server/local/BrowserTeamJson.java
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamDraft
-1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamFormations
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamValidation
 1	BrowserTeamJson/BrowserTeamJson(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	construct	com.fumbbl.ffb.server.team.bb2025.TeamValidation#TeamValidation(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)
 1	BrowserTeamJson/BrowserTeamJson(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
@@ -1111,68 +1110,7 @@
 1	BrowserTeamJson/catalog(java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#ROSTER
 1	BrowserTeamJson/catalog(java.lang.String)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#forRoster(java.lang.String)
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#getLeague()
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#getName()
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#getPositions()
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#getResources()
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#getRosterId()
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#getSkills()
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#getSpecialRule()
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#canCaptain()
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#skillValue(java.lang.String)
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#BUDGET
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#MAX_ELITE
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#MAX_PLAYERS
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#MAX_SECONDARY
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#MIN_PLAYERS
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#PRESET
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#SKILL_POINTS
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#ag
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#av
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#baseSkills
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#cost
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#id
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#ma
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#maximum
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#name
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#pa
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#primary
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#race
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#role
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#secondary
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#st
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Resource#cost
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Resource#maximum
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Resource#name
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.SkillOption#category
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.SkillOption#elite
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.SkillOption#id
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.SkillOption#name
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.SkillOption#selectable
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetId
-8	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Resource
-1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.SkillOption
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations#decode(com.eclipsesource.json.JsonObject)
-2	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	construct	com.fumbbl.ffb.server.team.bb2025.TeamDraft#TeamDraft(int,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.util.List<com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player>,java.util.Map<java.lang.String,java.lang.Integer>,com.fumbbl.ffb.server.team.TeamColors,com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet)
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	construct	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#Player(java.lang.String,int,int,java.lang.String,java.lang.String,java.util.List<java.lang.String>)
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	construct	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#Player(java.lang.String,int,java.lang.String,java.util.List<java.lang.String>)
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	construct	com.fumbbl.ffb.server.team.bb2025.TeamFormations#TeamFormations()
-2	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#FORMAT_VERSION
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	literal argument 1 to com.eclipsesource.json.JsonObject#get(java.lang.String)	catalogVersion
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	literal argument 1 to com.eclipsesource.json.JsonObject#get(java.lang.String)	presetId
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	literal argument 1 to com.eclipsesource.json.JsonObject#get(java.lang.String)	ruleset
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	literal argument 2 to com.fumbbl.ffb.server.local.BrowserTeamJson#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	catalogVersion
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	literal argument 3 to com.fumbbl.ffb.server.local.BrowserTeamJson#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	ruleset
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	literal argument 4 to com.fumbbl.ffb.server.local.BrowserTeamJson#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	catalogVersion
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	literal argument 5 to com.fumbbl.ffb.server.local.BrowserTeamJson#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	presetId
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	literal argument 5 to com.fumbbl.ffb.server.local.BrowserTeamJson#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	ruleset
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	literal argument 7 to com.fumbbl.ffb.server.local.BrowserTeamJson#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	presetId
-5	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
-3	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations
-1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet
+2	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
 1	BrowserTeamJson/evaluate(java.lang.String,com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.team.bb2025.TeamValidation#evaluate(com.fumbbl.ffb.server.team.bb2025.TeamDraft)
 1	BrowserTeamJson/evaluate(java.lang.String,com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation#isValid()
 1	BrowserTeamJson/evaluate(java.lang.String,com.eclipsesource.json.JsonObject)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#BUDGET
@@ -1481,7 +1419,6 @@
 2	Format4Records/publicView	type	com.fumbbl.ffb.server.match.PublicMatchView
 1	Format4Records/view(com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.match.PublicMatchView#recordedFacts(com.eclipsesource.json.JsonObject)
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/FrozenTeam.java
-1	<imports>	import	com.fumbbl.ffb.server.local.BrowserTeamJson
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamDraft
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamFormations
@@ -1529,11 +1466,6 @@
 1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position
 1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
 1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player
-1	FrozenTeam/frozenCatalog(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	call	com.fumbbl.ffb.server.local.BrowserTeamJson#catalog(java.lang.String,java.lang.String)
-1	FrozenTeam/frozenCatalog(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#getRosterId()
-1	FrozenTeam/frozenCatalog(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	construct	com.fumbbl.ffb.server.local.BrowserTeamJson#BrowserTeamJson(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)
-1	FrozenTeam/frozenCatalog(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.local.BrowserTeamJson
-1	FrozenTeam/frozenCatalog(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/FrozenTeamEngineConverter.java
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.SkillDefinitions
 1	FrozenTeamEngineConverter/convert(com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.factory.IFactorySource)	literal member_select	BB2025
@@ -3013,15 +2945,10 @@
 1	SavedTeamDocument/SavedTeamDocument(java.lang.String,java.lang.String,int,com.fumbbl.ffb.server.team.bb2025.TeamDraft,java.lang.String)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
 1	SavedTeamDocument/draft	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
 # ffb-server/src/main/java/com/fumbbl/ffb/server/team/SavedTeamJson.java
-1	<imports>	import	com.fumbbl.ffb.server.local.BrowserTeamJson
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamDraft
-1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamFormations
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamValidation
-1	SavedTeamJson/SavedTeamJson(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	construct	com.fumbbl.ffb.server.local.BrowserTeamJson#BrowserTeamJson(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)
-1	SavedTeamJson/SavedTeamJson(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.local.BrowserTeamJson
 1	SavedTeamJson/SavedTeamJson(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
-1	SavedTeamJson/checkEnvelope(java.lang.String)	call	com.fumbbl.ffb.server.local.BrowserTeamJson#checkEnvelope(java.lang.String)
 1	SavedTeamJson/decode(java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#FORMAT_VERSION
 1	SavedTeamJson/decode(java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#catalogVersion
 1	SavedTeamJson/decode(java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#colors
@@ -3032,9 +2959,8 @@
 1	SavedTeamJson/decode(java.lang.String)	literal argument 5 to com.fumbbl.ffb.server.team.SavedTeamJson#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	ruleset
 1	SavedTeamJson/decode(java.lang.String)	literal argument 6 to com.fumbbl.ffb.server.team.SavedTeamJson#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	catalogVersion
 2	SavedTeamJson/decode(java.lang.String)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
-1	SavedTeamJson/draft(com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.local.BrowserTeamJson#decodeDraft(com.eclipsesource.json.JsonObject)
 1	SavedTeamJson/draft(com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
-1	SavedTeamJson/drafts	type	com.fumbbl.ffb.server.local.BrowserTeamJson
+1	SavedTeamJson/drafts	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
 1	SavedTeamJson/encode(com.fumbbl.ffb.server.team.SavedTeamDocument)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#FORMAT_VERSION
 1	SavedTeamJson/encode(com.fumbbl.ffb.server.team.SavedTeamDocument)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#catalogVersion
 1	SavedTeamJson/encode(com.fumbbl.ffb.server.team.SavedTeamDocument)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#colors
@@ -3043,33 +2969,7 @@
 1	SavedTeamJson/encode(com.fumbbl.ffb.server.team.SavedTeamDocument)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	catalogVersion
 1	SavedTeamJson/encode(com.fumbbl.ffb.server.team.SavedTeamDocument)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
 1	SavedTeamJson/encode(com.fumbbl.ffb.server.team.SavedTeamDocument)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	call	com.fumbbl.ffb.server.team.bb2025.TeamDraft#effectiveFormations()
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations#encode(com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet)
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	construct	com.fumbbl.ffb.server.team.bb2025.TeamFormations#TeamFormations()
-3	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#FORMAT_VERSION
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#captainId
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#catalogVersion
-2	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#colors
-4	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#draftVersion
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#formations
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#players
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#presetId
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#resources
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#rosterId
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#ruleset
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#teamName
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#id
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#jerseyNumber
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#playerName
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#positionId
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#skillIds
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#slot
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	catalogVersion
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetId
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
-4	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player
-1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations
+1	SavedTeamJson/encodeDraft(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
 1	SavedTeamJson/evaluation(com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation)	call	com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation#isValid()
 1	SavedTeamJson/evaluation(com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#BUDGET
 1	SavedTeamJson/evaluation(com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation)	field	com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation#messages
@@ -3081,7 +2981,6 @@
 1	SavedTeamJson/evaluation(com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	SavedTeamJson/evaluation(com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation)	type	com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation
 1	SavedTeamJson/evaluation(com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation)	type	com.fumbbl.ffb.server.team.bb2025.TeamValidation.Message
-1	SavedTeamJson/fields(com.eclipsesource.json.JsonObject,java.lang.String...)	call	com.fumbbl.ffb.server.local.BrowserTeamJson#fields(com.eclipsesource.json.JsonObject,java.lang.String...)
 # ffb-server/src/main/java/com/fumbbl/ffb/server/team/SavedTeamService.java
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamDraft
@@ -3135,6 +3034,10 @@
 2	SavedTeamService/versionStatus(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#catalogVersion
 1	SavedTeamService/versionStatus(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	SavedTeamService/versionStatus(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
+# ffb-server/src/main/java/com/fumbbl/ffb/server/team/bb2025/FrozenCatalogJson.java
+1	FrozenCatalogJson/encode(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	catalogVersion
+1	FrozenCatalogJson/encode(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
+1	FrozenCatalogJson/facts(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetId
 # ffb-server/src/main/java/com/fumbbl/ffb/server/team/bb2025/RosterCatalog.java
 1	RosterCatalog/HUMAN_SKILLS_VERSION	literal variable	bb2025-human-2026-09-25.1
 1	RosterCatalog/LEGACY_VERSION	literal variable	bb2025-human-2026-09-08.1
@@ -3142,6 +3045,19 @@
 1	RosterCatalog/PREVIOUS_VERSION	literal variable	bb2025-human-2026-09-24.1
 1	RosterCatalog/RULESET	literal variable	BB2025
 1	RosterCatalog/VERSION	literal variable	bb2025-exhibition-2026-09-25.1
+# ffb-server/src/main/java/com/fumbbl/ffb/server/team/bb2025/TeamDraftJson.java
+1	TeamDraftJson/decode(com.eclipsesource.json.JsonObject)	literal argument 1 to com.eclipsesource.json.JsonObject#get(java.lang.String)	catalogVersion
+1	TeamDraftJson/decode(com.eclipsesource.json.JsonObject)	literal argument 1 to com.eclipsesource.json.JsonObject#get(java.lang.String)	presetId
+1	TeamDraftJson/decode(com.eclipsesource.json.JsonObject)	literal argument 1 to com.eclipsesource.json.JsonObject#get(java.lang.String)	ruleset
+1	TeamDraftJson/decode(com.eclipsesource.json.JsonObject)	literal argument 2 to com.fumbbl.ffb.server.team.TeamJsonInput#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	catalogVersion
+1	TeamDraftJson/decode(com.eclipsesource.json.JsonObject)	literal argument 3 to com.fumbbl.ffb.server.team.TeamJsonInput#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	ruleset
+1	TeamDraftJson/decode(com.eclipsesource.json.JsonObject)	literal argument 4 to com.fumbbl.ffb.server.team.TeamJsonInput#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	catalogVersion
+1	TeamDraftJson/decode(com.eclipsesource.json.JsonObject)	literal argument 5 to com.fumbbl.ffb.server.team.TeamJsonInput#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	presetId
+1	TeamDraftJson/decode(com.eclipsesource.json.JsonObject)	literal argument 5 to com.fumbbl.ffb.server.team.TeamJsonInput#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	ruleset
+1	TeamDraftJson/decode(com.eclipsesource.json.JsonObject)	literal argument 7 to com.fumbbl.ffb.server.team.TeamJsonInput#fields(com.eclipsesource.json.JsonObject,java.lang.String...)	presetId
+1	TeamDraftJson/encode(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	catalogVersion
+1	TeamDraftJson/encode(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetId
+1	TeamDraftJson/encode(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
 # ffb-server/src/main/java/com/fumbbl/ffb/server/team/bb2025/TeamValidation.java
 1	TeamValidation/evaluate(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	literal argument 2 to com.fumbbl.ffb.server.team.bb2025.TeamValidation#add(java.util.List<com.fumbbl.ffb.server.team.bb2025.TeamValidation.Message>,java.lang.String,java.lang.String,java.lang.String)	CATALOG_VERSION
 1	TeamValidation/evaluate(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	literal argument 2 to com.fumbbl.ffb.server.team.bb2025.TeamValidation#add(java.util.List<com.fumbbl.ffb.server.team.bb2025.TeamValidation.Message>,java.lang.String,java.lang.String,java.lang.String)	RULESET

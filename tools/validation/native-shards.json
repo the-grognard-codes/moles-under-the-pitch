@@ -87,6 +87,7 @@
       "com.fumbbl.ffb.server.match.RerollChoiceProgressTest",
       "com.fumbbl.ffb.server.match.SetupApplicationSkillUsePreferencesTest",
       "com.fumbbl.ffb.server.match.SetupPersistenceLoggingTest",
+      "com.fumbbl.ffb.server.match.SavedTeamCompatibilityTest",
       "com.fumbbl.ffb.server.match.ThreatPresentationTest",
       "com.fumbbl.ffb.server.match.V2PreparationServiceTest",
       "com.fumbbl.ffb.server.skilluse.SkillUsePreferencesTest",
