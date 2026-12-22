@@ -133,7 +133,7 @@ on both the PR and base. Its malformed-input checks passed on direct invocation.
 | Investigation | Owner | Evidence needed |
 | --- | --- | --- |
 | [#817](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/817) Quiet WSL2 reference traces | Storage and live-sync maintainers | Pair untouched gates with separate traces. Compare G1 remark overlap for both coaches, three spectators and both shared intervals on slow and typical moves. Check queue wait, scheduling, frame sizes and write callbacks. |
-| [#818](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/818) Windows storage-gate anomalies | Storage and recovery maintainers | Reproduce the full-time `PERSISTENCE_FAILED` watch and the early move 6 deferred reload independently. Trace authorization, publication retries and recipient recovery before deciding whether they share a cause. |
+| [#818](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/818) Windows storage-gate anomalies and [#857](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/857) capture | Storage and live-sync maintainers | [Controlled cases](windows-storage-recovery-outcome.md) distinguish the full-time WATCH failure, a post-commit receipt and a delayed notice. Use the [no-delay procedure](windows-storage-recovery.md#repeat-the-capture) for spontaneous attribution. The historical causes remain unknown. |
 
 ## Other proposed follow-up issues
 

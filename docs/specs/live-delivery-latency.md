@@ -82,6 +82,8 @@ No other builds or suites from this investigation ran alongside the gates. Host-
 
 **Exclusions.** A first instrumented attempt failed on a watch during full-time repetitions (`PERSISTENCE_FAILED`, 106.45 ms local authorization, zero live time). It contributes no samples to the aggregates. A subsequent uninstrumented base rerun finished in 148 s with 887 revisions but needed a deferred reload on early move 6. Its unchanged gate said HOLD. Its four raw groups in table order were 438 / 2.80 / 8.36 / 18.84 / 37, 14 / 2.54 / 4.98 / 4.98 / 0, 421 / 2.12 / 5.40 / 6.98 / 8 and 13 / 2.64 / 3.98 / 3.98 / 0. Including this run would give four live holds in seven stock attempts. It cannot establish uninterrupted five-recipient performance.
 
+See [#818 and #857](windows-storage-recovery.md#historical-evidence) for the independent Windows watch and recovery investigations, the limits of the 887-revision evidence and the [capture procedure](windows-storage-recovery.md#repeat-the-capture).
+
 ### Worker and queue
 
 Each pair compares the actual move at the median delivery rank with the slowest move of the same run, half and type. All columns after revision are milliseconds. Handling includes other work. The last two columns are descriptive, overlapping spans.
