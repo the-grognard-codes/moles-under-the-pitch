@@ -192,7 +192,7 @@ public final class SetupApplication {
 					installCompact(id, staged);
 					release(id);
 				} else try (var reserved = compactStore.reserve()) {
-					requireWorkerTime();
+					requireWorkerTime(true);
 					SetupSession seed = new SetupSession(server, document, engineId--, true, true);
 					seed.startSaveResumeRetention(clock.millis());
 					commitCompact(id, seed, null);
@@ -207,8 +207,10 @@ public final class SetupApplication {
 		}
 	}
 
-	private void requireWorkerTime() {
+	private void requireWorkerTime(boolean needsWrite) throws SQLException {
 		if (WorkerTask.expired()) throw new MatchService.Failure("PERSISTENCE_FAILED");
+		// Earlier reads may have consumed the allowance for opening a write transaction.
+		if (needsWrite) storageAdmission.requireAvailable();
 	}
 
 	private void commitCompact(String id, SetupSession session, CompactMatchStore.Receipt receipt) throws SQLException {
@@ -327,7 +329,7 @@ public final class SetupApplication {
 			if (request.get("computerDecision") != null) session.validateComputerDecision(request);
 			JsonObject reply;
 			try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.SESSION_APPLY)) {
-				requireWorkerTime();
+				requireWorkerTime(!staged);
 				reply = save ? session.saveResume(role, request, now) : session.apply(role, request, now);
 			}
 			if (staged) return stagedOutcome(session, reply);
@@ -374,13 +376,12 @@ public final class SetupApplication {
 		if (!"concede".equals(operation)) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
 		if (state.playableUntil() <= now) throw new MatchService.Failure("MATCH_ABANDONED");
 		if (state.revision() != request.getInt("expectedRevision", -1)) throw new MatchService.Failure("STALE_REVISION");
-		storageAdmission.requireAvailable();
 		try (var reservation = compactStore.reserve()) {
-			requireWorkerTime();
+			requireWorkerTime(true);
 			var capture = retained.close(role, request, now);
 			var receipt = new CompactMatchStore.Receipt(actor, key, fingerprint, capture.revision(), "ACCEPTED", null);
 			try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.CHECKPOINT)) {
-				requireWorkerTime();
+				requireWorkerTime(true);
 				var result = compactStore.concedeRetained(id, state, retained, capture, receipt, watermark, bytes -> {
 					WorkerTask.timing().soakSnapshot(bytes);
 					admitResident(id, memoryBudget.snapshotResident(bytes));
@@ -436,7 +437,7 @@ public final class SetupApplication {
 
 	private CompactMaintenance maintainCompact(String id, SetupSession session, long now, boolean playerCommand) throws SQLException {
 		if (playerCommand || session.reactiveDecisionDue(now)) refreshSkillUsePreferences(id, session);
-		requireWorkerTime();
+		requireWorkerTime(compactMaintenanceDue(id, session, now));
 		boolean proposal = session.expireSaveResumeProposal(now);
 		boolean abandoned = session.abandonIfInactive(now);
 		boolean reaction = !abandoned && session.reactiveDecisionDue(now) && session.expireReactiveDecision(now);

@@ -8,7 +8,7 @@ if (!$DockerExe) {
     else { $DockerExe = Join-Path $env:LOCALAPPDATA 'Programs/DockerDesktop/resources/bin/docker.exe' }
 }
 if (!(Test-Path -LiteralPath $DockerExe)) { throw 'Supply -DockerExe pointing to the local Docker CLI.' }
-foreach ($directory in @('ffb-server/target/classes', 'ffb-server/target/test-classes', 'ffb-common/target/classes')) {
+foreach ($directory in @('ffb-server/target/classes', 'ffb-server/target/test-classes', 'ffb-common/target/classes', 'ffb-match-worker/target/classes')) {
     if (!(Test-Path (Join-Path $repository $directory))) { throw 'Run the focused target-build Java tests first.' }
 }
 $runId = 'r3d-native-' + [Guid]::NewGuid().ToString('N')

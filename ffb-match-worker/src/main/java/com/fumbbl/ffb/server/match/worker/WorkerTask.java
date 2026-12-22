@@ -2,7 +2,10 @@ package com.fumbbl.ffb.server.match.worker;
 
 import java.util.function.LongSupplier;
 
-/** Synchronous worker scope. Nested adapters may attach diagnostics but cannot replace the deadline. */
+/**
+ * Synchronous worker scope. Nested adapters may attach diagnostics but cannot replace the deadline.
+ * Access is static because the executing thread owns the scope and all callers share it.
+ */
 public final class WorkerTask {
 	private static final ThreadLocal<WorkerTask> CURRENT = new ThreadLocal<>();
 	private final WorkerDeadline deadline;

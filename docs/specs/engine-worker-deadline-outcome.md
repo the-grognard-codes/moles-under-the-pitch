@@ -122,6 +122,46 @@ The optional preview-copy workload failed on both revisions at
 `BogrukEngineFixture.recordedDecision` line 163, selecting index zero
 from an empty array before taking measurements.
 
+## [PR #863](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/863) review follow-up
+
+The revision based on `64c65bb4f3c7802d5c0987a8684a83d50a438324` rechecks
+storage admission after reads and before native work that needs a write.
+The live admission check uses the existing JDBC reserve. Staged placements
+still only need worker time at apply. The post-execution expiry check and
+uncertain-commit handling are unchanged.
+
+`CompactResidentAdmissionTest` advances the clock to 1,850 ms at apply.
+With the real JDBC admission check and an in-memory store, the command was
+refused without publication, a write or a cold reload. A fresh task retried
+the same command and advanced the revision once. The same test against
+the original PR's `SetupApplication` reached the in-memory write and
+returned `ACCEPTED`. All 99 focused tests passed, including the compiler
+boundary, worker queue and Chromium viewer expiry.
+The revised build also replayed the synthetic checkpoint from `7ef06d0f6`
+at the same event, revision and draw with the results above.
+
+The [Linux proxy fixture](../../deployment/game-service/proxy/README.md#integrated-linux-transport-check)
+now overlays the worker classes alongside server, test and common classes.
+On Windows, a direct Jetty check used the documented class directories and
+Maven dependencies without project JARs. Omitting the worker directory
+reproduced `NoClassDefFoundError` for `WorkerTiming`. With the directory
+present, the fixture reached `PROXY_FIXTURE_READY` and passed nine WebSocket
+checks including authentication, browse, membership denial and reconnect.
+The base passed the same checks with its original directories. Repeating
+all three cases with the base distribution's JAR and libraries produced
+the same results. **The Linux image, nginx TLS and reload remain
+unverified** because Docker daemon access was denied.
+
+The clean install passed with 1,240 tests run and 13 conditional skips.
+All four native shard inventories matched the Surefire reports. The clean
+build's 200 resident loads measured p99 of 0.8144 ms and a maximum of
+1.5374 ms. This is an in-memory observation on the Windows worker. The
+20 replay integration checks, 680 browser-client tests, 13 site tests,
+13 hosted suites, 76 interaction suites and static delivery checks passed.
+The optional preview and computer-player failures above reproduced on
+the base and candidate. Windows also denied MSYS startup and link creation
+in seven tooling tests on both revisions.
+
 ## Performance gate
 
 **Reference desktop comparisons are outstanding.** The worker also lacks

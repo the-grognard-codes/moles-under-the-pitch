@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.db.JdbcRequestConnections;
 import com.fumbbl.ffb.server.local.BrowserMatchTransport;
 import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
 import com.fumbbl.ffb.server.match.worker.WorkerTask;
@@ -79,6 +80,37 @@ class CompactResidentAdmissionTest {
         long p99 = samples[99 * samples.length / 100 - 1];
         System.out.printf("RESIDENT_LOAD samples=%d p99Nanos=%d maxNanos=%d%n", samples.length, p99, samples[samples.length - 1]);
         assertTrue(p99 <= TimeUnit.MILLISECONDS.toNanos(100));
+    }
+
+    @Test void reachingTheJdbcReserveBeforeApplyKeepsTheUnchangedSessionResident() throws Exception {
+        String id = resident(5);
+        var initial = storage.row(id);
+        var command = request(id, "concede");
+        var nanos = new AtomicLong();
+        WorkerTiming timing = new WorkerTiming() {
+            @Override public Scope span(Phase phase) {
+                if (phase == Phase.SESSION_APPLY) nanos.set(1_850_000_000L);
+                return EMPTY;
+            }
+        };
+        try (var db = new JdbcRequestConnections("jdbc:mariadb://127.0.0.1:1/synthetic"
+                + "?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1",
+                "synthetic", "synthetic")) {
+            app.configureStorageAdmission(db::requireAvailable);
+            try (var task = WorkerTask.enter(nanos::get, 0, timing)) {
+                var result = app.handleWithOutcome("home", command);
+                assertEquals("PERSISTENCE_FAILED", result.response().getString("code", null));
+                assertFalse(result.publish());
+                assertEquals(initial, storage.row(id));
+                assertEquals(1, metric("residentSessions"));
+            }
+            try (var next = WorkerTask.enter(nanos::get, nanos.get(), WorkerTiming.NONE)) {
+                assertResident(id);
+                assertTrue(app.handleWithOutcome("home", command).publish());
+                assertEquals(initial.revision() + 1, storage.row(id).revision());
+            }
+            assertEquals(0, db.connectionAttempts());
+        }
     }
 
     @Test void expiryAfterNativeApplyDiscardsTheCandidateAndAllowsOneDurableRetry() throws Exception {

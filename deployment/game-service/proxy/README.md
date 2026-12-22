@@ -177,7 +177,7 @@ After compiling the focused Java tests, build a separate local validation image
 from the repository root (substitute the local Docker executable if necessary):
 
 ```powershell
-docker build --file deployment/game-service/proxy/Dockerfile.test --build-context serverclasses=./ffb-server/target/classes --build-context testclasses=./ffb-server/target/test-classes --build-context commonclasses=./ffb-common/target/classes --tag ffb-r3d-proxy-test:20260919 deployment/game-service/proxy
+docker build --file deployment/game-service/proxy/Dockerfile.test --build-context serverclasses=./ffb-server/target/classes --build-context testclasses=./ffb-server/target/test-classes --build-context commonclasses=./ffb-common/target/classes --build-context workerclasses=./ffb-match-worker/target/classes --tag ffb-r3d-proxy-test:20260919 deployment/game-service/proxy
 powershell -ExecutionPolicy Bypass -File deployment/game-service/proxy/test-linux.ps1
 ```
 
