@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { pauseBrowserClock } from './browser-test-clock.mjs';
 import { createServer } from './browser-test-server.mjs';
 import { DICE_GROUP_INTERVAL_MS } from '../src/presentation-timing.ts';
 
@@ -115,7 +116,7 @@ try {
 
   // A roll follows its preceding square and finishes before the next square.
   await reset();
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+  await pauseBrowserClock(page);
   const movingRoll = record(1, [8, 9]);
   movingRoll.native.splice(1, 0, { blockContext: null }, { reportList: { reports: [pickup] } });
   await publish({ view: state(1, 9), records: [record(0), movingRoll] });

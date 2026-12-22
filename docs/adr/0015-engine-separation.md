@@ -55,7 +55,9 @@ no new threshold. Calibrate the phase measurements on the common revision.
 The [#813 investigation](../specs/live-delivery-latency.md) reproduced the
 delivery breach in one of three quiet WSL2 runs. [#817](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/817)
 tracks pause timing and [#818](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/818)
-tracks Windows watch and recovery failures. Either blocks stage 0 only if
+tracks Windows watch and recovery failures, with [#857](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/857)
+covering [diagnostic captures and recipient attribution](../specs/windows-storage-recovery.md).
+Either investigation blocks stage 0 only if
 it prevents a reliable baseline. The desktop must meet the accepted budgets
 before production restructuring, even if both investigations close.
 
