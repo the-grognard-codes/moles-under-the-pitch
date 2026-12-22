@@ -91,14 +91,24 @@ final class BogrukEngineFixture implements AutoCloseable {
 
 	private BogrukEngineFixture(String homeRoster, String awayRoster, long seed, String id, String teamPrefix,
 		boolean simulation, Mode mode, String opponentId) throws Exception {
+		this(homeRoster, awayRoster, seed, id, teamPrefix, simulation, mode, opponentId, null);
+	}
+
+	static BogrukEngineFixture fuzz(long seed, JsonObject squads) throws Exception {
+		return new BogrukEngineFixture("human", "orc", seed, "00000000-0000-0000-0000-000000000021",
+			DEFAULT_TEAM_PREFIX, true, Mode.MOCKED, ComputerOpponentService.BOGRUK_ID, squads);
+	}
+
+	private BogrukEngineFixture(String homeRoster, String awayRoster, long seed, String id, String teamPrefix,
+		boolean simulation, Mode mode, String opponentId, JsonObject squads) throws Exception {
 		this.simulation = simulation;
 		server = mock(FantasyFootballServer.class, simulation ? withSettings().stubOnly() : withSettings());
 		debugLog = mock(DebugLog.class, simulation ? withSettings().stubOnly() : withSettings());
 		communication = mode.realCommunication() ? new ServerCommunication(server)
 			: mock(ServerCommunication.class, simulation ? withSettings().stubOnly() : withSettings());
 		ComputerOpponentService computers = new ComputerOpponentService(null);
-		FrozenTeam home = frozen(homeRoster, "home", "00000000-0000-0000-0000-000000000011", teamPrefix);
-		FrozenTeam away = frozen(awayRoster, "away", "00000000-0000-0000-0000-000000000012", teamPrefix)
+		FrozenTeam home = frozen(homeRoster, "home", "00000000-0000-0000-0000-000000000011", teamPrefix, squads);
+		FrozenTeam away = frozen(awayRoster, "away", "00000000-0000-0000-0000-000000000012", teamPrefix, squads)
 			.copyForMatch(computers.cloneTeamId(id, opponentId), "away", computers.teamName(opponentId));
 		Map<String, MatchDocument.Request> history = new LinkedHashMap<>();
 		history.put("home\ncreate", new MatchDocument.Request("create|" + home.sourceTeamId + "|1|away"));
@@ -319,9 +329,20 @@ final class BogrukEngineFixture implements AutoCloseable {
 		return response.set("version", 2);
 	}
 
-	private FrozenTeam frozen(String roster, String role, String id, String teamPrefix) {
-		RosterCatalog catalog = new RosterCatalog(roster.toLowerCase(java.util.Locale.ROOT));
-		List<String> positions = "orc".equals(catalog.getRosterId())
+	private static List<TeamDraft.Player> fuzzPlayers(JsonArray squad) {
+		List<TeamDraft.Player> players = new ArrayList<>();
+		for (JsonValue value : squad) {
+			int slot = players.size() + 1;
+			JsonObject player = value.asObject();
+			String skill = player.getString("skill", null);
+			players.add(new TeamDraft.Player("player" + slot, slot, slot, "Player " + slot,
+				player.getString("position", null), skill == null ? List.of() : List.of(skill)));
+		}
+		return players;
+	}
+
+	private List<TeamDraft.Player> fixedPlayers(String roster) {
+		List<String> positions = "orc".equals(roster)
 			? java.util.Arrays.asList("orc-lineman", "orc-lineman", "orc-lineman", "orc-lineman", "orc-lineman",
 				"orc-blitzer", "orc-blitzer", "big-un-blocker", "big-un-blocker", "troll", "orc-thrower")
 			: java.util.Arrays.asList("lineman", "lineman", "lineman", "lineman", "catcher", "catcher",
@@ -329,13 +350,33 @@ final class BogrukEngineFixture implements AutoCloseable {
 		List<TeamDraft.Player> players = new ArrayList<>();
 		for (int slot = 1; slot <= positions.size(); slot++) players.add(new TeamDraft.Player("player" + slot, slot, slot,
 			"Player " + slot, positions.get(slot - 1), Collections.emptyList()));
+		return players;
+	}
+
+	private FrozenTeam frozen(String roster, String role, String id, String teamPrefix, JsonObject squads) {
+		RosterCatalog catalog = new RosterCatalog(roster.toLowerCase(java.util.Locale.ROOT));
+		List<TeamDraft.Player> players = squads == null ? fixedPlayers(catalog.getRosterId())
+			: fuzzPlayers(squads.get(role).asArray());
+		TeamDraft draft = draft(catalog, teamPrefix + role, players);
+		TeamValidation.Evaluation result = validate(catalog, draft);
+		return new FrozenTeam(id, 1, role, draft, result.total, result.skillPoints, catalog);
+	}
+
+	static void validateSquad(RosterCatalog catalog, String role, JsonArray squad) {
+		validate(catalog, draft(catalog, DEFAULT_TEAM_PREFIX + role, fuzzPlayers(squad)));
+	}
+
+	private static TeamDraft draft(RosterCatalog catalog, String name, List<TeamDraft.Player> players) {
 		Map<String, Integer> resources = new LinkedHashMap<>();
 		for (String resource : catalog.getResources().keySet()) resources.put(resource, 0);
 		resources.put("rerolls", 2);
-		TeamDraft draft = new TeamDraft(TeamDraft.FORMAT_VERSION, teamPrefix + role, RosterCatalog.VERSION,
+		return new TeamDraft(TeamDraft.FORMAT_VERSION, name, RosterCatalog.VERSION,
 			"BB2025", catalog.getRosterId(), RosterCatalog.PRESET, "player1", players, resources);
+	}
+
+	private static TeamValidation.Evaluation validate(RosterCatalog catalog, TeamDraft draft) {
 		TeamValidation.Evaluation result = new TeamValidation(catalog).evaluate(draft);
 		if (!result.isValid()) throw new IllegalArgumentException("Invalid acceptance roster");
-		return new FrozenTeam(id, 1, role, draft, result.total, result.skillPoints, catalog);
+		return result;
 	}
 }

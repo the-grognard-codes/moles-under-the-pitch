@@ -101,3 +101,40 @@ are not automatically deleted.
 See [runtime compatibility](../containers/local/runtime-compatibility.md) before
 retiring old processes or handling stored matches. Build success alone does not
 establish recovery or deployment acceptance.
+
+## BB2025 engine fuzzing
+
+From the repository root, prepare the test host with `./computer-player/training/prepare.ps1`
+on Windows or `sh computer-player/training/prepare.sh` on Linux after bootstrap.
+Use Node 26, Git and the pinned JDK on PATH. Once prepared, matches need no network,
+database or credentials.
+
+```sh
+node --test tools/test/fuzz*.test.mjs
+node tools/validation/fuzz.mjs --matches 4 --seed 1
+node tools/validation/fuzz.mjs --workers 2 --time-budget-seconds 600 --out .tools/fuzz-nightly
+node tools/validation/fuzz.mjs --matches 1 --seed 10
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--matches` | 1, or until the time budget expires | Maximum starts |
+| `--seed` | Random, printed at startup | First unsigned 32-bit seed. Subsequent matches increment it by one |
+| `--workers` | 1 | Independent JVMs with one active match and a 512 MiB heap each |
+| `--time-budget-seconds` | Unlimited | Stop the batch, counting unfinished matches as interrupted |
+| `--max-decisions` | 4000 | Fail a match still playing after this many requests |
+| `--match-timeout-ms` | 120000 | Wall time per match including host startup |
+| `--out` | `.tools/fuzz/` | Failure JSON directory. Repeating a failing seed replaces its file |
+
+Both coaches sample the entire offered menu. An available exit gets an extra 16% chance,
+then priority after 30 decisions in the period. A separate random stream builds each
+pair of Human and Orc squads. The host validates both, pins the opening and play dice,
+and advances a synthetic clock per command. Duplicate and restore probes wait for a
+committed revision because staged edits have no durable receipt.
+
+A failed match sets exit status 1. The batch continues with a fresh host. Use the
+printed replay command on the same prepared build and compare decision hashes.
+The JSON includes the synthetic squads, ordered requests, build identity, failure
+code, message and stack. Machine timeouts and process exits may depend on local load.
+The [initial run and issue draft](../docs/specs/engine-fuzz-testing-outcome.md)
+explain why a larger batch can return nonzero even when the smoke seeds pass.
