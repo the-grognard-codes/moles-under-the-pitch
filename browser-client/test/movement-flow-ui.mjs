@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { pauseBrowserClock } from './browser-test-clock.mjs';
 import { createServer } from './browser-test-server.mjs';
 import { PITCH_DICE_ROLL_MS } from '../src/presentation-timing.ts';
 import { squarePosition } from './projected-pitch-helper.mjs';
@@ -368,7 +369,7 @@ try {
   });
   // Hold the short native response window independently of browser-command latency.
   await blitz.page.clock.install();
-  await blitz.page.clock.pauseAt(await blitz.page.evaluate(() => Date.now() + 100));
+  await pauseBrowserClock(blitz.page);
   await blitz.confirmed.click();
   await blitz.page.locator('.block-die.awaiting').first().waitFor();
   assert.equal(await blitz.page.locator('.block-die.awaiting').count(), 3, 'Pending confirmation keeps the proposed dice visible');

@@ -3,6 +3,7 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { pauseBrowserClock } from './browser-test-clock.mjs';
 import { createServer } from './browser-test-server.mjs';
 import { setCameraAngle } from './camera-controls.mjs';
 import { DICE_GROUP_INTERVAL_MS, PITCH_DICE_ROLL_MS } from '../src/presentation-timing.ts';
@@ -33,7 +34,7 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 await page.clock.install();
 await page.emulateMedia({ reducedMotion: 'no-preference' });
 const errors = []; page.on('pageerror', error => errors.push(error.message));
-const evidence = resolve(process.env.CADENCE_EVIDENCE ?? '../.tools/cadence-evidence');
+const evidence = resolve(process.env.CADENCE_EVIDENCE ?? fileURLToPath(new URL('../../.tools/cadence-evidence/', import.meta.url)));
 mkdirSync(evidence, { recursive: true });
 const publish = input => page.evaluate(input => window.publishPlayback(input), { enabled: true, mode: 'live', ...input });
 const output = () => page.locator('#playback-state').evaluate(out => ({ x: Number(out.dataset.x),
@@ -188,7 +189,7 @@ try {
     '<style>html,body{margin:0;background:#101c2b}</style><div id="app"></div><script type="module" src="/test/playback-ui-harness.tsx"></script>' }));
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/cadence-test`);
   await at(7, false);
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+  await pauseBrowserClock(page);
 
   // A growing queue and a dependent prompt cannot change square speed. Both
   // coaches and spectators consume the same presentation without a barrier.
@@ -353,7 +354,7 @@ try {
     '<div id="app"></div><script type="module" src="/test/cadence-hosted-harness.tsx"></script>' }));
   await hosted.goto(`http://127.0.0.1:${server.httpServer.address().port}/cadence-hosted`);
   await hosted.getByLabel('Live match pitch').waitFor();
-  await hosted.clock.pauseAt(await hosted.evaluate(() => Date.now() + 100));
+  await pauseBrowserClock(hosted);
   const pickup = JSON.parse(readFileSync(new URL('./fixtures/adr0003-dice.json', import.meta.url), 'utf8'))[0].reports[0];
   const failed = { ...state(1, 8), actions: [
     { id: 'decline', kind: 'reroll', actor: 'home', label: 'Do not re-roll Pick Up', sourcePlayerId: 'home1', target: null },
