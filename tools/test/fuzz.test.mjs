@@ -74,6 +74,22 @@ test('distinguish rejected offers, stalls, empty offers, caps, emergency guard a
   assert.equal((await simulate(() => { throw Object.assign(Error(), { code: 'timeout' }); })).failureCode, 'timeout');
 });
 
+test('exit waits for the remaining fatal diagnostic before recording the failure', async () => {
+  const engine = {
+    command() {
+      this.closed = new Promise(resolve => setImmediate(() => {
+        this.fatalTrace = 'Exception in thread "main" java.lang.AssertionError: late\n\tat example.Engine.run(Engine.java:1)';
+        resolve();
+      }));
+      throw Error('Engine exited 1: private diagnostics');
+    },
+  };
+  const result = await play(engine, 0, options([]), {}, Infinity);
+  assert.equal(result.failureCode, 'jvm_exit');
+  assert.equal(result.message, 'Exception in thread "main" java.lang.AssertionError: late');
+  assert.equal(result.stack, engine.fatalTrace);
+});
+
 test('duplicate and restore probes detect revision changes', async () => {
   for (const broken of ['duplicate', 'restore']) {
     const result = await simulate(({ operation }, n) => {

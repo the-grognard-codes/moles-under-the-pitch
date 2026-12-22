@@ -51,9 +51,10 @@ export async function play(engine, seed, config, coverage, deadline) {
       if (error.code === 'emergency_guard') throw error;
       if (error.code === 'timeout' && deadline - now <= remaining) fail('budget', 'Run budget exhausted');
       if (error.code === 'timeout') fail('timeout', error.message, error.stack);
-      // JVM diagnostics may echo environment variables. Keep exception frames only.
-      const frames = engine.diagnostic.split('\n').filter(line => /^\s*at [\w.$/]+\(/.test(line));
-      fail('jvm_exit', error.message.split(':')[0], frames.length ? frames.join('\n') : undefined);
+      // The exit event can precede the last stderr data. Never copy raw environment diagnostics.
+      await engine.closed;
+      const trace = engine.fatalTrace;
+      fail('jvm_exit', trace?.split('\n', 1)[0] ?? error.message.split(':')[0], trace);
     }
   };
   function accepted(response) {

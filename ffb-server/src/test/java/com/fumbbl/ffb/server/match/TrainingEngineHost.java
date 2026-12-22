@@ -9,6 +9,7 @@ import java.io.StringWriter;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryUsage;
 import java.nio.charset.StandardCharsets;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -95,13 +96,7 @@ public final class TrainingEngineHost {
 				} catch (Exception failure) {
 					closeMatch(matchId);
 					failure.printStackTrace(System.err);
-					response = new JsonObject().add("code", "HARNESS_FAILURE").add("error", failure.toString());
-					if (fuzz) {
-						if (failure instanceof MatchService.Failure rejection) response.set("code", rejection.code);
-						StringWriter trace = new StringWriter();
-						failure.printStackTrace(new PrintWriter(trace));
-						response.add("stack", trace.toString());
-					}
+					response = failureResponse(failure, fuzz);
 				}
 				MemoryUsage heap = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
 				response.add("trainingResources", new JsonObject().add("heapUsedMiB", heap.getUsed() / 1048576.0)
@@ -112,6 +107,20 @@ public final class TrainingEngineHost {
 			for (BogrukEngineFixture fixture : matches.values()) fixture.close();
 			matches.clear();
 		}
+	}
+
+	static JsonObject failureResponse(Exception failure, boolean fuzz) {
+		if (!fuzz) return new JsonObject().add("code", "HARNESS_FAILURE").add("error", failure.toString());
+
+		// SetupSession wraps engine crashes in SESSION_UNAVAILABLE. Only bare failures are rejections.
+		String code = failure instanceof MatchService.Failure rejection && failure.getCause() == null
+			? rejection.code : "HARNESS_FAILURE";
+		Throwable root = failure;
+		var seen = new IdentityHashMap<Throwable, Boolean>();
+		while (root.getCause() != null && seen.put(root, true) == null) root = root.getCause();
+		StringWriter trace = new StringWriter();
+		root.printStackTrace(new PrintWriter(trace));
+		return new JsonObject().add("code", code).add("error", root.toString()).add("stack", trace.toString());
 	}
 
 	private void closeMatch(String matchId) {

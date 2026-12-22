@@ -132,9 +132,18 @@ pair of Human and Orc squads. The host validates both, pins the opening and play
 and advances a synthetic clock per command. Duplicate and restore probes wait for a
 committed revision because staged edits have no durable receipt.
 
+The generator deliberately keeps the original seed mapping so the recorded failures
+remain replayable. Its pools omit Ogres and Trolls, so this batch cannot exercise
+Throw Team-mate or Big Guy traits. The turn check follows #860 strictly. When
+investigating a `turn` failure, check for a late kick-off Time-out, which can
+legally move both counters back one turn.
+
 A failed match sets exit status 1. The batch continues with a fresh host. Use the
 printed replay command on the same prepared build and compare decision hashes.
 The JSON includes the synthetic squads, ordered requests, build identity, failure
-code, message and stack. Machine timeouts and process exits may depend on local load.
+code, message and stack. Wrapped engine failures use the root cause's message and
+first frame. For uncaught Java errors the fuzzer keeps up to 65,536 characters of exception
+text starting at the header. A killed process may leave no Java trace.
+Machine timeouts and process exits may depend on local load.
 The [initial run and issue draft](../docs/specs/engine-fuzz-testing-outcome.md)
 explain why a larger batch can return nonzero even when the smoke seeds pass.

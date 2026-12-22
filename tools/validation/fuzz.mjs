@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomInt } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { Engine } from '../../computer-player/training/engine.mjs';
 import { trainingBuildHash } from '../../computer-player/training/seed-trace.mjs';
@@ -29,6 +30,21 @@ export function hostConfig() {
   return { java: 'java', heapMiB: 512, matchesPerJvm: 1, priority: 'normal',
     classpath: readFileSync('.tools/training-classpath.txt', 'utf8').trim(),
     jvmArguments: ['-Dffb.training.clock=true'] };
+}
+
+export function fuzzEngine(host) {
+  const engine = new Engine(host);
+  // Training retains only the tail of stderr. Keep the start of an uncaught Java
+  // exception separately so long traces cannot displace the failing frame.
+  const limit = 65536;
+  const lines = createInterface({ input: engine.child.stderr, crlfDelay: Infinity });
+  lines.on('line', line => {
+    if (/^Exception in thread "[^"]+" /.test(line)) engine.fatalTrace = line.slice(0, limit);
+    else if (engine.fatalTrace && engine.fatalTrace.length < limit &&
+        /^(?:Caused by: |\s+at [\w.$/<>-]+\(|\s+\.\.\. \d+ more$)/.test(line))
+      engine.fatalTrace = (engine.fatalTrace + '\n' + line).slice(0, limit);
+  });
+  return engine;
 }
 
 export async function batch(config, build, spawn, log = console.log) {
@@ -76,5 +92,5 @@ if (import.meta.main) {
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const build = { engineCommit: git('rev-parse', 'HEAD'), sourceDirty: !!git('status', '--porcelain'),
     buildHash: trainingBuildHash(host.classpath) };
-  process.exitCode = await batch(config, build, () => new Engine(host));
+  process.exitCode = await batch(config, build, () => fuzzEngine(host));
 }
