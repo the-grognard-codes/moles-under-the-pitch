@@ -1,6 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
 
 import com.eclipsesource.json.JsonObject;
 
@@ -16,7 +16,7 @@ public final class LobbyReadBudget {
 	public static final int MAX_ENTRIES = 100;
 	public static final int RECORD_BYTES = 2 * 1024 * 1024;
 	public static final int PAGE_BYTES = 16 * 1024 * 1024;
-	private final BrowserRequestTiming timing = new BrowserRequestTiming();
+
 	private int encodedBytes, decodedBytes, tokens;
 	private static final int MAX_NESTING = 128;
 	private static final int MAX_STRUCTURAL_TOKENS = 500_000;
@@ -32,7 +32,8 @@ public final class LobbyReadBudget {
 	void consumeCopyBytes(long bytes) { check(); if (bytes > PAGE_BYTES - copyBytes) exhausted(); copyBytes += bytes; }
 
 	public void check() {
-		if (timing.budget() != null && timing.budget().allowanceMillis(2000, 50) == 0) exhausted();
+		var deadline = WorkerTask.deadline();
+		if (deadline != null && deadline.allowanceMillis(2000, 50) == 0) exhausted();
 	}
 
 	public void entries(int count) { check(); if (count > MAX_ENTRIES) exhausted(); }

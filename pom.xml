@@ -19,6 +19,7 @@
     <modules>
         <module>ffb-common</module>
         <module>ffb-tools</module>
+        <module>ffb-match-worker</module>
         <module>ffb-server</module>
         <module>ffb-statetest</module>
     </modules>

@@ -30,7 +30,8 @@ public class BrowserMatchTransportTest {
 		List<Runnable> queued = new ArrayList<>();
 		when(communication.execute(any(Runnable.class))).thenAnswer(call -> { queued.add(call.getArgument(0)); return true; });
 		AtomicInteger cleanups = new AtomicInteger();
-		doAnswer(call -> { assertTrue(new BrowserRequestTiming().budget() != null); return null; }).when(safety).beginTask(null);
+		doAnswer(call -> { assertTrue(new BrowserRequestTiming().budget() != null); return null; })
+			.doThrow(new IllegalStateException("injected startup defect")).doNothing().when(safety).beginTask(null);
 		doAnswer(call -> {
 			assertTrue(new BrowserRequestTiming().budget() != null, "Cleanup remains inside the measured worker task");
 			if (cleanups.getAndIncrement() == 0) throw new IllegalStateException("injected cleanup defect");
@@ -42,9 +43,12 @@ public class BrowserMatchTransportTest {
 			assertThrows(IllegalStateException.class, () -> queued.get(0).run());
 			assertEquals(0, transport.getMetrics().toJson().getLong("ingressQueueDepth", -1));
 			transport.submit(() -> { }, () -> { });
-			queued.get(1).run();
+			assertThrows(IllegalStateException.class, () -> queued.get(1).run());
+			assertEquals(0, transport.getMetrics().toJson().getLong("ingressQueueDepth", -1));
+			transport.submit(() -> { }, () -> { });
+			queued.get(2).run();
 			assertEquals(2, cleanups.get());
-			verify(safety, times(2)).beginTask(null);
+			verify(safety, times(3)).beginTask(null);
 		} finally { transport.destroy(); }
 	}
 	@Test void fatalLogContextFollowsTheSelectedLaneAndOmitsUnvalidatedFields() {

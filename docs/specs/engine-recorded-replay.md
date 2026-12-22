@@ -32,6 +32,14 @@ changed provenance seed and exercise the JVM directly on corrupt copies.
 This intentionally gets past the outer checksum. Run `mvn test` for the
 pool and comparison unit tests. Rebuild the classpath after a clean build.
 
+For a compatible change, run the default replay once on the base with
+`FFB_REPLAY_WRITE_CHECKPOINT` set to a new local file. Use the same test
+adapter in each build. Run the candidate with only
+`FFB_REPLAY_READ_CHECKPOINT` set to that file. The second pass loads the
+prior snapshot at the recorded cursor and checks both offers, subsequent
+draws and ordered outputs through full time. Use the synthetic corpus only.
+Leave both variables unset for timing runs.
+
 To export a new copy, use `node tools/validation/engine-replay.mjs capture .tools/new-match`
 with an existing parent and a new destination. Only capture runs the
 [parity game](../../tools/validation/format-4-games.mjs) policy. It records

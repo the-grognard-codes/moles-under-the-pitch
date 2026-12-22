@@ -5,6 +5,10 @@
 !ffb-common/pom.xml
 !ffb-common/src/
 !ffb-common/src/**
+!ffb-match-worker/
+!ffb-match-worker/pom.xml
+!ffb-match-worker/src/
+!ffb-match-worker/src/**
 !ffb-server/
 !ffb-server/pom.xml
 !ffb-server/server.ini
@@ -35,6 +39,7 @@
 !computer-player/test/native-decision.mjs
 # ffb-server's Surefire excludesFile.
 !tools/validation/measurement-suites.txt
+!tools/diagnostics/engine-review/areas.json
 # Parent directory exceptions must never admit generated classes or dependencies.
 **/target
 **/node_modules

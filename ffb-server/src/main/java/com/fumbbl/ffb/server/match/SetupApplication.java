@@ -2,15 +2,17 @@ package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.db.JdbcConnections;
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
 import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
-import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferenceService;
+import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
 
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
 import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -24,7 +26,6 @@ import java.util.Set;
 
 /** Invoked on the existing communication worker; optional private checkpoints preserve activated engines. */
 public final class SetupApplication {
-	private final BrowserRequestTiming timing = new BrowserRequestTiming();
 	private final MatchPersistenceLog persistenceLog = new MatchPersistenceLog();
 	private final ComputerOpponentService computerOpponents = new ComputerOpponentService(null);
 	private final SetupStateReply setupReplies = new SetupStateReply();
@@ -191,6 +192,7 @@ public final class SetupApplication {
 					installCompact(id, staged);
 					release(id);
 				} else try (var reserved = compactStore.reserve()) {
+					requireWorkerTime();
 					SetupSession seed = new SetupSession(server, document, engineId--, true, true);
 					seed.startSaveResumeRetention(clock.millis());
 					commitCompact(id, seed, null);
@@ -205,17 +207,26 @@ public final class SetupApplication {
 		}
 	}
 
+	private void requireWorkerTime() {
+		if (WorkerTask.expired()) throw new MatchService.Failure("PERSISTENCE_FAILED");
+	}
+
 	private void commitCompact(String id, SetupSession session, CompactMatchStore.Receipt receipt) throws SQLException {
+		// Native execution cannot be interrupted. Discard an uncommitted candidate on expiry.
+		if (WorkerTask.expired()) {
+			session.discardCompact(() -> release(id));
+			throw new MatchService.Failure("PERSISTENCE_FAILED");
+		}
 		long expected = generations.getOrDefault(id, 0L);
 		var result = compactStore.commit(id, expected, session, receipt, bytes -> {
-			timing.value(BrowserRequestTiming.Value.SNAPSHOT_BYTES, bytes);
-			timing.soakSnapshot(bytes);
+			WorkerTask.timing().value(WorkerTiming.Value.SNAPSHOT_BYTES, bytes);
+			WorkerTask.timing().soakSnapshot(bytes);
 			var size = memoryBudget.snapshotResident(bytes);
 			admitResident(id, size);
 			residentSizes.put(id, size);
 		}, () -> release(id), new CompactMatchAdmission(clock.millis(), compactProbes.keySet()));
 		if (result == CompactMatchWrite.Result.DURABLE) {
-			if (timing.measuringSoak()) timing.soakTail(session.catchupTail.retainedRecords(), session.catchupTail.retainedBytes());
+			if (WorkerTask.timing().measuringSoak()) WorkerTask.timing().soakTail(session.catchupTail.retainedRecords(), session.catchupTail.retainedBytes());
 			sessions.put(id, session);
 			generations.put(id, expected + 1);
 			lastAccess.put(id, clock.millis());
@@ -251,7 +262,7 @@ public final class SetupApplication {
 		residentSizes.put(id, size);
 		restoredSessions++;
 		// A preview can repopulate an evicted match before the explicit soak load.
-		timing.soakRestored(id);
+		WorkerTask.timing().soakRestored(id);
 		if (session.needsHumanDecisionClockUpdate()) compactClockChecks.add(id);
 		return session;
 	}
@@ -264,6 +275,7 @@ public final class SetupApplication {
 
 	private CompactMatchStore.State loadCompactRequest(String id, String actor, String key) throws SQLException {
 		try {
+			if (WorkerTask.expired()) throw new SQLTimeoutException("Worker deadline expired before recovery");
 			return loadCompact(id, actor, key);
 		} catch (SQLException unavailable) {
 			if (compactProbes.containsKey(id)) throw new MatchService.Failure("MATCH_OUTCOME_UNKNOWN");
@@ -281,7 +293,7 @@ public final class SetupApplication {
 		if (sessions.containsKey(id)) lastAccess.put(id, now);
 		String fingerprint = read ? null : new JsonDigest().sha256(new CanonicalJson().encode(request, 1024 * 1024));
 		if (!sessions.containsKey(id) && (read || "concede".equals(operation) || document.lifecycle == MatchDocument.Lifecycle.COMPLETED)) {
-			try (var ignored = timing.span(BrowserRequestTiming.Phase.RECOVERY_RESTORE)) {
+			try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.RECOVERY_RESTORE)) {
 				var state = loadCompactRequest(id, read ? null : actor, key);
 				if (state != null && state.incompatible())
 					return compactRetainedRequest(document, state, role, actor, request, fingerprint, now);
@@ -314,7 +326,8 @@ public final class SetupApplication {
 			boolean save = isSaveResumeOperation(operation);
 			if (request.get("computerDecision") != null) session.validateComputerDecision(request);
 			JsonObject reply;
-			try (var ignored = timing.span(BrowserRequestTiming.Phase.SESSION_APPLY)) {
+			try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.SESSION_APPLY)) {
+				requireWorkerTime();
 				reply = save ? session.saveResume(role, request, now) : session.apply(role, request, now);
 			}
 			if (staged) return stagedOutcome(session, reply);
@@ -325,7 +338,7 @@ public final class SetupApplication {
 			JsonValue errors = reply.get("setupErrors");
 			var receipt = new CompactMatchStore.Receipt(actor, key, fingerprint, session.revision(), code,
 				errors == null ? null : errors.toString());
-			try (var ignored = timing.span(BrowserRequestTiming.Phase.CHECKPOINT)) {
+			try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.CHECKPOINT)) {
 				commitCompact(id, session, receipt);
 			}
 			reply.add("acceptedRevision", session.revision());
@@ -363,15 +376,17 @@ public final class SetupApplication {
 		if (state.revision() != request.getInt("expectedRevision", -1)) throw new MatchService.Failure("STALE_REVISION");
 		storageAdmission.requireAvailable();
 		try (var reservation = compactStore.reserve()) {
+			requireWorkerTime();
 			var capture = retained.close(role, request, now);
 			var receipt = new CompactMatchStore.Receipt(actor, key, fingerprint, capture.revision(), "ACCEPTED", null);
-			try (var ignored = timing.span(BrowserRequestTiming.Phase.CHECKPOINT)) {
+			try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.CHECKPOINT)) {
+				requireWorkerTime();
 				var result = compactStore.concedeRetained(id, state, retained, capture, receipt, watermark, bytes -> {
-					timing.soakSnapshot(bytes);
+					WorkerTask.timing().soakSnapshot(bytes);
 					admitResident(id, memoryBudget.snapshotResident(bytes));
 				});
 				if (result != CompactMatchWrite.Result.DURABLE) compactWriteFailure(id, result);
-				timing.soakCommitted(capture.revision(), capture.keyframe() != null);
+				WorkerTask.timing().soakCommitted(capture.revision(), capture.keyframe() != null);
 			}
 			return outcome(setupReplies.create(key, "ACCEPTED", false, retained.view(role, watermark))
 				.add("acceptedRevision", capture.revision()), true);
@@ -404,7 +419,7 @@ public final class SetupApplication {
 	}
 
 	private JsonObject compactReply(String id, SetupSession session, JsonObject reply, long now, boolean currentChat) throws SQLException {
-		try (var ignored = timing.span(BrowserRequestTiming.Phase.PUBLICATION); var measurement = timing.soakProjection()) {
+		try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.PUBLICATION); var measurement = WorkerTask.timing().soakProjection()) {
 			reply.add("status", JsonObject.readFrom(session.format4Status(generations.get(id), now)));
 			if (reply.get("state") instanceof JsonObject state)
 				publicView.withChatWatermark(state, currentChat ? compactStore.chat().watermark(id) : session.compactHistory().chatCount());
@@ -421,6 +436,7 @@ public final class SetupApplication {
 
 	private CompactMaintenance maintainCompact(String id, SetupSession session, long now, boolean playerCommand) throws SQLException {
 		if (playerCommand || session.reactiveDecisionDue(now)) refreshSkillUsePreferences(id, session);
+		requireWorkerTime();
 		boolean proposal = session.expireSaveResumeProposal(now);
 		boolean abandoned = session.abandonIfInactive(now);
 		boolean reaction = !abandoned && session.reactiveDecisionDue(now) && session.expireReactiveDecision(now);
@@ -435,6 +451,7 @@ public final class SetupApplication {
 		Map<String, DeadlinePublication> changed = new LinkedHashMap<>();
 		long now = clock.millis();
 		for (var entry : new ArrayList<>(compactProbes.entrySet())) {
+			if (WorkerTask.expired()) break;
 			String id = entry.getKey();
 			Probe probe = entry.getValue();
 			if (probe.due() > now) continue;
@@ -465,6 +482,7 @@ public final class SetupApplication {
 			}
 		}
 		for (var entry : new ArrayList<>(sessions.entrySet())) {
+			if (WorkerTask.expired()) break;
 			String id = entry.getKey();
 			SetupSession session = entry.getValue();
 			if (changed.containsKey(id) || compactProbes.containsKey(id)) continue;
