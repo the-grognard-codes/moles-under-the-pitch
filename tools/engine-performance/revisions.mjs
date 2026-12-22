@@ -35,10 +35,11 @@ export async function resolvePlan(pr, selection, request = github) {
   const mergeBase = comparison.merge_base_commit.sha;
   assert.match(mergeBase, /^[0-9a-f]{40}$/);
   // Scope is explicit. Unclassified changes always get the full battery.
-  const profile = selection === 'auto' ? ({ 862: 'teams', 863: 'worker' }[pr] ?? 'full') : selection;
+  const acceptance = { 862: 'teams', 863: 'worker' }[pr];
+  const profile = selection === 'auto' ? (acceptance ?? 'full') : selection;
   assert.ok(Object.hasOwn(profiles, profile), 'Unknown performance profile');
   return { pr, profile, workloads: profiles[profile], head: head.sha, target: base.sha, targetBranch: base.ref,
-    base: mergeBase, reference };
+    base: mergeBase, reference, deadlineCasesRequired: acceptance === 'worker' && profiles[profile].includes('worker') };
 }
 
 // Fetch all tips together. The public cache contains no working tree, credentials or measurement output.

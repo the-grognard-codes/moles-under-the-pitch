@@ -42,10 +42,10 @@ public final class TeamPerformanceProbe {
         Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
     private final List<SavedTeamRepository.Record> fixtures;
     private final SavedTeamRepository.Record away;
-    private final long delayNanos;
+    private final boolean slowdown;
 
-    private TeamPerformanceProbe(Path directory, long delayNanos) throws Exception {
-        this.delayNanos = delayNanos;
+    private TeamPerformanceProbe(Path directory, boolean slowdown) throws Exception {
+        this.slowdown = slowdown;
         List<SavedTeamRepository.Record> docs = new ArrayList<>();
         for (int version : List.of(2, 3, 4)) {
             docs.add(record(Files.readString(directory.resolve("format-" + version + ".json"))));
@@ -58,7 +58,7 @@ public final class TeamPerformanceProbe {
     }
 
     public static void main(String[] args) throws Exception {
-        new TeamPerformanceProbe(Path.of(args[0]), Long.parseLong(args[1])).run();
+        new TeamPerformanceProbe(Path.of(args[0]), Boolean.parseBoolean(args[1])).run();
     }
 
     private void run() {
@@ -73,7 +73,7 @@ public final class TeamPerformanceProbe {
         nanos.forEach((operation, times) -> raw.add(operation.name(), times));
         JsonArray behavior = new JsonArray();
         observations.values().forEach(value -> behavior.add(JsonObject.readFrom(value)));
-        System.out.println("TEAM_PROBE " + new JsonObject().add("warmup", WARMUP).add("delayNanos", delayNanos)
+        System.out.println("TEAM_PROBE " + new JsonObject().add("warmup", WARMUP).add("slowdown", slowdown)
             .add("nanos", raw).add("observations", behavior));
     }
 
@@ -151,8 +151,9 @@ public final class TeamPerformanceProbe {
     private JsonObject time(Operation operation, boolean measured, Supplier<JsonObject> action) {
         long start = System.nanoTime();
         JsonObject result = action.get();
-        if (measured && delayNanos > 0) {
+        if (measured && slowdown) {
             long delayStart = System.nanoTime();
+            long delayNanos = delayStart - start;
             while (System.nanoTime() - delayStart < delayNanos) Thread.onSpinWait();
         }
         long elapsed = System.nanoTime() - start;

@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 const fixtures = fileURLToPath(new URL('./fixtures/teams/', import.meta.url));
 const operations = ['list', 'load', 'edit', 'validate', 'catalog', 'prepare', 'join'];
 const sampleCount = 240;
-const slowdownNanos = 1_000_000;
 const metric = operation => `teams.${operation}.p50`;
 
-export const teamMetrics = Object.fromEntries(operations.map(operation => [metric(operation), { unit: 'ms', baseline: null }]));
+export const teamMetrics = Object.fromEntries(operations.map(operation =>
+  [metric(operation), { unit: 'ms', baseline: null, precision: 1000 }]));
 
 export function readTeamMeasurement(stdout, slowdown = false) {
   const prefix = 'TEAM_PROBE ';
@@ -18,7 +18,7 @@ export function readTeamMeasurement(stdout, slowdown = false) {
   assert.equal(rows.length, 1, 'Expected one team probe result');
   const result = JSON.parse(rows[0].slice(prefix.length));
   assert.equal(result.warmup, 800, 'Unexpected team probe warmup count');
-  assert.equal(result.delayNanos, slowdown ? slowdownNanos : 0, 'Unexpected team probe delay');
+  assert.equal(result.slowdown, slowdown, 'Unexpected team probe delay');
   assert.deepEqual(result.observations.map(row => row.scenario), [0, 1, 2, 3], 'Missing team probe scenarios');
   for (const row of result.observations) {
     for (const field of ['list', 'load', 'edit', 'savedBytes', 'validation', 'catalog', 'preparation',
@@ -55,7 +55,7 @@ export async function captureTeams({ cwd, dir, run, slowdown = false }) {
     join(fixtures, 'TeamPerformanceProbe.java')], { cwd, log: join(dir, 'teams-compile.log') });
   const stdout = await run(jdk('java'), ['-Xbatch', '-Xms768m', '-Xmx768m', '-XX:+UseG1GC',
     '-Duser.timezone=UTC', '-Duser.language=en', '-Duser.country=US', '-cp', classpath,
-    'com.fumbbl.ffb.server.match.TeamPerformanceProbe', fixtures, slowdown ? String(slowdownNanos) : '0'],
+    'com.fumbbl.ffb.server.match.TeamPerformanceProbe', fixtures, String(slowdown)],
   { cwd, log: join(dir, 'teams-run.log') });
   const { values, fingerprint, result } = readTeamMeasurement(stdout, slowdown);
   await writeFile(join(dir, 'teams.json'), JSON.stringify({

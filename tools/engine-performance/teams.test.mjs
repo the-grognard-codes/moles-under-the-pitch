@@ -10,21 +10,21 @@ const observations = [0, 1, 2, 3].map(scenario => ({
   preparation: { code: 'ACCEPTED' }, preparationBytes: '{}', join: { code: 'ACCEPTED' }, joinedBytes: '{}',
 }));
 
-const measurement = (delayNanos = 0) => ({
+const measurement = (slowdown = false) => ({
   warmup: 800,
-  delayNanos,
+  slowdown,
   observations: structuredClone(observations),
-  nanos: Object.fromEntries(operations.map(name => [name, Array.from({ length: 240 }, (_, i) => delayNanos + (240 - i) * 1e3)])),
+  nanos: Object.fromEntries(operations.map(name => [name, Array.from({ length: 240 }, (_, i) => (slowdown ? 2 : 1) * (240 - i) * 1e3)])),
 });
 
 const stdout = result => `JVM diagnostics\r\nTEAM_PROBE ${JSON.stringify(result)}\r\n`;
 
 test('reports the nearest-rank median in milliseconds and fingerprints only behavior', () => {
   const base = readTeamMeasurement(stdout(measurement()));
-  const perturbed = readTeamMeasurement(stdout(measurement(1e6)), true);
+  const perturbed = readTeamMeasurement(stdout(measurement(true)), true);
   assert.deepEqual(Object.keys(base.values), Object.keys(teamMetrics));
   assert.ok(Object.values(base.values).every(value => value === 0.12));
-  assert.ok(Object.values(perturbed.values).every(value => value === 1.12));
+  assert.ok(Object.values(perturbed.values).every(value => value === 0.24));
   assert.equal(base.fingerprint, perturbed.fingerprint);
   const changed = measurement();
   changed.observations[0].joinedBytes = '{"changed":true}';

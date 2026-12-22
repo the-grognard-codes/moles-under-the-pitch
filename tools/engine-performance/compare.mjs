@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 
 export const codes = { PASS: 0, FAIL: 1, INCONCLUSIVE: 2 };
 
-export function limitOf(values, { lower = false } = {}) {
-  const precision = 10;
+export function limitOf(values, { lower = false, precision = 10 } = {}) {
   assert.ok(values.length === 3 && values.every(n => Number.isFinite(n) && n > 0), 'Invalid control series');
   const min = Math.min(...values), max = Math.max(...values);
   // Round outwards, removing binary noise at an exact tick.
@@ -32,6 +31,19 @@ export function needsConfirmation(metrics, { calibration, holdouts }) {
   return Object.entries(metrics).some(([key, metric]) => {
     const limit = limitOf(calibration.map(s => s.values[key]), metric);
     return holdouts.filter(s => s.values[key] > limit).length === 1;
+  });
+}
+
+// Retain the controls even when the holdouts or injected delays fail qualification.
+function referenceRows(metrics, { calibration, holdouts, slowed, confirmation }) {
+  return Object.entries(metrics).map(([key, metric]) => {
+    const values = samples => samples.map(sample => sample.values[key]);
+    const controls = values(calibration);
+    const limit = limitOf(controls, metric);
+    const median = controls.toSorted((a, b) => a - b)[1];
+    return { key, provisional: true, calibration: controls, limit, holdouts: values(holdouts),
+      confirmation: confirmation?.values[key], slowed: values(slowed),
+      firstIncreaseNs: Math.round((limit - median) * 1e6) + 1 };
   });
 }
 
@@ -73,7 +85,7 @@ export function assess(metrics, base, candidate, repeat, referenceFingerprint) {
     const series = base.map(sample => sample.values[key]);
     const limit = limitOf(series, metric);
     const worse = (value, bound) => lower ? value < bound : value > bound;
-    const row = { key, unit, baseline, limit, direction: lower ? 'min' : 'max', base: series,
+    const row = { key, unit, baseline, provisional: metric.provisional === true, limit, direction: lower ? 'min' : 'max', base: series,
       candidate: heads.map(sample => sample.values[key]), freshBase: repeat?.base.values[key] };
     rows.push(row);
     const baseWarns = series.filter(n => worse(n, baseline)).length;
@@ -97,6 +109,7 @@ export function assess(metrics, base, candidate, repeat, referenceFingerprint) {
       flag(name + ' budget: ' + breach, count > 0, count > 1, true);
     }
   }
+  if (rows.some(row => row.provisional)) uncertain.push('Provisional limits require maintainer approval.');
   const retry = !repeat && warnings.length > 0;
   const verdict = failures.length ? 'FAIL' : retry || uncertain.length ? 'INCONCLUSIVE' : 'PASS';
   return { verdict, rows, warnings, failures, uncertain, retry };
@@ -118,6 +131,7 @@ export async function compareWorkload(metrics, collect, collectBase) {
           reference.confirmation = await collect('reference', 'confirmation');
         }
       }
+      result.referenceRows = referenceRows(metrics, reference);
       fingerprint = reference.calibration[0].fingerprint;
     }
     samples.base = [];

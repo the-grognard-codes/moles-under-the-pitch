@@ -34,6 +34,7 @@ async function fixture(t, mode, { data, rows, browser, raw = {} }) {
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const paths = [
     'ffb-server/src/test/java/com/fumbbl/ffb/server/match/StorageAcceptanceWorkload.java',
+    'ffb-server/src/test/java/com/fumbbl/ffb/server/match/OperatingEnvelopeTest.java',
     gate + '/run.sh', gate + '/compose.yaml', gate + '/report.mjs', gate + '/restore-report.mjs',
     'tools/diagnostics/history-analysis.mjs', 'browser-client/test/storage-gate-playback.mjs',
   ];
@@ -41,8 +42,10 @@ async function fixture(t, mode, { data, rows, browser, raw = {} }) {
     await mkdir(dirname(join(cwd, path)), { recursive: true });
     await copyFile(join(repo, path), join(cwd, path));
   }
-  const dir = join(cwd, 'trial');
-  await mkdir(dir);
+  // Keep both directories under the same temporary parent so fs.cp can verify
+  // their ancestry without needing access outside the test directory.
+  const dir = join(cwd, '.tools', 'trial');
+  await mkdir(dir, { recursive: true });
   let calls = 0;
   const run = async (command, args, options) => {
     assert.equal(options.cwd, cwd);

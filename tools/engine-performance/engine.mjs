@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { basename, delimiter, join } from 'node:path';
+import { corpus as replayCorpus } from '../validation/engine-replay.mjs';
+import { readCorpus } from '../validation/engine-replay-reader.mjs';
+import { replayJavaFiles } from './harness.mjs';
 
 // Stage 0 #792, comment 7926161979. The replay digest covers both the input and expected output.
 const corpus = 'e925b72230a5d144eda98817eed6c041b4c4a2086e3e96f1f1a1b0a01d5a7453';
@@ -33,10 +36,47 @@ export function replaySamples(data, count) {
   });
 }
 
-export async function captureReplay({ cwd, dir, run }, count = 1) {
-  const output = await run(process.execPath, ['tools/validation/engine-replay.mjs', 'replay',
-    'tools/fixtures/engine-replay-v1', '0', String(count)], { cwd, log: join(dir, 'replay.log') });
-  const samples = replaySamples(JSON.parse(output), count);
+async function captureTrustedReplay(cwd, dir, run, count) {
+  const trustedRoot = join(import.meta.dirname, '../..');
+  const fixture = join(dir, 'corpus');
+  const classes = join(dir, 'replay-classes');
+  await mkdir(fixture);
+  await mkdir(classes);
+  for (const file of ['manifest.json', 'inputs.jsonl', 'expected.jsonl.gz']) {
+    await copyFile(join(replayCorpus, file), join(fixture, file));
+  }
+  const summary = await readCorpus(fixture);
+  assert.equal(summary.sha256, corpus, 'Trusted replay corpus changed');
+
+  const sources = [];
+  for (const source of replayJavaFiles) {
+    const path = join(dir, basename(source));
+    await copyFile(join(trustedRoot, source), path);
+    sources.push(path);
+  }
+  const dependencies = (await readFile(join(cwd, '.tools/training-classpath.txt'), 'utf8')).trim();
+  const agent = dependencies.split(delimiter).find(file => /byte-buddy-agent-[\d.]+\.jar$/.test(file));
+  assert.ok(agent, 'Missing Byte Buddy agent on server test classpath');
+  await run('javac', ['--release', '21', '-cp', dependencies, '-d', classes, ...sources],
+    { cwd, log: join(dir, 'replay-compile.log') });
+  const classpath = [classes, dependencies].join(delimiter);
+  const output = await run('java', ['-Xmx1024m', '-XX:ActiveProcessorCount=1', '-javaagent:' + agent,
+    '-Duser.timezone=UTC', '-Duser.language=en', '-Duser.country=US', '-cp', classpath,
+    'com.fumbbl.ffb.server.match.RecordedMatch', 'replay', fixture, '0', String(count)],
+  { cwd, log: join(dir, 'replay.log') });
+  const replay = JSON.parse(output);
+  assert.equal(replay.decisions, summary.decisions);
+  assert.equal(replay.draws, summary.draws);
+  const data = { ...summary, ...replay };
+  await writeFile(join(dir, 'replay.json'), JSON.stringify(data) + '\n', { flag: 'wx' });
+  return data;
+}
+
+export async function captureReplay({ cwd, dir, run, trustedReplay }, count = 1) {
+  const data = trustedReplay ? await captureTrustedReplay(cwd, dir, run, count) :
+    JSON.parse(await run(process.execPath, ['tools/validation/engine-replay.mjs', 'replay',
+      'tools/fixtures/engine-replay-v1', '0', String(count)], { cwd, log: join(dir, 'replay.log') }));
+  const samples = replaySamples(data, count);
   return count === 1 ? samples[0] : samples;
 }
 

@@ -3,15 +3,15 @@ import { cp, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const gate = 'tools/diagnostics/storage-gate';
-const workloadSource = 'ffb-server/src/test/java/com/fumbbl/ffb/server/match/StorageAcceptanceWorkload.java';
+const matchTests = 'ffb-server/src/test/java/com/fumbbl/ffb/server/match/';
 const runtime = { java: /^21\.0\.11\+10(?:-LTS)?$/, database: /^11\.8\.9(?:-|$)/, chromium: '151.0.7922.34' };
 const timingPrefix = 'FFB_BROWSER_TIMING ';
 const halves = ['early', 'late'];
 // Stock workload, inputs and analyzers at #822's cee783ca1. A change in both
 // the controller and target checkouts must not silently change the reference.
 export const stockFingerprints = {
-  storage: 'storage:416152e8761fb1edc0d07cc7fc5744a557585153aac7243346669484ca01200c',
-  restore: 'restore:b79c799d0346c3d115b427bfba9ae844ace1fdf48a7ff5ecea5834bd8f53df23',
+  storage: 'storage:d670b073f7b3379a54f4cdf5a251cfad04ad3873b8c06cb6e5524bb99e242790',
+  restore: 'restore:393e15311d5d76b5eaf852d66a7ac2511188ebeb7df333937428d78e856fdbbb',
 };
 const heapBytes = 768 * 1024 ** 2;
 const workerInvestigationMs = 250;
@@ -78,13 +78,18 @@ function inspectWorkerTail(result, label, rows) {
   if (times.length) result.investigate.push(label + ' above ' + workerInvestigationMs + ' ms');
 }
 
-export async function storageFingerprint(cwd, mode) {
+export function storageFiles(mode) {
   if (mode !== 'storage' && mode !== 'restore') throw new Error('Unknown storage gate mode: ' + mode);
   const analyzer = mode === 'storage' ? 'report.mjs' : 'restore-report.mjs';
-  const paths = [workloadSource, gate + '/run.sh', gate + '/compose.yaml', gate + '/' + analyzer, 'tools/diagnostics/history-analysis.mjs'];
+  const paths = [matchTests + 'StorageAcceptanceWorkload.java', matchTests + 'OperatingEnvelopeTest.java',
+    gate + '/run.sh', gate + '/compose.yaml', gate + '/' + analyzer, 'tools/diagnostics/history-analysis.mjs'];
   if (mode === 'storage') paths.push('browser-client/test/storage-gate-playback.mjs');
+  return paths;
+}
+
+export async function storageFingerprint(cwd, mode) {
   const hash = createHash('sha256').update(mode);
-  for (const path of paths) {
+  for (const path of storageFiles(mode)) {
     const raw = (await readFile(join(cwd, path), 'utf8')).replaceAll('\r\n', '\n');
     hash.update(path + ':' + Buffer.byteLength(raw) + ':' + raw);
   }

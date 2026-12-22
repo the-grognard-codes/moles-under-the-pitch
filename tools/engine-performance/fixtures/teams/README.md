@@ -20,8 +20,10 @@ separate workloads.
 Each invocation starts a fresh JVM with synchronous JIT compilation (`-Xbatch`),
 runs 800 warmup iterations, then records
 240 timings per operation. The comparison uses each operation's nearest-rank
-median. The slowdown control busy-waits for 1 ms inside each operation's
-timed window. It uses the same fixture schedule and assertions. The evidence
+median. In the slowdown controls the probe times each call, then busy-waits
+inside its timed window for another call duration. This targets a twofold
+slowdown even for microsecond operations. Scheduling can extend the wait.
+The controls use the same fixture schedule and assertions. The evidence
 includes the raw timings and the four stable scenario observations. The
 fingerprint covers public responses and the exact saved and preparation
 document strings. The ephemeral invitation is consumed by join and excluded

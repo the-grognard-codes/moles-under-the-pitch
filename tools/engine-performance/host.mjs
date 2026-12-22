@@ -5,7 +5,7 @@ import { mkdir, readFile, statfs, writeFile } from 'node:fs/promises';
 import { availableParallelism, cpus, homedir, release, totalmem } from 'node:os';
 import { join, delimiter, dirname } from 'node:path';
 import { finished } from 'node:stream/promises';
-import { checkRevision, checkout } from './revisions.mjs';
+import { checkRevision } from './revisions.mjs';
 
 export function commandRunner(home, work) {
   // No inherited GitHub tokens, Git config, SSH agent, cloud or provider settings.
@@ -69,8 +69,7 @@ export async function inspectHost(dir, storage, run) {
   };
 }
 
-export async function prepare(cwd, revision, dir, storage, run, cache) {
-  await checkout(cwd, revision, run, cache);
+export async function prepare(cwd, revision, dir, storage, run) {
   await mkdir(join(cwd, '.tools'), { recursive: true });
   await run('mvn', ['-B', '-ntp', '-pl', 'ffb-server', '-am', 'test-compile', 'dependency:build-classpath',
     '-DexcludeGroupIds=com.fumbbl.ffb', '-Dmdep.outputFile=target/comparison-dependencies.txt'],

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { copyFile, readFile, readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 // Timing assertions live in the tests. JUnit's wall clock also includes setup and is not an occupancy metric.
-const suites = ['BrowserEngineQueueTest', 'BrowserMatchTransportTest', 'JdbcDeadlineSocketTest',
-  'JdbcRequestDeadlineTest', 'CompactResidentAdmissionTest', 'FirebaseOwnedTransportCandidateTest'];
+export const workerFiles = ['net/BrowserEngineQueueTest', 'local/BrowserMatchTransportTest', 'db/JdbcDeadlineSocketTest',
+  'local/JdbcRequestDeadlineTest', 'match/CompactResidentAdmissionTest', 'local/FirebaseOwnedTransportCandidateTest']
+  .map(name => 'ffb-server/src/test/java/com/fumbbl/ffb/server/' + name + '.java');
+const suites = workerFiles.map(file => basename(file, '.java'));
 const stalled = 'stalledCredentialRefreshReleasesTheActualWorkerForQueuedRequestExpiryAndDisconnect';
 const deadlineCases = ['nestedStalledAcquisitionClosesTheSocketAndReleasesTheWorkerToTheNextMatch',
   'healthyResidentLoadsOnOneWorkerStayWithinTheExecutionBudget',

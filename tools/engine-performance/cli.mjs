@@ -4,10 +4,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { codes, compareWorkload } from './compare.mjs';
 import { captureReplay, captureTraining, replayMetrics, trainingMetrics } from './engine.mjs';
+import { checkHarnesses } from './harness.mjs';
 import { commandRunner, inspectHost, prepare, validateHost } from './host.mjs';
 import { saveReport } from './report.mjs';
-import { checkRevision, fetchRevisions, resolvePlan } from './revisions.mjs';
-import { captureRestore, captureStorage, restoreMetrics, storageMetrics, stockFingerprints, storageFingerprint } from './storage.mjs';
+import { checkRevision, checkout, fetchRevisions, resolvePlan } from './revisions.mjs';
+import { captureRestore, captureStorage, restoreMetrics, storageMetrics } from './storage.mjs';
 import { captureTeams, teamMetrics } from './teams.mjs';
 import { captureWorker } from './worker.mjs';
 
@@ -17,9 +18,9 @@ const workloads = {
   training: [trainingMetrics, captureTraining],
 };
 
-async function measure(root, plan, checkouts, name) {
+async function measure(root, plan, checkouts, name, harness) {
   const [metrics, capture] = workloads[name];
-  let deadlines = plan.pr === 863;
+  let deadlines = plan.deadlineCasesRequired;
   const collect = async (side, label, slowdown = false, count = 1) => {
     const dir = join(root, name, label);
     await mkdir(dir, { recursive: true });
@@ -27,7 +28,7 @@ async function measure(root, plan, checkouts, name) {
     console.log('Measuring', name, side, label);
     await checkRevision(cwd, plan[side], run);
     const sample = await capture({ cwd, dir, run, revision: plan[side], slowdown,
-      deadlineCasesRequired: deadlines && side === 'head' }, count);
+      deadlineCasesRequired: deadlines && side === 'head', trustedReplay: name === 'replay' && !!harness?.trusted }, count);
     if (side === 'base' && sample.hasDeadlines) deadlines = true;
     await checkRevision(cwd, plan[side], run);
     return sample;
@@ -56,19 +57,18 @@ export async function execute(plan, root, report) {
       await mkdir(home);
       await mkdir(dir, { recursive: true });
       const run = commandRunner(home, cwd);
-      await prepare(cwd, plan[side], dir, storage && side !== 'reference', run, cache);
-      if (storage && side !== 'reference') {
-        for (const mode of ['storage', 'restore']) {
-          assert.equal(await storageFingerprint(join(import.meta.dirname, '../..'), mode), stockFingerprints[mode],
-            'The runner no longer matches the qualified ' + mode + ' harness');
-          assert.equal(await storageFingerprint(cwd, mode), stockFingerprints[mode],
-            'The stock ' + mode + ' workload or analyzer changed');
-        }
-      }
-      checkouts[side] = { cwd, run };
+      await checkout(cwd, plan[side], run, cache);
+      checkouts[side] = { cwd, dir, run };
     }
-    for (const name of plan.workloads) {
-      const result = await measure(root, plan, checkouts, name);
+    await checkHarnesses(report, checkouts.base.cwd, checkouts.head.cwd);
+    const pending = plan.workloads.filter(name => !report.results[name]);
+    if (!pending.length) return;
+    for (const side of sides) {
+      const { cwd, dir, run } = checkouts[side];
+      await prepare(cwd, plan[side], dir, storage && side !== 'reference', run);
+    }
+    for (const name of pending) {
+      const result = await measure(root, plan, checkouts, name, report.harnesses[name]);
       report.results[name] = result;
       console.log(name, result.verdict, result.error ?? '');
     }
@@ -78,8 +78,8 @@ export async function execute(plan, root, report) {
   }
 }
 
-export async function comparePR(pr, profile, root, resolve = resolvePlan, measurePlan = execute) {
-  const report = { schema: 1, pr, started: new Date().toISOString(), results: {} };
+export async function comparePR(pr, profile, root, resolve = resolvePlan, measurePlan = execute, runner) {
+  const report = { schema: 1, pr, runner, started: new Date().toISOString(), results: {} };
   try {
     report.plan = await resolve(pr, profile);
     await measurePlan(report.plan, root, report);
@@ -92,8 +92,8 @@ export async function comparePR(pr, profile, root, resolve = resolvePlan, measur
 }
 
 async function main([number, selection = 'auto', flag, ...extra]) {
-  assert.ok(/^\d+$/.test(number) && !extra.length && (flag === undefined || flag === '--plan'),
-    'Expected PR_NUMBER PROFILE [--plan]');
+  assert.ok(/^\d+$/.test(number) && !extra.length && (flag === '--plan' || /^[a-f0-9]{40}$/.test(flag)),
+    'Expected PR_NUMBER PROFILE --plan|RUNNER_REVISION');
   const pr = Number(number);
   if (flag === '--plan') {
     console.log('PLAN ONLY. No measurements or merge verdict.');
@@ -106,7 +106,7 @@ async function main([number, selection = 'auto', flag, ...extra]) {
   await mkdir(history, { recursive: true });
   const root = await mkdtemp(join(history, new Date().toISOString().replaceAll(':', '-') + '-pr' + pr + '-'));
   console.log('Local evidence:', root);
-  const report = await comparePR(pr, selection, root);
+  const report = await comparePR(pr, selection, root, resolvePlan, execute, flag);
   console.log(report.verdict, report.error ?? '', join(root, 'report.md'));
   return codes[report.verdict];
 }
