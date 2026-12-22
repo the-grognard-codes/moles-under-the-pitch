@@ -26,8 +26,8 @@ by match code, and 12 match files importing the local adapter package.
 | Teams | Shared engine 9, transport 1 |
 | Transport | Match application 40, persistence 15, presentation 4, shared engine 28, teams 13 |
 
-The Maven guard adds a compiler-resolved ledger with 2,346 keys and 2,618
-occurrences across 809 files. The keys include resolved dependencies forbidden
+The Maven guard adds a compiler-resolved ledger with 2,357 keys and 2,629
+occurrences across 810 files. The keys include resolved dependencies forbidden
 by the area matrix, 786 registration declarations, 70 keys for known selector
 literals, and three direct enum selections. The compiler resolves use sites
 even when an import already exists. The guard records the source path,
@@ -37,6 +37,15 @@ its member rows. Additions and retired exceptions fail
 independently. The failure writes the measured inventory in the server build
 directory. Review individual changes against ADR 0015 before updating the
 fixture. [Named Java inventory](../../ffb-server/src/test/resources/engine-dependency-exceptions.tsv)
+
+The area map identifies only `MatchSplashRules` and `SkillMarkerProjection`
+as BB2025 presenters. Their only permitted dependencies on BB2025 rules are
+reports under `com.fumbbl.ffb.report.bb2025`. The guard checks the package,
+so reviewers still need to verify that report access is read-only.
+`MatchSplashRules` already uses the fully qualified BB2025 `KickoffResult`
+in `kickoffPresentation`, `isChangingWeather` and `replayCatalogue`. The
+ledger records those 11 type, field and method references individually.
+`DecisionPeriodEnd` belongs to rules because it advances the step stack.
 
 The existing registration test separately exercises the discovered BB2025
 registrations. The browser contract tests pin the edition, catalog, preset
@@ -69,6 +78,18 @@ The transcript comparisons omit each execution's capture timestamp and keep
 revision, native outcomes, presentation markers and resulting state in the
 comparison. [Recovery fixtures](../../ffb-statetest/src/test/java/com/fumbbl/ffb/test/RecoveryScenariosTest.java)
 
+### Concrete Step dependencies and restart coverage
+
+| Match code | BB2025 Step | Evidence |
+| --- | --- | --- |
+| `CorePromptActions`, `PublicMatchDecision`, `NativeRollPresentation` | `StepBlockRoll` | `RecoveryScenariosTest.blockProCheckAndRerollDieSelectionResumeIndependently` restores V2 before retrying Pro and again before choosing the die. It checks the replacement roll and the reroll spent. `defendingTeamBlockDecisionCheckpointRestoresNativeState` covers the defending chooser. `ManualSkillRerollTest.pendingProTestAndDieChoiceRecoverWithoutRepeatingTheTest` checks native recovery for either coach. |
+| `ReactiveDecision`, `ReactiveSkillActions` | `StepPushback` | `ReactiveSkillDecisionTest` covers the atomic Side Step decision for either coach and recovery at expiry with Side Step already committed. |
+| `ReactiveSkillActions` | `StepTrickster` | `ReactiveSkillDecisionTest.tricksterAndSafePairOfHandsHaveAtomicTargetsAndCanDeclineBeforeCommitting` covers restored targets and the option to decline. |
+| `ReactiveDecision`, `ReactiveSkillActions` | `StepPlaceBall` | The same test covers Safe Pair of Hands. `ownTurnBallPlacementRetainsClockOwnershipAndTeamControlAcrossRecovery` checks control of the ball placement decision. |
+| `ReactiveDecision` | `StepMoveDodge` | `CompactMatchSnapshotTest.restoresDodgeRerollBeforeDivingTackleAndKeepsTheOriginalRollOnDecline` restores the reroll offer. Declining hands the opponent the Diving Tackle choice with the original roll of 4. |
+| `SetupSession` | `StepEndTurn` | `CompactMatchSnapshotTest.restoresDeferredHalftimeFromCompactSnapshotAndCapturesItOnce` checks the deferred transition. `MatchAnnouncementPresentationTest` restores the send-off chain for both coaches. |
+| `MovementChecks` | `StepSteadyFooting` | The dependency reads the minimum roll and creates no pause. `CompactMatchSnapshotTest.steadyFootingRestoresAFailedRushAndADeferredBlockKnockdown` exercises both continuations. |
+
 ## Quick Snap trap-door gap
 
 `StepApplyKickoffResult.handleQuickSnap()` handles the native
@@ -81,27 +102,44 @@ validates against those offers, which rejects a stale action ID before the
 native Step can roll. The overlay path cannot substitute for native durable
 execution.
 
-Keep both observations in Stage 1. The Stage 4 staging changes must expose
+**V2 coaches currently cannot choose this legal Quick Snap move.**
+The follow-up belongs to [#792](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792)
+under the [Stage 4 exit criteria](game-engine-review-adr.md#implementation-stages).
+**Timing remains open for the maintainer to confirm or bring forward.**
+Stage 1 preserves both observations. The fix must expose
 the legal move as a durable decision and verify a single committed roll,
 ordered outcome, receipt and replay after recovery. The existing V2 rejection
 fixture can then become the positive durable-path check.
-[Stage 4 exit criteria](game-engine-review-adr.md#implementation-stages)
 
 ## Verification
 
-- The focused Maven reactor passed 92 tests on WSL2 with Temurin 21.0.11 and
-  Maven 3.9.9. It covered the Java inventory, BB2025 registration, Format 4
-  browser parity, recovery, Solid Defence, kickoff movement, and ball and
-  foul outcomes, and saved-team contracts. Run the same selection from the
-  repository root.
+- Before review, the focused Maven reactor passed 92 tests on WSL2 with
+  Temurin 21.0.11 and Maven 3.9.9. The revised selection adds the presenter
+  guard, both Pro pauses and the dodge reroll before Diving Tackle. Run it
+  from the repository root.
 
   ```text
-  mvn -B -ntp -pl ffb-statetest -am "-Dtest=EngineDependencyBoundaryTest,RecoveryScenariosTest,RecoverySessionTest,SolidDefenceRedeploymentTest,KickoffSelectionMovementTest,Bb2025RegistrationTest,BallAndFoulActionsTest,Format4ParityTest,BrowserSavedTeamJsonTest,JdbcSavedTeamRepositoryTest" -Dsurefire.failIfNoSpecifiedTests=false test
+  mvn -B -ntp -pl ffb-statetest -am "-Dtest=EngineDependencyBoundaryTest,RecoveryScenariosTest,RecoverySessionTest,SolidDefenceRedeploymentTest,KickoffSelectionMovementTest,Bb2025RegistrationTest,BallAndFoulActionsTest,Format4ParityTest,BrowserSavedTeamJsonTest,JdbcSavedTeamRepositoryTest,CompactMatchSnapshotTest#restoresDodgeRerollBeforeDivingTackleAndKeepsTheOriginalRollOnDecline" "-Dsurefire.failIfNoSpecifiedTests=false" test
   ```
 
+- On Windows, the revised selection passed all 95 tests with four processors
+  available to the JVM. An earlier run hit a class-loading error during
+  recovery in a child JVM. That test passed on the base and in the wider
+  review run, which passed 228 tests across the server and
+  state-test modules. The one opt-in test, Chromium viewer expiry, passed
+  separately. **Unmodified Maven verification failed on both the PR and its
+  base** when the JDK could not resolve dependency JAR paths. The local
+  rerun used a temporary Java agent to normalize readable paths on access
+  errors, preloaded Mockito and used a JVM hosts file containing localhost.
+  These settings apply only to local validation.
 - The focused browser protocol, computer policy and diagnostic checks passed
-  40 tests with Node 26.7.0. The native shard validator passed its 21 checks.
+  40 tests with Node 26.7.0 and again with Node 26.12.1 during review.
+  The native shard validator passed its 21 checks.
   The dependency guard is listed in the first native shard.
+- The presenter fixture found zero of five forbidden dependencies with the
+  original scanner and all five with the revised scanner. The fixture also
+  checks that both presenters can read BB2025 reports and that
+  `DecisionPeriodEnd` can use a BB2025 Step.
 - The guard detected equal-count replacements of a cross-area call, selector
   literal and registration. In a disposable validation checkout, changing
   the High Kick catch report from 6 to 5 failed the expected-roll assertion.

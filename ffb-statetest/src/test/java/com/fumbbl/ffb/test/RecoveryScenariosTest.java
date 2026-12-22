@@ -201,6 +201,9 @@ class RecoveryScenariosTest {
 		Game game = engine(touchback).getGame();
 		assertEquals(game.getFieldModel().getPlayerCoordinate(game.getPlayerById(recipientId)), game.getFieldModel().getBallCoordinate());
 	}
+
+	// ADR 0015 Stage 4 should offer a durable move with one committed trap-door roll.
+	// https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792
 	@Test
 	void quickSnapTrapDoorDestinationIsFilteredAndTheStaleOfferCannotChangeTheCheckpoint() throws Exception {
 		CompactSessionFixture session = ready(recoverable());
@@ -284,6 +287,46 @@ class RecoveryScenariosTest {
 		String after = restored.snapshot();
 		assertTrue(restored.apply(die.getString("actor", null), request).getBoolean("duplicate", false));
 		assertEquals(after, restored.snapshot());
+	}
+
+	@Test
+	void blockProCheckAndRerollDieSelectionResumeIndependently() throws Exception {
+		CompactSessionFixture session = ready(recoverable());
+		advanceKickoff(session);
+		Game game = engine(session).getGame();
+		Player<?> attacker = game.getActingTeam().getPlayers()[1];
+		Player<?> defender = game.getOtherTeam(game.getActingTeam()).getPlayers()[0];
+		clearPitch(game);
+		placeBallCarrier(game, attacker);
+		game.getFieldModel().setPlayerCoordinate(defender, new FieldCoordinate(8, 7));
+		attacker.setStrength(4);
+		defender.setStrength(3);
+		((RosterPlayer) attacker).addSkill(game.getRules().getSkillFactory().forName("Pro"));
+		game.getTurnData().setReRolls(1);
+		setRolls(session);
+		TestRolls.on(engine(session)).block("bothdown", "skull");
+		submit(session, actionFor(session, "selectBlock", attacker.getId()), unique("declare-block"));
+		submit(session, actionFor(session, "block", defender.getId()), unique("block"));
+		setRolls(session, 1);
+		submit(session, ending(session, ":block-reroll:pro"), unique("fail-pro"));
+
+		JsonObject retry = ending(session, ":block-pro-test:team");
+		String role = retry.getString("actor", null);
+		assertPublicParity(session, role, "reroll");
+		CompactSessionFixture beforeRetry = session.restart();
+		assertViewsEqual(session, beforeRetry);
+		setRolls(session, 2, 6);
+		setRolls(beforeRetry, 2, 6);
+		resumeBoth(session, beforeRetry, retry, unique("retry-pro"));
+		assertPublicParity(session, role, "rerollDie");
+		CompactSessionFixture beforeDie = session.restart();
+		assertViewsEqual(session, beforeDie);
+		TestRolls.on(engine(session)).block("pushback");
+		TestRolls.on(engine(beforeDie)).block("pushback");
+		resumeBoth(session, beforeDie, ending(session, ":block-reroll-die:1"), unique("replace-skull"));
+		int revision = view(beforeDie, role).getInt("revision", -1);
+		assertEquals(new JsonArray().add(3), onlyNativeReport(beforeDie, revision, "blockReRoll").get("blockRoll"));
+		assertEquals(0, view(beforeDie, role).getInt(role + "Rerolls", -1));
 	}
 
 	@Test

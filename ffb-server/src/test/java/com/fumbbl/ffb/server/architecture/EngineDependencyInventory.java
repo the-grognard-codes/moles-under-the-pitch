@@ -52,7 +52,7 @@ final class EngineDependencyInventory {
     enum Area {
         ENGINE, RULES, TEAMS, TEAM_RULES, APPLICATION, PRESENTATION, EDITION_PRESENTATION, PERSISTENCE, TRANSPORT, STARTUP;
 
-        boolean allows(Area dependency) {
+        boolean allows(Area dependency, String target) {
             if (this == dependency || this == STARTUP) return true;
             return switch (this) {
                 case ENGINE, STARTUP -> false;
@@ -60,7 +60,8 @@ final class EngineDependencyInventory {
                 case TEAM_RULES -> EnumSet.of(ENGINE, TEAMS).contains(dependency);
                 case APPLICATION -> EnumSet.of(ENGINE, TEAMS).contains(dependency);
                 case PRESENTATION -> EnumSet.of(ENGINE, APPLICATION, TEAMS).contains(dependency);
-                case EDITION_PRESENTATION -> EnumSet.of(ENGINE, PRESENTATION, RULES).contains(dependency);
+                case EDITION_PRESENTATION -> dependency == ENGINE || dependency == PRESENTATION
+                    || (dependency == RULES && target.startsWith(PROJECT_PACKAGE + "report.bb2025."));
                 case PERSISTENCE -> EnumSet.of(ENGINE, APPLICATION, TEAMS).contains(dependency);
                 case TRANSPORT -> EnumSet.of(APPLICATION, PRESENTATION, TEAMS).contains(dependency);
             };
@@ -73,7 +74,7 @@ final class EngineDependencyInventory {
         int count() { return lines.size(); }
     }
 
-    static Path repositoryRoot() {
+    Path repositoryRoot() {
         Path directory = Path.of("").toAbsolutePath();
         while (directory != null && !Files.isRegularFile(directory.resolve("tools/diagnostics/engine-review/areas.json"))) {
             directory = directory.getParent();
@@ -82,7 +83,7 @@ final class EngineDependencyInventory {
         return directory;
     }
 
-    static Map<String, Occurrences> reactor(Path root) throws IOException {
+    Map<String, Occurrences> reactor(Path root) throws IOException {
         List<Path> paths = new ArrayList<>();
         for (String module : List.of("ffb-common", "ffb-server")) {
             try (var files = Files.walk(root.resolve(module).resolve("src/main/java"))) {
@@ -92,13 +93,12 @@ final class EngineDependencyInventory {
         return scan(root, paths, rules(root));
     }
 
-    static List<Rule> rules(Path root) throws IOException {
+    List<Rule> rules(Path root) throws IOException {
         List<Rule> rules = new ArrayList<>();
         // The specific edition and startup boundaries refine the existing engine-review area map.
         rules.add(new Rule(Area.STARTUP, Pattern.compile(
             "^com\\.fumbbl\\.ffb\\.server\\.(?:FantasyFootballServer|local\\.LocalAcceptanceBootstrap)$")));
         rules.add(new Rule(Area.TEAM_RULES, Pattern.compile("\\.server\\.team\\.bb2025\\.")));
-        rules.add(new Rule(Area.EDITION_PRESENTATION, Pattern.compile("\\.server\\.match\\.bb2025\\.")));
         for (var row : Json.parse(Files.readString(root.resolve("tools/diagnostics/engine-review/areas.json"))).asArray()) {
             var rule = row.asObject();
             Area area = switch (rule.get("area").asString()) {
@@ -116,7 +116,7 @@ final class EngineDependencyInventory {
         return List.copyOf(rules);
     }
 
-    static Map<String, Occurrences> scan(Path root, List<Path> paths, List<Rule> rules) throws IOException {
+    Map<String, Occurrences> scan(Path root, List<Path> paths, List<Rule> rules) throws IOException {
         var compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IllegalStateException("The inventory needs a JDK");
         var diagnostics = new DiagnosticCollector<JavaFileObject>();
@@ -138,6 +138,10 @@ final class EngineDependencyInventory {
                         String name = type.getQualifiedName().toString();
                         Area area = rules.stream().filter(rule -> rule.pattern().matcher(name).find()).findFirst().orElseThrow(
                             () -> new IllegalStateException("No area for " + name)).area();
+                        // Let areas.json distinguish the presenters from rules such as DecisionPeriodEnd.
+                        if (area == Area.PRESENTATION && name.startsWith(PROJECT_PACKAGE + "server.match.bb2025.")) {
+                            area = Area.EDITION_PRESENTATION;
+                        }
                         types.put(name, area);
                     }
                 }
@@ -194,9 +198,9 @@ final class EngineDependencyInventory {
                 String prefix = name.substring(0, name.length() - 1);
                 boolean crossesBoundary = types.entrySet().stream().anyMatch(type ->
                     type.getKey().startsWith(prefix) && type.getKey().lastIndexOf('.') == prefix.length() - 1
-                        && !source.allows(type.getValue()));
+                        && !source.allows(type.getValue(), type.getKey()));
                 if (crossesBoundary) record(node, member, "import", name);
-            } else if (owner != null && !source.allows(owner)) {
+            } else if (owner != null && !source.allows(owner, name)) {
                 record(node, member, node.isStatic() ? "static import" : "import", name);
             }
             return null;
@@ -301,7 +305,7 @@ final class EngineDependencyInventory {
 
         private void dependency(Tree node, String member, String operation, String target) {
             Area owner = area(target);
-            if (owner != null && !source.allows(owner)) record(node, member, operation, target);
+            if (owner != null && !source.allows(owner, target)) record(node, member, operation, target);
         }
 
         private void record(Tree node, String member, String operation, String target) {

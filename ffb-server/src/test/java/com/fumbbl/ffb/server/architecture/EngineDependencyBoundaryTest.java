@@ -19,11 +19,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class EngineDependencyBoundaryTest {
     private static final String INVENTORY = "engine-dependency-exceptions.tsv";
     private static final String SOURCE_HEADER = "# ";
+    private final EngineDependencyInventory scanner = new EngineDependencyInventory();
 
     @Test
     void engineDependenciesAndSelectorsMatchTheReviewedInventory() throws IOException {
-        Path root = EngineDependencyInventory.repositoryRoot();
-        var inventory = EngineDependencyInventory.reactor(root);
+        Path root = scanner.repositoryRoot();
+        var inventory = scanner.reactor(root);
         Path baseline = root.resolve("ffb-server/src/test/resources/" + INVENTORY);
         List<String> changes = differences(readBaseline(baseline), inventory);
         if (changes.isEmpty()) {
@@ -57,6 +58,53 @@ class EngineDependencyBoundaryTest {
     }
 
     @Test
+    void editionPresentersCanReadReportsButCannotInspectSteps(@TempDir Path root) throws IOException {
+        Path report = write(root.resolve("ReportDodgeRoll.java"), """
+            package com.fumbbl.ffb.report.bb2025;
+            public record ReportDodgeRoll(int roll) {}
+            """);
+        Path step = write(root.resolve("StepBlockRoll.java"), """
+            package com.fumbbl.ffb.server.step.bb2025.block;
+            public class StepBlockRoll { public int[] getRerollDieIndexes() { return null; } }
+            """);
+        Path projection = write(root.resolve("SkillMarkerProjection.java"), """
+            package com.fumbbl.ffb.server.match.bb2025;
+            import com.fumbbl.ffb.report.bb2025.ReportDodgeRoll;
+            import com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll;
+            public class SkillMarkerProjection {
+                int read(ReportDodgeRoll report) { return report.roll(); }
+                int[] inspect(StepBlockRoll step) { return step.getRerollDieIndexes(); }
+            }
+            """);
+        Path splash = write(root.resolve("MatchSplashRules.java"), """
+            package com.fumbbl.ffb.server.match.bb2025;
+            import com.fumbbl.ffb.report.bb2025.ReportDodgeRoll;
+            public class MatchSplashRules {
+                int read(ReportDodgeRoll report) { return report.roll(); }
+                DecisionPeriodEnd cleanup;
+            }
+            """);
+        Path cleanup = write(root.resolve("DecisionPeriodEnd.java"), """
+            package com.fumbbl.ffb.server.match.bb2025;
+            import com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll;
+            public class DecisionPeriodEnd {
+                StepBlockRoll step;
+                MatchSplashRules presenter;
+            }
+            """);
+        var uses = scanner.scan(root, List.of(report, step, projection, splash, cleanup), scanner.rules(scanner.repositoryRoot()));
+        String block = "com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll";
+        String inspect = "SkillMarkerProjection.java\tSkillMarkerProjection/inspect(" + block + ")\t";
+        assertEquals(Map.of(
+            "SkillMarkerProjection.java\t<imports>\timport\t" + block, 1,
+            inspect + "type\t" + block, 1,
+            inspect + "call\t" + block + "#getRerollDieIndexes()", 1,
+            "MatchSplashRules.java\tMatchSplashRules/cleanup\ttype\tcom.fumbbl.ffb.server.match.bb2025.DecisionPeriodEnd", 1,
+            "DecisionPeriodEnd.java\tDecisionPeriodEnd/presenter\ttype\tcom.fumbbl.ffb.server.match.bb2025.MatchSplashRules", 1
+        ), counts(uses));
+    }
+
+    @Test
     void equalCountReplacementOfAnAlreadyImportedTypeInAnotherMemberIsRejected(@TempDir Path root) throws IOException {
         Path engine = root.resolve("Engine.java");
         Path edition = write(root.resolve("Edition.java"), """
@@ -75,10 +123,10 @@ class EngineDependencyBoundaryTest {
             }
             """;
         write(engine, source.replace("OLD", "edition.select();").replace("NEW", ""));
-        var expected = counts(EngineDependencyInventory.scan(root, List.of(engine, edition), areas));
+        var expected = counts(scanner.scan(root, List.of(engine, edition), areas));
 
         write(engine, source.replace("OLD", "").replace("NEW", "edition.select();"));
-        var replacement = EngineDependencyInventory.scan(root, List.of(engine, edition), areas);
+        var replacement = scanner.scan(root, List.of(engine, edition), areas);
         assertEquals(total(expected), total(counts(replacement)), "The global exception count really stays equal");
         var changes = differences(expected, replacement);
         assertEquals(2, changes.size(), changes.toString());
@@ -101,14 +149,14 @@ class EngineDependencyBoundaryTest {
         List<EngineDependencyInventory.Rule> rules = List.of(new EngineDependencyInventory.Rule(
             EngineDependencyInventory.Area.ENGINE, Pattern.compile("\\.engine\\.")));
         write(engine, source.replace("EDITION", "BB2025"));
-        var expected = counts(EngineDependencyInventory.scan(root, List.of(engine), rules));
+        var expected = counts(scanner.scan(root, List.of(engine), rules));
 
         write(engine, "\n\n" + source.replace("EDITION", "BB2025"));
-        assertTrue(differences(expected, EngineDependencyInventory.scan(root, List.of(engine), rules)).isEmpty(),
+        assertTrue(differences(expected, scanner.scan(root, List.of(engine), rules)).isEmpty(),
             "Line relocation within the same member does not create an exception");
 
         write(engine, source.replace("EDITION", "bb2025-alternate"));
-        var edited = EngineDependencyInventory.scan(root, List.of(engine), rules);
+        var edited = scanner.scan(root, List.of(engine), rules);
         assertEquals(total(expected), total(counts(edited)));
         var changes = differences(expected, edited);
         assertTrue(changes.stream().anyMatch(line -> line.contains("NEW") && line.contains("\tregistration\t")), changes.toString());

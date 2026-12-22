@@ -2237,6 +2237,18 @@
 4	V2PreparationService/storageCodec	type	com.fumbbl.ffb.server.match.BoundedJsonStorageCodec
 1	V2PreparationService/writeDocument(java.sql.Connection,com.fumbbl.ffb.server.match.MatchDocument,int)	call	com.fumbbl.ffb.server.match.MatchJson#decode(java.lang.String,int)
 1	V2PreparationService/writeDocument(java.sql.Connection,com.fumbbl.ffb.server.match.MatchDocument,int)	call	com.fumbbl.ffb.server.match.MatchJson#encode(com.fumbbl.ffb.server.match.MatchDocument)
+# ffb-server/src/main/java/com/fumbbl/ffb/server/match/bb2025/MatchSplashRules.java
+1	MatchSplashRules/isChangingWeather(java.lang.String)	field	com.fumbbl.ffb.kickoff.bb2025.KickoffResult#WEATHER_CHANGE
+1	MatchSplashRules/isChangingWeather(java.lang.String)	type	com.fumbbl.ffb.kickoff.bb2025.KickoffResult
+1	MatchSplashRules/kickoffPresentation(com.fumbbl.ffb.kickoff.KickoffResult)	field	com.fumbbl.ffb.kickoff.bb2025.KickoffResult#CHARGE
+1	MatchSplashRules/kickoffPresentation(com.fumbbl.ffb.kickoff.KickoffResult)	field	com.fumbbl.ffb.kickoff.bb2025.KickoffResult#HIGH_KICK
+1	MatchSplashRules/kickoffPresentation(com.fumbbl.ffb.kickoff.KickoffResult)	field	com.fumbbl.ffb.kickoff.bb2025.KickoffResult#QUICK_SNAP
+1	MatchSplashRules/kickoffPresentation(com.fumbbl.ffb.kickoff.KickoffResult)	field	com.fumbbl.ffb.kickoff.bb2025.KickoffResult#SOLID_DEFENCE
+1	MatchSplashRules/kickoffPresentation(com.fumbbl.ffb.kickoff.KickoffResult)	type	com.fumbbl.ffb.kickoff.bb2025.KickoffResult
+1	MatchSplashRules/replayCatalogue()	call	com.fumbbl.ffb.kickoff.bb2025.KickoffResult#getDescription()
+1	MatchSplashRules/replayCatalogue()	call	com.fumbbl.ffb.kickoff.bb2025.KickoffResult#getName()
+1	MatchSplashRules/replayCatalogue()	call	com.fumbbl.ffb.kickoff.bb2025.KickoffResult#values()
+1	MatchSplashRules/replayCatalogue()	type	com.fumbbl.ffb.kickoff.bb2025.KickoffResult
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/bb2025/SkillMarkerProjection.java
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.SkillDefinitions
 1	SkillMarkerProjection/SkillMarkerProjection(com.fumbbl.ffb.factory.SkillFactory)	call	com.fumbbl.ffb.server.team.bb2025.SkillDefinitions#all()

@@ -195,6 +195,44 @@ class CompactMatchSnapshotTest {
     }
 
     @Test
+    void restoresDodgeRerollBeforeDivingTackleAndKeepsTheOriginalRollOnDecline() throws Exception {
+        try (BogrukEngineFixture fixture = fixture("Human", "Orc", 43)) {
+            SetupSession baseline = fixture.session.engine();
+            String role = advanceToTurn(fixture).getString("actor", null);
+            GameState state = nativeState(baseline);
+            Game game = state.getGame();
+            Player<?> mover = game.getActingTeam().getPlayers()[1];
+            Player<?> marker = game.getOtherTeam(game.getActingTeam()).getPlayers()[0];
+            UtilBox.putAllPlayersIntoBox(game);
+            place(game, mover, 7, 7);
+            place(game, marker, 6, 7);
+            grant(game, marker, "Diving Tackle");
+            game.getFieldModel().setBallCoordinate(new FieldCoordinate(4, 4));
+            game.getFieldModel().setBallMoving(false);
+            JsonObject select = action(view(baseline, role), "select", mover.getId());
+            baseline.apply(role, request(baseline, "action", "select-mover").add("actionId", select.get("id")));
+            commit(baseline, 0);
+
+            game.getTurnData().setReRolls(1);
+            forceRolls(state, 4);
+            baseline.apply(role, request(baseline, "route", "dodge").add("playerId", mover.getId())
+                .add("waypoints", new JsonArray().add(new JsonObject().add("x", 8).add("y", 7))));
+            String paused = commit(baseline, 0);
+            assertEquals(StepId.MOVE_DODGE, state.getCurrentStep().getId());
+            JsonObject reaction = baseline.decorateSaveResumeState(actorView(baseline)).get("reaction").asObject();
+            assertTrue(reaction.getString("detail", "").contains("Diving Tackle"), reaction::toString);
+            SetupSession restored = restoreAndCompare(fixture, baseline, paused);
+            JsonObject decline = offeredActions(view(restored, role), "reroll")
+                .filter(choice -> choice.getString("id", "").endsWith(":none")).findFirst().orElseThrow();
+            compareDecision(baseline, restored, role,
+                request(restored, "action", "keep-dodge").add("actionId", decline.get("id")), 0);
+            JsonObject tackle = restored.decorateSaveResumeState(actorView(restored)).get("reaction").asObject();
+            assertEquals("home".equals(role) ? "away" : "home", tackle.getString("actor", null));
+            assertTrue(tackle.getString("detail", "").contains("rolled 4"), tackle::toString);
+        }
+    }
+
+    @Test
     void restoresRouteMovementNarrativeAndResolvesTheSameDodgeChoice() throws Exception {
         try (BogrukEngineFixture fixture = fixture("Human", "Orc", 43)) {
             SetupSession baseline = fixture.session.engine();
