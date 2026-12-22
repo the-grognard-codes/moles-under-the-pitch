@@ -8,6 +8,7 @@ import com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter;
 import com.fumbbl.ffb.kickoff.bb2025.KickoffResult;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
+import com.fumbbl.ffb.model.stadium.TrapDoor;
 import com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice;
 import com.fumbbl.ffb.net.commands.ClientCommandEndTurn;
 import com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer;
@@ -115,6 +116,27 @@ class KickoffSelectionMovementTest {
             assertEquals(1, kickoff.toJsonValue().getInt("kickoffAdjustments", -1));
             assertEquals(1, kickoff.completedParticipants());
             assertEquals(TurnMode.KICKOFF, game.getTurnMode());
+        }
+    }
+
+    @Test void nativeQuickSnapConsumesTheTrapDoorRollForEitherCoach() throws Exception {
+        for (boolean home : new boolean[] { true, false }) {
+            GameState state = start(home, KickoffResult.QUICK_SNAP);
+            Game game = state.getGame();
+            Player<?> player = game.getPlayerById("one");
+            StepEngine.respond(state, new ClientCommandPlayerChoice(PlayerChoiceMode.QUICK_SNAP,
+                new Player<?>[] { player, game.getPlayerById("two") }), home);
+            FieldCoordinate square = new FieldCoordinate(home ? 13 : 12, 5);
+            game.getFieldModel().add(new TrapDoor(square));
+            state.getDiceRoller().clearTestRolls();
+            TestRolls.on(state).general(2, 5);
+            var move = new KickoffActions(state).actions().stream()
+                .filter(offer -> offer.id.equals("event-one-" + square.getX() + "-" + square.getY()))
+                .findFirst().orElseThrow();
+            StepEngine.respond(state, move.command, home);
+            assertEquals(square, game.getFieldModel().getPlayerCoordinate(player));
+            assertEquals(1, state.getDiceRoller().getTestRolls().get("General").size());
+            assertEquals(5, state.getDiceRoller().getTestRolls().get("General").get(0).testRoll());
         }
     }
 

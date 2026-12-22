@@ -144,6 +144,32 @@ class BrowserSavedTeamJsonTest {
 		assertEquals("OK", accounts.handle(owner, deletion.toString()).getString("code", null));
 		assertEquals(0, accounts.handle(owner, request("list").toString()).get("teams").asArray().size());
 	}
+
+	@Test void accountLoadRejectsEitherCatalogFieldDisagreeingWithTheStoredTeam() {
+		BrowserSavedTeamJson accounts = new BrowserSavedTeamJson(new SavedTeamService(repository, catalog), true);
+		String owner = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+		JsonObject response = accounts.handle(owner, request("create").add("draft", namedDraft()).toString());
+		assertEquals("OK", response.getString("code", null));
+		JsonObject created = response.get("document").asObject();
+		String id = created.getString("teamId", null);
+		SavedTeamRepository.Record original = repository.rows.get(id);
+		JsonObject mismatchedDraft = JsonObject.readFrom(original.json);
+		mismatchedDraft.get("draft").asObject().set("catalogVersion", "retired-catalog");
+		var rowsByError = Map.of(
+			"PERSISTENCE_FAILED", new SavedTeamRepository.Record(id, owner, original.documentVersion, "retired-catalog", original.json),
+			"MALFORMED_TEAM_REQUEST", new SavedTeamRepository.Record(id, owner, original.documentVersion, original.catalogVersion, mismatchedDraft.toString()));
+		for (var failure : rowsByError.entrySet()) {
+			SavedTeamRepository.Record row = failure.getValue();
+			repository.rows.put(id, row);
+			JsonObject loaded = accounts.handle(owner, request("load").add("teamId", id).toString());
+			assertEquals(failure.getKey(), loaded.getString("code", null));
+			JsonObject summary = accounts.handle(owner, request("list").toString()).get("teams").asArray().get(0).asObject();
+			assertEquals("UNAVAILABLE", summary.getString("eligibility", null));
+			assertEquals(row.json, repository.rows.get(id).json);
+		}
+		repository.rows.put(id, original);
+		assertEquals(created, accounts.handle(owner, request("load").add("teamId", id).toString()).get("document"));
+	}
 	@Test void historicalAndMalformedAccountRowsRemainVisibleButUnavailable() {
 		BrowserSavedTeamJson accounts = new BrowserSavedTeamJson(new SavedTeamService(repository, catalog), true);
 		String owner = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";

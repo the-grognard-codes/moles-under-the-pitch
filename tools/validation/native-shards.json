@@ -4,6 +4,7 @@
     [
       "com.fumbbl.ffb.server.db.ContractDatabaseTest",
       "com.fumbbl.ffb.server.Bb2025RegistrationTest",
+      "com.fumbbl.ffb.server.architecture.EngineDependencyBoundaryTest",
       "com.fumbbl.ffb.server.injury.injuryType.InjuryTypeBlockBB2025Test",
       "com.fumbbl.ffb.server.local.ActiveMatchPublisherTest",
       "com.fumbbl.ffb.server.local.BrowserDiagnosticTraceTest",

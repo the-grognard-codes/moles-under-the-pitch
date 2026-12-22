@@ -7,17 +7,21 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import com.fumbbl.ffb.FieldCoordinate;
+import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.dialog.DialogKickSkillParameter;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.model.Team;
+import com.fumbbl.ffb.model.stadium.TrapDoor;
+import com.fumbbl.ffb.option.GameOptionBoolean;
 import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.option.UtilGameOption;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.MatchDocument;
 import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.util.UtilPlayer;
 
 import java.lang.reflect.Field;
 
@@ -30,7 +34,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Recovery checkpoints at transitions that retain native step-local state. */
 class RecoveryScenariosTest {
 	@Test void prematchCheckpointRestoresInAnotherJvm() throws Exception { restore(recoverable()); }
-	@Test void nativePostDeviationKickProjectsBothLandingSquares() throws Exception {
+
+	@Test
+	void nativeCheckpointKeepsTheHistoricalBombardierField() throws Exception {
+		CompactSessionFixture session = recoverable();
+		String bomber = engine(session).getGame().getTeamHome().getPlayers()[0].getId();
+		engine(session).getPassState().setOriginalBombardier(bomber);
+		JsonObject artifact = JsonObject.readFrom(session.snapshot());
+		JsonObject pass = artifact.get("native").asObject().get("passState").asObject();
+		assertEquals(bomber, pass.getString("originalBomber", null));
+		CompactSessionFixture restored = session.restore(artifact.toString());
+		assertEquals(bomber, engine(restored).getPassState().getOriginalBombardier());
+		assertEquals(pass, JsonObject.readFrom(restored.snapshot()).get("native").asObject().get("passState"));
+	}
+	@Test void postDeviationKickPreservesBothLandingSquaresAndResumesTheSkillDecision() throws Exception {
         CompactSessionFixture session = recoverable();
         Game game = engine(session).getGame();
         ready(session);
@@ -54,7 +71,12 @@ class RecoveryScenariosTest {
         assertEquals(choice.getBallCoordinateWithKick().getY(), preview.get("withKick").asObject().getInt("y", -100));
         assertEquals(preview, view(session, "away").get("kickPreview"));
         assertEquals(preview, session.spectatorView().get("kickPreview"));
-        submit(session, action(session, "kickSkill"), unique("decide-kick"));
+        CompactSessionFixture restored = session.restart();
+        assertViewsEqual(session, restored);
+        assertEquals(preview, view(restored, "home").get("kickPreview"));
+        setRolls(session, 3, 3, 3, 3);
+        setRolls(restored, 3, 3, 3, 3);
+        resumeBoth(session, restored, action(session, "kickSkill"), unique("decide-kick"));
         assertEquals(null, view(session, "home").get("kickPreview"));
     }
 	private int requestNumber;
@@ -77,9 +99,10 @@ class RecoveryScenariosTest {
                 chosen.add(option.get("target").asObject().get("playerId"));
         }
         JsonObject confirm = ending(session, ":event-confirm");
-        assertEquals("ACCEPTED", session.apply(confirm.getString("actor", null),
-            request(initial, "action", unique("quick-select")).add("actionId", confirm.get("id"))
-                .add("playerIds", chosen)).getString("code", null));
+        CompactSessionFixture beforeSelection = session.restart();
+        assertViewsEqual(session, beforeSelection);
+        resumeBoth(session, beforeSelection, confirm.getString("actor", null),
+            request(initial, "action", unique("quick-select")).add("actionId", confirm.get("id")).add("playerIds", chosen));
         initial = SetupSessionFixtureState.actingView(session);
         assertEquals("movement", initial.get("kickoff").asObject().getString("stage", null));
 		JsonObject move = action(session, "kickoffMove");
@@ -124,7 +147,7 @@ class RecoveryScenariosTest {
 		assertTrue(!"QUICK_SNAP".equals(view(session, role).getString("turnMode", null)));
 	}
 	@Test
-	void highKickAndTouchbackUseNativeReceivingPlayerTargets() throws Exception {
+	void highKickAndTouchbackResumeWithTheSameReceivingPlayerTargets() throws Exception {
 		CompactSessionFixture highKick = ready(recoverable());
 		engine(highKick).getDiceRoller().clearTestRolls();
 		TestRolls.on(engine(highKick)).general(1, 1, 2, 3, 6, 6, 6);
@@ -135,8 +158,28 @@ class RecoveryScenariosTest {
 		JsonObject redeploy = action(highKick, "kickoffMove");
 		assertEquals(highView.get("ball"), redeploy.get("target"));
 		String playerId = redeploy.get("sourcePlayerId").asString();
+		CompactSessionFixture highKickRestored = highKick.restart();
+		assertViewsEqual(highKick, highKickRestored);
 		submit(highKick, redeploy, unique("redeploy"));
-		submit(highKick, action(highKick, "kickoffChoice"), unique("finish-high"));
+		assertEquals(highView.get("revision"), view(highKick, "home").get("revision"), "The provisional placement is staged");
+		CompactSessionFixture stagedRestart = highKick.restart();
+		assertViewsEqual(highKickRestored, stagedRestart);
+		resumeBoth(stagedRestart, highKickRestored, redeploy, unique("repeat-high-placement"));
+		assertViewsEqual(highKick, highKickRestored);
+		setRolls(highKick, 6, 6, 6);
+		setRolls(highKickRestored, 6, 6, 6);
+		JsonObject finish = action(highKick, "kickoffChoice");
+		String highRole = finish.getString("actor", null);
+		JsonObject finishRequest = request(view(highKick, highRole), "action", unique("finish-high")).add("actionId", finish.get("id"));
+		resumeBoth(highKick, highKickRestored, highRole, finishRequest);
+		int confirmed = view(highKickRestored, highRole).getInt("revision", -1);
+		assertEquals(highView.getInt("revision", -1) + 1, confirmed);
+		JsonObject catchRoll = onlyNativeReport(highKickRestored, confirmed, "catchRoll");
+		assertEquals(playerId, catchRoll.getString("playerId", null));
+		assertEquals(6, catchRoll.getInt("roll", -1));
+		assertTrue(catchRoll.getBoolean("successful", false));
+		assertTrue(highKickRestored.apply(highRole, finishRequest).getBoolean("duplicate", false));
+		assertEquals(confirmed, view(highKickRestored, highRole).getInt("revision", -1));
 		FieldCoordinate moved = engine(highKick).getGame().getFieldModel().getPlayerCoordinate(engine(highKick).getGame().getPlayerById(playerId));
 		assertEquals(redeploy.get("target").asObject().getInt("x", -1), moved.getX());
 		assertEquals(redeploy.get("target").asObject().getInt("y", -1), moved.getY());
@@ -150,10 +193,67 @@ class RecoveryScenariosTest {
 		assertEquals(engine(touchback).getGame().isHomePlaying() ? "away" : "home", receiver);
 		assertPublicParity(touchback, receiver, "touchback");
 		String recipientId = recipient.get("target").asObject().get("playerId").asString();
-		submit(touchback, recipient, unique("assign-touchback"));
+		CompactSessionFixture touchbackRestored = touchback.restart();
+		assertViewsEqual(touchback, touchbackRestored);
+		setRolls(touchback, 6, 6, 6);
+		setRolls(touchbackRestored, 6, 6, 6);
+		resumeBoth(touchback, touchbackRestored, recipient, unique("assign-touchback"));
 		Game game = engine(touchback).getGame();
 		assertEquals(game.getFieldModel().getPlayerCoordinate(game.getPlayerById(recipientId)), game.getFieldModel().getBallCoordinate());
 	}
+	@Test
+	void quickSnapTrapDoorDestinationIsFilteredAndTheStaleOfferCannotChangeTheCheckpoint() throws Exception {
+		CompactSessionFixture session = ready(recoverable());
+		setRolls(session, 1, 1, 4, 5, 1, 6, 6, 6);
+		submit(session, SetupSessionFixtureState.actingView(session).get("actions").asArray().get(82).asObject(), unique("trap-kick"));
+		JsonObject initial = SetupSessionFixtureState.actingView(session);
+		assertEquals("QUICK_SNAP", initial.getString("turnMode", null));
+		JsonObject selection = ending(session, ":event-confirm");
+		JsonArray selected = new JsonArray();
+		for (JsonValue offered : initial.get("actions").asArray()) {
+			JsonObject option = offered.asObject();
+			if (option.getString("id", "").contains(":event-pick:")) {
+				selected.add(option.get("target").asObject().get("playerId"));
+				break;
+			}
+		}
+		assertEquals(1, selected.size(), "Quick Snap offers an eligible receiving player");
+		assertEquals("ACCEPTED", session.apply(selection.getString("actor", null),
+			request(initial, "action", unique("trap-select")).add("actionId", selection.get("id"))
+				.add("playerIds", selected)).getString("code", null));
+
+		JsonObject moving = action(session, "kickoffMove");
+		String role = moving.getString("actor", null);
+		JsonObject target = moving.get("target").asObject();
+		engine(session).getGame().getFieldModel().add(new TrapDoor(
+			new FieldCoordinate(target.getInt("x", -1), target.getInt("y", -1))));
+		CompactSessionFixture restored = session.restart();
+		assertViewsEqual(session, restored);
+		JsonObject command = request(view(session, role), "action", unique("trap-move")).add("actionId", moving.get("id"));
+		for (CompactSessionFixture candidate : new CompactSessionFixture[] {session, restored}) {
+			for (JsonValue offer : view(candidate, role).get("actions").asArray()) {
+				assertTrue(!moving.get("id").equals(offer.asObject().get("id")), "A trap door is excluded from the staged offers");
+			}
+			String checkpoint = candidate.snapshot();
+			assertEquals("INVALID_OPTION", assertThrows(MatchService.Failure.class, () -> candidate.apply(role, command)).code);
+			assertEquals(checkpoint, candidate.snapshot(), "Rejecting the stale offer leaves the checkpoint intact");
+		}
+	}
+
+	private JsonObject onlyNativeReport(CompactSessionFixture session, int revision, String reportId) {
+		JsonArray records = session.transcriptPage(revision, 1).get("records").asArray();
+		assertEquals(1, records.size());
+		JsonArray matches = new JsonArray();
+		for (var outcome : records.get(0).asObject().get("native").asArray()) {
+			if (!(outcome.asObject().get("reportList") instanceof JsonObject reports)) continue;
+			for (var entry : reports.get("reports").asArray()) {
+				if (reportId.equals(entry.asObject().getString("reportId", ""))) matches.add(entry);
+			}
+		}
+		assertEquals(1, matches.size(), "The public record includes one " + reportId + " report");
+		return matches.get(0).asObject();
+	}
+
 	@Test
 	void placementCheckpointRestoresBaseAndAllowsRetry() throws Exception {
 		CompactSessionFixture session = recoverable(); choosePrematch(session);
@@ -187,6 +287,172 @@ class RecoveryScenariosTest {
 	}
 
 	@Test
+	void interceptionCheckpointKeepsTheDefendingOfferAndResumesEitherDecision() throws Exception {
+		CompactSessionFixture session = ready(recoverable());
+		advanceKickoff(session);
+		Game game = engine(session).getGame();
+		Team passingTeam = game.getActingTeam();
+		Team defendingTeam = game.getOtherTeam(passingTeam);
+		for (Team team : new Team[] {passingTeam, defendingTeam}) {
+			for (Player<?> player : team.getPlayers()) game.getFieldModel().setPlayerCoordinate(player, null);
+		}
+		Player<?> passer = passingTeam.getPlayers()[0];
+		Player<?> receiver = passingTeam.getPlayers()[1];
+		Player<?> interceptor = defendingTeam.getPlayers()[0];
+		FieldCoordinate start = new FieldCoordinate(7, 7);
+		game.getFieldModel().setPlayerCoordinate(passer, start);
+		game.getFieldModel().setPlayerCoordinate(receiver, new FieldCoordinate(11, 7));
+		game.getFieldModel().setPlayerCoordinate(interceptor, new FieldCoordinate(9, 7));
+		game.getFieldModel().setBallCoordinate(start);
+		game.getFieldModel().setBallInPlay(true);
+		game.getFieldModel().setBallMoving(false);
+		setRolls(session, 6, 6, 6);
+		submit(session, actionFor(session, "declarePass", passer.getId()), unique("declare-pass"));
+		submit(session, ending(session, ":pass-11-7"), unique("throw-pass"));
+		JsonObject attempt = ending(session, ":intercept:" + interceptor.getId());
+		String defenderRole = game.getTeamHome() == defendingTeam ? "home" : "away";
+		assertEquals(defenderRole, attempt.getString("actor", null));
+		assertPublicParity(session, defenderRole, "interception");
+
+		CompactSessionFixture declining = session.restart();
+		for (boolean takeInterception : new boolean[] {true, false}) {
+			CompactSessionFixture uninterrupted = takeInterception ? session : declining;
+			CompactSessionFixture restored = uninterrupted.restart();
+			assertViewsEqual(uninterrupted, restored);
+			JsonObject choice = takeInterception ? attempt : ending(restored, ":intercept:none");
+			setRolls(uninterrupted, 6, 6, 6);
+			setRolls(restored, 6, 6, 6);
+			resumeBoth(uninterrupted, restored, choice, unique("defending-interception"));
+			Game resumed = engine(restored).getGame();
+			assertTrue(UtilPlayer.hasBall(resumed, resumed.getPlayerById(takeInterception ? interceptor.getId() : receiver.getId())));
+		}
+	}
+
+	@Test
+	void passRerollCheckpointSpendsOneRerollAndCompletesThePass() throws Exception {
+		CompactSessionFixture session = ready(recoverable());
+		advanceKickoff(session);
+		Game game = engine(session).getGame();
+		Player<?> passer = game.getActingTeam().getPlayers()[1];
+		Player<?> receiver = game.getActingTeam().getPlayers()[2];
+		clearPitch(game);
+		placeBallCarrier(game, passer);
+		game.getFieldModel().setPlayerCoordinate(receiver, new FieldCoordinate(9, 7));
+		game.getTurnData().setReRolls(1);
+		setRolls(session, 1);
+		submit(session, actionFor(session, "declarePass", passer.getId()), unique("declare-pass"));
+		submit(session, ending(session, ":pass-9-7"), unique("failed-pass"));
+		JsonObject reroll = ending(session, ":reroll:team");
+		String role = reroll.getString("actor", null);
+		assertPublicParity(session, role, "reroll");
+		CompactSessionFixture restored = session.restart();
+		assertViewsEqual(session, restored);
+		// The captain fails to save the reroll, then the passer and receiver succeed.
+		setRolls(session, 2, 6, 6);
+		setRolls(restored, 2, 6, 6);
+		int revision = view(restored, role).getInt("revision", -1) + 1;
+		resumeBoth(session, restored, reroll, unique("reroll-pass"));
+		Game resumed = engine(restored).getGame();
+		assertTrue(UtilPlayer.hasBall(resumed, resumed.getPlayerById(receiver.getId())));
+		assertEquals(0, view(restored, role).getInt(role + "Rerolls", -1));
+		assertEquals(6, onlyNativeReport(restored, revision, "passRoll").getInt("roll", -1));
+	}
+
+	@Test
+	void refereeArgumentCheckpointRecordsOneSuccessfulAppeal() throws Exception {
+		CompactSessionFixture session = ready(recoverable());
+		advanceKickoff(session);
+		Game game = engine(session).getGame();
+		Player<?> fouler = game.getActingTeam().getPlayers()[1];
+		Player<?> opponent = game.getOtherTeam(game.getActingTeam()).getPlayers()[0];
+		clearPitch(game);
+		placeBallCarrier(game, fouler);
+		game.getOptions().addOption(new GameOptionBoolean(GameOptionId.ARGUE_THE_CALL).setValue(true));
+		game.getFieldModel().setPlayerCoordinate(opponent, new FieldCoordinate(8, 7));
+		game.getFieldModel().setPlayerState(opponent, new PlayerState(PlayerState.PRONE));
+		setRolls(session);
+		TestRolls.on(engine(session)).armor(1, 1);
+		submit(session, actionFor(session, "declareFoul", fouler.getId()), unique("declare-foul"));
+		submit(session, action(session, "foul"), unique("doubles-foul"));
+		JsonObject argue = ending(session, ":argue:" + fouler.getId());
+		String role = argue.getString("actor", null);
+		assertPublicParity(session, role, "argueTheCall");
+		CompactSessionFixture restored = session.restart();
+		assertViewsEqual(session, restored);
+		setRolls(session, 6, 1);
+		setRolls(restored, 6, 1);
+		int revision = view(restored, role).getInt("revision", -1) + 1;
+		resumeBoth(session, restored, argue, unique("argue-call"));
+		JsonObject report = onlyNativeReport(restored, revision, "argueTheCall");
+		assertEquals(fouler.getId(), report.getString("playerId", null));
+		assertEquals(6, report.getInt("roll", -1));
+		assertTrue(report.getBoolean("successful", false));
+	}
+
+	@Test
+	void apothecaryCheckpointsKeepTheResourceAndDistinctInjuryChoices() throws Exception {
+		CompactSessionFixture session = ready(recoverable());
+		advanceKickoff(session);
+		Game game = engine(session).getGame();
+		Team defending = game.getOtherTeam(game.getActingTeam());
+		Player<?> attacker = game.getActingTeam().getPlayers()[1];
+		Player<?> defender = defending.getPlayers()[0];
+		clearPitch(game);
+		placeBallCarrier(game, attacker);
+		game.getFieldModel().setPlayerCoordinate(defender, new FieldCoordinate(8, 7));
+		(game.getTeamHome() == defending ? game.getTurnDataHome() : game.getTurnDataAway()).setApothecaries(1);
+		setRolls(session);
+		TestRolls.on(engine(session)).block("pow");
+		submit(session, actionFor(session, "selectBlock", attacker.getId()), unique("declare-block"));
+		submit(session, actionFor(session, "block", defender.getId()), unique("block"));
+		// The block declaration can draw dice of its own. Prime the injury after it has offered the block die.
+		setRolls(session, 6, 6, 6, 6, 16, 6);
+		submit(session, action(session, "blockDie"), unique("select-pow"));
+		for (int choices = 0; choices < 8 && !hasAction(session, "apothecary"); choices++) {
+			JsonObject next = SetupSessionFixtureState.actingView(session).get("actions").asArray().get(0).asObject();
+			assertTrue(java.util.Set.of("push", "followUp", "skill").contains(next.getString("kind", "")), next::toString);
+			submit(session, next, unique("resolve-block"));
+		}
+		JsonObject use = ending(session, ":apothecary:TEAM");
+		String role = use.getString("actor", null);
+		JsonObject originalInjury = ending(session, ":apothecary:no");
+		assertEquals("Accept Dead", originalInjury.getString("label", null));
+		assertEquals(game.getTeamHome() == defending ? "home" : "away", role);
+		assertPublicParity(session, role, "apothecary");
+		CompactSessionFixture beforeTreatment = session.restart();
+		assertViewsEqual(session, beforeTreatment);
+		setRolls(session, 10, 2);
+		setRolls(beforeTreatment, 10, 2);
+		int treatmentRevision = view(session, role).getInt("revision", -1) + 1;
+		resumeBoth(session, beforeTreatment, use, unique("use-apothecary"));
+		JsonObject treatment = onlyNativeReport(beforeTreatment, treatmentRevision, "apothecaryRoll");
+		assertEquals(new JsonArray().add(10).add(2), treatment.get("casualtyRoll"), treatment::toString);
+		JsonObject keep = ending(session, ":injury:old");
+		JsonObject replace = ending(session, ":injury:new");
+		assertTrue(!keep.get("label").equals(replace.get("label")), "The two casualty outcomes are distinguishable");
+		CompactSessionFixture beforeInjuryChoice = session.restart();
+		assertViewsEqual(session, beforeInjuryChoice);
+		resumeBoth(session, beforeInjuryChoice, replace, unique("choose-injury"));
+		Game resumed = engine(beforeInjuryChoice).getGame();
+		assertEquals(PlayerState.SERIOUS_INJURY, resumed.getFieldModel().getPlayerState(resumed.getPlayerById(defender.getId())).getBase());
+		assertEquals(0, view(beforeInjuryChoice, role).get(role + "Resources").asObject().getInt("apothecaries", -1));
+	}
+
+	private void clearPitch(Game game) {
+		for (Team team : new Team[] {game.getTeamHome(), game.getTeamAway()}) {
+			for (Player<?> player : team.getPlayers()) game.getFieldModel().setPlayerCoordinate(player, null);
+		}
+	}
+
+	private void placeBallCarrier(Game game, Player<?> player) {
+		FieldCoordinate square = new FieldCoordinate(7, 7);
+		game.getFieldModel().setPlayerCoordinate(player, square);
+		game.getFieldModel().setBallCoordinate(square);
+		game.getFieldModel().setBallInPlay(true);
+		game.getFieldModel().setBallMoving(false);
+	}
+
+	@Test
 	void touchdownDriveAndTerminalCompletedMatchRestoreExactly() throws Exception {
 		CompactSessionFixture session = ready(recoverable()); advanceKickoff(session);
 		Game game = engine(session).getGame(); Player<?> scorer = game.getActingTeam().getPlayers()[0];
@@ -216,11 +482,13 @@ class RecoveryScenariosTest {
 	}
 
 	private void assertPublicParity(CompactSessionFixture session, String actor, String kind) {
+		String checkpoint = session.snapshot();
 		JsonObject deciding = view(session, actor);
 		JsonObject waiting = view(session, "home".equals(actor) ? "away" : "home");
 		JsonObject spectator = session.spectatorView();
 		JsonObject replay = session.transcriptPage(deciding.getInt("revision", -1), 1)
 			.get("records").asArray().get(0).asObject().get("state").asObject();
+		assertEquals(checkpoint, session.snapshot(), "Reading offers and projections leaves the native continuation intact");
 		assertEquals(kind, deciding.getString("decisionKind", null));
 		assertEquals(actor, deciding.getString("actor", null));
 		assertEquals("none".equals(kind), deciding.get("actions").asArray().isEmpty());
@@ -300,6 +568,42 @@ class RecoveryScenariosTest {
 	private void assertRestoresAndRetries(CompactSessionFixture original, String role, JsonObject prior) throws Exception {
 		CompactSessionFixture restored = restore(original); String before = restored.snapshot();
 		assertTrue(restored.apply(role, prior).getBoolean("duplicate", false)); assertEquals(before, restored.snapshot());
+	}
+
+	private void assertViewsEqual(CompactSessionFixture original, CompactSessionFixture restored) {
+		assertEquals(view(original, "home"), view(restored, "home"), "Home offer after recovery");
+		assertEquals(view(original, "away"), view(restored, "away"), "Away offer after recovery");
+		assertEquals(original.spectatorView(), restored.spectatorView(), "Public match state after recovery");
+	}
+
+	private void setRolls(CompactSessionFixture session, int... rolls) {
+		GameState state = engine(session);
+		state.getDiceRoller().clearTestRolls();
+		TestRolls.on(state).general(rolls);
+	}
+
+	private void resumeBoth(CompactSessionFixture original, CompactSessionFixture restored, JsonObject action, String id) {
+		String role = action.getString("actor", null);
+		resumeBoth(original, restored, role, request(view(original, role), "action", id).add("actionId", action.get("id")));
+	}
+
+	private void resumeBoth(CompactSessionFixture original, CompactSessionFixture restored, String role, JsonObject command) {
+		int before = view(original, role).getInt("revision", -1);
+		long now = System.currentTimeMillis();
+		JsonObject expected = original.apply(role, command, now);
+		assertEquals("ACCEPTED", expected.getString("code", null));
+		assertEquals(expected, restored.apply(role, command, now));
+		assertViewsEqual(original, restored);
+		if (view(original, role).getInt("revision", -1) > before) {
+			assertEquals(continuedTranscript(original, before + 1), continuedTranscript(restored, before + 1),
+				"The resumed decision records the same ordered public outcome");
+		}
+	}
+	private JsonObject continuedTranscript(CompactSessionFixture session, int revision) {
+		JsonObject transcript = session.transcriptPage(revision, 1);
+		// Each execution assigns its own wall-clock timestamp when capturing the record.
+		for (JsonValue record : transcript.get("records").asArray()) record.asObject().remove("at");
+		return transcript;
 	}
 	private CompactSessionFixture restore(CompactSessionFixture original) throws Exception {
 		java.nio.file.Path directory = java.nio.file.Paths.get("target", "r2-process-characterization");

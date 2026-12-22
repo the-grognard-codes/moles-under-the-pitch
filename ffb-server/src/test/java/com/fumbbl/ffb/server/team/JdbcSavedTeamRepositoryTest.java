@@ -5,13 +5,17 @@ import com.fumbbl.ffb.server.local.LocalSchema;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -24,6 +28,23 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class JdbcSavedTeamRepositoryTest {
+	@Test
+	void savedTeamMigrationsDeclareTheCatalogColumnOnBothTables() throws Exception {
+		var tables = Map.of("002-saved-teams.sql", "ffb_saved_teams", "006-v2-saved-teams.sql", "ffb_v2_saved_teams");
+		for (var table : tables.entrySet()) {
+			try (var source = LocalSchema.class.getResourceAsStream("/local-schema/" + table.getKey())) {
+				assertNotNull(source, table.getKey());
+				String migration = new String(source.readAllBytes(), StandardCharsets.UTF_8);
+				var definition = Pattern.compile("(?is)CREATE\\s+TABLE\\s+" + table.getValue() + "\\s*\\((.*?)\\)\\s*ENGINE")
+					.matcher(migration);
+				assertTrue(definition.find(), table.getValue());
+				assertEquals(1, Pattern.compile("(?im)^\\s*catalog_version\\s+VARCHAR\\(80\\)\\s+CHARACTER\\s+SET\\s+ascii"
+					+ "\\s+COLLATE\\s+ascii_bin\\s+NOT\\s+NULL\\s*,").matcher(definition.group(1)).results().count(),
+					table.getValue() + ".catalog_version");
+			}
+		}
+	}
+
 	@Test void refusedCommitIsNotReportedAsAnUnknownSave() throws Exception {
 		when(statement.executeUpdate()).thenReturn(1);
 		doThrow(new com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted()).when(connection).commit();
