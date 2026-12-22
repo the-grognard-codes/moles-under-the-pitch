@@ -20,6 +20,46 @@ test('catalog fixture is runtime checked and new drafts retain version and rules
   assert.deepEqual(catalog.skills.filter(skill => skill.elite).map(skill => skill.id).sort(), ['block', 'dodge', 'guard', 'mighty-blow']);
   for (const category of ['A', 'D', 'G', 'M', 'P', 'S']) assert.equal(catalog.skills.filter(skill => skill.category === category).length, 12);
 });
+
+test('current team request schemas pin the selector at each draft field', () => {
+  const readSchema = (name: string) => JSON.parse(readFileSync(new URL(`../${name}.schema.json`, import.meta.url), 'utf8'));
+  const local = readSchema('team-request').$defs.draft;
+  const account = readSchema('account-team-request');
+  const catalog = decodeTeam(JSON.stringify(fixture)) as Catalog;
+  const draft = emptyDraft(catalog);
+  const expected = {
+    ruleset: { const: 'BB2025' },
+    catalogVersion: { const: 'bb2025-exhibition-2026-09-25.1' },
+    presetId: { const: 'exhibition-1150' },
+    draftVersion: { const: 2 },
+  };
+  for (const [field, selector] of Object.entries(expected)) {
+    assert.equal(draft[field as keyof typeof expected], selector.const, field);
+    assert.deepEqual(local.properties[field], selector, `local draft.${field}`);
+    assert.ok(local.required.includes(field), `local draft requires ${field}`);
+    for (const operation of ['create', 'update']) {
+      const branch = account.oneOf.find((branch: { properties: { operation: { const: string } } }) =>
+        branch.properties.operation.const === operation);
+      const accountDraft = branch.properties.draft;
+      assert.deepEqual(accountDraft.properties[field], selector, `account ${operation} draft.${field}`);
+      assert.ok(accountDraft.required.includes(field), `account ${operation} draft requires ${field}`);
+    }
+  }
+});
+
+test('the saved document schema retains historical catalog and preset fields', () => {
+  const schema = JSON.parse(readFileSync(new URL('../saved-team.schema.json', import.meta.url), 'utf8'));
+  const { draft, document } = schema.$defs;
+  assert.deepEqual(document.properties.formatVersion, { const: 1 });
+  for (const record of [document, draft]) {
+    assert.deepEqual(record.properties.ruleset, { const: 'BB2025' });
+    assert.deepEqual(record.properties.catalogVersion, { type: 'string', minLength: 1, maxLength: 100 });
+    assert.ok(record.required.includes('ruleset'));
+    assert.ok(record.required.includes('catalogVersion'));
+  }
+  assert.deepEqual(draft.properties.presetId, { type: 'string', minLength: 1, maxLength: 100 });
+  assert.ok(draft.required.includes('presetId'));
+});
 test('Human skill choices respect category access, prerequisites and starting skills', () => {
   const catalog = decodeTeam(JSON.stringify(fixture)) as Catalog;
   const skill = (id: string) => catalog.skills.find(item => item.id === id)!;
