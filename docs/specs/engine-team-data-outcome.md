@@ -75,9 +75,31 @@ the candidate and the capture revision gave identical results.
   RecoveryScenariosTest and seven RecoverySessionTest cases passed.
 
 **Ten opt-in MariaDB cases and live provider sign-in were unavailable.**
-No isolated database or live credentials were supplied. The account checks
-use a synthetic verified identity and mocked JDBC. The GitHub Actions aggregation step
-requires workflow job results unavailable locally.
+No isolated database or live credentials were supplied to the worker. The
+account checks use a synthetic verified identity and mocked JDBC.
+
+### PR #862 verification
+
+At `aca3c308d`, [Checks](https://github.com/the-grognard-codes/moles-under-the-pitch/actions/runs/51004962161)
+passed Java 21 verification, MariaDB persistence contracts, Static delivery
+and all four browser interaction shards. The
+[hosted job](https://github.com/the-grognard-codes/moles-under-the-pitch/actions/runs/51004962161/job/157467364847)
+hit its ten-minute limit during `npx playwright install --with-deps chromium`.
+Installation ran for 9 minutes 27 seconds. The runner skipped the site
+build, all hosted tests and the report upload. The coverage gate rejected
+the cancelled job.
+
+Local builds of `aca3c308d` and its base `7ef06d0f6` each passed all 44
+tests in the 13 hosted scripts with no skips. These include sign-in, team
+editing, reconnect and replay. Both revisions also rejected the recorded
+cancelled job result when passed to the coverage gate.
+
+The local interaction run timed out waiting for `setup-status` in
+`roundup6-presentation-ui.mjs`. The script passed on the base and in a
+fresh run of the entire first shard on the PR. The repository's report
+validator confirmed complete coverage of all 76 interaction scripts and
+13 hosted scripts at the PR head, with no skipped tests.
+**A successful GitHub run is still required for Browser verification.**
 
 ## Before merge
 
