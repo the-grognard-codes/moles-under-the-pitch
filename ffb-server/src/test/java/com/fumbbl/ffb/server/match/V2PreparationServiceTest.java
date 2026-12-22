@@ -366,12 +366,34 @@ class V2PreparationServiceTest {
 		assertEquals(prior, json.storageText(json.decode(prior, 1)));
 		var expected = JsonObject.readFrom(prior).get("home");
 		assertEquals(expected, JsonObject.readFrom(payload.getValue()).get("home"));
-		var prepared = json.decode(payload.getValue(), 1);
+		var expectedPublic = json.publicDocument(json.decode(prior, 1)).get("home");
+		assertEquals(expectedPublic, response.get("document").asObject().get("home"));
 		response.get("document").asObject().get("home").asObject().set("teamName", "Presentation only");
 		teams.update(original.owner, original.teamId, 7, namedDraft(catalog));
 		assertEquals("The Moles", teams.load(original.owner, original.teamId).document.draft.teamName);
-		assertEquals(payload.getValue(), json.storageText(prepared));
-		assertEquals(expected, json.encode(json.decode(payload.getValue(), 1)).get("home"));
+
+		var document = singleRow(db, "SELECT document_version,document_json FROM ffb_prepared_matches");
+		when(document.getInt(1)).thenReturn(1);
+		when(document.getString(2)).thenReturn(payload.getValue());
+		singleRow(db, "SELECT 1 FROM ffb_v2_match_members");
+		var retry = singleRow(db, "SELECT fingerprint FROM ffb_v2_preparation_requests");
+		when(retry.getString(1)).thenReturn("create|" + original.teamId + "|7|away");
+
+		var duplicate = service.handle(original.owner, request);
+		assertEquals("ACCEPTED", duplicate.getString("code", null));
+		assertTrue(duplicate.getBoolean("duplicate", false));
+		assertEquals(expectedPublic, duplicate.get("document").asObject().get("home"));
+		verify(document).getString(2);
+		verify(stored).executeUpdate();
+	}
+
+	private ResultSet singleRow(Connection db, String sqlPrefix) throws SQLException {
+		PreparedStatement query = mock(PreparedStatement.class);
+		ResultSet result = mock(ResultSet.class);
+		when(db.prepareStatement(startsWith(sqlPrefix))).thenReturn(query);
+		when(query.executeQuery()).thenReturn(result);
+		when(result.next()).thenReturn(true, false);
+		return result;
 	}
 
 	private Connection connection(boolean failThirdWrite) throws Exception {

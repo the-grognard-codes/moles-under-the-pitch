@@ -14,15 +14,17 @@ import com.eclipsesource.json.JsonValue;
 public final class BrowserTeamJson {
 	private final TeamJsonInput input = new TeamJsonInput();
 	private final RosterCatalog catalog;
+	private final TeamData<TeamDraft> drafts;
 	private final TeamValidation validation;
-	public BrowserTeamJson(RosterCatalog catalog) { this.catalog = catalog; validation = new TeamValidation(catalog); }
+	public BrowserTeamJson(RosterCatalog catalog) {
+		this.catalog = catalog;
+		drafts = catalog;
+		validation = new TeamValidation(catalog);
+	}
 
 	public void checkEnvelope(String text) { input.checkEnvelope(text); }
 	public void fields(JsonObject object, String... fields) { input.fields(object, fields); }
-	public TeamDraft decodeDraft(JsonObject draft) {
-		TeamData<TeamDraft> data = catalog;
-		return data.decodeDraft(draft);
-	}
+	public TeamDraft decodeDraft(JsonObject draft) { return drafts.decodeDraft(draft); }
 
 	public JsonObject evaluate(String requestId, JsonObject draft) {
 		TeamValidation.Evaluation result = validation.evaluate(decodeDraft(draft));

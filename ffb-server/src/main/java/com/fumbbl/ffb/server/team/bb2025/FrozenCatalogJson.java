@@ -9,6 +9,10 @@ import com.eclipsesource.json.JsonValue;
 /** Frozen catalog v1. The historical header is part of the stored identity, including its null request ID. */
 final class FrozenCatalogJson {
 	JsonObject facts(RosterCatalog roster) {
+		return appendFacts(new JsonObject(), roster);
+	}
+
+	private JsonObject appendFacts(JsonObject target, RosterCatalog roster) {
 		JsonArray positions = new JsonArray(), skills = new JsonArray(), resources = new JsonArray();
 		for (RosterCatalog.Position position : roster.getPositions().values()) {
 			JsonArray baseSkills = new JsonArray();
@@ -26,7 +30,7 @@ final class FrozenCatalogJson {
 			resources.add(new JsonObject().add("id", entry.getKey()).add("name", entry.getValue().name)
 				.add("cost", entry.getValue().cost).add("maximum", entry.getValue().maximum));
 		}
-		return new JsonObject().add("rosterId", roster.getRosterId()).add("name", roster.getName())
+		return target.add("rosterId", roster.getRosterId()).add("name", roster.getName())
 			.add("presetId", RosterCatalog.PRESET).add("budget", RosterCatalog.BUDGET)
 			.add("minPlayers", RosterCatalog.MIN_PLAYERS).add("maxPlayers", RosterCatalog.MAX_PLAYERS)
 			.add("skillPoints", RosterCatalog.SKILL_POINTS).add("maxSecondary", RosterCatalog.MAX_SECONDARY)
@@ -36,8 +40,8 @@ final class FrozenCatalogJson {
 
 	String encode(RosterCatalog roster) {
 		JsonObject resolved = new JsonObject().add("version", 1).add("type", "catalog").add("requestId", JsonValue.NULL)
-			.add("catalogVersion", RosterCatalog.VERSION).add("ruleset", RosterCatalog.RULESET)
-			.merge(facts(roster))
+			.add("catalogVersion", RosterCatalog.VERSION).add("ruleset", RosterCatalog.RULESET);
+		appendFacts(resolved, roster)
 			.add("unsupported", "Other rosters, traits for purchase, star players, inducements and progression are unsupported. Unspent budget is lost.");
 		return resolved.add("validationPolicy", new JsonObject().add("formatVersion", 1).add("primarySkillPoints", 1)
 			.add("secondarySkillPoints", 2).add("maximumPurchasesPerPlayer", 1).add("purchasedSkillGold", 0)

@@ -8,7 +8,11 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
-/** Saved document formats 1–4. Imported computed fields are shape-checked, then discarded on save. */
+/**
+ * Storage codec for saved document formats 1–4, including the exact validation fields.
+ * Imported computed fields are shape-checked, then discarded on save.
+ * Add display-only fields to the fresh objects in the browser adapter.
+ */
 public final class SavedTeamJson {
 	private final TeamJsonInput input = new TeamJsonInput();
 	private final TeamData<TeamDraft> drafts;

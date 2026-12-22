@@ -146,10 +146,18 @@ class SavedTeamCompatibilityTest {
 			.add("teamId", original.teamId).add("requestId", "display");
 		var response = browser.handle(ACCOUNT, request.toString());
 		assertEquals("OK", response.getString("code", null));
-		response.get("document").asObject().get("draft").asObject().set("teamName", "Display").add("badge", "new");
+		var document = response.get("document").asObject().add("badge", "new");
+		document.get("validation").asObject().add("warnings", "display only");
 		response.get("validation").asObject().set("budget", 0);
-		assertEquals(original.json, rows.find(ACCOUNT, original.teamId).json);
-		assertEquals(original.json, codec.encode(service.load(ACCOUNT, original.teamId).document).toString());
+
+		// An editor submits only the draft. The server must recompute the stored validation.
+		var update = request.set("operation", "update").set("requestId", "save")
+			.add("expectedDocumentVersion", 7).add("draft", document.get("draft"));
+		assertEquals("OK", browser.handle(ACCOUNT, update.toString()).getString("code", null));
+		String expected = JsonObject.readFrom(original.json).set("documentVersion", 8).toString();
+		assertEquals(expected, rows.find(ACCOUNT, original.teamId).json);
+		var reloaded = new SavedTeamService(rows, catalog).load(ACCOUNT, original.teamId);
+		assertEquals(expected, codec.encode(reloaded.document).toString());
 	}
 
 	@Test

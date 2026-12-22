@@ -1110,7 +1110,8 @@
 1	BrowserTeamJson/catalog(java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#ROSTER
 1	BrowserTeamJson/catalog(java.lang.String)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	BrowserTeamJson/catalog(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#forRoster(java.lang.String)
-2	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
+1	BrowserTeamJson/decodeDraft(com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
+1	BrowserTeamJson/drafts	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
 1	BrowserTeamJson/evaluate(java.lang.String,com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.team.bb2025.TeamValidation#evaluate(com.fumbbl.ffb.server.team.bb2025.TeamDraft)
 1	BrowserTeamJson/evaluate(java.lang.String,com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation#isValid()
 1	BrowserTeamJson/evaluate(java.lang.String,com.eclipsesource.json.JsonObject)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#BUDGET
@@ -3035,9 +3036,9 @@
 1	SavedTeamService/versionStatus(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	SavedTeamService/versionStatus(com.fumbbl.ffb.server.team.bb2025.TeamDraft)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
 # ffb-server/src/main/java/com/fumbbl/ffb/server/team/bb2025/FrozenCatalogJson.java
+1	FrozenCatalogJson/appendFacts(com.eclipsesource.json.JsonObject,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetId
 1	FrozenCatalogJson/encode(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	catalogVersion
 1	FrozenCatalogJson/encode(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
-1	FrozenCatalogJson/facts(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetId
 # ffb-server/src/main/java/com/fumbbl/ffb/server/team/bb2025/RosterCatalog.java
 1	RosterCatalog/HUMAN_SKILLS_VERSION	literal variable	bb2025-human-2026-09-25.1
 1	RosterCatalog/LEGACY_VERSION	literal variable	bb2025-human-2026-09-08.1
