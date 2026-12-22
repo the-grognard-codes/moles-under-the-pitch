@@ -32,7 +32,8 @@ by the area matrix, 786 registration declarations, 70 keys for known selector
 literals, and three direct enum selections. The compiler resolves use sites
 even when an import already exists. The guard records the source path,
 enclosing member, operation, target and permitted count. Line numbers appear
-in differences for diagnosis. Additions and retired exceptions fail
+in differences for diagnosis. The fixture lists each source path once above
+its member rows. Additions and retired exceptions fail
 independently. The failure writes the measured inventory in the server build
 directory. Review individual changes against ADR 0015 before updating the
 fixture. [Named Java inventory](../../ffb-server/src/test/resources/engine-dependency-exceptions.tsv)

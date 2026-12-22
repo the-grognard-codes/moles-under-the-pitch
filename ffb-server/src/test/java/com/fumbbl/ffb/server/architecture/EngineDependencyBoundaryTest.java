@@ -18,22 +18,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EngineDependencyBoundaryTest {
     private static final String INVENTORY = "engine-dependency-exceptions.tsv";
+    private static final String SOURCE_HEADER = "# ";
 
     @Test
     void engineDependenciesAndSelectorsMatchTheReviewedInventory() throws IOException {
         Path root = EngineDependencyInventory.repositoryRoot();
         var inventory = EngineDependencyInventory.reactor(root);
         Path baseline = root.resolve("ffb-server/src/test/resources/" + INVENTORY);
-        var expected = new TreeMap<String, Integer>();
-        if (Files.isRegularFile(baseline)) {
-            for (String line : Files.readAllLines(baseline)) {
-                String[] fields = line.split("\t", 2);
-                assertEquals(2, fields.length, line);
-                assertTrue(expected.put(fields[1], Integer.parseInt(fields[0])) == null, line);
-            }
+        List<String> changes = differences(readBaseline(baseline), inventory);
+        if (changes.isEmpty()) {
+            assertEquals(Files.readString(baseline), format(inventory), "The generated layout round-trips the inventory");
+            return;
         }
-        List<String> changes = differences(expected, inventory);
-        if (changes.isEmpty()) return;
 
         Path proposed = Path.of("target", INVENTORY);
         Files.createDirectories(proposed.getParent());
@@ -41,6 +37,23 @@ class EngineDependencyBoundaryTest {
         assertTrue(changes.isEmpty(), () -> "Review new uses and retire removed exceptions. Measured inventory: "
             + proposed.toAbsolutePath() + "\n" + String.join("\n", changes.stream().limit(30).toList())
             + "\nChanged inventory entries: " + changes.size());
+    }
+
+    private static Map<String, Integer> readBaseline(Path baseline) throws IOException {
+        if (!Files.isRegularFile(baseline)) return Map.of();
+
+        var expected = new TreeMap<String, Integer>();
+        String source = null;
+        for (String line : Files.readAllLines(baseline)) {
+            if (line.startsWith(SOURCE_HEADER)) {
+                source = line.substring(SOURCE_HEADER.length());
+                continue;
+            }
+            String[] fields = line.split("\t", 2);
+            assertTrue(source != null && fields.length == 2, line);
+            assertTrue(expected.put(source + "\t" + fields[1], Integer.parseInt(fields[0])) == null, line);
+        }
+        return expected;
     }
 
     @Test
@@ -121,7 +134,17 @@ class EngineDependencyBoundaryTest {
 
     private static String format(Map<String, EngineDependencyInventory.Occurrences> current) {
         StringBuilder text = new StringBuilder();
-        current.forEach((key, value) -> text.append(value.count()).append('\t').append(key).append('\n'));
+        String previousSource = null;
+        for (var entry : current.entrySet()) {
+            String key = entry.getKey();
+            int endOfSource = key.indexOf('\t');
+            String source = key.substring(0, endOfSource);
+            if (!source.equals(previousSource)) {
+                text.append(SOURCE_HEADER).append(source).append('\n');
+                previousSource = source;
+            }
+            text.append(entry.getValue().count()).append('\t').append(key, endOfSource + 1, key.length()).append('\n');
+        }
         return text.toString();
     }
 
