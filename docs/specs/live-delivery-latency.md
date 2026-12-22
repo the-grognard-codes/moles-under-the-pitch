@@ -1,5 +1,7 @@
 # Live delivery to five recipients
 
+The [WSL2 follow-up for #817](g1-remark-overlap.md) measures G1 overlap inside each delivery interval.
+
 [Investigation #813](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/813) · [Engine review #550](game-engine-review-adr.md#scope-and-deliverables) · [Baseline #793 / PR #810](engine-performance-baseline.md#accepted-budgets-and-local-observations) · [Outcome](live-delivery-latency-outcome.md)
 
 **The early ordinary breach recurred in one of three quiet WSL2 runs.** L2 reached 5.52 ms p99 against the 5 ms limit. Run C and L2 each had five slow requests clustered around G1 remark pauses. The stock timer cannot attribute those pauses to delivery. Keep the budget and measure pause overlap across all seven delivery intervals before choosing a production change.
