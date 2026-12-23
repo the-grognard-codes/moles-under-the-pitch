@@ -85,7 +85,7 @@ final class EngineDependencyInventory {
 
     Map<String, Occurrences> reactor(Path root) throws IOException {
         List<Path> paths = new ArrayList<>();
-        for (String module : List.of("ffb-common", "ffb-server")) {
+        for (String module : List.of("ffb-common", "ffb-match-worker", "ffb-server")) {
             try (var files = Files.walk(root.resolve(module).resolve("src/main/java"))) {
                 paths.addAll(files.filter(path -> path.toString().endsWith(".java")).sorted().toList());
             }

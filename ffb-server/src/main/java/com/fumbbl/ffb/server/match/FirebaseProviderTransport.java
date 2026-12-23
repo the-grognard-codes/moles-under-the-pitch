@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
+import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
 
 import com.google.api.client.http.HttpTransport;
 import com.google.api.client.http.LowLevelHttpRequest;
@@ -66,9 +67,9 @@ public class FirebaseProviderTransport extends HttpTransport implements AutoClos
 	protected int connectPort(URI uri) { return uri.getPort(); }
 	public Operation begin() throws IOException {
 		if (current.get() != null) throw new FirebaseProviderFailure(FirebaseProviderFailure.Kind.POLICY);
-		BrowserRequestTiming.Budget budget = new BrowserRequestTiming().budget();
+		WorkerDeadline budget = WorkerTask.deadline();
 		if (budget != null && budget.allowanceMillis(bounds.operationMillis(), FirebaseProviderBounds.REQUEST_RESERVE_MILLIS) < bounds.operationMillis()) throw new FirebaseProviderFailure(FirebaseProviderFailure.Kind.ADMISSION);
-		Operation operation = new Operation(); current.set(operation); return operation;
+		Operation operation = new Operation(budget); current.set(operation); return operation;
 	}
 	public int destinations() { return client == null ? 0 : client.getDestinations().size(); }
 	protected void sendBufferBytes(int size) { client.getClientConnector().setSendBufferSize(size); }
@@ -88,13 +89,14 @@ public class FirebaseProviderTransport extends HttpTransport implements AutoClos
 				operation.attempt();
 				int mappedPort = connectPort(original);
 				int port = mappedPort > 0 ? mappedPort : original.getPort() > 0 ? original.getPort() : "https".equals(original.getScheme()) ? 443 : 80;
-				InetSocketAddress address = dns.resolve(original.getHost(), port, Math.min(operation.ioDeadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(bounds.dnsMillis()))).getFirst();
+				long dnsDeadline = System.nanoTime() + Math.min(operation.remainingIo(), TimeUnit.MILLISECONDS.toNanos(bounds.dnsMillis()));
+				InetSocketAddress address = dns.resolve(original.getHost(), port, dnsDeadline).getFirst();
 				operation.check();
 				URI target;
 				try { target = new URI(original.getScheme(), null, original.getHost(), port, original.getPath(), original.getQuery(), null); }
 				catch (Exception failure) { throw new IOException("Invalid provider URI", failure); }
 				Request request = client.newRequest(target).method(method).transport(new OwnedTransport(operation, address))
-					.timeout(Math.max(1, operation.remainingIo()), TimeUnit.NANOSECONDS).followRedirects(false);
+					.timeout(operation.remainingIo(), TimeUnit.NANOSECONDS).followRedirects(false);
 				request.onRequestHeaders(ignored -> operation.headers.incrementAndGet());
 				request.onRequestSuccess(ignored -> operation.writes.incrementAndGet());
 				request.headers(fields -> {
@@ -117,6 +119,7 @@ public class FirebaseProviderTransport extends HttpTransport implements AutoClos
 				}
 				Destination destination = client.resolveDestination(request); operation.destinations.add(destination);
 				try {
+					operation.check();
 					ContentResponse response = new CompletableResponseListener(request, MAX_BODY).send().get(operation.remainingIo(), TimeUnit.NANOSECONDS);
 					operation.statuses.add(response.getStatus());
 					operation.check();
@@ -137,7 +140,9 @@ public class FirebaseProviderTransport extends HttpTransport implements AutoClos
 	}
 
 	public final class Operation implements AutoCloseable {
-		private Operation() { }
+		// Channel creation may run on a Jetty thread. Capture the worker deadline at admission.
+		private final WorkerDeadline budget;
+		private Operation(WorkerDeadline budget) { this.budget = budget; }
 		private final long started = System.nanoTime();
 		private final long ioDeadline = started + TimeUnit.MILLISECONDS.toNanos(bounds.ioMillis());
 		private final List<SelectableChannel> channels = new ArrayList<>();
@@ -149,17 +154,25 @@ public class FirebaseProviderTransport extends HttpTransport implements AutoClos
 		private int attempts;
 		public long elapsedMillis() { return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started); }
 		public void requireCompleted() throws FirebaseProviderFailure {
-			if (System.nanoTime() - started > TimeUnit.MILLISECONDS.toNanos(bounds.operationMillis()))
+			if (System.nanoTime() - started > TimeUnit.MILLISECONDS.toNanos(bounds.operationMillis())
+				|| budget != null && budget.remainingNanos() < TimeUnit.MILLISECONDS.toNanos(FirebaseProviderBounds.REQUEST_RESERVE_MILLIS))
 				throw new FirebaseProviderFailure(FirebaseProviderFailure.Kind.AVAILABILITY);
 		}
 		public int attempts() { return attempts; }
 		public int requestsWithHeaders() { return headers.get(); }
 		public int completedWrites() { return writes.get(); }
 		public List<Integer> statuses() { return List.copyOf(statuses); }
-		long remainingIo() throws SocketTimeoutException { check(); return Math.max(1, ioDeadline - System.nanoTime()); }
-		synchronized void check() throws SocketTimeoutException {
-			if (cancelled || System.nanoTime() >= ioDeadline) throw new SocketTimeoutException("Provider I/O allocation expired");
+		synchronized long remainingIo() throws SocketTimeoutException {
+			long remaining = ioDeadline - System.nanoTime();
+			if (budget != null) {
+				long reserve = TimeUnit.MILLISECONDS.toNanos(FirebaseProviderBounds.REQUEST_RESERVE_MILLIS
+					+ FirebaseProviderBounds.CLEANUP_RESERVE_MILLIS);
+				remaining = Math.min(remaining, budget.remainingNanos() - reserve);
+			}
+			if (cancelled || remaining <= 0) throw new SocketTimeoutException("Provider I/O allocation expired");
+			return remaining;
 		}
+		void check() throws SocketTimeoutException { remainingIo(); }
 		synchronized void attempt() throws IOException { check(); if (++attempts > FirebaseProviderBounds.MAX_HTTP_REQUESTS) throw new IOException("Provider HTTP attempt limit"); }
 		public synchronized SelectableChannel track(SelectableChannel channel) throws IOException {
 			try { check(); channels.add(channel); return channel; }

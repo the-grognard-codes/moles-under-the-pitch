@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 
 import com.eclipsesource.json.JsonObject;
 
@@ -20,7 +21,7 @@ import java.util.zip.Inflater;
 
 /** Bounded, versioned at-rest compression for logical JSON records. */
 final class BoundedJsonStorageCodec {
-	private final BrowserRequestTiming timing = new BrowserRequestTiming();
+
 	static final int PREPARED_ENCODED_LIMIT = 16 * 1024 * 1024 + 64 * 1024;
 	static final int PREPARED_DECODED_LIMIT = 64 * 1024 * 1024 + 64 * 1024;
 	private static final String MARKER = "ffb-match-gzip-json";
@@ -37,16 +38,16 @@ final class BoundedJsonStorageCodec {
 	String encode(String json) {
 		if (json != null && json.length() > decodedLimit) throw new IllegalArgumentException("Stored JSON decoded limit");
 		byte[] raw = utf8(json);
-		timing.add(BrowserRequestTiming.Value.STORAGE_INPUT_BYTES, raw.length);
+		WorkerTask.timing().add(WorkerTiming.Value.STORAGE_INPUT_BYTES, raw.length);
 		if (raw.length > decodedLimit) throw new IllegalArgumentException("Stored JSON decoded limit");
 		byte[] compressed;
-		try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.STORAGE_COMPRESSION)) { compressed = gzip(raw); }
+		try (WorkerTiming.Scope ignored = WorkerTask.timing().span(WorkerTiming.Phase.STORAGE_COMPRESSION)) { compressed = gzip(raw); }
 		String skeleton = new JsonObject().add("$codec", MARKER).add("version", VERSION)
 			.add("decodedBytes", raw.length).add("payload", "").toString();
 		long envelopeBytes = skeleton.length() + 4L * ((compressed.length + 2L) / 3L);
 		if (envelopeBytes >= raw.length) {
 			if (raw.length > encodedLimit) throw new IllegalArgumentException("Stored JSON encoded limit");
-			timing.add(BrowserRequestTiming.Value.STORAGE_OUTPUT_BYTES, raw.length);
+			WorkerTask.timing().add(WorkerTiming.Value.STORAGE_OUTPUT_BYTES, raw.length);
 			return json;
 		}
 		String envelope = new JsonObject().add("$codec", MARKER).add("version", VERSION)
@@ -54,12 +55,12 @@ final class BoundedJsonStorageCodec {
 		byte[] packed = utf8(envelope);
 		String selected = packed.length < raw.length ? envelope : json;
 		if (utf8(selected).length > encodedLimit) throw new IllegalArgumentException("Stored JSON encoded limit");
-		timing.add(BrowserRequestTiming.Value.STORAGE_OUTPUT_BYTES, selected == json ? raw.length : packed.length);
+		WorkerTask.timing().add(WorkerTiming.Value.STORAGE_OUTPUT_BYTES, selected == json ? raw.length : packed.length);
 		return selected;
 	}
 
 	String decode(String stored) {
-		try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.STORAGE_DECODE)) { return decodeMeasured(stored); }
+		try (WorkerTiming.Scope ignored = WorkerTask.timing().span(WorkerTiming.Phase.STORAGE_DECODE)) { return decodeMeasured(stored); }
 	}
 
 	/** Lobby callers preflight decoded allocation before base64 or gzip allocation. */
@@ -74,11 +75,11 @@ final class BoundedJsonStorageCodec {
 	private String decodeMeasured(String stored) {
 		if (stored != null && stored.length() > encodedLimit) throw new IllegalArgumentException("Stored JSON encoded limit");
 		byte[] input = utf8(stored);
-		timing.add(BrowserRequestTiming.Value.STORAGE_READ_BYTES, input.length);
+		WorkerTask.timing().add(WorkerTiming.Value.STORAGE_READ_BYTES, input.length);
 		if (input.length > encodedLimit) throw new IllegalArgumentException("Stored JSON encoded limit");
 		if (hasCodecHeader(stored)) return decodeEnvelope(stored);
 		if (input.length > decodedLimit) throw new IllegalArgumentException("Stored JSON decoded limit");
-		timing.add(BrowserRequestTiming.Value.STORAGE_DECODED_BYTES, input.length);
+		WorkerTask.timing().add(WorkerTiming.Value.STORAGE_DECODED_BYTES, input.length);
 		return stored;
 	}
 
@@ -95,9 +96,9 @@ final class BoundedJsonStorageCodec {
 			byte[] gzip = Base64.getDecoder().decode(encoded);
 			if (!Base64.getEncoder().encodeToString(gzip).equals(encoded)) throw new IllegalArgumentException("Invalid storage payload");
 			byte[] decoded;
-			try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.STORAGE_DECOMPRESSION)) { decoded = inflate(gzip, expected); }
+			try (WorkerTiming.Scope ignored = WorkerTask.timing().span(WorkerTiming.Phase.STORAGE_DECOMPRESSION)) { decoded = inflate(gzip, expected); }
 			if (decoded.length != expected) throw new IllegalArgumentException("Storage length mismatch");
-			timing.add(BrowserRequestTiming.Value.STORAGE_DECODED_BYTES, decoded.length);
+			WorkerTask.timing().add(WorkerTiming.Value.STORAGE_DECODED_BYTES, decoded.length);
 			return strictUtf8(decoded);
 		} catch (IllegalArgumentException failure) { throw failure;
 		} catch (RuntimeException failure) { throw new IllegalArgumentException("Invalid stored JSON envelope"); }

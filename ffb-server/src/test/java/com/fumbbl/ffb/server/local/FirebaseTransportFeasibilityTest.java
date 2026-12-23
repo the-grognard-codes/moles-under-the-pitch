@@ -252,7 +252,7 @@ class FirebaseTransportFeasibilityTest {
 		String route;
 		Candidate() throws Exception { client.setFollowRedirects(false); client.setAddressResolutionTimeout(200); client.start(); }
 		void begin(int millis) throws IOException {
-			BrowserRequestTiming.Budget budget = new BrowserRequestTiming().budget();
+			var budget = new BrowserRequestTiming().budget();
 			if (budget != null && budget.allowanceMillis(millis, 150) < millis) throw new IOException("Insufficient shared request budget");
 			deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
 		}

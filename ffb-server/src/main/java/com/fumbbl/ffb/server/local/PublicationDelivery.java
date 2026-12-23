@@ -4,6 +4,9 @@ import com.fumbbl.ffb.server.db.JdbcConnections;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2MatchAccess.PublicationDenial;
 import com.fumbbl.ffb.server.match.V2PublicationAuthorization;
+import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 
 import java.sql.SQLException;
 import java.util.ArrayDeque;
@@ -111,17 +114,16 @@ final class PublicationDelivery {
 	}
 
 	private boolean hasBudget() {
-		BrowserRequestTiming.Budget budget = new BrowserRequestTiming().budget();
-		return budget == null || budget.remainingNanos() > 0;
+		return !WorkerTask.expired();
 	}
 
 	private boolean attempt(Pending publication, boolean allowNotices) {
 		publication.recipients.removeIf(recipient -> !recipient.enrolled());
 		if (publication.recipients.isEmpty()) return true;
 		if (!hasBudget()) return false;
-		BrowserRequestTiming.Budget budget = new BrowserRequestTiming().budget();
+		WorkerDeadline budget = WorkerTask.deadline();
 		boolean counted = budget == null || budget.remainingNanos() >= MIN_COUNTED_ALLOWANCE_NANOS;
-		try (BrowserRequestTiming.Scope ignored = new BrowserRequestTiming().span(BrowserRequestTiming.Phase.PUBLICATION)) {
+		try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.PUBLICATION)) {
 			if (publication.notifyDue) return allowNotices && notifyDelayed(publication);
 			if (deliver(publication)) return true;
 			if (counted && ++publication.deferrals >= MAX_DEFERRALS) publication.notifyDue = true;

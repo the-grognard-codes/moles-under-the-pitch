@@ -1,9 +1,9 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted;
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
-import com.fumbbl.ffb.server.local.BrowserRequestTiming.Phase;
-import com.fumbbl.ffb.server.local.BrowserRequestTiming.Scope;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming.Phase;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming.Scope;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -27,7 +27,7 @@ final class CompactMatchStore {
     private final JdbcMatchRepository.Connections connections;
     private final CompactMatchChat chat;
     private final JsonDigest hash = new JsonDigest();
-    private final BrowserRequestTiming timing = new BrowserRequestTiming();
+
 
     private final LongSupplier availableBytes;
     private long reservedBytes;
@@ -77,7 +77,7 @@ final class CompactMatchStore {
             // This is a watermark for the snapshot. A chat can commit after the read, before the CAS.
             int chatCount = 0;
             if (expected != 0) {
-                try (Scope read = timing.span(Phase.DB_READ)) {
+                try (Scope read = WorkerTask.timing().span(Phase.DB_READ)) {
                     chatCount = chat.watermark(db, id);
                 }
             }
@@ -87,8 +87,8 @@ final class CompactMatchStore {
                 return write(db, id, expected, candidate, boundary, receipt, session.rowSummary(), session.compactTurnSummary(),
                     session.computerWorkUntil(), session.isComplete(), admission);
             }, release);
-            if (timing.measuringSoak() && result == CompactMatchWrite.Result.DURABLE && capture != null)
-                timing.soakCommitted(capture.revision(), capture.keyframe() != null);
+            if (WorkerTask.timing().measuringSoak() && result == CompactMatchWrite.Result.DURABLE && capture != null)
+                WorkerTask.timing().soakCommitted(capture.revision(), capture.keyframe() != null);
             return result;
         } catch (SQLException failure) {
             if (result != null) return result;
@@ -156,7 +156,7 @@ final class CompactMatchStore {
                     id, receipt.actor(), receipt.requestId(), receipt.fingerprint(), revision, receipt.code(), bytes(receipt.errors()));
                 if (terminal) {
                     boolean sealed;
-                    try (Scope write = timing.span(Phase.DB_WRITE)) {
+                    try (Scope write = WorkerTask.timing().span(Phase.DB_WRITE)) {
                         sealed = sealPreparation(db, id, summary, history, candidate.capture());
                     }
                     if (!sealed) {
@@ -220,7 +220,7 @@ final class CompactMatchStore {
     Map<String, MatchRowSummary.Stored> summaries(List<String> ids, LobbyReadBudget budget) throws SQLException {
         if (ids.isEmpty()) return Map.of();
         try (var db = openConnection()) {
-            try (Scope read = timing.span(Phase.DB_READ)) {
+            try (Scope read = WorkerTask.timing().span(Phase.DB_READ)) {
                 return new MatchRowSummaryReader().read(db, ids, budget);
             }
         }
@@ -237,26 +237,26 @@ final class CompactMatchStore {
     private int execute(Connection db, String sql, Object... values) throws SQLException {
         try (PreparedStatement query = db.prepareStatement(sql)) {
             for (int index = 0; index < values.length; index++) query.setObject(index + 1, values[index]);
-            try (Scope write = timing.span(Phase.DB_WRITE)) {
+            try (Scope write = WorkerTask.timing().span(Phase.DB_WRITE)) {
                 return query.executeUpdate();
             }
         }
     }
 
     private Connection openConnection() throws SQLException {
-        try (Scope connect = timing.span(Phase.DB_CONNECT)) {
+        try (Scope connect = WorkerTask.timing().span(Phase.DB_CONNECT)) {
             return connections.open();
         }
     }
 
     private void commit(Connection db) throws SQLException {
-        try (Scope commit = timing.span(Phase.DB_COMMIT)) {
+        try (Scope commit = WorkerTask.timing().span(Phase.DB_COMMIT)) {
             db.commit();
         }
     }
 
     private void rollback(Connection db) throws SQLException {
-        try (Scope rollback = timing.span(Phase.DB_ROLLBACK)) {
+        try (Scope rollback = WorkerTask.timing().span(Phase.DB_ROLLBACK)) {
             db.rollback();
         }
     }
@@ -266,7 +266,7 @@ final class CompactMatchStore {
         try (Connection db = openConnection();
              PreparedStatement query = db.prepareStatement("SELECT storage_version,revision FROM compact_state WHERE match_id=?")) {
             query.setString(1, id);
-            try (Scope read = timing.span(Phase.DB_READ); ResultSet row = query.executeQuery()) {
+            try (Scope read = WorkerTask.timing().span(Phase.DB_READ); ResultSet row = query.executeQuery()) {
                 if (!row.next()) return null;
                 int revision = row.getInt(2);
                 requireSupported(row.getInt(1));
@@ -282,7 +282,7 @@ final class CompactMatchStore {
         try (Connection db = openConnection(); PreparedStatement query = db.prepareStatement(
             "SELECT storage_version,revision,terminal,CASE WHEN OCTET_LENGTH(summary)<=4096 THEN summary END,digest FROM compact_state WHERE match_id=?")) {
             query.setString(1, id);
-            try (Scope read = timing.span(Phase.DB_READ); ResultSet row = query.executeQuery()) {
+            try (Scope read = WorkerTask.timing().span(Phase.DB_READ); ResultSet row = query.executeQuery()) {
                 if (!row.next()) return null;
                 int revision = row.getInt(2);
                 requireSupported(row.getInt(1));
@@ -327,7 +327,7 @@ final class CompactMatchStore {
             query.setString(1, id);
             query.setString(2, actor);
             query.setString(3, requestId);
-            try (Scope read = timing.span(Phase.DB_READ); ResultSet row = query.executeQuery()) {
+            try (Scope read = WorkerTask.timing().span(Phase.DB_READ); ResultSet row = query.executeQuery()) {
                 return row.next() ? new Receipt(actor, requestId, row.getString(1), row.getInt(2), row.getString(3), row.getString(4)) : null;
             }
         }
@@ -347,7 +347,7 @@ final class CompactMatchStore {
                 + "FROM compact_state WHERE match_id=? FOR UPDATE WAIT 1")) {
                 query.setInt(1, CompactMatchWrite.SNAPSHOT_LIMIT);
                 query.setString(2, id);
-                try (Scope read = timing.span(Phase.DB_READ); ResultSet row = query.executeQuery()) {
+                try (Scope read = WorkerTask.timing().span(Phase.DB_READ); ResultSet row = query.executeQuery()) {
                     if (!row.next()) { rollback(db); return null; }
                     requireSupported(row.getInt(6));
                     long generation = row.getLong(1);
@@ -394,7 +394,7 @@ final class CompactMatchStore {
             + "WHERE match_id=? AND revision>=? ORDER BY revision DESC LIMIT 32")) {
             query.setString(1, id);
             query.setInt(2, Math.max(0, revision - 31));
-            try (Scope read = timing.span(Phase.DB_READ); ResultSet rows = query.executeQuery()) {
+            try (Scope read = WorkerTask.timing().span(Phase.DB_READ); ResultSet rows = query.executeQuery()) {
                 long upperGeneration = generation;
                 for (int offset = 0; offset < 32 && offset <= revision; offset++) {
                     if (!rows.next() || rows.getInt(1) != revision - offset

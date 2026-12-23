@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 
 import com.eclipsesource.json.JsonObject;
 
@@ -16,7 +17,7 @@ public final class V2MatchAccess {
 		private PublicationDeferred() { super("Publication request budget exhausted"); }
 	}
 	public enum PublicationDenial { AUTHENTICATION_REQUIRED, VIEW_UNAVAILABLE }
-	private final BrowserRequestTiming timing = new BrowserRequestTiming();
+
 	private final MatchMembershipRepository memberships;
 	private final V2PrincipalDirectory directory;
 	private final Clock clock;
@@ -36,7 +37,7 @@ public final class V2MatchAccess {
 		if (targets.size() > V2PublicationAuthorization.MAX_TARGETS) throw new MatchService.Failure("VIEW_UNAVAILABLE");
 		if (targets.isEmpty()) return new V2PublicationAuthorization.Snapshot(Map.of());
 		requirePublicationBudget();
-		try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.LOCAL_AUTHORIZATION)) {
+		try (WorkerTiming.Scope ignored = WorkerTask.timing().span(WorkerTiming.Phase.LOCAL_AUTHORIZATION)) {
 			V2PublicationAuthorization.Snapshot snapshot = directory.authorizePublication(matchId, family, List.copyOf(targets));
 			if (snapshot == null) throw new SQLException("Local publication authorization is unavailable");
 			return snapshot;
@@ -74,7 +75,7 @@ public final class V2MatchAccess {
 	}
 
 	private void requirePublicationBudget() {
-		if (timing.budget() != null && timing.budget().remainingNanos() == 0) throw new PublicationDeferred();
+		if (WorkerTask.expired()) throw new PublicationDeferred();
 	}
 
 	/** Resolves the only engine role a player path may use after scope and membership checks. */
@@ -136,7 +137,7 @@ public final class V2MatchAccess {
 	}
 
 	public AuthenticatedPrincipal require(AuthenticatedPrincipal principal, ApplicationScope scope) throws SQLException {
-		try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.AUTHORIZATION)) {
+		try (WorkerTiming.Scope ignored = WorkerTask.timing().span(WorkerTiming.Phase.AUTHORIZATION)) {
 			if (principal == null || principal.expiresAtMillis() <= clock.millis()) throw new MatchService.Failure("AUTHENTICATION_REQUIRED");
 			try { principal = directory.reauthorize(principal); }
 			catch (V2PrincipalAuthenticator.Rejected rejected) { throw new MatchService.Failure("AUTHENTICATION_REQUIRED"); }

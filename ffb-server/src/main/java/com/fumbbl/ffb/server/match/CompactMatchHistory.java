@@ -1,8 +1,8 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
-import com.fumbbl.ffb.server.local.BrowserRequestTiming.Phase;
-import com.fumbbl.ffb.server.local.BrowserRequestTiming.Scope;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming.Phase;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming.Scope;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -21,7 +21,7 @@ final class CompactMatchHistory implements MatchRecordHistory {
     private final JdbcMatchRepository.Connections connections;
     private final String matchId;
     private final int total;
-    private final BrowserRequestTiming timing = new BrowserRequestTiming();
+
     private final Format4Json codec = new Format4Json();
 
     CompactMatchHistory(JdbcMatchRepository.Connections connections, String matchId, int total) {
@@ -39,7 +39,7 @@ final class CompactMatchHistory implements MatchRecordHistory {
             query.setInt(1, Format4Json.MAX_BYTES);
             query.setString(2, matchId);
             query.setInt(3, revision);
-            try (Scope read = timing.span(Phase.DB_READ); ResultSet row = query.executeQuery()) {
+            try (Scope read = WorkerTask.timing().span(Phase.DB_READ); ResultSet row = query.executeQuery()) {
                 if (!row.next()) throw corrupt();
                 JsonObject view = decode(row.getBytes(1), true).get("view").asObject();
                 requireIdentity(view, revision);
@@ -58,7 +58,7 @@ final class CompactMatchHistory implements MatchRecordHistory {
             try (Connection db = openConnection()) {
                 int end = payloadEnd(db, from, from + count);
                 try (PreparedStatement query = range(db, "record_json", from, end);
-                     Scope read = timing.span(Phase.DB_READ); ResultSet rows = query.executeQuery()) {
+                     Scope read = WorkerTask.timing().span(Phase.DB_READ); ResultSet rows = query.executeQuery()) {
                     for (int revision = from; revision < end; revision++) {
                         if (!rows.next() || rows.getInt(1) != revision) throw corrupt();
                         JsonObject record = decode(rows.getBytes(2), false);
@@ -77,7 +77,7 @@ final class CompactMatchHistory implements MatchRecordHistory {
         int bytes = 0;
         int next = from;
         try (PreparedStatement query = range(db, "OCTET_LENGTH(record_json)", from, end);
-             Scope read = timing.span(Phase.DB_READ); ResultSet rows = query.executeQuery()) {
+             Scope read = WorkerTask.timing().span(Phase.DB_READ); ResultSet rows = query.executeQuery()) {
             for (int revision = from; revision < end; revision++) {
                 if (!rows.next() || rows.getInt(1) != revision) throw corrupt();
                 long length = rows.getLong(2);
@@ -90,7 +90,7 @@ final class CompactMatchHistory implements MatchRecordHistory {
     }
 
     private Connection openConnection() throws SQLException {
-        try (Scope connect = timing.span(Phase.DB_CONNECT)) {
+        try (Scope connect = WorkerTask.timing().span(Phase.DB_CONNECT)) {
             return connections.open();
         }
     }

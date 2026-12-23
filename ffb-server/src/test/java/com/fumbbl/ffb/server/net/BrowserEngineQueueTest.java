@@ -2,16 +2,26 @@ package com.fumbbl.ffb.server.net;
 
 import com.fumbbl.ffb.server.DebugLog;
 import com.fumbbl.ffb.server.FantasyFootballServer;
+import com.fumbbl.ffb.server.db.JdbcConnections;
+import com.fumbbl.ffb.server.db.JdbcRequestConnections;
+import com.fumbbl.ffb.server.local.BrowserMatchTransport;
+import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -19,6 +29,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -26,6 +38,62 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class BrowserEngineQueueTest {
+
+	@Test void nestedStalledAcquisitionClosesTheSocketAndReleasesTheWorkerToTheNextMatch() throws Exception {
+		AtomicLong nanos = new AtomicLong(Long.MAX_VALUE - 100_000_000L);
+		FantasyFootballServer server = mock(FantasyFootballServer.class);
+		ServerCommunication queue = new ServerCommunication(server, nanos::get, status -> { });
+		when(server.getCommunication()).thenReturn(queue);
+		BrowserMatchTransport transport = new BrowserMatchTransport(server);
+		Thread worker = new Thread(queue);
+		try (var listener = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+			var db = new JdbcRequestConnections("jdbc:mariadb://127.0.0.1:" + listener.getLocalPort()
+				+ "/synthetic?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1",
+				"synthetic", "synthetic")) {
+			listener.setSoTimeout(3000);
+			var first = new CompletableFuture<Void>();
+			record FollowingMatch(long remaining, long elapsed) { }
+			var second = new CompletableFuture<FollowingMatch>();
+			AtomicLong started = new AtomicLong();
+			assertTrue(transport.submit(() -> {
+				started.set(System.nanoTime());
+				try {
+					var deadline = WorkerTask.deadline();
+					nanos.addAndGet(1_700_000_000L);
+					try (var nested = WorkerTask.enter(System::nanoTime, System.nanoTime(), WorkerTiming.NONE)) {
+						assertSame(deadline, WorkerTask.deadline());
+						assertEquals(150, deadline.allowanceMillis(1500, JdbcConnections.WORK_RESERVE_MILLIS));
+						assertThrows(SQLException.class, db::open);
+						nanos.addAndGet(150_000_000L);
+						assertThrows(JdbcConnections.NotStarted.class, db::open);
+						assertEquals(1, db.connectionAttempts());
+					}
+					nanos.addAndGet(150_000_000L); // Final cleanup consumes the reserve.
+					assertTrue(WorkerTask.expired());
+					first.complete(null);
+				} catch (Throwable failure) { first.completeExceptionally(failure); }
+			}, () -> { }));
+			assertTrue(transport.submit(() -> second.complete(new FollowingMatch(
+				WorkerTask.deadline().remainingNanos(), System.nanoTime() - started.get())), () -> { }));
+			nanos.addAndGet(5_000_000_000L); // Both matches waited in the queue.
+			worker.start();
+			try (var peer = listener.accept()) {
+				peer.setSoTimeout(2000);
+				assertEquals(-1, peer.getInputStream().read(), "The timed-out driver must close its actual socket");
+			}
+			first.get(2, TimeUnit.SECONDS);
+			var following = second.get(2, TimeUnit.SECONDS);
+			assertEquals(WorkerDeadline.REQUEST_BUDGET_NANOS, following.remaining());
+			assertTrue(following.elapsed() < TimeUnit.SECONDS.toNanos(1),
+				"The worker must not wait out a fresh 1500 ms socket timeout: " + following.elapsed());
+		} finally {
+			queue.shutdown();
+			worker.join(5000);
+			transport.destroy();
+		}
+		assertFalse(worker.isAlive());
+		assertEquals(0, transport.getMetrics().toJson().getLong("ingressQueueDepth", -1));
+	}
 
 	@Test void drainsAcceptedWorkInOrderAndRejectsWorkAfterShutdown() throws Exception {
 		FantasyFootballServer server = mock(FantasyFootballServer.class);

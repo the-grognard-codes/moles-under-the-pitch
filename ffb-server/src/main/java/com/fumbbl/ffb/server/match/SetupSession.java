@@ -38,10 +38,11 @@ import com.fumbbl.ffb.option.GameOptionString;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.factory.SequenceGeneratorFactory;
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
 import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
 import com.fumbbl.ffb.server.match.bb2025.DecisionPeriodEnd;
 import com.fumbbl.ffb.server.match.bb2025.SkillMarkerProjection;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 import com.fumbbl.ffb.server.mechanic.SetupMechanic;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
@@ -72,7 +73,6 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 /** One authoritative engine lifetime, initialized once or restored from a versioned private checkpoint. */
 public final class SetupSession {
-	private static final BrowserRequestTiming TIMING = new BrowserRequestTiming();
 	private static final int COMPACT_SNAPSHOT_VERSION = 3;
 	private static final int COMPACT_SNAPSHOT_DEPTH = 96;
 	private final SetupStaging staging;
@@ -1170,7 +1170,7 @@ public final class SetupSession {
 	}
 
 	private JsonObject reply(String requestId, String code, boolean duplicate, String role, JsonArray setupErrors) {
-		try (var ignored = TIMING.span(BrowserRequestTiming.Phase.COACH_OFFER); var measurement = TIMING.soakProjection()) {
+		try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.COACH_OFFER); var measurement = WorkerTask.timing().soakProjection()) {
 			JsonObject response = new SetupStateReply().create(requestId, failed ? "SESSION_UNAVAILABLE" : code,
 				!failed && duplicate, failed ? JsonValue.NULL : liveView(role));
 			if (!failed && "ILLEGAL_SETUP".equals(code) && setupErrors != null) response.add("setupErrors", setupErrors);

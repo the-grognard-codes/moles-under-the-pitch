@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseAuthException;
@@ -15,7 +16,7 @@ import java.util.function.LongSupplier;
 
 /** Firebase verifies revocation at authentication. Requests check expiry and local permissions. */
 public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthenticator, AutoCloseable {
-	private final BrowserRequestTiming timing = new BrowserRequestTiming();
+
 	private final Clock clock;
 	private final FirebaseAuth auth;
 	private final String projectId;
@@ -54,7 +55,7 @@ public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthen
 			operation = provider.transport.begin();
 			FirebaseToken token;
 			try (FirebaseProviderTransport.Operation scope = operation;
-				BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.FIREBASE_LOOKUP)) {
+				WorkerTiming.Scope ignored = WorkerTask.timing().span(WorkerTiming.Phase.FIREBASE_LOOKUP)) {
 				// Retain only trusted metadata before revocation can reject. A later key-cache
 				// refresh must not prevent retirement of an explicitly rejected session.
 				verified = identity(auth.verifyIdToken(bearer, false));
@@ -150,7 +151,7 @@ public final class FirebaseV2PrincipalAuthenticator implements V2PrincipalAuthen
 				|| principal.subject() == null || principal.authenticationTimeMillis() < 1
 				|| principal.expiresAtMillis() <= clock.millis()) throw new Rejected();
 			AuthenticatedPrincipal current;
-			try (BrowserRequestTiming.Scope ignored = timing.span(BrowserRequestTiming.Phase.LOCAL_AUTHORIZATION)) {
+			try (WorkerTiming.Scope ignored = WorkerTask.timing().span(WorkerTiming.Phase.LOCAL_AUTHORIZATION)) {
 				current = principals.reauthorize(principal);
 			}
 			if (current == null || principal.expiresAtMillis() <= clock.millis()) throw new Rejected();
