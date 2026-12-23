@@ -8,17 +8,19 @@ import com.fumbbl.ffb.server.match.CompletedMatch;
 import com.fumbbl.ffb.server.match.ComputerOpponentService;
 import com.fumbbl.ffb.server.match.FrozenTeam;
 import com.fumbbl.ffb.server.match.MatchDocument;
-import com.fumbbl.ffb.server.match.MatchMemoryBudget;
 import com.fumbbl.ffb.server.match.MatchMembership;
 import com.fumbbl.ffb.server.match.MatchMembershipRepository;
+import com.fumbbl.ffb.server.match.MatchMemoryBudget;
 import com.fumbbl.ffb.server.match.MatchRepository;
 import com.fumbbl.ffb.server.match.MatchSafetyJournal;
 import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.server.match.PreparationResult;
 import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2PreparationService;
 import com.fumbbl.ffb.server.match.V2PrincipalAuthenticator;
 import com.fumbbl.ffb.server.match.V2PrincipalDirectory;
+import com.fumbbl.ffb.server.match.command.PreparationCommand;
 import com.fumbbl.ffb.server.net.ServerCommunication;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 
@@ -498,14 +500,14 @@ class BrowserV2AdapterTest {
 		when(preparation.isComputerMatch(MATCH)).thenReturn(true);
 		when(preparation.activeComputerRole(MATCH)).thenReturn("away");
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.activate(eq("home"), any(String.class))).thenAnswer(call -> {
-			assertNull(JsonObject.readFrom((String) call.getArgument(1)).get("soakSpeed"));
+		when(setup.activate(eq("home"), any(PreparationCommand.Activate.class))).thenAnswer(call -> {
+			assertEquals(new PreparationCommand.Activate("soak", MATCH, 2), call.getArgument(1));
 			return preparedResponse();
 		});
 		BrowserV2Adapter adapter = pacingAdapter(home, access, setup, preparation);
 		Connection player = new Connection();
 		adapter.receive(player, authenticate("auth", "human").toString());
-		JsonObject activate = request("preparedMatch", "activate").add("operation", "activate")
+		JsonObject activate = request("preparedMatch", "activate").add("operation", "activate").add("expectedRevision", 2)
 			.add("matchId", MATCH).add("soakSpeed", 0);
 		adapter.receive(player, activate.toString());
 		assertEquals("MALFORMED_MESSAGE", code(player, 1));
@@ -622,7 +624,7 @@ class BrowserV2AdapterTest {
 		when(preparation.isComputerMatch(MATCH)).thenReturn(true);
 		when(preparation.computerMembershipRole(MATCH)).thenReturn("away");
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.activate(eq("home"), any(String.class))).thenAnswer(call -> preparedResponse());
+		when(setup.activate(eq("home"), any(PreparationCommand.Activate.class))).thenAnswer(call -> preparedResponse());
 		when(setup.handlePlayerWithOutcome(eq("home"), any(JsonObject.class), any(String.class))).thenAnswer(call -> {
 			JsonObject request = call.getArgument(1);
 			return outcome(new JsonObject().add("type", "setupState").add("requestId", request.getString("requestId", null))
@@ -652,7 +654,7 @@ class BrowserV2AdapterTest {
 		assertEquals("register", snapshot.getString("requestId", null));
 		assertEquals(0, snapshot.get("matches").asArray().size());
 		assertEquals("READY", code(dispatcher, 2));
-		adapter.receive(player, request("preparedMatch", "activate").add("operation", "activate")
+		adapter.receive(player, request("preparedMatch", "activate").add("operation", "activate").add("expectedRevision", 2)
 			.add("matchId", MATCH).toString());
 		assertEquals("ACCEPTED", code(player, 1));
 		JsonObject activation = JsonObject.readFrom(dispatcher.messages.get(3));
@@ -1198,15 +1200,15 @@ class BrowserV2AdapterTest {
 		when(access.require(any(AuthenticatedPrincipal.class), eq(ApplicationScope.PLAYER))).thenAnswer(call -> call.getArgument(0));
 		when(access.playerRole(home, MATCH)).thenReturn("home"); when(access.playerRole(away, MATCH)).thenReturn("away");
 		V2PreparationService preparation = mock(V2PreparationService.class);
-		when(preparation.handle(any(String.class), any(JsonObject.class))).thenAnswer(call -> preparedResponse());
+		when(preparation.handle(any(String.class), any(PreparationCommand.class))).thenAnswer(call -> preparedResponse());
 		SetupApplication setup = mock(SetupApplication.class);
-		when(setup.activate(eq("away"), any(String.class))).thenAnswer(call -> preparedResponse().add("duplicate", true));
+		when(setup.activate(eq("away"), any(PreparationCommand.Activate.class))).thenAnswer(call -> new PreparationResult("test", "ACCEPTED", true, "away", preparedResponse().document(), null, null));
 		BrowserV2Adapter adapter = adapter(bearer -> "home".equals(bearer) ? home : away, access, setup, preparation);
 		Connection creator = new Connection(), opponent = new Connection();
 		adapter.receive(creator, authenticate("a", "home").toString()); adapter.receive(opponent, authenticate("b", "away").toString());
-		adapter.receive(creator, request("preparedMatch", "create").add("operation", "create").toString());
-		adapter.receive(opponent, request("preparedMatch", "join").add("operation", "join").toString());
-		adapter.receive(opponent, request("preparedMatch", "activate").add("operation", "activate").add("matchId", MATCH).toString());
+		adapter.receive(creator, request("preparedMatch", "create").add("operation", "create").add("teamId", MATCH).add("expectedDocumentVersion", 1).toString());
+		adapter.receive(opponent, request("preparedMatch", "join").add("operation", "join").add("teamId", MATCH).add("expectedDocumentVersion", 1).add("invitationCode", "abcdefghijklmnopqrstuv").toString());
+		adapter.receive(opponent, request("preparedMatch", "activate").add("operation", "activate").add("expectedRevision", 2).add("matchId", MATCH).toString());
 		assertEquals(4, creator.messages.size());
 		for (int index = 2; index < 4; index++) {
 			JsonObject notice = JsonObject.readFrom(creator.messages.get(index));
@@ -1216,7 +1218,7 @@ class BrowserV2AdapterTest {
 		}
 		verify(access, never()).playerRole(home, MATCH);
 		adapter.disconnect(creator);
-		adapter.receive(opponent, request("preparedMatch", "again").add("operation", "activate").add("matchId", MATCH).toString());
+		adapter.receive(opponent, request("preparedMatch", "again").add("operation", "activate").add("expectedRevision", 2).add("matchId", MATCH).toString());
 		assertEquals(4, creator.messages.size());
 	}
 
@@ -1227,15 +1229,15 @@ class BrowserV2AdapterTest {
 		when(access.require(any(AuthenticatedPrincipal.class), eq(ApplicationScope.PLAYER))).thenAnswer(call -> call.getArgument(0));
 		when(access.playerRole(home, MATCH)).thenThrow(new MatchService.Failure("AUTHENTICATION_REQUIRED"));
 		V2PreparationService preparation = mock(V2PreparationService.class);
-		when(preparation.handle(any(String.class), any(JsonObject.class))).thenAnswer(call -> preparedResponse());
+		when(preparation.handle(any(String.class), any(PreparationCommand.class))).thenAnswer(call -> preparedResponse());
 		BrowserV2Adapter adapter = adapter(bearer -> "home".equals(bearer) ? home : away, access, mock(SetupApplication.class), preparation);
 		Connection creator = new Connection(), opponent = new Connection();
 		adapter.receive(creator, authenticate("a", "home").toString()); adapter.receive(opponent, authenticate("b", "away").toString());
-		adapter.receive(creator, request("preparedMatch", "create").add("operation", "create").toString());
-		adapter.receive(opponent, request("preparedMatch", "join").add("operation", "join").toString());
+		adapter.receive(creator, request("preparedMatch", "create").add("operation", "create").add("teamId", MATCH).add("expectedDocumentVersion", 1).toString());
+		adapter.receive(opponent, request("preparedMatch", "join").add("operation", "join").add("teamId", MATCH).add("expectedDocumentVersion", 1).add("invitationCode", "abcdefghijklmnopqrstuv").toString());
 		assertEquals("VIEW_UNAVAILABLE", code(creator, 2));
 		assertFalse(creator.messages.get(2).contains(MATCH));
-		adapter.receive(opponent, request("preparedMatch", "retry").add("operation", "join").toString());
+		adapter.receive(opponent, request("preparedMatch", "retry").add("operation", "join").add("teamId", MATCH).add("expectedDocumentVersion", 1).add("invitationCode", "abcdefghijklmnopqrstuv").toString());
 		assertEquals(3, creator.messages.size());
 	}
 
@@ -1583,7 +1585,7 @@ class BrowserV2AdapterTest {
 		}
 	}
 
-	private JsonObject preparedResponse() { return new JsonObject().add("type", "preparedMatch").add("code", "ACCEPTED").add("document", new JsonObject().add("matchId", MATCH)); }
+	private PreparationResult preparedResponse() { return new PreparationResult("test", "ACCEPTED", false, "home", new JsonObject().add("matchId", MATCH), null, null); }
 	private BrowserV2Adapter adapter(V2PrincipalAuthenticator authenticator, V2MatchAccess access, SetupApplication setup, V2PreparationService preparation) {
 		return new BrowserV2Adapter(authenticator, access, setup, mock(MatchService.class), preparation, mock(BrowserSavedTeamJson.class));
 	}

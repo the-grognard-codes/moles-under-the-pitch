@@ -2,8 +2,12 @@ package com.fumbbl.ffb.server.local;
 
 import com.fumbbl.ffb.server.db.JdbcConnections;
 import com.fumbbl.ffb.server.match.AuthenticatedPrincipal;
+import com.fumbbl.ffb.server.match.FirebaseProviderProbe;
+import com.fumbbl.ffb.server.match.MatchMembership;
 import com.fumbbl.ffb.server.match.MatchMembershipRepository;
 import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.server.match.PreparationResult;
+import com.fumbbl.ffb.server.match.ProviderSessionRejection;
 import com.fumbbl.ffb.server.match.SetupApplication;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2PreparationService;
@@ -11,9 +15,7 @@ import com.fumbbl.ffb.server.match.V2PrincipalAuthenticator;
 import com.fumbbl.ffb.server.match.V2PrincipalDirectory;
 import com.fumbbl.ffb.server.match.V2PublicationAuthorization;
 import com.fumbbl.ffb.server.match.VerifiedIdentity;
-import com.fumbbl.ffb.server.match.FirebaseProviderProbe;
-import com.fumbbl.ffb.server.match.ProviderSessionRejection;
-import com.fumbbl.ffb.server.match.MatchMembership;
+import com.fumbbl.ffb.server.match.command.PreparationCommand;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -298,7 +300,9 @@ class PublicationAuthorizationTest {
 			assertEquals("AUTHENTICATION_REQUIRED", fixture.connections.get(1).last().getString("code", null));
 			fixture.reset();
 			fixture.adapter.receive(fixture.connections.getFirst(), new JsonObject().add("version", 2).add("type", family == V2PublicationAuthorization.Family.STATE ? "setup" : "preparedMatch")
-				.add("requestId", "after-rejection").add("operation", family == V2PublicationAuthorization.Family.STATE ? "confirm" : "create").add("matchId", MATCH).toString());
+				.add("requestId", "after-rejection").add("operation", family == V2PublicationAuthorization.Family.STATE ? "confirm" : "create")
+				.add(family == V2PublicationAuthorization.Family.STATE ? "matchId" : "teamId", MATCH)
+				.add(family == V2PublicationAuthorization.Family.STATE ? "expectedRevision" : "expectedDocumentVersion", 1).toString());
 			assertEquals("ACCEPTED", fixture.connections.getFirst().last().getString("code", null));
 			assertTrue(fixture.connections.get(1).messages.isEmpty());
 			assertEquals(family == V2PublicationAuthorization.Family.STATE ? 1 : 0, fixture.directory.batches);
@@ -718,7 +722,7 @@ class PublicationAuthorizationTest {
 				when(outcome.response()).thenReturn(state("home").add("requestId", call.<JsonObject>getArgument(1).get("requestId"))); when(outcome.publish()).thenReturn(!"load".equals(call.<JsonObject>getArgument(1).getString("operation", ""))); return outcome;
 			});
 			V2PreparationService preparation = mock(V2PreparationService.class);
-			when(preparation.handle(anyString(), any(JsonObject.class))).thenReturn(new JsonObject().add("type", "preparedMatch").add("code", "ACCEPTED").add("document", new JsonObject().add("matchId", MATCH)));
+			when(preparation.handle(anyString(), any(PreparationCommand.class))).thenReturn(new PreparationResult("test", "ACCEPTED", false, "home", new JsonObject().add("matchId", MATCH), null, null));
 			adapter = new BrowserV2Adapter(authenticator, access, setup, mock(MatchService.class), preparation,
 				mock(BrowserSavedTeamJson.class), new com.fumbbl.ffb.server.match.ComputerOpponentService(null), clock);
 		}
@@ -728,7 +732,7 @@ class PublicationAuthorizationTest {
 				principals.add(principal); Connection connection = new Connection(); connections.add(connection);
 				if (family == V2PublicationAuthorization.Family.PREPARATION) {
 					adapter.receive(connection, new JsonObject().add("version", 2).add("type", "authenticate").add("requestId", "auth-" + index).add("bearer", Integer.toString(index)).add("purpose", "preparation").toString());
-					adapter.receive(connection, new JsonObject().add("version", 2).add("type", "preparedMatch").add("requestId", "prepare-" + index).add("operation", "create").toString());
+					adapter.receive(connection, new JsonObject().add("version", 2).add("type", "preparedMatch").add("requestId", "prepare-" + index).add("operation", "create").add("teamId", MATCH).add("expectedDocumentVersion", 1).toString());
 				} else if (index % 2 == 0) publisher.enrollPlayer(connection, principal, MATCH);
 				else publisher.watch(connection, principal, MATCH, "watch");
 			}

@@ -54,7 +54,7 @@ public final class MatchJson {
 					break;
 				default: throw new IllegalArgumentException();
 			}
-			return response(requestId, "ACCEPTED", result.duplicate, role(result.document, owner), publicDocument(result.document), null);
+			return response(requestId, "ACCEPTED", result.duplicate, result.document.roleOf(owner), publicDocument(result.document), null);
 		} catch (MatchService.OutcomeUnknown failure) {
 			return response(requestId, "MATCH_OUTCOME_UNKNOWN", false, null, null, failure.matchId);
 		} catch (MatchService.Failure failure) {
@@ -128,7 +128,7 @@ public final class MatchJson {
 	}
 
 	private JsonObject envelope(MatchDocument document) {
-		JsonObject out = preparation(document).add("homeOwner", document.home.owner);
+		JsonObject out = new PreparationData().encode(document).add("homeOwner", document.home.owner);
         if (document.home.team.formations != null) out.get("home").asObject().add("formations", new TeamFormations().encode(document.home.team.formations));
         if (document.away != null && document.away.team.formations != null) out.get("away").asObject().add("formations", new TeamFormations().encode(document.away.team.formations));
 		out.get("home").asObject().add("resolvedCatalog", JsonObject.readFrom(document.home.team.resolvedCatalogJson));
@@ -438,44 +438,14 @@ public final class MatchJson {
 	}
 
 	public JsonObject publicDocument(MatchDocument document) {
-		return preparation(document);
+		return new PreparationData().encode(document);
 	}
 
-	/** Canonical preparation fields. Response-only additions belong in publicDocument. */
-	private JsonObject preparation(MatchDocument document) {
-		return new JsonObject().add("formatVersion", document.home.team.teamName.isEmpty()
-			? document.lifecycle == MatchDocument.Lifecycle.COMPLETED ? 2 : 1
-			: document.lifecycle == MatchDocument.Lifecycle.COMPLETED ? 4 : 3).add("matchId", document.matchId).add("documentVersion", document.documentVersion)
-			.add("lifecycle", document.lifecycle.name()).add("invitation", new JsonObject().add("intendedOpponent", document.intendedOpponent))
-			.add("home", member(document.home)).add("away", document.away == null ? JsonValue.NULL : member(document.away));
-	}
-	private JsonObject member(MatchDocument.Member member) {
-		FrozenTeam team = member.team; JsonArray players = new JsonArray();
-		for (FrozenTeam.Player player : team.players) {
-			JsonObject parameters = new JsonObject(); for (Map.Entry<String, Integer> parameter : player.parameters.entrySet()) parameters.add(parameter.getKey(), parameter.getValue());
-			JsonObject position = new JsonObject().add("name", player.name).add("role", player.role).add("race", player.race).add("maximum", player.maximum)
-				.add("cost", player.cost).add("ma", player.ma).add("st", player.st).add("ag", player.ag).add("pa", player.pa).add("av", player.av)
-				.add("primary", player.primary).add("secondary", player.secondary).add("baseSkillIds", array(player.baseSkillIds)).add("parameters", parameters);
-			JsonObject choice = new JsonObject().add("id", player.id).add("slot", player.slot).add("positionId", player.positionId).add("skillIds", array(player.skillIds)).add("position", position);
-			if (!team.teamName.isEmpty()) choice.add("jerseyNumber", player.jerseyNumber).add("playerName", player.playerName);
-			players.add(choice);
-		}
-		JsonObject resources = new JsonObject(); for (Map.Entry<String, Integer> resource : team.resources.entrySet()) resources.add(resource.getKey(), resource.getValue());
-		JsonObject result = new JsonObject().add("role", member.role).add("sourceTeamId", team.sourceTeamId).add("sourceDocumentVersion", team.sourceDocumentVersion)
-			.add("ruleset", team.ruleset).add("catalogVersion", team.catalogVersion).add("rosterId", team.rosterId).add("presetId", team.presetId).add("presetVersion", team.presetVersion)
-			.add("validation", new JsonObject().add("valid", true).add("total", team.total).add("budget", team.budget).add("skillPoints", team.skillPoints).add("messages", new JsonArray()))
-			.add("roster", new JsonObject().add("captainId", team.captainId).add("resources", resources).add("players", players));
-		if (!team.teamName.isEmpty()) result.add("teamName", team.teamName);
-		if (team.colors != null) result.add("colors", team.colors.encode());
-		return result;
-	}
 	private JsonObject response(String id, String code, boolean duplicate, String role, JsonObject document, String recovery) {
 		return new JsonObject().add("version", 1).add("type", "preparedMatch").add("requestId", id).add("code", code).add("duplicate", duplicate)
 			.add("callerRole", role).add("document", document == null ? JsonValue.NULL : document).add("recoveryMatchId", recovery);
 	}
-	private String role(MatchDocument document, String owner) { return owner.equals(document.home.owner) ? "home" : document.away != null && owner.equals(document.away.owner) ? "away" : null; }
 	private JsonObject find(JsonArray array, String id) { for (JsonValue value : array) if (id.equals(value.asObject().getString("id", null))) return value.asObject(); throw new IllegalArgumentException(); }
-	private JsonArray array(List<String> values) { JsonArray result = new JsonArray(); for (String value : values) result.add(value); return result; }
 	private List<String> strings(JsonArray array) { List<String> result = new ArrayList<>(); for (JsonValue value : array) { String id = identifier(value); if (result.contains(id)) throw new IllegalArgumentException(); result.add(id); } return result; }
 	private String identifier(JsonValue value) { String id = value.asString(); if (!id.matches("[A-Za-z0-9_.-]{1,80}")) throw new IllegalArgumentException(); return id; }
 	private String uuid(JsonValue value) { String id = value.asString(); if (!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) throw new IllegalArgumentException(); return id; }

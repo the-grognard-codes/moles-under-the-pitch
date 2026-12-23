@@ -3,6 +3,7 @@ package com.fumbbl.ffb.server.match;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.db.JdbcConnections;
 import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
+import com.fumbbl.ffb.server.match.command.PreparationCommand;
 import com.fumbbl.ffb.server.match.worker.WorkerTask;
 import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferenceService;
@@ -176,15 +177,17 @@ public final class SetupApplication {
 	private final LinkedHashMap<String, Probe> compactProbes = new LinkedHashMap<>();
 	private final Set<String> compactClockChecks = new HashSet<>();
 
-	private JsonObject activateCompact(String owner, String text, JsonObject request, String id) {
+	public PreparationResult activate(String owner, PreparationCommand.Activate command) {
+		String id = command.matchId(), key = command.requestId();
+		boolean activating = false;
 		try {
 			MatchDocument document = matches.load(owner, id).document;
 			if (document.documentVersion >= 3 && !compactStore.contains(id))
 				throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
 			if (document.lifecycle == MatchDocument.Lifecycle.AWAITING_SETUP
-				&& document.documentVersion == request.getInt("expectedRevision", -1)
-				&& request.get("requestId").asString().matches("[A-Za-z0-9_-]{1,100}")
-				&& document.request(owner, request.get("requestId").asString()) == null) {
+				&& document.documentVersion == command.expectedRevision()
+				&& key.matches("[A-Za-z0-9_-]{1,100}")
+				&& document.request(owner, key) == null) {
 				storageAdmission.requireAvailable();
 				releaseIdle();
 				var staged = loadCompact(id, null, null);
@@ -199,11 +202,15 @@ public final class SetupApplication {
 					release(id);
 				}
 			}
-			return new MatchJson().handle(matches, owner, text);
+			activating = true;
+			return PreparationResult.accepted(key, owner, matches.activate(owner, key, id, command.expectedRevision()));
+		} catch (MatchService.OutcomeUnknown failure) {
+			return new PreparationResult(key, "MATCH_OUTCOME_UNKNOWN", false, null, null, null, failure.matchId);
 		} catch (SQLException failure) {
-			return preparedFailure(request, "PERSISTENCE_FAILED");
+			if (activating) logFailure("activate-match", id, key, failure);
+			return PreparationResult.rejected(key, "PERSISTENCE_FAILED");
 		} catch (MatchService.Failure failure) {
-			return preparedFailure(request, failure.code);
+			return PreparationResult.rejected(key, failure.code);
 		}
 	}
 
@@ -508,19 +515,6 @@ public final class SetupApplication {
 		compactProbes.putLast(id, new Probe(now + delay, delay));
 	}
 
-	public JsonObject activate(String owner, String text) {
-		JsonObject request = JsonObject.readFrom(text);
-		String matchId;
-		try {
-			if (request.size() != 6 || !new HashSet<>(request.names()).equals(new HashSet<>(Arrays.asList(
-				"version", "type", "operation", "requestId", "matchId", "expectedRevision")))) throw new IllegalArgumentException();
-			if (request.get("version").asInt() != 1 || !"preparedMatch".equals(request.get("type").asString())
-				|| !"activate".equals(request.get("operation").asString())) throw new IllegalArgumentException();
-			matchId = request.get("matchId").asString();
-		} catch (RuntimeException invalid) { return new MatchJson().handle(matches, owner, text); }
-		return activateCompact(owner, text, request, matchId);
-	}
-
 	private void admitResident(String id, MatchMemoryBudget.ResidentSize size) {
 		if (fitsResidentBudget(id, size)) return;
 		List<String> candidates = lastAccess.entrySet().stream().filter(entry -> !entry.getKey().equals(id))
@@ -564,12 +558,6 @@ public final class SetupApplication {
 		throw new MatchService.Failure("ACTIVATION_LIMIT");
 	}
 
-	private JsonObject preparedFailure(JsonObject request, String code) {
-		return new JsonObject().add("version", 1).add("type", "preparedMatch").add("requestId", request.get("requestId"))
-			.add("code", code).add("duplicate", false).add("callerRole", JsonValue.NULL)
-			.add("document", JsonValue.NULL).add("recoveryMatchId", JsonValue.NULL);
-	}
-
 	public JsonObject handle(String owner, JsonObject request) { return handleWithOutcome(owner, request).response(); }
 
 	public record DeadlinePublication(JsonObject state, boolean saveResumeChanged, Optional<JsonObject> abandonedAwayState) { }
@@ -591,7 +579,7 @@ public final class SetupApplication {
 		return handleWithOutcome(owner, request, false, owner);
 	}
 
-	/** The V2 adapter supplies the private account identity after resolving match membership. */
+	/** The application supplies the private receipt owner separately from the engine role. */
 	public HandleOutcome handlePlayerWithOutcome(String role, JsonObject request, String accountId) {
 		return handleWithOutcome(role, request, false, Objects.requireNonNull(accountId));
 	}
@@ -610,6 +598,10 @@ public final class SetupApplication {
 		// The computer protocol consumes its complete private state on every full reply.
 		result.response().remove("status").remove("acceptedRevision");
 		return result;
+	}
+
+	private void logFailure(String phase, String matchId, String requestId, SQLException failure) {
+		persistenceLog.rejected(phase, matchId, requestId, failure);
 	}
 
 	private HandleOutcome handleWithOutcome(String owner, JsonObject request, boolean computerChannel, String accountId) {
@@ -658,7 +650,7 @@ public final class SetupApplication {
 		catch (MatchService.OutcomeUnknown failure) { return outcome(failure(requestId, "MATCH_OUTCOME_UNKNOWN"), false); }
         catch (MatchService.Failure failure) { return outcome(failure(requestId, failure.code), false); }
 		catch (SQLException failure) {
-			persistenceLog.rejected(phase, request.getString("matchId", null), requestId, failure);
+			logFailure(phase, request.getString("matchId", null), requestId, failure);
 			return outcome(failure(requestId, "PERSISTENCE_FAILED"), false);
 		}
 		catch (RuntimeException failure) { return outcome(failure(requestId, "INVALID_REQUEST"), false); }

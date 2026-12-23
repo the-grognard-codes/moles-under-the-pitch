@@ -2,6 +2,7 @@ package com.fumbbl.ffb.server.match;
 
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.Objects;
 import java.util.Set;
 
 /** Provider-neutral v2 principal; profile, email and provider UID are intentionally absent. */
@@ -37,6 +38,17 @@ public final class AuthenticatedPrincipal {
 	public String accountId() { return accountId; }
 	public boolean hasScope(ApplicationScope scope) { return scopes.contains(scope); }
 	public long expiresAtMillis() { return expiresAtMillis; }
+
+	/** A local refresh may return scopes alone. It cannot replace or extend the socket credential. */
+	AuthenticatedPrincipal refreshedBy(AuthenticatedPrincipal current) {
+		if (current == null || !accountId.equals(current.accountId) || current.expiresAtMillis > expiresAtMillis
+			|| current.issuer != null && (!Objects.equals(issuer, current.issuer) || !Objects.equals(subject, current.subject)
+				|| authenticationTimeMillis != current.authenticationTimeMillis))
+			throw new MatchService.Failure("AUTHENTICATION_REQUIRED");
+		if (current.issuer == null && issuer != null)
+			return new AuthenticatedPrincipal(accountId, current.scopes, current.expiresAtMillis, issuer, subject, authenticationTimeMillis);
+		return current;
+	}
 
 	// Provider identifiers remain package-private so transports cannot serialize or log them.
 	String issuer() { return issuer; }

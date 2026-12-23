@@ -1,0 +1,205 @@
+package com.fumbbl.ffb.server.match;
+
+import com.fumbbl.ffb.server.local.BrowserConnection;
+import com.fumbbl.ffb.server.local.BrowserV2Adapter;
+import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
+
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/** Real protocol, local authorization, native execution and cold restore with in-memory committed rows. */
+class MatchRequestFlowTest {
+	private final SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+	private final String id = fixture.document.matchId;
+	private final Clock clock = Clock.fixed(Instant.ofEpochMilli(1_000_000), ZoneOffset.UTC);
+	private final MatchService matches = mock(MatchService.class);
+	private final CompactApplicationFixture storage = new CompactApplicationFixture();
+	private final MatchMembershipRepository memberships = mock(MatchMembershipRepository.class);
+	private final V2PrincipalDirectory directory = mock(V2PrincipalDirectory.class);
+	private final Map<String, AuthenticatedPrincipal> identities = new HashMap<>();
+	private BrowserV2Adapter adapter;
+
+	MatchRequestFlowTest() throws Exception {
+		var session = new SetupSession(fixture.server, fixture.document, -2, true, true, EngineComparison.seededDice(103, true));
+		session.startSaveResumeRetention(clock.millis());
+		storage.seed(new CompactSessionFixture(fixture.server, fixture.document, session));
+		for (String role : List.of("home", "away", "spectator")) {
+			String account = new UUID(0, identities.size() + 1).toString();
+			boolean player = !"spectator".equals(role);
+			identities.put(role, new AuthenticatedPrincipal(account,
+				Set.of(player ? ApplicationScope.PLAYER : ApplicationScope.SPECTATOR), Long.MAX_VALUE));
+			if (player) {
+				when(memberships.find(id, account)).thenReturn(new MatchMembership(id, account, role));
+				when(matches.load(role, id)).thenReturn(new MatchService.Result(fixture.document, false));
+			}
+		}
+		when(memberships.isActive(id)).thenReturn(true);
+		when(directory.reauthorize(any())).thenAnswer(call -> call.getArgument(0));
+		when(directory.authorizePublication(eq(id), any(), anyList())).thenAnswer(call -> {
+			List<V2PublicationAuthorization.Target> targets = call.getArgument(2);
+			Map<Integer, String> roles = new HashMap<>();
+			for (int index = 0; index < targets.size(); index++) {
+				for (var entry : identities.entrySet()) {
+					if (entry.getValue() == targets.get(index).principal()) roles.put(index, entry.getKey());
+				}
+			}
+			return new V2PublicationAuthorization.Snapshot(roles);
+		});
+		restart();
+	}
+
+	private void restart() {
+		adapter = new BrowserV2Adapter(identities::get, new V2MatchAccess(memberships, directory, clock),
+			storage.application(fixture.server, matches, clock), matches, mock(V2PreparationService.class), null);
+	}
+
+	@Test void malformedPreparationAndResultQueriesRespectMembershipBeforeReturningPrivateReplies() throws Exception {
+		var home = new Peer("home");
+		var before = storage.row(id);
+		var replay = request("matchResult", "replay").add("operation", "replay").add("matchId", id).add("index", 0);
+		home.reject(replay, "matchResult", "REPLAY_UNSUPPORTED");
+		assertTrue(home.last.get("event").isNull());
+		assertTrue(home.last.get("result").isNull());
+		var result = request("matchResult", "result").add("operation", "load").add("matchId", id).add("includeHistory", false);
+		home.reject(result, "matchResult", "INVALID_REQUEST");
+		var activate = request("preparedMatch", "activate").add("operation", "activate").add("matchId", id);
+		home.reject(activate, "preparedMatch", "INVALID_REQUEST");
+		assertTrue(home.last.get("document").isNull());
+		when(memberships.find(id, identities.get("home").accountId())).thenReturn(null);
+		for (var denied : List.of(replay, result, activate, JsonObject.readFrom(activate.toString()).add("expectedRevision", 2))) {
+			home.reject(denied, "error", "NOT_FOUND");
+			assertFalse(home.last.toString().contains("callerRole"));
+		}
+		assertEquals(before, storage.row(id));
+	}
+
+	@Test void pausedChoiceHasOneReceiptAndOnlyTheActorCanSeeTheNextOfferAfterRestart() throws Exception {
+		var home = new Peer("home");
+		var away = new Peer("away");
+		var spectator = new Peer("spectator");
+		for (var coach : List.of(home, away)) {
+			var prepared = coach.ask(request("preparedMatch", "prepare").add("operation", "load").add("matchId", id));
+			assertEquals(coach.role, prepared.getString("callerRole", null));
+		}
+		var initial = home.load();
+		var actor = "home".equals(initial.getString("actor", null)) ? home : away;
+		var other = actor == home ? away : home;
+		assertEquals("coin", actor.load().get("prompt").asObject().getString("kind", ""));
+		assertTrue(other.load().get("prompt").isNull());
+		var watch = request("watch", "watch").add("matchId", id).add("spectatorChanges", true);
+		assertFalse(spectator.ask(watch).toString().contains("heads"));
+		var choice = setup("choice", "toss").add("expectedRevision", 0).add("promptId", id + "-0").add("optionId", "heads");
+		var before = storage.row(id);
+		other.reject(choice, "setupState", "WRONG_ACTOR");
+		spectator.reject(choice, "error", "AUTHORIZATION");
+		actor.reject(setup("choice", "stale").add("expectedRevision", 1).add("promptId", id + "-0")
+			.add("optionId", "heads"), "setupState", "STALE_REVISION");
+		actor.reject(setup("load", "version").set("version", 3), "error", "UNSUPPORTED_VERSION");
+		actor.reject(setup("load", "forged").add("role", "home"), "setupState", "INVALID_REQUEST");
+		var nanos = new AtomicLong();
+		try (var outer = WorkerTask.enter(nanos::get, 0, WorkerTiming.NONE);
+			 var nested = WorkerTask.enter(() -> 0, 0, WorkerTiming.NONE)) {
+			nanos.set(WorkerDeadline.REQUEST_BUDGET_NANOS);
+			actor.reject(choice, "setupState", "PERSISTENCE_FAILED");
+		}
+		assertEquals(before, storage.row(id));
+		assertEquals("coachOffer", actor.ask(choice).getString("type", ""));
+		assertEquals("spectatorChange", spectator.last.getString("type", ""));
+		var committed = storage.row(id);
+		assertEquals(1, committed.revision());
+		assertEquals(identities.get(actor.role).accountId(), committed.receipt().actor());
+		var internal = JsonObject.readFrom(choice.toString()).set("version", 1);
+		assertEquals(new JsonDigest().sha256(new CanonicalJson().encode(internal, 1024)), committed.receipt().fingerprint());
+		var next = "home".equals(home.load().getString("actor", null)) ? home : away;
+		var prompt = next.load().get("prompt");
+		assertEquals("receive", prompt.asObject().getString("kind", ""));
+		restart();
+		var returning = new Peer(actor.role);
+		var retry = returning.ask(choice);
+		assertTrue(retry.getBoolean("duplicate", false), retry::toString);
+		assertEquals(1, retry.getInt("acceptedRevision", -1));
+		returning.reject(choice.set("optionId", "tails"), "setupState", "REQUEST_ID_REUSED");
+		var chooser = actor == next ? returning : new Peer(next.role);
+		assertEquals(prompt, chooser.load().get("prompt"));
+		assertEquals(committed, storage.row(id));
+		assertTrue(new Peer("spectator").ask(watch).get("state").asObject().get("prompt").isNull());
+		chooser.ask(setup("choice", "receive").add("expectedRevision", 1).add("promptId", id + "-1").add("optionId", "receive"));
+		var placement = storage.row(id);
+		assertEquals(2, placement.revision());
+		var deployed = chooser.load();
+		assertEquals("SETUP", deployed.getString("phase", ""));
+		String role = deployed.get("actor").asString();
+		var setter = role.equals(chooser.role) ? chooser : new Peer(role);
+		var players = deployed.get("players").asArray().values().stream().map(JsonValue::asObject)
+			.filter(player -> role.equals(player.getString("role", null)) && player.get("x").isNumber()).toList();
+		var target = players.get(1);
+		var swap = setup("place", "swap").add("expectedRevision", 2).add("playerId", players.getFirst().get("id"))
+			.add("to", new JsonObject().add("x", target.get("x")).add("y", target.get("y")));
+		assertEquals("ACCEPTED", setter.ask(swap).getString("code", ""));
+		when(directory.reauthorize(identities.get(role))).thenThrow(new V2PrincipalAuthenticator.Rejected());
+		setter.reject(swap, "error", "AUTHENTICATION_REQUIRED");
+		setter.reject(swap.set("requestId", "revoked"), "error", "AUTHENTICATION_REQUIRED");
+		assertEquals(placement, storage.row(id));
+	}
+
+	private JsonObject request(String type, String key) {
+		return new JsonObject().add("version", 2).add("type", type).add("requestId", key);
+	}
+
+	private JsonObject setup(String operation, String key) {
+		return request("setup", key).add("operation", operation).add("matchId", id);
+	}
+
+	private final class Peer implements BrowserConnection {
+		private final String role;
+		private JsonObject last;
+
+		Peer(String role) {
+			this.role = role;
+			ask(request("authenticate", "auth").add("bearer", role).add("liveTranscript", true)
+				.add("coachChanges", !"spectator".equals(role)));
+		}
+
+		@Override public void send(String message) { last = JsonObject.readFrom(message); }
+
+		JsonObject load() { return ask(setup("load", "load")).get("state").asObject(); }
+
+		JsonObject ask(JsonObject request) {
+			last = null;
+			adapter.receive(this, request.toString());
+			assertEquals(request.get("requestId"), last.get("requestId"), last::toString);
+			assertEquals(2, last.getInt("version", -1));
+			return last;
+		}
+
+		void reject(JsonObject request, String type, String code) {
+			var reply = ask(request);
+			assertEquals(code, reply.getString("code", ""), reply::toString);
+			assertEquals(type, reply.getString("type", ""));
+			assertTrue(reply.get("state") == null || reply.get("state").isNull());
+		}
+	}
+}

@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.match.command.PreparationCommand;
+
 import com.eclipsesource.json.JsonObject;
 
 import java.sql.SQLException;
@@ -48,8 +50,8 @@ class SetupPersistenceLoggingTest {
 		MatchService matches = mock(MatchService.class);
 		SetupApplication application = SetupApplication.compactForTests(null, matches, java.time.Clock.systemUTC(), mock(CompactMatchStore.class));
 		when(matches.load("home", matchId)).thenThrow(new SQLException("private player name", "42000", 123));
-		JsonObject request = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
-			.add("requestId", "activate-test").add("matchId", matchId).add("expectedRevision", 1);
+		JsonObject request = new JsonObject().add("version", 1).add("type", "setup").add("operation", "load")
+			.add("requestId", "load-test").add("matchId", matchId);
 		Logger logger = Logger.getLogger("com.fumbbl.ffb.server.match.persistence");
 		List<String> messages = new ArrayList<>();
 		Handler capture = new Handler() {
@@ -59,8 +61,7 @@ class SetupPersistenceLoggingTest {
 		};
 		logger.addHandler(capture);
 		try {
-			assertEquals("PERSISTENCE_FAILED", application.activate("home", request.toString()).getString("code", null));
-			request.set("type", "setup").set("operation", "load").set("requestId", "load-test").remove("expectedRevision");
+			assertEquals("PERSISTENCE_FAILED", application.activate("home", new PreparationCommand.Activate("activate-test", matchId, 1)).code());
 			assertEquals("PERSISTENCE_FAILED", application.handle("home", request).getString("code", null));
 		} finally {
 			logger.removeHandler(capture);

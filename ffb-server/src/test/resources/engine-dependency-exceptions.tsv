@@ -1121,21 +1121,17 @@
 1	BrowserTeamJson/validation	type	com.fumbbl.ffb.server.team.bb2025.TeamValidation
 # ffb-server/src/main/java/com/fumbbl/ffb/server/local/BrowserV2Adapter.java
 1	<imports>	import	com.fumbbl.ffb.server.db.JdbcConnections
-1	<imports>	import	com.fumbbl.ffb.server.match.MatchJson
 1	<imports>	import	com.fumbbl.ffb.server.match.MatchPersistenceLog
 1	<imports>	import	com.fumbbl.ffb.server.skilluse.SkillUsePreferences
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	BrowserV2Adapter/browseDetails(com.fumbbl.ffb.server.match.MatchDocument,com.eclipsesource.json.JsonObject,int)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
 1	BrowserV2Adapter/catalog	construct	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#RosterCatalog()
 1	BrowserV2Adapter/catalog	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
-1	BrowserV2Adapter/receive(com.fumbbl.ffb.server.local.BrowserConnection,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchJson#handle(com.fumbbl.ffb.server.match.MatchService,java.lang.String,java.lang.String)
 2	BrowserV2Adapter/receive(com.fumbbl.ffb.server.local.BrowserConnection,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchPersistenceLog#rejected(java.lang.String,java.lang.String,java.lang.String,java.sql.SQLException)
 1	BrowserV2Adapter/receive(com.fumbbl.ffb.server.local.BrowserConnection,java.lang.String)	call	com.fumbbl.ffb.server.skilluse.SkillUsePreferences#toJson()
 1	BrowserV2Adapter/receive(com.fumbbl.ffb.server.local.BrowserConnection,java.lang.String)	call	com.fumbbl.ffb.server.skilluse.SkillUsePreferences.Mode#fromKey(java.lang.String)
 1	BrowserV2Adapter/receive(com.fumbbl.ffb.server.local.BrowserConnection,java.lang.String)	call	com.fumbbl.ffb.server.skilluse.SkillUsePreferences.UseCase#fromKey(java.lang.String)
-1	BrowserV2Adapter/receive(com.fumbbl.ffb.server.local.BrowserConnection,java.lang.String)	construct	com.fumbbl.ffb.server.match.MatchJson#MatchJson()
 2	BrowserV2Adapter/receive(com.fumbbl.ffb.server.local.BrowserConnection,java.lang.String)	construct	com.fumbbl.ffb.server.match.MatchPersistenceLog#MatchPersistenceLog()
-1	BrowserV2Adapter/receive(com.fumbbl.ffb.server.local.BrowserConnection,java.lang.String)	type	com.fumbbl.ffb.server.match.MatchJson
 2	BrowserV2Adapter/receive(com.fumbbl.ffb.server.local.BrowserConnection,java.lang.String)	type	com.fumbbl.ffb.server.match.MatchPersistenceLog
 1	BrowserV2Adapter/receive(com.fumbbl.ffb.server.local.BrowserConnection,java.lang.String)	type	com.fumbbl.ffb.server.skilluse.SkillUsePreferences
 1	BrowserV2Adapter/receive(com.fumbbl.ffb.server.local.BrowserConnection,java.lang.String)	type	com.fumbbl.ffb.server.skilluse.SkillUsePreferences.Mode
@@ -1419,10 +1415,6 @@
 2	MatchJson/envelope(com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations#encode(com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet)
 2	MatchJson/envelope(com.fumbbl.ffb.server.match.MatchDocument)	construct	com.fumbbl.ffb.server.team.bb2025.TeamFormations#TeamFormations()
 2	MatchJson/envelope(com.fumbbl.ffb.server.match.MatchDocument)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations
-1	MatchJson/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	catalogVersion
-1	MatchJson/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetId
-1	MatchJson/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetVersion
-1	MatchJson/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
 1	MatchJson/readMember(com.eclipsesource.json.JsonObject,java.lang.String,boolean,boolean)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#supports(java.lang.String)
 1	MatchJson/readMember(com.eclipsesource.json.JsonObject,java.lang.String,boolean,boolean)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations#decode(com.eclipsesource.json.JsonObject)
 1	MatchJson/readMember(com.eclipsesource.json.JsonObject,java.lang.String,boolean,boolean)	construct	com.fumbbl.ffb.server.team.bb2025.TeamFormations#TeamFormations()
@@ -1445,9 +1437,9 @@
 1	MatchJson/readMember(com.eclipsesource.json.JsonObject,java.lang.String,boolean,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations
 1	MatchJson/readMember(com.eclipsesource.json.JsonObject,java.lang.String,boolean,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchResultJson.java
-1	MatchResultJson/handle(com.fumbbl.ffb.server.match.MatchService,com.fumbbl.ffb.server.match.SetupApplication,java.lang.String,com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.match.MatchPersistenceLog#rejected(java.lang.String,java.lang.String,java.lang.String,java.sql.SQLException)
-1	MatchResultJson/handle(com.fumbbl.ffb.server.match.MatchService,com.fumbbl.ffb.server.match.SetupApplication,java.lang.String,com.eclipsesource.json.JsonObject)	construct	com.fumbbl.ffb.server.match.MatchPersistenceLog#MatchPersistenceLog()
-1	MatchResultJson/handle(com.fumbbl.ffb.server.match.MatchService,com.fumbbl.ffb.server.match.SetupApplication,java.lang.String,com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.match.MatchPersistenceLog
+1	MatchResultJson/read(com.fumbbl.ffb.server.match.SetupApplication,java.lang.String,com.fumbbl.ffb.server.match.MatchResultJson.Query)	call	com.fumbbl.ffb.server.match.MatchPersistenceLog#rejected(java.lang.String,java.lang.String,java.lang.String,java.sql.SQLException)
+1	MatchResultJson/read(com.fumbbl.ffb.server.match.SetupApplication,java.lang.String,com.fumbbl.ffb.server.match.MatchResultJson.Query)	construct	com.fumbbl.ffb.server.match.MatchPersistenceLog#MatchPersistenceLog()
+1	MatchResultJson/read(com.fumbbl.ffb.server.match.SetupApplication,java.lang.String,com.fumbbl.ffb.server.match.MatchResultJson.Query)	type	com.fumbbl.ffb.server.match.MatchPersistenceLog
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchSafetyAdmin.java
 1	MatchSafetyAdmin/clear(java.nio.file.Path,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchSafetyJournal.FileStore#read()
 1	MatchSafetyAdmin/clear(java.nio.file.Path,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchSafetyJournal.FileStore#write(com.fumbbl.ffb.server.match.MatchSafetyJournal.State)
@@ -1524,6 +1516,11 @@
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/PlannedBallTransfer.java
 1	PlannedBallTransfer/validate(com.fumbbl.ffb.server.GameState,java.lang.String,java.lang.String,java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,com.fumbbl.ffb.FieldCoordinate)	call	com.fumbbl.ffb.server.FantasyFootballServer#getDebugLog()
 1	PlannedBallTransfer/validate(com.fumbbl.ffb.server.GameState,java.lang.String,java.lang.String,java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,com.fumbbl.ffb.FieldCoordinate)	call	com.fumbbl.ffb.server.FantasyFootballServer#getFactorySource()
+# ffb-server/src/main/java/com/fumbbl/ffb/server/match/PreparationData.java
+1	PreparationData/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	catalogVersion
+1	PreparationData/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetId
+1	PreparationData/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetVersion
+1	PreparationData/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/PublicMatchDecision.java
 1	<imports>	import	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll
 1	PublicMatchDecision/read(com.fumbbl.ffb.server.GameState)	call	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll#getRerollDieIndexes()
@@ -1587,14 +1584,8 @@
 1	SetupApplication/SetupApplication(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchService,java.time.Clock,com.fumbbl.ffb.server.match.MatchMemoryBudget,com.fumbbl.ffb.server.match.MatchSafetyJournal,com.fumbbl.ffb.server.match.CompactMatchStore)	type	com.fumbbl.ffb.server.FantasyFootballServer
 1	SetupApplication/SetupApplication(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchService,java.time.Clock,com.fumbbl.ffb.server.match.MatchMemoryBudget,com.fumbbl.ffb.server.match.MatchSafetyJournal,com.fumbbl.ffb.server.match.CompactMatchStore)	type	com.fumbbl.ffb.server.match.CompactMatchStore
 1	SetupApplication/SetupApplication(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchService,java.time.Clock,com.fumbbl.ffb.server.match.MatchMemoryBudget,com.fumbbl.ffb.server.match.MatchSafetyJournal,com.fumbbl.ffb.server.match.CompactMatchStore)	type	com.fumbbl.ffb.server.match.MatchSafetyJournal
-1	SetupApplication/activate(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchJson#handle(com.fumbbl.ffb.server.match.MatchService,java.lang.String,java.lang.String)
-1	SetupApplication/activate(java.lang.String,java.lang.String)	construct	com.fumbbl.ffb.server.match.MatchJson#MatchJson()
-1	SetupApplication/activate(java.lang.String,java.lang.String)	type	com.fumbbl.ffb.server.match.MatchJson
-1	SetupApplication/activateCompact(java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,java.lang.String)	call	com.fumbbl.ffb.server.match.CompactMatchStore#contains(java.lang.String)
-1	SetupApplication/activateCompact(java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,java.lang.String)	call	com.fumbbl.ffb.server.match.CompactMatchStore#reserve()
-1	SetupApplication/activateCompact(java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchJson#handle(com.fumbbl.ffb.server.match.MatchService,java.lang.String,java.lang.String)
-1	SetupApplication/activateCompact(java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,java.lang.String)	construct	com.fumbbl.ffb.server.match.MatchJson#MatchJson()
-1	SetupApplication/activateCompact(java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,java.lang.String)	type	com.fumbbl.ffb.server.match.MatchJson
+1	SetupApplication/activate(java.lang.String,com.fumbbl.ffb.server.match.command.PreparationCommand.Activate)	call	com.fumbbl.ffb.server.match.CompactMatchStore#contains(java.lang.String)
+1	SetupApplication/activate(java.lang.String,com.fumbbl.ffb.server.match.command.PreparationCommand.Activate)	call	com.fumbbl.ffb.server.match.CompactMatchStore#reserve()
 1	SetupApplication/authorizedTranscriptPage(java.lang.String,int,int,com.fumbbl.ffb.server.match.SetupApplication.HistoryReadAccess)	call	com.fumbbl.ffb.server.match.CompactCoachTranscript#page(com.fumbbl.ffb.server.match.MatchRecordHistory,int,int,com.fumbbl.ffb.server.match.SetupApplication.HistoryReadAccess)
 1	SetupApplication/authorizedTranscriptPage(java.lang.String,int,int,com.fumbbl.ffb.server.match.SetupApplication.HistoryReadAccess)	construct	com.fumbbl.ffb.server.match.CompactCoachTranscript#CompactCoachTranscript(com.fumbbl.ffb.server.match.MatchDocument)
 1	SetupApplication/authorizedTranscriptPage(java.lang.String,int,int,com.fumbbl.ffb.server.match.SetupApplication.HistoryReadAccess)	type	com.fumbbl.ffb.server.match.CompactCoachTranscript
@@ -1675,7 +1666,6 @@
 2	SetupApplication/forLiveMatches(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchService,com.fumbbl.ffb.server.db.JdbcConnections,java.time.Clock,com.fumbbl.ffb.server.match.MatchMemoryBudget,com.fumbbl.ffb.server.match.MatchSafetyJournal)	type	com.fumbbl.ffb.server.match.CompactMatchStore
 1	SetupApplication/forLiveMatches(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchService,com.fumbbl.ffb.server.db.JdbcConnections,java.time.Clock,com.fumbbl.ffb.server.match.MatchMemoryBudget,com.fumbbl.ffb.server.match.MatchSafetyJournal)	type	com.fumbbl.ffb.server.match.MatchSafetyJournal
 1	SetupApplication/handleWithOutcome(java.lang.String,com.eclipsesource.json.JsonObject,boolean,java.lang.String)	call	com.fumbbl.ffb.server.match.CompactMatchStore#summaries(java.util.List<java.lang.String>,com.fumbbl.ffb.server.match.LobbyReadBudget)
-1	SetupApplication/handleWithOutcome(java.lang.String,com.eclipsesource.json.JsonObject,boolean,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchPersistenceLog#rejected(java.lang.String,java.lang.String,java.lang.String,java.sql.SQLException)
 1	SetupApplication/handleWithOutcome(java.lang.String,com.eclipsesource.json.JsonObject,boolean,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchRowSummary#matchId()
 2	SetupApplication/handleWithOutcome(java.lang.String,com.eclipsesource.json.JsonObject,boolean,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchRowSummary#revision()
 1	SetupApplication/handleWithOutcome(java.lang.String,com.eclipsesource.json.JsonObject,boolean,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchRowSummary#waitingForHuman(java.lang.String,long)
@@ -1695,6 +1685,7 @@
 1	SetupApplication/loadCompact(java.lang.String,java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchSafetyJournal#requireAutomaticAvailable(java.lang.String)
 1	SetupApplication/loadCompact(java.lang.String,java.lang.String,java.lang.String)	type	com.fumbbl.ffb.server.match.CompactMatchStore.State
 1	SetupApplication/loadCompactRequest(java.lang.String,java.lang.String,java.lang.String)	type	com.fumbbl.ffb.server.match.CompactMatchStore.State
+1	SetupApplication/logFailure(java.lang.String,java.lang.String,java.lang.String,java.sql.SQLException)	call	com.fumbbl.ffb.server.match.MatchPersistenceLog#rejected(java.lang.String,java.lang.String,java.lang.String,java.sql.SQLException)
 1	SetupApplication/openRecordHistory(java.lang.String)	call	com.fumbbl.ffb.server.match.CompactMatchStore#openHistory(java.lang.String)
 1	SetupApplication/persistenceLog	construct	com.fumbbl.ffb.server.match.MatchPersistenceLog#MatchPersistenceLog()
 2	SetupApplication/persistenceLog	type	com.fumbbl.ffb.server.match.MatchPersistenceLog
@@ -1980,7 +1971,6 @@
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	V2PreparationService/V2PreparationService(com.fumbbl.ffb.server.match.V2PreparationService.Connections,com.fumbbl.ffb.server.team.SavedTeamService,com.fumbbl.ffb.server.team.bb2025.RosterCatalog,java.time.Clock)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	V2PreparationService/V2PreparationService(com.fumbbl.ffb.server.match.V2PreparationService.Connections,com.fumbbl.ffb.server.team.SavedTeamService,com.fumbbl.ffb.server.team.bb2025.RosterCatalog,java.time.Clock,com.fumbbl.ffb.server.match.ComputerOpponentService)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
-1	V2PreparationService/accepted(java.lang.String,com.fumbbl.ffb.server.match.MatchDocument,java.lang.String,com.fumbbl.ffb.server.match.V2PreparationService.Retry,boolean)	call	com.fumbbl.ffb.server.match.MatchJson#publicDocument(com.fumbbl.ffb.server.match.MatchDocument)
 1	V2PreparationService/catalog	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	V2PreparationService/commit(java.sql.Connection)	type	com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted
 1	V2PreparationService/document(java.sql.Connection,java.lang.String,boolean)	call	com.fumbbl.ffb.server.match.BoundedJsonStorageCodec#decode(java.lang.String)
@@ -1988,8 +1978,8 @@
 1	V2PreparationService/freeze(java.lang.String,java.lang.String,int,java.lang.String)	call	com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation#isValid()
 1	V2PreparationService/freeze(java.lang.String,java.lang.String,int,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation#skillPoints
 2	V2PreparationService/freeze(java.lang.String,java.lang.String,int,java.lang.String)	field	com.fumbbl.ffb.server.team.bb2025.TeamValidation.Evaluation#total
-1	V2PreparationService/handle(java.lang.String,com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.db.JdbcConnections.NotStarted
-1	V2PreparationService/handle(java.lang.String,com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.db.JdbcConnections.Unavailable
+1	V2PreparationService/handle(java.lang.String,com.fumbbl.ffb.server.match.command.PreparationCommand)	type	com.fumbbl.ffb.server.db.JdbcConnections.NotStarted
+1	V2PreparationService/handle(java.lang.String,com.fumbbl.ffb.server.match.command.PreparationCommand)	type	com.fumbbl.ffb.server.db.JdbcConnections.Unavailable
 1	V2PreparationService/json	construct	com.fumbbl.ffb.server.match.MatchJson#MatchJson()
 2	V2PreparationService/json	type	com.fumbbl.ffb.server.match.MatchJson
 1	V2PreparationService/refused(java.lang.String,com.fumbbl.ffb.server.db.JdbcConnections.NotStarted)	type	com.fumbbl.ffb.server.db.JdbcConnections.NotStarted

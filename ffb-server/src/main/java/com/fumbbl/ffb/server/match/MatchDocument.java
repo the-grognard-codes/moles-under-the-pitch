@@ -41,6 +41,11 @@ public final class MatchDocument {
 		java.util.Map<String,Request> next=new java.util.LinkedHashMap<String,Request>(requests); next.put(requestKey,new Request(fingerprint));
 		return new MatchDocument(matchId, documentVersion + 1, intendedOpponent, Lifecycle.ACTIVATED, home, away,next, null, computer);
 	}
+	String roleOf(String owner) {
+		if (owner.equals(home.owner)) return "home";
+		return away != null && owner.equals(away.owner) ? "away" : null;
+	}
+
 	public Request request(String owner,String requestId) { return requests.get(owner + "\n" + requestId); }
 	public static final class Request { public final String fingerprint; public Request(String fingerprint){this.fingerprint=fingerprint;} }
 	public static final class Member {

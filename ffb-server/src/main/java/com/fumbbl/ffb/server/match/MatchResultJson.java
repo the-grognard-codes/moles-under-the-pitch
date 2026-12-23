@@ -4,43 +4,29 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
 import java.sql.SQLException;
-import java.util.Arrays;
-import java.util.HashSet;
 
-/** Participant-only format-4 result and turn index. */
+/** Participant-only format-4 result and optional turn index. */
 public final class MatchResultJson {
-    public JsonObject handle(MatchService matches, SetupApplication setup, String owner, JsonObject request) {
-        String id = request.getString("requestId", null);
-        try {
-            if (owner == null) throw new MatchService.Failure("AUTHENTICATION_REQUIRED");
-            if (matches == null) throw new MatchService.Failure("PERSISTENCE_FAILED");
-            boolean replay = "replay".equals(request.getString("operation", null));
-            boolean includeHistory = request.get("includeHistory") != null;
-            String[] fields = replay
-                ? new String[] { "version", "type", "requestId", "operation", "matchId", "index" }
-                : includeHistory ? new String[] { "version", "type", "requestId", "operation", "matchId", "includeHistory" }
-                : new String[] { "version", "type", "requestId", "operation", "matchId" };
-            if (request.size() != fields.length || !new HashSet<>(request.names()).equals(new HashSet<>(Arrays.asList(fields)))
-                || request.getInt("version", -1) != 1 || !"matchResult".equals(request.getString("type", null))
-                || id == null || !id.matches("[A-Za-z0-9_-]{1,100}")
-                || (includeHistory && !request.get("includeHistory").equals(JsonValue.TRUE))
-                || (!replay && !"load".equals(request.getString("operation", null)))) throw new IllegalArgumentException();
-            String matchId = request.get("matchId").asString();
-            if (replay) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
-            JsonObject result = setup.result(owner, matchId);
-            if (result == null) throw new MatchService.Failure("NOT_COMPLETED");
-            JsonObject reply = response(id, "ACCEPTED", result.get("result"));
-            return includeHistory ? reply.add("history", result.get("history")) : reply;
-        } catch (MatchService.Failure failure) { return response(id, failure.code, JsonValue.NULL); }
-        catch (SQLException failure) {
-            new MatchPersistenceLog().rejected("result-load", request.getString("matchId", null), id, failure);
-            return response(id, "PERSISTENCE_FAILED", JsonValue.NULL);
-        }
-        catch (RuntimeException failure) { return response(id, "INVALID_REQUEST", JsonValue.NULL); }
-    }
+	public enum Kind { METADATA, WITH_HISTORY, RETIRED_REPLAY }
+	public record Query(String requestId, String matchId, Kind kind) { }
+	public record Result(String requestId, String code, JsonValue metadata, JsonValue history) { }
 
-    private JsonObject response(String id, String code, JsonValue result) {
-        return new JsonObject().add("version", 1).add("type", "matchResult").add("requestId", id)
-            .add("code", code).add("result", result).add("event", JsonValue.NULL);
-    }
+	Result read(SetupApplication setup, String owner, Query query) {
+		String id = query.requestId();
+		try {
+			if (owner == null) throw new MatchService.Failure("AUTHENTICATION_REQUIRED");
+			if (query.kind() == Kind.RETIRED_REPLAY) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
+			JsonObject result = setup.result(owner, query.matchId());
+			if (result == null) throw new MatchService.Failure("NOT_COMPLETED");
+			return new Result(id, "ACCEPTED", result.get("result"),
+				query.kind() == Kind.WITH_HISTORY ? result.get("history") : null);
+		} catch (MatchService.Failure failure) {
+			return new Result(id, failure.code, JsonValue.NULL, null);
+		} catch (SQLException failure) {
+			new MatchPersistenceLog().rejected("result-load", query.matchId(), id, failure);
+			return new Result(id, "PERSISTENCE_FAILED", JsonValue.NULL, null);
+		} catch (RuntimeException failure) {
+			return new Result(id, "INVALID_REQUEST", JsonValue.NULL, null);
+		}
+	}
 }

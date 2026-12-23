@@ -1,6 +1,5 @@
 package com.fumbbl.ffb.test;
 
-import com.eclipsesource.json.JsonObject;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.local.BrowserConnection;
 import com.fumbbl.ffb.server.local.BrowserV2Adapter;
@@ -9,14 +8,17 @@ import com.fumbbl.ffb.server.match.AuthenticatedPrincipal;
 import com.fumbbl.ffb.server.match.CompactApplicationFixture;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2PublicationAuthorization;
+import com.fumbbl.ffb.server.match.MatchJson;
 import com.fumbbl.ffb.server.match.MatchRepository;
 import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.SetupApplication;
+import com.fumbbl.ffb.server.match.command.PreparationCommand;
 import com.fumbbl.ffb.server.team.SavedTeamRepository;
 import com.fumbbl.ffb.server.team.SavedTeamService;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 
+import com.eclipsesource.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -55,8 +57,7 @@ class BrowserPreparedMatchAdapterTest {
 		sources.rows.clear();
 		CompactApplicationFixture storage = new CompactApplicationFixture();
 		SetupApplication app = storage.application(new TestServer().getServer(), matches);
-		assertEquals("ACCEPTED", app.activate("away", new JsonObject().add("version", 1).add("type", "preparedMatch")
-			.add("operation", "activate").add("requestId", "activate").add("matchId", id).add("expectedRevision", 2).toString()).getString("code", null));
+		assertEquals("ACCEPTED", app.activate("away", new PreparationCommand.Activate("activate", id, 2)).code());
 		app.handle("away", new JsonObject().add("version", 1).add("type", "setup").add("operation", "load")
 			.add("requestId", "restore").add("matchId", id));
 		Object session = ((Map<?, ?>) field(app, "sessions")).get(id);
@@ -143,16 +144,17 @@ class BrowserPreparedMatchAdapterTest {
 		matches.join("home", "join", id, 1, away, 1);
 		CompactApplicationFixture storage = new CompactApplicationFixture();
 		SetupApplication app = storage.application(new TestServer().getServer(), matches);
-		JsonObject activation = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
-			.add("requestId", "activate").add("matchId", id).add("expectedRevision", 2);
-		assertEquals("ACCEPTED", app.activate("away", activation.toString()).getString("code", null));
+		var activation = new PreparationCommand.Activate("activate", id, 2);
+		var activated = app.activate("away", activation);
+		assertEquals("ACCEPTED", activated.code());
+		assertEquals("home", activated.role());
 		JsonObject load = new JsonObject().add("version", 1).add("type", "setup").add("operation", "load")
 			.add("requestId", "load").add("matchId", id);
 		JsonObject view = app.handle("home", load).get("state").asObject();
 		assertEquals("away", view.getString("callerRole", null));
 		assertEquals("home", app.handle("away", load).get("state").asObject().getString("callerRole", null));
 		String before = view.toString();
-		assertTrue(app.activate("away", activation.toString()).getBoolean("duplicate", false));
+		assertTrue(app.activate("away", activation).duplicate());
 		assertEquals(before, app.handle("home", load).get("state").toString());
 		JsonObject choice = new JsonObject().add("version", 1).add("type", "setup").add("operation", "choice")
 			.add("requestId", "choose").add("matchId", id).add("expectedRevision", 0)
@@ -168,7 +170,7 @@ class BrowserPreparedMatchAdapterTest {
 		assertEquals("INVALID_REQUEST", app.handle("home", load).getString("code", null));
 		load.remove("role");
 		SetupApplication restarted = storage.application(new TestServer().getServer(), matches);
-		assertTrue(restarted.activate("away", activation.toString()).getBoolean("duplicate", false));
+		assertTrue(restarted.activate("away", activation).duplicate());
 		assertEquals(after, restarted.handle("home", load).get("state").toString());
 		// Every read/action checks persisted membership, even while the engine remains resident.
 		repository.rows.remove(id);
@@ -196,21 +198,23 @@ class BrowserPreparedMatchAdapterTest {
 		CompactApplicationFixture storage = new CompactApplicationFixture();
 		Clock clock = Clock.fixed(Instant.now(), ZoneOffset.UTC);
 		SetupApplication app = storage.application(new TestServer().getServer(), service, clock);
-		JsonObject activate = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
+		var activate = new PreparationCommand.Activate("activate", id, 2);
+		assertEquals("MATCH_OUTCOME_UNKNOWN", app.activate("home", activate).code());
+		// Check invalid legacy envelopes at their decoder before retrying the typed command.
+		var decoder = new MatchJson();
+		JsonObject malformedRetry = new JsonObject().add("version", 2).add("type", "preparedMatch").add("operation", "activate")
 			.add("requestId", "activate").add("matchId", id).add("expectedRevision", 2);
-		assertEquals("MATCH_OUTCOME_UNKNOWN", app.activate("home", activate.toString()).getString("code", null));
-		JsonObject malformedRetry = JsonObject.readFrom(activate.toString()).set("version", 2);
-		assertEquals("UNSUPPORTED_VERSION", app.activate("home", malformedRetry.toString()).getString("code", null));
+		assertEquals("UNSUPPORTED_VERSION", decoder.handle(service, "home", malformedRetry.toString()).getString("code", null));
 		malformedRetry.set("version", 1).set("type", "setup");
-		assertEquals("UNSUPPORTED_VERSION", app.activate("home", malformedRetry.toString()).getString("code", null));
+		assertEquals("UNSUPPORTED_VERSION", decoder.handle(service, "home", malformedRetry.toString()).getString("code", null));
 		malformedRetry.set("type", "preparedMatch").set("operation", "load");
-		assertEquals("INVALID_REQUEST", app.activate("home", malformedRetry.toString()).getString("code", null));
-		assertTrue(app.activate("home", activate.toString()).getBoolean("duplicate", false));
+		assertEquals("INVALID_REQUEST", decoder.handle(service, "home", malformedRetry.toString()).getString("code", null));
+		assertTrue(app.activate("home", activate).duplicate());
 		JsonObject load = new JsonObject().add("version", 1).add("type", "setup").add("operation", "load")
 			.add("requestId", "load").add("matchId", id);
 		assertEquals("ACCEPTED", app.handle("home", load).getString("code", null));
 		String before = app.handle("home", load).toString();
-		assertTrue(app.activate("home", activate.toString()).getBoolean("duplicate", false));
+		assertTrue(app.activate("home", activate).duplicate());
 		assertEquals(before, app.handle("home", load).toString());
 		assertEquals(before, storage.application(new TestServer().getServer(), service, clock).handle("home", load).toString());
 	}
@@ -224,8 +228,7 @@ class BrowserPreparedMatchAdapterTest {
         service.join("away", "join", id, 1, awayTeam, 1);
         CompactApplicationFixture storage = new CompactApplicationFixture();
 		SetupApplication app = storage.application(new TestServer().getServer(), service);
-        assertEquals("ACCEPTED", app.activate("home", new JsonObject().add("version", 1).add("type", "preparedMatch")
-            .add("operation", "activate").add("requestId", "activate").add("matchId", id).add("expectedRevision", 2).toString()).getString("code", null));
+        assertEquals("ACCEPTED", app.activate("home", new PreparationCommand.Activate("activate", id, 2)).code());
         BrowserV2Adapter adapter = v2Adapter(app, service, id);
         List<String> home = new ArrayList<>(), away = new ArrayList<>();
         BrowserConnection hc = home::add, ac = away::add;

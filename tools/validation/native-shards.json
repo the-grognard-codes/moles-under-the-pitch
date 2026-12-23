@@ -176,6 +176,7 @@
       "com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectoryTest",
       "com.fumbbl.ffb.server.match.JsonDigestTest",
       "com.fumbbl.ffb.server.match.LobbyBatchReadTest",
+      "com.fumbbl.ffb.server.match.MatchRequestFlowTest",
       "com.fumbbl.ffb.server.match.MatchResultV2Test",
       "com.fumbbl.ffb.server.match.MatchServiceTest",
       "com.fumbbl.ffb.server.match.MovementWaypointRegressionTest",
