@@ -35,6 +35,7 @@ ffb-server/.../server/match/
   CompactMatchWrite, CompactMatchStore        format-4 snapshot, record, receipt and keyframe writes
   MatchCatchupTail, CompactMatchHistory       recent live changes and paged durable history
   Jdbc*Repository                             persistence
+ffb-match-worker/                             application deadline and optional task timing contracts
 ffb-server/.../server/
   GameState, StepExecutor                     native engine state and step stack
   step/ (+ step/bb2025/…)                     Step classes: one rules unit each
@@ -78,7 +79,9 @@ canonical art synced into the browser by `npm run assets:sync`.
   or changes native rules (see the `GameState` observer comments).
 - **One engine worker, bounded dependencies.** Preserve worker ownership, the
   2,000 ms whole-request ceiling, and the narrow local-logging allowance
-  ([ADR 0006](../adr/0006-single-engine-worker.md)).
+  ([ADR 0006](../adr/0006-single-engine-worker.md)). `ServerCommunication`
+  enters `WorkerTask` after dequeue. Browser handlers attach diagnostics and
+  reuse its deadline through cleanup. [Worker deadline evidence](../specs/engine-worker-deadline-outcome.md)
 - **One durable boundary per action.** One transaction commits an action, its
   outcomes and the new match state together, and the action is accepted and
   published only after it. Exact retries return the recorded outcome and append

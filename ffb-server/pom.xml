@@ -82,6 +82,7 @@
                             <artifactSet>
                                 <includes>
                                     <include>com.fumbbl.ffb:ffb-common</include>
+                                    <include>com.fumbbl.ffb:ffb-match-worker</include>
                                 </includes>
                             </artifactSet>
                             <finalName>FantasyFootballServer</finalName>
@@ -117,6 +118,11 @@
         <dependency>
             <groupId>com.fumbbl.ffb</groupId>
             <artifactId>ffb-common</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fumbbl.ffb</groupId>
+            <artifactId>ffb-match-worker</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

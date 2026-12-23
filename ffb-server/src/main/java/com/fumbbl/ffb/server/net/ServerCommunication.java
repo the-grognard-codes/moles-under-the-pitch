@@ -17,6 +17,8 @@ import com.fumbbl.ffb.net.commands.ServerCommandZapPlayer;
 import com.fumbbl.ffb.report.ReportList;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
@@ -84,8 +86,10 @@ public class ServerCommunication implements Runnable {
 				catch (InterruptedException interrupted) { continue; }
 				lastProgress = nanos.getAsLong();
 				if (work != null) {
-					try { work.run(); }
-					catch (RuntimeException failure) { server.getDebugLog().logWithOutGameId(failure); }
+					try (var task = WorkerTask.enter(nanos, lastProgress, WorkerTiming.NONE)) {
+						try { work.run(); }
+						catch (RuntimeException failure) { server.getDebugLog().logWithOutGameId(failure); }
+					}
 					describeWork(null, null);
 					lastProgress = nanos.getAsLong();
 				}

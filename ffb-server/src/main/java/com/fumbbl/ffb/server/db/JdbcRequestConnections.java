@@ -4,7 +4,8 @@ import com.fumbbl.ffb.server.db.JdbcConnections.CleanupNotStarted;
 import com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted;
 import com.fumbbl.ffb.server.db.JdbcConnections.DeadlineExpired;
 import com.fumbbl.ffb.server.db.JdbcConnections.NotStarted;
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
+import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
 
 import org.mariadb.jdbc.client.result.CompleteResult;
 
@@ -37,7 +38,7 @@ import java.util.regex.Pattern;
 public final class JdbcRequestConnections implements JdbcConnections, AutoCloseable {
 	static final int COMMIT_RESERVE_MILLIS = 50;
 	static final int CLEANUP_CAP_MILLIS = 50;
-	private final BrowserRequestTiming timing = new BrowserRequestTiming();
+
 	private final JdbcRequestConfiguration configuration;
 	private final JdbcAvailabilityBreaker breaker;
 	private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1, work -> {
@@ -79,12 +80,13 @@ public final class JdbcRequestConnections implements JdbcConnections, AutoClosea
 	public long acquisitionNanos() { return acquisitionNanos.get(); }
 	public long connectionAcquisitions() { return acquisitions.get(); }
 	@Override public void requireAvailable() throws SQLException {
-		allowance(timing.budget(), configuration.networkCapMillis(), WORK_RESERVE_MILLIS, false);
-		breaker.requireAvailable(timing.budget());
+		WorkerDeadline budget = WorkerTask.deadline();
+		allowance(budget, configuration.networkCapMillis(), WORK_RESERVE_MILLIS, false);
+		breaker.requireAvailable(budget);
 	}
 	@Override public Connection open() throws SQLException {
 		if (stopped) throw new SQLException("JDBC connection boundary is closed");
-		BrowserRequestTiming.Budget budget = timing.budget();
+		WorkerDeadline budget = WorkerTask.deadline();
 		int connect = allowance(budget, configuration.connectCapMillis(), WORK_RESERVE_MILLIS, false);
 		int network = allowance(budget, configuration.networkCapMillis(), WORK_RESERVE_MILLIS, false);
 		JdbcAvailabilityBreaker.Lease lease = breaker.acquire(budget);
@@ -159,7 +161,7 @@ public final class JdbcRequestConnections implements JdbcConnections, AutoClosea
 		hardClose(entry.socket()); sockets.remove(entry.socket());
 		try { entry.raw().close(); } catch (SQLException ignored) { /* Stale transport is already closed. */ }
 	}
-	private boolean requestExpiry(boolean limited, boolean expired, SQLException failure, BrowserRequestTiming.Budget budget, int reserve) {
+	private boolean requestExpiry(boolean limited, boolean expired, SQLException failure, WorkerDeadline budget, int reserve) {
 		if (!limited) return false;
 		// An actual server rejection remains definite even if cancellation races its reply.
 		String state = failure.getSQLState();
@@ -184,7 +186,7 @@ public final class JdbcRequestConnections implements JdbcConnections, AutoClosea
 		if (stopped) return false;
 		idle.addLast(new Entry(entry.raw(), entry.socket(), System.nanoTime())); return true;
 	}
-	private int allowance(BrowserRequestTiming.Budget budget, int cap, int reserve, boolean commit) throws NotStarted {
+	private int allowance(WorkerDeadline budget, int cap, int reserve, boolean commit) throws NotStarted {
 		int usable = cap <= 0 ? 0 : budget == null ? cap : budget.allowanceMillis(cap, reserve);
 		if (usable <= 0) { if (commit) throw new CommitNotStarted(); else throw new NotStarted(); }
 		return usable;
@@ -193,7 +195,7 @@ public final class JdbcRequestConnections implements JdbcConnections, AutoClosea
 		private JdbcDeadlineSocketFactory.Open validation;
 		private final Connection raw;
 		private final JdbcDeadlineSocketFactory.TimedSocket socket;
-		private final BrowserRequestTiming.Budget budget;
+		private final WorkerDeadline budget;
 		private final JdbcAvailabilityBreaker.Lease lease;
 		private final Connection proxy;
 		private final Entry entry;
@@ -201,7 +203,7 @@ public final class JdbcRequestConnections implements JdbcConnections, AutoClosea
 		private boolean broken;
 		private boolean reusable;
 		private boolean closed;
-		Bounded(Entry entry, BrowserRequestTiming.Budget budget, JdbcAvailabilityBreaker.Lease lease) throws SQLException {
+		Bounded(Entry entry, WorkerDeadline budget, JdbcAvailabilityBreaker.Lease lease) throws SQLException {
 			this.entry = entry; raw = entry.raw(); socket = entry.socket(); this.budget = budget; this.lease = lease;
 			reusable = raw.getAutoCommit();
 			proxy = (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] { Connection.class },

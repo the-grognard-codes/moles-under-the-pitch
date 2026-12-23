@@ -1,5 +1,9 @@
 package com.fumbbl.ffb.server.local;
 
+import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
+
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
@@ -10,33 +14,12 @@ import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 /** Shared worker deadline and optional bounded diagnostics; never retains bodies or game state. */
-public final class BrowserRequestTiming {
-	public static final long REQUEST_BUDGET_NANOS = 2_000_000_000L;
+public final class BrowserRequestTiming implements WorkerTiming {
+	public static final long REQUEST_BUDGET_NANOS = WorkerDeadline.REQUEST_BUDGET_NANOS;
 	/** Stable numeric operational categories, independent of request correlation and diagnostics. */
 	public enum TaskKind { INGRESS, CONTROL, DECISION_EXPIRY, DISCONNECT }
 	public record TaskMeasurement(int kind, long queueNanos, long executionNanos, boolean overrun) { }
-	public static final class Budget {
-		private final LongSupplier nanos;
-		private final long started;
-		private Budget(LongSupplier nanos, long started) { this.nanos = nanos; this.started = started; }
-		public long remainingNanos() { return Math.max(0, REQUEST_BUDGET_NANOS - (nanos.getAsLong() - started)); }
-		/** Floors to milliseconds; zero means reject, never an unlimited driver timeout. */
-		public int allowanceMillis(int capMillis, int reserveMillis) {
-			if (capMillis <= 0 || reserveMillis < 0) throw new IllegalArgumentException("Invalid budget cap/reserve");
-			return (int) Math.max(0, Math.min(capMillis, remainingNanos() / 1_000_000 - reserveMillis));
-		}
-	}
-	/** Null outside a worker task. Nested helpers share the identical absolute budget. */
-	public Budget budget() { Request current = CURRENT.get(); return current == null ? null : current.budget; }
-	public enum Phase { SESSION_APPLY, CHECKPOINT, AUTHORIZATION, FIREBASE_LOOKUP, STORAGE_ENCODE, PUBLICATION, RECOVERY_RESTORE, LOCAL_AUTHORIZATION, FIREBASE_REUSE,
-		DB_CONNECT, DB_READ, DB_WRITE, DB_COMMIT, DB_ROLLBACK, STORAGE_DECODE, STORAGE_COMPRESSION, STORAGE_DECOMPRESSION, RESPONSE_SERIALIZE, LIVE_DELIVERY, COACH_OFFER, COMPUTER_NOTIFICATION }
-	public enum Value {
-		REVISION("revision"), HALF("half"), TURN("turn"), SNAPSHOT_BYTES("snapshotBytes"), STORAGE_INPUT_BYTES("storageInputBytes"), STORAGE_OUTPUT_BYTES("storageOutputBytes"), STORAGE_READ_BYTES("storageReadBytes"), STORAGE_DECODED_BYTES("storageDecodedBytes"), RESPONSE_BYTES("responseBytes"),
-		PREDECESSOR_BYTES("predecessorBytes"), PREDECESSOR_DROPPED("predecessorDropped"), ACTION_KIND("actionKind"), RESPONSE_ACCEPTED("responseAccepted"), DUPLICATE("duplicate");
-		final String key; Value(String key) { this.key = key; }
-	}
-	public interface Scope extends AutoCloseable { @Override void close(); }
-	private static final Scope EMPTY = () -> { };
+	public WorkerDeadline budget() { return WorkerTask.deadline(); }
 	private static final Set<String> SOAK_OPERATIONS = Set.of("load", "action", "choice", "place", "formation", "confirm",
 		"route", "movement", "concede", "concessionStatus", "saveRequest", "saveAccept", "saveReject", "saveCancel",
 		"resumeRequest", "resumeAccept", "resumeReject", "resumeCancel", "configure", "probe", "register",
@@ -68,12 +51,13 @@ public final class BrowserRequestTiming {
 	Scope handling(Request request, Consumer<TaskMeasurement> completed) {
 		Request previous = CURRENT.get();
 		request.started = nanos.getAsLong();
-		request.budget = previous == null ? new Budget(nanos, request.started) : previous.budget;
+		Scope worker = WorkerTask.enter(nanos, request.started, this);
+		WorkerDeadline deadline = WorkerTask.deadline();
 		try { request.startedUtcMs = clock.millis(); }
 		catch (RuntimeException unavailable) { request.logging = false; }
 		CURRENT.set(request);
 		return () -> {
-			try {
+			try (worker) {
 			long finished = nanos.getAsLong();
 			try { if (request.trace != null) {
 				if (!request.observed) request.trace.completed("unavailable", -1, -1, -1);
@@ -110,7 +94,7 @@ public final class BrowserRequestTiming {
 				if (previous == null) CURRENT.remove(); else CURRENT.set(previous);
 				long ended = nanos.getAsLong();
 				completed.accept(new TaskMeasurement(request.kind.ordinal(), Math.max(0, request.started - request.queued),
-					Math.max(0, ended - request.started), ended - request.budget.started > REQUEST_BUDGET_NANOS));
+					Math.max(0, ended - request.started), deadline.overrun()));
 			}
 		};
 	}
@@ -333,7 +317,6 @@ public final class BrowserRequestTiming {
 		boolean logging;
 		final SoakEvidence soak;
 		final TaskKind kind;
-		Budget budget;
 		BrowserConnection recipient;
 		boolean replied;
 		boolean observerReady, observed, writeAssigned;

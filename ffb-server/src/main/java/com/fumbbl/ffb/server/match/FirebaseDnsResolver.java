@@ -1,6 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
 
 import org.xbill.DNS.AAAARecord;
 import org.xbill.DNS.ARecord;
@@ -39,7 +39,7 @@ public class FirebaseDnsResolver {
 	private final InetSocketAddress server;
 	private final AtomicInteger channels = new AtomicInteger();
 	public FirebaseDnsResolver() {
-		if (new BrowserRequestTiming().budget() != null) throw new IllegalStateException("Firebase DNS discovery must precede worker traffic");
+		if (WorkerTask.deadline() != null) throw new IllegalStateException("Firebase DNS discovery must precede worker traffic");
 		String configured = System.getProperty("ffb.firebase.dnsServer");
 		InetSocketAddress endpoint;
 		if (configured == null) endpoint = org.xbill.DNS.ResolverConfig.getCurrentConfig().server();

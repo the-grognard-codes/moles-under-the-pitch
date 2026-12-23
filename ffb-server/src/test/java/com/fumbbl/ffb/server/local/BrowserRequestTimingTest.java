@@ -306,7 +306,7 @@ class BrowserRequestTimingTest {
 		assertNull(timing.budget());
 		assertThrows(IllegalStateException.class, () -> {
 			try (BrowserRequestTiming.Scope outer = timing.handling(queued)) {
-				BrowserRequestTiming.Budget budget = timing.budget();
+				var budget = timing.budget();
 				assertEquals(2000, budget.allowanceMillis(3000, 0));
 				nanos.addAndGet(1_500_000_000L);
 				try (BrowserRequestTiming.Scope nested = timing.handling(timing.queued())) {

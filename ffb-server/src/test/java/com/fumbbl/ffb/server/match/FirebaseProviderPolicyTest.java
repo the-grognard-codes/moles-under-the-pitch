@@ -1,5 +1,8 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
+
 import com.google.firebase.ErrorCode;
 import com.google.firebase.auth.AuthErrorCode;
 import com.google.firebase.auth.FirebaseAuth;
@@ -8,6 +11,7 @@ import com.google.firebase.auth.FirebaseToken;
 
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.time.Clock;
 import java.util.EnumSet;
@@ -30,6 +34,24 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class FirebaseProviderPolicyTest {
+	@Test void nestedProviderCallsRetainBothReservesAndCannotReadmitAfterExpiry() throws Exception {
+		AtomicLong nanos = new AtomicLong();
+		try (var transport = FirebaseProviderTransport.withoutNetworkForTests(new FirebaseProviderBounds());
+			var task = WorkerTask.enter(nanos::get, 0, WorkerTiming.NONE)) {
+			try (var operation = transport.begin()) {
+				nanos.set(1_700_000_000L);
+				assertEquals(50_000_000L, operation.remainingIo());
+				nanos.set(1_750_000_000L);
+				assertThrows(SocketTimeoutException.class, operation::attempt);
+				assertEquals(0, operation.attempts());
+				nanos.set(1_850_000_001L);
+				assertThrows(FirebaseProviderFailure.class, operation::requireCompleted);
+			}
+			assertEquals(FirebaseProviderFailure.Kind.ADMISSION,
+				assertThrows(FirebaseProviderFailure.class, transport::begin).kind());
+		}
+	}
+
 	@Test void outageAcrossIdentitiesOpensDependencyBreakerAndAllowsOneMonotonicProbe() throws Exception {
 		AtomicLong nanos = new AtomicLong(); FirebaseAuth auth = mock(FirebaseAuth.class);
 		FirebaseToken healthy = verifiedToken(auth);

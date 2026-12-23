@@ -116,6 +116,7 @@ test('the review map separates native commands, mixed packages and external adap
     'server.net.ReceivedCommand': 'shared engine',
     'server.net.ServerCommunication': 'transport',
     'server.local.BrowserRequestTiming': 'transport',
+    'server.match.worker.WorkerDeadline': 'match application',
     'server.match.FirebaseV2PrincipalAuthenticator': 'transport',
     'server.team.bb2025.TeamValidation': 'teams',
     'server.team.ObsoleteSavedTeamCleanupMain': 'teams',
@@ -141,7 +142,7 @@ test('the review map separates native commands, mixed packages and external adap
   };
   for (const type of Object.keys(expected)) {
     const pkg = type.slice(0, type.lastIndexOf('.'));
-    const module = pkg.startsWith('server.') ? 'ffb-server' : 'ffb-common';
+    const module = pkg === 'server.match.worker' ? 'ffb-match-worker' : pkg.startsWith('server.') ? 'ffb-server' : 'ffb-common';
     write(`${module}/src/main/java/com/fumbbl/ffb/${type.replaceAll('.', '/')}.java`,
       `package com.fumbbl.ffb.${pkg};\n`);
   }

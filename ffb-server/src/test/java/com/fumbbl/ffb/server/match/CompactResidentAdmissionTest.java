@@ -1,13 +1,24 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.db.JdbcRequestConnections;
+import com.fumbbl.ffb.server.local.BrowserMatchTransport;
+import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
+import com.fumbbl.ffb.server.net.ServerCommunication;
+
 import com.eclipsesource.json.JsonObject;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.Test;
 
@@ -36,6 +47,110 @@ class CompactResidentAdmissionTest {
 
     private SetupApplication application(int heapMiB) {
         return storage.application(base.server, matches, clock, new MatchMemoryBudget(heapMiB * MIB));
+    }
+
+    @Test void healthyResidentLoadsOnOneWorkerStayWithinTheExecutionBudget() throws Exception {
+        String[] ids = {resident(5), resident(5)};
+        var queue = new ServerCommunication(base.server);
+        when(base.server.getCommunication()).thenReturn(queue);
+        var worker = new Thread(queue);
+        var transport = new BrowserMatchTransport(base.server);
+        worker.start();
+        int warmup = 50;
+        long[] samples = new long[200];
+        try {
+            for (int index = 0; index < warmup + samples.length; index++) {
+                var command = request(ids[index % ids.length], "load");
+                var reply = new CompletableFuture<JsonObject>();
+                assertTrue(transport.submit(() -> reply.complete(app.handle("home", command)), () -> { }));
+                assertEquals("ACCEPTED", reply.get(5, TimeUnit.SECONDS).getString("code", null));
+            }
+        } finally {
+            queue.shutdown();
+            worker.join(5000);
+            transport.destroy();
+        }
+        // Use the complete transport samples, including cleanup after the reply.
+        var tasks = transport.getMetrics().toJson().get("workerTaskSamples").asArray();
+        assertEquals(warmup + samples.length, tasks.size());
+        for (int index = 0; index < samples.length; index++) {
+            samples[index] = tasks.get(warmup + index).asObject().get("executionNanos").asLong();
+        }
+        Arrays.sort(samples);
+        long p99 = samples[99 * samples.length / 100 - 1];
+        System.out.printf("RESIDENT_LOAD samples=%d p99Nanos=%d maxNanos=%d%n", samples.length, p99, samples[samples.length - 1]);
+        assertTrue(p99 <= TimeUnit.MILLISECONDS.toNanos(100));
+    }
+
+    @Test void reachingTheJdbcReserveBeforeApplyKeepsTheUnchangedSessionResident() throws Exception {
+        String id = resident(5);
+        var initial = storage.row(id);
+        var command = request(id, "concede");
+        var nanos = new AtomicLong();
+        WorkerTiming timing = new WorkerTiming() {
+            @Override public Scope span(Phase phase) {
+                if (phase == Phase.SESSION_APPLY) nanos.set(1_850_000_000L);
+                return EMPTY;
+            }
+        };
+        try (var db = new JdbcRequestConnections("jdbc:mariadb://127.0.0.1:1/synthetic"
+                + "?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1",
+                "synthetic", "synthetic")) {
+            app.configureStorageAdmission(db::requireAvailable);
+            try (var task = WorkerTask.enter(nanos::get, 0, timing)) {
+                var result = app.handleWithOutcome("home", command);
+                assertEquals("PERSISTENCE_FAILED", result.response().getString("code", null));
+                assertFalse(result.publish());
+                assertEquals(initial, storage.row(id));
+                assertEquals(1, metric("residentSessions"));
+            }
+            try (var next = WorkerTask.enter(nanos::get, nanos.get(), WorkerTiming.NONE)) {
+                assertResident(id);
+                assertTrue(app.handleWithOutcome("home", command).publish());
+                assertEquals(initial.revision() + 1, storage.row(id).revision());
+            }
+            assertEquals(0, db.connectionAttempts());
+        }
+    }
+
+    @Test void expiryAfterNativeApplyDiscardsTheCandidateAndAllowsOneDurableRetry() throws Exception {
+        String id = resident(5);
+        var initial = storage.row(id);
+        var command = request(id, "concede");
+        AtomicLong nanos = new AtomicLong();
+        WorkerTiming timing = new WorkerTiming() {
+            @Override public Scope span(Phase phase) {
+                return phase == Phase.SESSION_APPLY ? () -> nanos.set(WorkerDeadline.REQUEST_BUDGET_NANOS) : EMPTY;
+            }
+        };
+        try (var task = WorkerTask.enter(nanos::get, 0, timing)) {
+            var result = app.handleWithOutcome("home", command);
+            assertEquals("PERSISTENCE_FAILED", result.response().getString("code", null));
+            assertFalse(result.publish());
+            assertEquals(initial, storage.row(id));
+            assertEquals(0, metric("residentSessions"));
+        }
+        try (var next = WorkerTask.enter(nanos::get, nanos.get(), WorkerTiming.NONE)) {
+            assertEquals(initial.revision(), load(id).getInt("revision", -1));
+            assertTrue(app.handleWithOutcome("home", command).publish());
+            var committed = storage.row(id);
+            assertEquals(initial.revision() + 1, committed.revision());
+            var duplicate = app.handleWithOutcome("home", command);
+            assertTrue(duplicate.response().getBoolean("duplicate", false));
+            assertFalse(duplicate.publish());
+            assertEquals(committed, storage.row(id));
+        }
+    }
+
+    @Test void expiredMaintenanceLeavesRecoveryPendingForTheNextWorkerTask() throws Exception {
+        String id = unknownWrite(5);
+        try (var task = WorkerTask.enter(() -> WorkerDeadline.REQUEST_BUDGET_NANOS, 0, WorkerTiming.NONE)) {
+            assertTrue(app.expireDecisions().isEmpty());
+        }
+        try (var next = WorkerTask.enter(() -> 0, 0, WorkerTiming.NONE)) {
+            assertTrue(app.expireDecisions().containsKey(id));
+            assertTrue(app.expireDecisions().isEmpty());
+        }
     }
 
     @Test void pendingReactionsPreventCheckpointEviction() throws Exception {

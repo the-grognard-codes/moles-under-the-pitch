@@ -1,5 +1,8 @@
 package com.fumbbl.ffb.server.db;
 
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
+
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -12,12 +15,28 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class JdbcDeadlineSocketTest {
+	@Test void timeSpentInTheDriverReducesTheRemainingSocketAllowance() throws Exception {
+		var nanos = new AtomicLong();
+		var timer = new ScheduledThreadPoolExecutor(1);
+		var configuration = new JdbcRequestConfiguration("jdbc:mariadb://127.0.0.1:1/synthetic"
+			+ "?connectTimeout=500&socketTimeout=1500&sessionVariables=innodb_lock_wait_timeout=1", "synthetic", "synthetic");
+		try (var task = WorkerTask.enter(nanos::get, 0, WorkerTiming.NONE);
+			var plan = new JdbcDeadlineSocketFactory.Open(configuration, timer, 500, 1500)) {
+			nanos.set(1_800_000_000L);
+			assertEquals(50, plan.remainingMillis());
+			nanos.set(1_849_500_000L);
+			assertThrows(SocketTimeoutException.class, () -> new JdbcDeadlineSocketFactory().createSocket());
+		} finally { timer.shutdownNow(); }
+	}
+
 	@Test void expiredAcquisitionCannotResetItsAllowanceAtDeferredSocketCreation() throws Exception {
 		ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
 		try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}))) {
