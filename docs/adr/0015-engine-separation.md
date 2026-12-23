@@ -84,6 +84,30 @@ baseline and routine PR checks do not depend on a GCP deployment. Measure
 hosted DEV on [committed main](../../deployment/README.md#branch-and-working-tree-behavior)
 after a separately authorized deployment.
 
+### Baselines and run conditions
+
+A baseline belongs to one host, operating system and toolchain. Changing
+any of them, including a move from WSL2 to native Linux, requires a new
+baseline. Keep the old one as history and do not apply its limits to the
+new environment.
+
+- **First baseline on native Ubuntu.** Measure `dbe384101`. Its production
+  source and build files match the Stage 0 revision `cee783ca1`, so a shift
+  comes from the environment or harness. Then compare later merges with it.
+- **Conditions.** Use an otherwise idle machine and record background load.
+  Keep database storage on the same drive for every run. Alternate base and
+  candidate runs so a temporary slowdown cannot affect only one side.
+- **Limits.** Before measuring a candidate, record the number of runs, the
+  decision rule and the accepted false-alarm rate for the whole comparison,
+  across all its metrics. Compare the base with itself to verify that rate.
+  Repeat the injected slowdowns to show what the rule still detects.
+- **Small samples.** Do not block on a relative limit for a percentile that
+  rests on one or two observations in each run. Report it as a warning.
+
+The run counts and limits are set with the first native Ubuntu baseline and
+approved by the maintainer. Until then, a relative result from the WSL2
+limits is advisory. Absolute budgets still apply.
+
 ### Measuring a slice
 
 Apply the [per-slice checks](../specs/game-engine-review-adr.md#checks-for-each-production-slice)
@@ -98,6 +122,30 @@ baseline rule, the performance owner investigates. Hold changes affecting
 that operation until the drift is corrected or the maintainer approves
 recalibration on recorded evidence. Independent work can proceed.
 Recalibration cannot waive an accepted budget.
+
+A breach is *repeated* when it recurs in separate measurement sessions under
+the recorded decision rule. Two metrics that each warn once are not a repeat.
+
+| Result | Effect on the merge |
+| --- | --- |
+| Relative slowdown repeats on the candidate with a clean base | Hold and investigate |
+| Relative slowdown does not repeat | Record a warning |
+| Candidate misses a latency budget more often or by more than the base, under the recorded rule | Hold and investigate |
+| Candidate and base both miss a latency budget intermittently | May merge under the conditions below |
+| Wrong outcome, failed recovery or a breach of the 2,000 ms failure limit | Hold. No tolerance applies |
+
+**Intermittent budget misses.** A miss of an ADR 0006 or ADR 0014 latency
+percentile does not hold a merge when all of these are true:
+
+- The unchanged base misses the same budget under the same conditions.
+- The candidate misses no more often and by no more than the base, using the
+  run count and rule recorded in advance. Too few runs to tell is inconclusive.
+- An open issue tracks the miss, its observed rate and its owner.
+- The maintainer accepts it on the PR, with links to the evidence.
+
+The budget keeps its value and the miss stays in the record. A miss that
+becomes more frequent or larger is a regression. "Could not reproduce" is not
+enough on its own, because an intermittent fault can pass several repeats.
 
 ## Match configuration ownership
 
@@ -571,3 +619,10 @@ and review of [PR #815](https://github.com/the-grognard-codes/moles-under-the-pi
 The [unnumbered draft](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/a989d3aec887364056124594ab448b8790ac8a6d/docs/adr/engine-separation.md)
 became ADR 0015. Selective replacement preserves the native continuation
 and recovery paths while making each boundary independently testable.
+
+### 2026-12-23T05:22:08Z — Baselines per environment and intermittent budget misses
+
+- **Changed:** each baseline is tied to one environment. Base and candidate runs alternate, and the false-alarm rate is set and checked in advance. An intermittent budget miss shared with the unchanged base can merge under stated conditions.
+- **Previously:** a breach was repeated once with a fresh base control. The record did not define a repeated breach, the number of runs or how to treat a miss that also occurs on unchanged code.
+- **Why:** the [#863 rerun](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/863#issuecomment-7969840637) failed on its clean base, whose production code matched the accepted baseline. All three initial base runs missed the delivery budget and the later ones did not. The desktop is also moving from WSL2 to native Ubuntu.
+- **Source:** [#863 performance exception](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/863#issuecomment-7980543288), [Stage 0 baseline](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/822#issuecomment-7939545526)
