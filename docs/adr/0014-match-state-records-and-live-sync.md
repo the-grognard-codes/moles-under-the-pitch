@@ -1,6 +1,6 @@
 # Store a match as its current state and append-only records, and send live changes from the same records
 
-Status: accepted by the maintainer on 2026-11-25 ([approval](../specs/match-state-sync-adr.md#maintainer-acceptance)). Last decision change on 2026-12-20. See [Changes](#changes).
+Status: accepted by the maintainer on 2026-11-25 ([approval](../specs/match-state-sync-adr.md#maintainer-acceptance)). Last decision change on 2026-12-23. See [Changes](#changes).
 Supersedes: [ADR 0002](0002-bounded-match-transcript.md) and [ADR 0004](0004-durable-recovery-journal.md)
 Sources: [#611](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/611) · [request](../specs/match-state-sync-adr.md) · [plan and tickets](../specs/match-state-sync-tickets.md) · [#650 measurements](../specs/match-state-sync-measurement-outcome.md)
 
@@ -202,6 +202,8 @@ These are the D29 targets. **Each must hold separately in each half (D6)**, on t
 - **Active restore** needs at least 100 qualifying cold restores in each half. A pooled percentile cannot establish a pass. Finished matches are excluded. ADR 0006's 100 ms still applies to the whole healthy load task.
 - **Live delivery** is judged on `liveDeliveryMs` alone. The integrated soak requires both coaches and all three spectators to apply the revision without a harness reload. Browser receipt and paint are outside the timer. Report `coachOfferMs`, `publicationMs` and the broader `projectionDeliveryMs` separately. These spans overlap.
 - **The acting coach's view** has no target of its own. It counts toward the whole worker task.
+- **Deciding a pass.** Calculate each percentile within one run, half and move type. Don't pool runs to turn a miss into a pass. Set the number of runs and the decision rule before measuring, and report every run. A miss in any run is recorded, even when the set passes.
+- **Intermittent misses.** The targets don't change. [ADR 0015](0015-engine-separation.md#measuring-a-slice) says when an engine separation PR can merge despite a latency miss that unchanged code also shows. Snapshot size has no such allowance.
 
 ### Formats and compatibility
 
@@ -376,3 +378,10 @@ This table records the outcome as accepted on 2026-11-25.
   a bounded way to change incompatible match formats during development
   while protecting accounts, teams and same-build continuity.
 - [Maintainer acceptance](../specs/game-engine-review-adr.md#maintainer-acceptance) · [ADR 0015](0015-engine-separation.md#recovery-and-development-upgrades)
+
+### 2026-12-23T05:22:08Z — Deciding a pass across runs
+
+- **Changed:** the number of runs and the decision rule are set before measuring, and every miss is reported. ADR 0015 can allow a merge when unchanged code shows the same intermittent latency miss. All targets are the same.
+- **Previously:** the record set the targets but did not say how many runs decide a pass.
+- **Why:** live delivery sometimes misses 5 ms on unchanged code. [One of three clean runs](../specs/g1-remark-overlap.md#untouched-controls) missed it in #817, as did [three consecutive base runs](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/863#issuecomment-7969840637) in #863.
+- **Source:** [#817](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/817), [ADR 0015 change](0015-engine-separation.md#changes)
