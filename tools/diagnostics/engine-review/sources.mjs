@@ -2,7 +2,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-const roots = ['ffb-common', 'ffb-server', 'ffb-statetest', 'ffb-tools'];
+const roots = ['ffb-common', 'ffb-match-worker', 'ffb-server', 'ffb-statetest', 'ffb-tools'];
 
 function git(args, input) {
   return execFileSync('git', args, { input, maxBuffer: 128 * 1024 * 1024 });

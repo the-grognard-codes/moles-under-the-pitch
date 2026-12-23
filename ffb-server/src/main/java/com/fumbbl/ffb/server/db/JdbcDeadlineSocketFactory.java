@@ -1,5 +1,8 @@
 package com.fumbbl.ffb.server.db;
 
+import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -15,6 +18,7 @@ public final class JdbcDeadlineSocketFactory extends SocketFactory {
 	private static final ThreadLocal<Open> OPEN = new ThreadLocal<>();
 	static final class Open implements AutoCloseable {
 		private final Open previous = OPEN.get();
+		private final WorkerDeadline budget = WorkerTask.deadline();
 		private final JdbcRequestConfiguration configuration;
 		private final ScheduledThreadPoolExecutor timer;
 		private final int connectMillis, ioMillis;
@@ -30,7 +34,10 @@ public final class JdbcDeadlineSocketFactory extends SocketFactory {
 			this.requestDeadlineLimited = requestDeadlineLimited;
 			OPEN.set(this);
 		}
-		int remainingMillis() { return (int) Math.max(0, Math.min(ioMillis, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()))); }
+		int remainingMillis() {
+			int cap = budget == null ? ioMillis : budget.allowanceMillis(ioMillis, JdbcConnections.WORK_RESERVE_MILLIS);
+			return (int) Math.max(0, Math.min(cap, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())));
+		}
 		@Override public void close() { if (previous == null) OPEN.remove(); else OPEN.set(previous); }
 	}
 	static final class TimedSocket extends Socket {

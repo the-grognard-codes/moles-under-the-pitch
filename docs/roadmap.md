@@ -61,6 +61,9 @@ when their dependencies permit. Freeze [match configuration](adr/0015-engine-sep
 at creation. Check decisions, recovery, presentation and performance on
 each slice. Preserve accounts, saved teams and same-build continuity.
 
+Stage 2 evidence for [#825, one worker deadline through nested match work](specs/engine-worker-deadline-outcome.md)
+includes the timing dependency inventory and the prior checkpoint comparison.
+
 **Exit when all three conditions hold.**
 
 1. The implementation slices have merged. Permanent dependency and behavior

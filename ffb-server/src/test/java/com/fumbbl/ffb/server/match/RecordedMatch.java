@@ -178,12 +178,18 @@ public final class RecordedMatch {
         return result.remove("state");
     }
 
-    private void checkpoint(int next, String snapshot, JsonObject row, boolean restore) {
+    private void checkpoint(int next, String snapshot, JsonObject row, boolean restore) throws IOException {
         if (snapshot == null || stage != 0) throw new AssertionError("Checkpoint requires a committed record");
         JsonObject cursors = new JsonObject().add("event", next).add("draw", probe.dice.cursor()).add("revision", revision);
         if (capture) header.add("checkpoint", cursors);
         else check("checkpoint", header.get("checkpoint"), cursors);
         if (!restore) return;
+        // Optional cross-build check on the synthetic corpus, outside the measured restore.
+        String export = System.getenv("FFB_REPLAY_WRITE_CHECKPOINT");
+        String prior = System.getenv("FFB_REPLAY_READ_CHECKPOINT");
+        if (export != null && prior != null) throw new IllegalArgumentException("Choose one checkpoint mode");
+        if (export != null) Files.writeString(Path.of(export), snapshot, StandardOpenOption.CREATE_NEW);
+        if (prior != null) snapshot = Files.readString(Path.of(prior));
         long start = probe.start();
         session = SetupSession.restoreCompactSnapshot(fixture.server, snapshot);
         probe.stop("restore", start);

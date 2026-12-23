@@ -1,6 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.server.local.BrowserRequestTiming;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
 
 import com.google.auth.RequestMetadataCallback;
 import com.google.auth.http.HttpTransportFactory;
@@ -27,7 +27,7 @@ final class FirebaseProviderCredentials {
 		this.bounds = bounds; this.transportFactory = () -> transport;
 	}
 	GoogleCredentials applicationDefault() throws IOException {
-		if (new BrowserRequestTiming().budget() != null) throw new IllegalStateException("ADC discovery must precede worker traffic");
+		if (WorkerTask.deadline() != null) throw new IllegalStateException("ADC discovery must precede worker traffic");
 		return bind(GoogleCredentials.getApplicationDefault(transportFactory));
 	}
 	GoogleCredentials bind(GoogleCredentials source) {
