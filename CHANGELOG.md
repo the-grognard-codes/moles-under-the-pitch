@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Match requests now share one two-second worker deadline through nested calls and cleanup. If time runs out during a move, the server discards the uncommitted change so a retry can resume from the last saved state.
+
 - A local [engine replay check](docs/specs/engine-recorded-replay.md) now replays a complete synthetic match with recorded coach requests and dice. It checks both coaches’ offers and format-4 history before reporting phase timings.
 
 - Seeded training games now also seed the opening fan and weather rolls. Use `node tools/validation/training-determinism.mjs matrix` to compare seed 42 across worker configurations and locate the first difference.

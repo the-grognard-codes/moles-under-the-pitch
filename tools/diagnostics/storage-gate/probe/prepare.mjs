@@ -6,7 +6,7 @@ import { checkout } from './checkout.mjs';
 const origin = checkout(process.argv[2]);
 mkdirSync('.tools', { recursive: true });
 const root = mkdtempSync('.tools/watch-');
-for (const path of ['pom.xml', 'ffb-server/pom.xml', 'ffb-common/pom.xml', 'ffb-tools/pom.xml',
+for (const path of ['pom.xml', 'ffb-match-worker/pom.xml', 'ffb-match-worker/src', 'ffb-server/pom.xml', 'ffb-common/pom.xml', 'ffb-tools/pom.xml',
   'ffb-statetest/pom.xml', 'tools/validation/measurement-suites.txt', 'ffb-server/src', 'ffb-common/src']) {
   cpSync(path, join(root, path), { recursive: true });
 }

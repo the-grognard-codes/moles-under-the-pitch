@@ -15,6 +15,7 @@ export async function javaHost() {
   assert.ok(agent, 'Missing Byte Buddy agent on server test classpath');
   const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : 'java';
   const classpath = ['ffb-server/target/test-classes', 'ffb-server/target/classes', 'ffb-common/target/classes',
+    'ffb-match-worker/target/classes',
     dependencies].join(delimiter);
   const jvmArguments = ['-javaagent:' + agent, '-Duser.timezone=UTC', '-Duser.language=en', '-Duser.country=US'];
   return { java, classpath, jvmArguments };
