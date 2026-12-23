@@ -4,9 +4,12 @@ import com.eclipsesource.json.JsonObject;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryUsage;
 import java.nio.charset.StandardCharsets;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -30,6 +33,7 @@ public final class TrainingEngineHost {
 		// Isolated clock control for the seeded training investigation. The fixture supplies both dice streams.
 		EngineComparison clock = Boolean.getBoolean("ffb.training.clock") ? new EngineComparison() : null;
 		long commandIndex = 0;
+		boolean fuzz = false;
 		if (clock != null) {
 			if (capacity != 1 || format4 || System.getProperty("ffb.training.opening") != null)
 				throw new IllegalArgumentException("Training clock control needs an isolated seeded simulation");
@@ -60,8 +64,13 @@ public final class TrainingEngineHost {
 					if ("create".equals(operation)) {
 						if (matches.size() >= capacity || matches.containsKey(matchId))
 							throw new IllegalArgumentException("Host capacity or duplicate match");
-						matches.put(matchId, new BogrukEngineFixture(command.getString("homeRoster", "Human"),
-							command.getString("awayRoster", "Orc"), command.getLong("seed", 42), true, mode));
+						fuzz = command.get("fuzzSquads") != null;
+						if (fuzz && clock == null)
+							throw new IllegalArgumentException("Fuzzing requires an isolated training clock");
+						matches.put(matchId, fuzz
+							? BogrukEngineFixture.fuzz(command.get("seed").asLong(), command.get("fuzzSquads").asObject())
+							: new BogrukEngineFixture(command.getString("homeRoster", "Human"),
+								command.getString("awayRoster", "Orc"), command.getLong("seed", 42), true, mode));
 						response = matches.get(matchId).reply(role);
 					} else if ("close".equals(operation)) {
 						closeMatch(matchId);
@@ -70,7 +79,10 @@ public final class TrainingEngineHost {
 						BogrukEngineFixture fixture = matches.get(matchId);
 						if (fixture == null) throw new IllegalArgumentException("Unknown match");
 						if ("load".equals(operation)) response = fixture.reply(role);
-						else if ("apply".equals(operation)) {
+						else if ("restore".equals(operation) && fuzz) {
+							fixture.restore();
+							response = fixture.reply(role);
+						} else if ("apply".equals(operation)) {
 							JsonObject request = command.get("request").asObject();
 							response = fixture.apply(role, request);
 						} else throw new IllegalArgumentException("Unknown operation");
@@ -84,7 +96,7 @@ public final class TrainingEngineHost {
 				} catch (Exception failure) {
 					closeMatch(matchId);
 					failure.printStackTrace(System.err);
-					response = new JsonObject().add("code", "HARNESS_FAILURE").add("error", failure.toString());
+					response = failureResponse(failure, fuzz);
 				}
 				MemoryUsage heap = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
 				response.add("trainingResources", new JsonObject().add("heapUsedMiB", heap.getUsed() / 1048576.0)
@@ -95,6 +107,20 @@ public final class TrainingEngineHost {
 			for (BogrukEngineFixture fixture : matches.values()) fixture.close();
 			matches.clear();
 		}
+	}
+
+	static JsonObject failureResponse(Exception failure, boolean fuzz) {
+		if (!fuzz) return new JsonObject().add("code", "HARNESS_FAILURE").add("error", failure.toString());
+
+		// SetupSession wraps engine crashes in SESSION_UNAVAILABLE. Only bare failures are rejections.
+		String code = failure instanceof MatchService.Failure rejection && failure.getCause() == null
+			? rejection.code : "HARNESS_FAILURE";
+		Throwable root = failure;
+		var seen = new IdentityHashMap<Throwable, Boolean>();
+		while (root.getCause() != null && seen.put(root, true) == null) root = root.getCause();
+		StringWriter trace = new StringWriter();
+		root.printStackTrace(new PrintWriter(trace));
+		return new JsonObject().add("code", code).add("error", root.toString()).add("stack", trace.toString());
 	}
 
 	private void closeMatch(String matchId) {

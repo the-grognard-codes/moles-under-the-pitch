@@ -1,0 +1,58 @@
+name: BB2025 engine fuzz
+
+on:
+  pull_request:
+    paths:
+      - 'ffb-common/**'
+      - 'ffb-server/**'
+      - 'tools/validation/fuzz*.mjs'
+      - 'tools/test/fuzz*.mjs'
+      - 'computer-player/training/**'
+      - '.github/workflows/engine-fuzz.yml'
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'schedule' && 45 || 15 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - id: toolchain
+        shell: pwsh
+        run: |
+          $toolchain = Get-Content tools/target-build-toolchain.json -Raw | ConvertFrom-Json
+          "java-version=$($toolchain.java.ciVersion)" >> $env:GITHUB_OUTPUT
+          "maven=.tools/$($toolchain.maven.directory)/bin/mvn" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ steps.toolchain.outputs.java-version }}
+      - shell: pwsh
+        run: ./tools/bootstrap.ps1 -JavaHome $env:JAVA_HOME
+      - run: |
+          chmod +x "$MAVEN"
+          sh computer-player/training/prepare.sh
+        env:
+          MAVEN: ${{ steps.toolchain.outputs.maven }}
+      - if: github.event_name == 'pull_request'
+        run: node --test tools/test/fuzz*.test.mjs
+      - if: github.event_name == 'pull_request'
+        run: node tools/validation/fuzz.mjs --matches 4 --seed 1
+      - if: github.event_name == 'schedule'
+        run: node tools/validation/fuzz.mjs --workers 2 --time-budget-seconds 1800
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-fuzz-failures
+          path: .tools/fuzz/*.json
+          include-hidden-files: true
+          if-no-files-found: ignore
