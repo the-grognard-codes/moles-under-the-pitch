@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- During a kick-off Blitz, either coach can now end the player's action if no opponent is within reach. The Blitz remains spent.
+
 - A local [engine replay check](docs/specs/engine-recorded-replay.md) now replays a complete synthetic match with recorded coach requests and dice. It checks both coaches’ offers and format-4 history before reporting phase timings.
 
 - Seeded training games now also seed the opening fan and weather rolls. Use `node tools/validation/training-determinism.mjs matrix` to compare seed 42 across worker configurations and locate the first difference.
