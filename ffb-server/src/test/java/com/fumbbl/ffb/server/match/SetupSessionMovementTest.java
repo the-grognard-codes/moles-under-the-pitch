@@ -48,6 +48,56 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 class SetupSessionMovementTest {
+    @Test void homeCanEndKickoffBlitzWithoutReachableTarget() throws Exception {
+        blitzTargetSelection(TurnMode.BLITZ, true, false);
+    }
+
+    @Test void awayCanEndKickoffBlitzWithoutReachableTarget() throws Exception {
+        blitzTargetSelection(TurnMode.BLITZ, false, false);
+    }
+
+    @Test void kickoffBlitzWithReachableTargetContinuesIntoMovement() throws Exception {
+        blitzTargetSelection(TurnMode.BLITZ, true, true);
+    }
+
+    @Test void lastActivePlayerCanEndRegularBlitzWithoutReachableTarget() throws Exception {
+        blitzTargetSelection(TurnMode.REGULAR, false, false);
+    }
+
+    private void blitzTargetSelection(TurnMode mode, boolean home, boolean reachable) throws Exception {
+        Fixture fixture = new Fixture();
+        fixture.advanceToTurn();
+        Game game = nativeState(fixture.session).getGame();
+        game.setHomePlaying(home);
+        game.setTurnMode(mode);
+        game.getTurnData().setBlitzUsed(false);
+        Player<?> blitzer = game.getActingTeam().getPlayers()[0];
+        Player<?> opponent = game.getOtherTeam(game.getActingTeam()).getPlayers()[0];
+        UtilBox.putAllPlayersIntoBox(game);
+        place(game, blitzer, home ? 10 : 15, 7, PlayerState.STANDING);
+        place(game, opponent, reachable ? 13 : home ? 24 : 1, 7, PlayerState.STANDING);
+        game.getFieldModel().setBallCoordinate(new FieldCoordinate(7, 2));
+        String role = home ? "home" : "away";
+        JsonObject ready = fixture.session.reply("load", "ACCEPTED", false, role).get("state").asObject();
+        JsonObject selecting = fixture.session.apply(role, fixture.request("action", "declare-blitz", ready)
+            .add("actionId", ready.getInt("revision", -1) + ":blitz-" + blitzer.getId())).get("state").asObject();
+        assertEquals("SELECT_BLITZ_TARGET", selecting.getString("turnMode", null));
+        assertEquals(reachable, hasAction(selecting, "blitzTarget"));
+        assertEquals(!reachable, hasAction(selecting, "endAction"));
+        String action = reachable ? "target-" + opponent.getId() : "end-action";
+        JsonObject after = fixture.session.apply(role, fixture.request("action", "resolve-blitz", selecting)
+            .add("actionId", selecting.getInt("revision", -1) + ":" + action)).get("state").asObject();
+        assertEquals(mode.name(), after.getString("turnMode", null));
+        assertTrue(game.getTurnData().isBlitzUsed());
+        if (reachable) {
+            assertEquals(opponent.getId(), game.getFieldModel().getTargetSelectionState().getSelectedPlayerId());
+            assertTrue(hasAction(after, "move"));
+        } else {
+            assertFalse(game.getFieldModel().getPlayerState(blitzer).isActive());
+            assertTrue(hasAction(after, "endTurn"));
+        }
+    }
+
     @Test void declaredPassingGuidanceIsSharedWithBothCoachesSpectatorAndReplay() throws Exception {
         BallFixture ball = new BallFixture(false, 12, 8, 0);
         JsonObject ready = ball.ready();
