@@ -248,6 +248,9 @@ module as soon as its dependencies permit within those limits.
 | 8 | Engine, rules, Teams and browser owners add the [two complete matches and separate override](../adr/0015-engine-separation.md#proofs-of-separation). | Both matches finish using the normal team validator. The override resumes at its own choice, drops unconfirmed placements on cold restore and records confirmation once. Each diff changes only the fixture, registration and configuration. Neither mode changes BB2025. |
 | 9 | Module owners finish Maven extraction and remove remaining architectural exceptions. | The build and permanent dependency and behavioral checks pass with no temporary exemptions. |
 
+[Stage 2 saved teams and preparation evidence (#827)](engine-team-data-outcome.md)
+covers the original documents, owner edits, rejected writes and prior checkpoint.
+
 ### Checks for each production slice
 
 1. The author identifies affected operations. Prove equivalent decisions,

@@ -128,7 +128,7 @@ public final class MatchJson {
 	}
 
 	private JsonObject envelope(MatchDocument document) {
-		JsonObject out = publicDocument(document).add("homeOwner", document.home.owner);
+		JsonObject out = preparation(document).add("homeOwner", document.home.owner);
         if (document.home.team.formations != null) out.get("home").asObject().add("formations", new TeamFormations().encode(document.home.team.formations));
         if (document.away != null && document.away.team.formations != null) out.get("away").asObject().add("formations", new TeamFormations().encode(document.away.team.formations));
 		out.get("home").asObject().add("resolvedCatalog", JsonObject.readFrom(document.home.team.resolvedCatalogJson));
@@ -438,6 +438,11 @@ public final class MatchJson {
 	}
 
 	public JsonObject publicDocument(MatchDocument document) {
+		return preparation(document);
+	}
+
+	/** Canonical preparation fields. Response-only additions belong in publicDocument. */
+	private JsonObject preparation(MatchDocument document) {
 		return new JsonObject().add("formatVersion", document.home.team.teamName.isEmpty()
 			? document.lifecycle == MatchDocument.Lifecycle.COMPLETED ? 2 : 1
 			: document.lifecycle == MatchDocument.Lifecycle.COMPLETED ? 4 : 3).add("matchId", document.matchId).add("documentVersion", document.documentVersion)
