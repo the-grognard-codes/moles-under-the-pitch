@@ -49,23 +49,27 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 class SetupSessionMovementTest {
     @Test void homeCanEndKickoffBlitzWithoutReachableTarget() throws Exception {
-        kickoffBlitz(true, false);
+        blitzTargetSelection(TurnMode.BLITZ, true, false);
     }
 
     @Test void awayCanEndKickoffBlitzWithoutReachableTarget() throws Exception {
-        kickoffBlitz(false, false);
+        blitzTargetSelection(TurnMode.BLITZ, false, false);
     }
 
     @Test void kickoffBlitzWithReachableTargetContinuesIntoMovement() throws Exception {
-        kickoffBlitz(true, true);
+        blitzTargetSelection(TurnMode.BLITZ, true, true);
     }
 
-    private void kickoffBlitz(boolean home, boolean reachable) throws Exception {
+    @Test void lastActivePlayerCanEndRegularBlitzWithoutReachableTarget() throws Exception {
+        blitzTargetSelection(TurnMode.REGULAR, false, false);
+    }
+
+    private void blitzTargetSelection(TurnMode mode, boolean home, boolean reachable) throws Exception {
         Fixture fixture = new Fixture();
         fixture.advanceToTurn();
         Game game = nativeState(fixture.session).getGame();
         game.setHomePlaying(home);
-        game.setTurnMode(TurnMode.BLITZ);
+        game.setTurnMode(mode);
         game.getTurnData().setBlitzUsed(false);
         Player<?> blitzer = game.getActingTeam().getPlayers()[0];
         Player<?> opponent = game.getOtherTeam(game.getActingTeam()).getPlayers()[0];
@@ -83,7 +87,7 @@ class SetupSessionMovementTest {
         String action = reachable ? "target-" + opponent.getId() : "end-action";
         JsonObject after = fixture.session.apply(role, fixture.request("action", "resolve-blitz", selecting)
             .add("actionId", selecting.getInt("revision", -1) + ":" + action)).get("state").asObject();
-        assertEquals("BLITZ", after.getString("turnMode", null));
+        assertEquals(mode.name(), after.getString("turnMode", null));
         assertTrue(game.getTurnData().isBlitzUsed());
         if (reachable) {
             assertEquals(opponent.getId(), game.getFieldModel().getTargetSelectionState().getSelectedPlayerId());

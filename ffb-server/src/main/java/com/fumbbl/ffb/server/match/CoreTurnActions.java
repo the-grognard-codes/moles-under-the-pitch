@@ -69,7 +69,7 @@ public final class CoreTurnActions {
                 if (!at.isAdjacent(from) && (path == null || path.length == 0)) continue;
                 result.add(new Action("target-" + target.getId(), "blitzTarget", "Blitz " + target.getName(), role, new ClientCommandTargetSelected(target.getId()), target.getId()));
             }
-            if (result.isEmpty() && game.getLastTurnMode() == TurnMode.BLITZ)
+            if (result.isEmpty())
                 result.add(endAction(role));
             if (allowActivationSwitch) declarations(game, role, result, false);
             return result;
