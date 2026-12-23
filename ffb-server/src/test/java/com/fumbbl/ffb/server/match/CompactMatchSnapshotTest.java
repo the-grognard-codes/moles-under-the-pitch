@@ -49,6 +49,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
+import java.util.zip.GZIPInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -61,6 +62,43 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 class CompactMatchSnapshotTest {
+    @Test
+    void previousTeamCheckpointKeepsTheOpeningOfferDrawAndOrderedOutcomes() throws Exception {
+        try (var fixture = fixture("Human", "Orc", 103);
+             var input = new GZIPInputStream(getClass().getResourceAsStream("/team-827/opening.json.gz"))) {
+            var uninterrupted = seededOpening(fixture);
+            String previous = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            var restored = restoreAndCompare(fixture, uninterrupted, previous);
+            for (int step = 0; step < 2; step++) {
+                var view = actorView(uninterrupted);
+                var request = fixture.recordedDecision(view, "step-" + step, step);
+                assertEquals(step == 0 ? "heads" : "receive", request.getString("optionId", null));
+                String actor = view.getString("actor", null);
+                long now = System.currentTimeMillis();
+                for (var session : List.of(uninterrupted, restored)) {
+                    assertEquals("ACCEPTED", session.apply(actor, request, now).getString("code", null));
+                }
+                assertSameCapture(uninterrupted.compactCapture(), restored.compactCapture());
+                if (step == 0) {
+                    var draw = JsonArray.readFrom(restored.compactCapture().nativeOutcomes()).get(0).asObject()
+                        .get("reportList").asObject().get("reports").asArray().get(0).asObject();
+                    assertEquals("coinThrow", draw.getString("reportId", null));
+                    assertTrue(draw.get("coinThrowHeads").asBoolean());
+                }
+                assertViews(uninterrupted, restored);
+                assertEquals(JsonObject.readFrom(commit(uninterrupted, 0)).get("dice"),
+                    JsonObject.readFrom(commit(restored, 0)).get("dice"));
+            }
+        }
+    }
+
+    private SetupSession seededOpening(BogrukEngineFixture fixture) throws Exception {
+        var session = new SetupSession(fixture.server, fixture.document, -2, true, true, EngineComparison.seededDice(103, true));
+        fixture.session = new CompactSessionFixture(fixture.server, fixture.document, session);
+        fixture.seedRecoveryDice(103);
+        return session;
+    }
+
     @Test
     void twoSeededMatchesRestoreAcrossTheMatchWithoutGrowingHistory() throws Exception {
         boolean measure = "true".equals(System.getenv("COMPACT_SNAPSHOT_TIMING"));

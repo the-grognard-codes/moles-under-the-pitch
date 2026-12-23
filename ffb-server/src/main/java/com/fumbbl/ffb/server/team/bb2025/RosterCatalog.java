@@ -8,6 +8,7 @@ import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.skill.Skill;
 import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.option.GameOptionString;
+import com.fumbbl.ffb.server.team.TeamData;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -15,8 +16,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.eclipsesource.json.JsonObject;
+
 /** Immutable curated recruitment data; provenance and exclusions: browser-client/catalog.md. */
-public final class RosterCatalog {
+public final class RosterCatalog implements TeamData<TeamDraft> {
 
 	public static final String LEGACY_VERSION = "bb2025-human-2026-09-08.1";
 	public static final String PREVIOUS_VERSION = "bb2025-human-2026-09-24.1";
@@ -98,6 +101,11 @@ public final class RosterCatalog {
 	public Map<String, Position> getPositions() { return positions; }
 	public Map<String, SkillOption> getSkills() { return skills; }
 	public Map<String, Resource> getResources() { return resources; }
+	@Override public TeamDraft decodeDraft(JsonObject draft) { return new TeamDraftJson().decode(draft); }
+	@Override public JsonObject encodeDraft(TeamDraft draft) { return new TeamDraftJson().encode(draft); }
+	@Override public JsonObject catalogFacts() { return new FrozenCatalogJson().facts(this); }
+	@Override public String frozenCatalog() { return new FrozenCatalogJson().encode(this); }
+
 	public String getRosterId() { return rosterId; }
 	public String getName() { return name; }
 	public String getLeague() { return league; }

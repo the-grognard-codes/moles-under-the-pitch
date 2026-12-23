@@ -1,21 +1,24 @@
 package com.fumbbl.ffb.server.team;
 
-import com.fumbbl.ffb.server.local.BrowserTeamJson;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
-import com.fumbbl.ffb.server.team.bb2025.TeamFormations;
 import com.fumbbl.ffb.server.team.bb2025.TeamValidation;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
-/** Explicit saved document format 1. Imported computed fields are shape-checked, then discarded on save. */
+/**
+ * Storage codec for saved document formats 1–4, including the exact validation fields.
+ * Imported computed fields are shape-checked, then discarded on save.
+ * Add display-only fields to the fresh objects in the browser adapter.
+ */
 public final class SavedTeamJson {
-	private final BrowserTeamJson drafts;
-	public SavedTeamJson(RosterCatalog catalog) { drafts = new BrowserTeamJson(catalog); }
-	public void fields(JsonObject object, String... names) { drafts.fields(object, names); }
-	public void checkEnvelope(String text) { drafts.checkEnvelope(text); }
+	private final TeamJsonInput input = new TeamJsonInput();
+	private final TeamData<TeamDraft> drafts;
+	public SavedTeamJson(RosterCatalog catalog) { drafts = catalog; }
+	public void fields(JsonObject object, String... names) { input.fields(object, names); }
+	public void checkEnvelope(String text) { input.checkEnvelope(text); }
 	public TeamDraft draft(JsonObject value) { return drafts.decodeDraft(value); }
 	public String teamId(JsonValue value) {
 		String id = value.asString();
@@ -68,25 +71,7 @@ public final class SavedTeamJson {
 			.add("owner", new JsonObject().add("namespace", local ? "local" : "account").add("subject", document.owner))
 			.add("draft", encodeDraft(document.draft)).add("validation", JsonObject.readFrom(document.validationJson));
 	}
-	public JsonObject encodeDraft(TeamDraft draft) {
-		JsonArray players = new JsonArray();
-		for (TeamDraft.Player player : draft.players) {
-			JsonArray skills = new JsonArray();
-			for (String skill : player.skillIds) skills.add(skill);
-			JsonObject choice = new JsonObject().add("id", player.id).add("slot", player.slot).add("positionId", player.positionId).add("skillIds", skills);
-			if (draft.draftVersion == TeamDraft.FORMAT_VERSION) choice.add("jerseyNumber", player.jerseyNumber).add("playerName", player.playerName);
-			players.add(choice);
-		}
-		JsonObject resources = new JsonObject();
-		for (String id : new String[] {"rerolls", "assistantCoaches", "cheerleaders", "apothecary", "dedicatedFans"}) resources.add(id, draft.resources.get(id));
-		JsonObject result = new JsonObject().add("catalogVersion", draft.catalogVersion).add("ruleset", draft.ruleset).add("rosterId", draft.rosterId)
-			.add("presetId", draft.presetId).add("captainId", draft.captainId).add("players", players).add("resources", resources);
-		if (draft.draftVersion == TeamDraft.FORMAT_VERSION) result.add("draftVersion", draft.draftVersion).add("teamName", draft.teamName);
-		if (draft.colors != null) result.add("colors", draft.colors.encode());
-        if (draft.draftVersion == TeamDraft.FORMAT_VERSION || draft.formations != null)
-            result.add("formations", new TeamFormations().encode(draft.effectiveFormations()));
-		return result;
-	}
+	public JsonObject encodeDraft(TeamDraft draft) { return drafts.encodeDraft(draft); }
 	public JsonObject evaluation(TeamValidation.Evaluation evaluation) {
 		JsonArray messages = new JsonArray();
 		for (TeamValidation.Message message : evaluation.messages) messages.add(new JsonObject().add("code", message.code).add("path", message.path).add("text", message.text));
