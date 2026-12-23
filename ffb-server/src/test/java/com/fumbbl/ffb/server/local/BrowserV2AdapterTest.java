@@ -1200,7 +1200,7 @@ class BrowserV2AdapterTest {
 		when(access.require(any(AuthenticatedPrincipal.class), eq(ApplicationScope.PLAYER))).thenAnswer(call -> call.getArgument(0));
 		when(access.playerRole(home, MATCH)).thenReturn("home"); when(access.playerRole(away, MATCH)).thenReturn("away");
 		V2PreparationService preparation = mock(V2PreparationService.class);
-		when(preparation.handle(any(String.class), any(PreparationCommand.class))).thenAnswer(call -> preparedResponse());
+		when(preparation.handle(any(String.class), any(PreparationCommand.ForAccount.class))).thenAnswer(call -> preparedResponse());
 		SetupApplication setup = mock(SetupApplication.class);
 		when(setup.activate(eq("away"), any(PreparationCommand.Activate.class))).thenAnswer(call -> new PreparationResult("test", "ACCEPTED", true, "away", preparedResponse().document(), null, null));
 		BrowserV2Adapter adapter = adapter(bearer -> "home".equals(bearer) ? home : away, access, setup, preparation);
@@ -1229,7 +1229,7 @@ class BrowserV2AdapterTest {
 		when(access.require(any(AuthenticatedPrincipal.class), eq(ApplicationScope.PLAYER))).thenAnswer(call -> call.getArgument(0));
 		when(access.playerRole(home, MATCH)).thenThrow(new MatchService.Failure("AUTHENTICATION_REQUIRED"));
 		V2PreparationService preparation = mock(V2PreparationService.class);
-		when(preparation.handle(any(String.class), any(PreparationCommand.class))).thenAnswer(call -> preparedResponse());
+		when(preparation.handle(any(String.class), any(PreparationCommand.ForAccount.class))).thenAnswer(call -> preparedResponse());
 		BrowserV2Adapter adapter = adapter(bearer -> "home".equals(bearer) ? home : away, access, mock(SetupApplication.class), preparation);
 		Connection creator = new Connection(), opponent = new Connection();
 		adapter.receive(creator, authenticate("a", "home").toString()); adapter.receive(opponent, authenticate("b", "away").toString());

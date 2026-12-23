@@ -211,6 +211,9 @@ public final class SetupApplication {
 			return PreparationResult.rejected(key, "PERSISTENCE_FAILED");
 		} catch (MatchService.Failure failure) {
 			return PreparationResult.rejected(key, failure.code);
+		} catch (RuntimeException failure) {
+			if (!activating) throw failure;
+			return PreparationResult.rejected(key, "INVALID_REQUEST");
 		}
 	}
 

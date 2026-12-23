@@ -8,7 +8,6 @@ import com.fumbbl.ffb.server.match.AuthenticatedPrincipal;
 import com.fumbbl.ffb.server.match.CompactApplicationFixture;
 import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2PublicationAuthorization;
-import com.fumbbl.ffb.server.match.MatchJson;
 import com.fumbbl.ffb.server.match.MatchRepository;
 import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.SetupApplication;
@@ -200,15 +199,19 @@ class BrowserPreparedMatchAdapterTest {
 		SetupApplication app = storage.application(new TestServer().getServer(), service, clock);
 		var activate = new PreparationCommand.Activate("activate", id, 2);
 		assertEquals("MATCH_OUTCOME_UNKNOWN", app.activate("home", activate).code());
-		// Check invalid legacy envelopes at their decoder before retrying the typed command.
-		var decoder = new MatchJson();
-		JsonObject malformedRetry = new JsonObject().add("version", 2).add("type", "preparedMatch").add("operation", "activate")
+		var adapter = v2Adapter(app, service, id);
+		List<String> replies = new ArrayList<>();
+		BrowserConnection coach = replies::add;
+		authenticate(adapter, coach, "home");
+		var retry = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
 			.add("requestId", "activate").add("matchId", id).add("expectedRevision", 2);
-		assertEquals("UNSUPPORTED_VERSION", decoder.handle(service, "home", malformedRetry.toString()).getString("code", null));
-		malformedRetry.set("version", 1).set("type", "setup");
-		assertEquals("UNSUPPORTED_VERSION", decoder.handle(service, "home", malformedRetry.toString()).getString("code", null));
-		malformedRetry.set("type", "preparedMatch").set("operation", "load");
-		assertEquals("INVALID_REQUEST", decoder.handle(service, "home", malformedRetry.toString()).getString("code", null));
+		adapter.receive(coach, retry.toString());
+		assertEquals("UNSUPPORTED_VERSION", last(replies).getString("code", null));
+		adapter.receive(coach, retry.set("version", 2).set("type", "unknown").toString());
+		assertEquals("UNSUPPORTED_MESSAGE", last(replies).getString("code", null));
+		adapter.receive(coach, retry.set("type", "preparedMatch").set("operation", "load").toString());
+		assertEquals("INVALID_REQUEST", last(replies).getString("code", null));
+		assertEquals("preparedMatch", last(replies).getString("type", null));
 		assertTrue(app.activate("home", activate).duplicate());
 		JsonObject load = new JsonObject().add("version", 1).add("type", "setup").add("operation", "load")
 			.add("requestId", "load").add("matchId", id);

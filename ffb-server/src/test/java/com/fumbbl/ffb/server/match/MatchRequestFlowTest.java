@@ -5,10 +5,14 @@ import com.fumbbl.ffb.server.local.BrowserV2Adapter;
 import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
 import com.fumbbl.ffb.server.match.worker.WorkerTask;
 import com.fumbbl.ffb.server.match.worker.WorkerTiming;
+import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -72,8 +76,60 @@ class MatchRequestFlowTest {
 	}
 
 	private void restart() {
+		restart(matches);
+	}
+
+	private void restart(MatchService service) {
 		adapter = new BrowserV2Adapter(identities::get, new V2MatchAccess(memberships, directory, clock),
-			storage.application(fixture.server, matches, clock), matches, mock(V2PreparationService.class), null);
+			storage.application(fixture.server, service, clock), service, mock(V2PreparationService.class), null);
+	}
+
+	@Test void damagedPreparedRowKeepsTheLoadAndFinalActivationErrorEnvelopes() throws Exception {
+		var waiting = new MatchDocument(id, 1, "away", MatchDocument.Lifecycle.WAITING_FOR_OPPONENT,
+			fixture.document.home, null, Map.of("home\ncreate", new MatchDocument.Request(
+				"create|" + fixture.document.home.team.sourceTeamId + "|1|away")));
+		String valid = new MatchJson().storageText(waiting);
+		var codec = new BoundedJsonStorageCodec(BoundedJsonStorageCodec.PREPARED_ENCODED_LIMIT,
+			BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT);
+		String damaged = JsonObject.readFrom(codec.encode(valid)).set("decodedBytes", 1).toString();
+		var db = mock(Connection.class);
+		var query = mock(PreparedStatement.class);
+		var row = mock(ResultSet.class);
+		when(db.prepareStatement(any(String.class))).thenReturn(query);
+		when(query.executeQuery()).thenReturn(row);
+		when(row.next()).thenReturn(true);
+		when(row.getString(1)).thenReturn(id);
+		when(row.getInt(2)).thenReturn(1);
+		// Only the first activation preflight succeeds. The durable transition reads the row again.
+		when(row.getString(3)).thenReturn(damaged, valid, damaged, damaged);
+		restart(new MatchService(new JdbcMatchRepository(() -> db), null, new RosterCatalog()));
+		var home = new Peer("home");
+		var before = storage.row(id);
+		var load = request("preparedMatch", "load").add("operation", "load").add("matchId", id);
+		var activate = request("preparedMatch", "activate").add("operation", "activate").add("matchId", id)
+			.add("expectedRevision", 1);
+		for (var request : List.of(load, activate)) {
+			home.reject(request, "preparedMatch", "INVALID_REQUEST");
+			assertTrue(home.last.get("document").isNull());
+			assertTrue(home.last.get("callerRole").isNull());
+			assertTrue(home.last.get("recoveryMatchId").isNull());
+			assertFalse(home.last.get("duplicate").asBoolean());
+		}
+		home.reject(activate.set("requestId", "preflight"), "error", "MALFORMED_MESSAGE");
+		assertEquals(before, storage.row(id));
+	}
+
+	@Test void preparationRejectsForgedClaimsDuplicateFieldsBadVersionsAndExcessiveNesting() {
+		var home = new Peer("home");
+		var create = request("preparedMatch", "create").add("operation", "create")
+			.add("teamId", fixture.document.home.team.sourceTeamId).add("expectedDocumentVersion", 1);
+		for (String claim : List.of("owner", "role", "statistics", "price", "valid", "catalog", "document")) {
+			home.reject(new JsonObject(create).add(claim, "forged"), "preparedMatch", "INVALID_REQUEST");
+		}
+		home.reject(new JsonObject(create).add("version", 2), "preparedMatch", "INVALID_REQUEST");
+		home.reject(new JsonObject(create).set("expectedDocumentVersion", 1.5), "preparedMatch", "INVALID_REQUEST");
+		adapter.receive(home, "[[[[[[[[[{}]]]]]]]]]");
+		assertEquals("MALFORMED_MESSAGE", home.last.getString("code", null));
 	}
 
 	@Test void malformedPreparationAndResultQueriesRespectMembershipBeforeReturningPrivateReplies() throws Exception {

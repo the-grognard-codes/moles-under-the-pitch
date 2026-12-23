@@ -200,8 +200,8 @@ class JdbcPublicationMariaDbTest {
 		when(setup.sendChat(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(new MatchChat.Outcome(new JsonObject().add("index", 0), false));
 		when(setup.chatPage(anyString(), anyInt(), anyInt())).thenReturn(new JsonObject().add("messages", new JsonArray()));
 		V2PreparationService preparation = mock(V2PreparationService.class);
-		when(preparation.handle(anyString(), any(PreparationCommand.class))).thenAnswer(call ->
-			new PreparationResult(call.<PreparationCommand>getArgument(1).requestId(), "ACCEPTED", false, "home",
+		when(preparation.handle(anyString(), any(PreparationCommand.ForAccount.class))).thenAnswer(call ->
+			new PreparationResult(call.<PreparationCommand.ForAccount>getArgument(1).requestId(), "ACCEPTED", false, "home",
 				new JsonObject().add("matchId", MATCH), null, null));
 		V2MatchAccess access = new V2MatchAccess(new JdbcMatchMembershipRepository(connections), authority, clock);
 		BrowserV2Adapter adapter = new BrowserV2Adapter(bearer -> socketPrincipal(Integer.parseInt(bearer)), access, setup, mock(MatchService.class), preparation, mock(BrowserSavedTeamJson.class));

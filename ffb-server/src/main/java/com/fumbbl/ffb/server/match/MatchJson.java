@@ -1,14 +1,12 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.SkillCategory;
-import com.fumbbl.ffb.server.team.SavedTeamService;
 import com.fumbbl.ffb.server.team.TeamColorPalette;
 import com.fumbbl.ffb.server.team.TeamColors;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.SkillDefinitions;
 import com.fumbbl.ffb.server.team.bb2025.TeamFormations;
 
-import java.sql.SQLException;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,53 +20,8 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
-/** Versioned match requests, public projection and private frozen persistence. */
+/** Private frozen persistence and public preparation projection. */
 public final class MatchJson {
-	public JsonObject handle(MatchService service, String owner, String text) {
-		String requestId = null;
-		String activationMatchId = null;
-		try {
-			JsonObject request = parse(text, 16384, 8);
-			requestId = request.get("requestId").asString();
-			if (!requestId.matches("[A-Za-z0-9_-]{1,100}")) throw new IllegalArgumentException();
-			if (request.get("version").asInt() != 1 || !"preparedMatch".equals(request.get("type").asString()))
-				throw new MatchService.Failure("UNSUPPORTED_VERSION");
-			MatchService.Result result;
-			switch (request.get("operation").asString()) {
-				case "create":
-					exact(request, "version", "type", "operation", "requestId", "teamId", "expectedDocumentVersion", "intendedOpponent");
-					result = service.create(owner, requestId, uuid(request.get("teamId")), positive(request.get("expectedDocumentVersion")), request.get("intendedOpponent").asString());
-					break;
-				case "join":
-					exact(request, "version", "type", "operation", "requestId", "matchId", "expectedRevision", "teamId", "expectedDocumentVersion");
-					result = service.join(owner, requestId, uuid(request.get("matchId")), positive(request.get("expectedRevision")), uuid(request.get("teamId")), positive(request.get("expectedDocumentVersion")));
-					break;
-				case "activate":
-					exact(request, "version", "type", "operation", "requestId", "matchId", "expectedRevision");
-				activationMatchId = uuid(request.get("matchId"));
-				result = service.activate(owner, requestId, activationMatchId, positive(request.get("expectedRevision")));
-					break;
-				case "load":
-					exact(request, "version", "type", "operation", "requestId", "matchId");
-					result = service.load(owner, uuid(request.get("matchId")));
-					break;
-				default: throw new IllegalArgumentException();
-			}
-			return response(requestId, "ACCEPTED", result.duplicate, result.document.roleOf(owner), publicDocument(result.document), null);
-		} catch (MatchService.OutcomeUnknown failure) {
-			return response(requestId, "MATCH_OUTCOME_UNKNOWN", false, null, null, failure.matchId);
-		} catch (MatchService.Failure failure) {
-			return response(requestId, failure.code, false, null, null, null);
-		} catch (SavedTeamService.Failure failure) {
-			return response(requestId, failure.code, false, null, null, null);
-		} catch (SQLException failure) {
-			if (activationMatchId != null) new MatchPersistenceLog().rejected("activate-match", activationMatchId, requestId, failure);
-			return response(requestId, "PERSISTENCE_FAILED", false, null, null, null);
-		} catch (RuntimeException failure) {
-			return response(requestId, "INVALID_REQUEST", false, null, null, null);
-		}
-	}
-
 	public JsonObject encode(MatchDocument document) {
 		JsonObject out = envelope(document);
 		if (document.completion != null) out.add("completion", document.completion.seal());
@@ -441,10 +394,6 @@ public final class MatchJson {
 		return new PreparationData().encode(document);
 	}
 
-	private JsonObject response(String id, String code, boolean duplicate, String role, JsonObject document, String recovery) {
-		return new JsonObject().add("version", 1).add("type", "preparedMatch").add("requestId", id).add("code", code).add("duplicate", duplicate)
-			.add("callerRole", role).add("document", document == null ? JsonValue.NULL : document).add("recoveryMatchId", recovery);
-	}
 	private JsonObject find(JsonArray array, String id) { for (JsonValue value : array) if (id.equals(value.asObject().getString("id", null))) return value.asObject(); throw new IllegalArgumentException(); }
 	private List<String> strings(JsonArray array) { List<String> result = new ArrayList<>(); for (JsonValue value : array) { String id = identifier(value); if (result.contains(id)) throw new IllegalArgumentException(); result.add(id); } return result; }
 	private String identifier(JsonValue value) { String id = value.asString(); if (!id.matches("[A-Za-z0-9_.-]{1,80}")) throw new IllegalArgumentException(); return id; }

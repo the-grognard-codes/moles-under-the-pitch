@@ -38,6 +38,7 @@ class MatchServiceTest {
 	private SavedTeamService teams;
 	private MatchService service;
 	private final MatchJson json = new MatchJson();
+	private final MatchServiceFixture fixture = new MatchServiceFixture();
 	private String homeTeam, awayTeam;
 
 	@BeforeEach
@@ -210,19 +211,6 @@ class MatchServiceTest {
 	}
 
 	@Test
-	void strictRequestsRejectClaimsDuplicatesBadVersionsAndExcessiveNesting() {
-		JsonObject create = create(homeTeam, "away");
-		for (String claim : new String[] { "owner", "role", "statistics", "price", "valid", "catalog", "document" }) {
-			JsonObject request = JsonObject.readFrom(create.toString()).add(claim, "forged");
-			assertEquals("INVALID_REQUEST", invoke("home", request).getString("code", null));
-		}
-		assertEquals("INVALID_REQUEST", json.handle(service, "home", create.toString().replace("\"version\":1", "\"version\":1,\"version\":1")).getString("code", null));
-		assertEquals("INVALID_REQUEST", json.handle(service, "home", "[[[[[[[[[{}]]]]]]]]]").getString("code", null));
-		assertEquals("INVALID_REQUEST", invoke("home", create.set("expectedDocumentVersion", 1.5)).getString("code", null));
-		assertEquals(0, matches.rows.size());
-	}
-
-	@Test
 	void occupiedSeatWithNewRequestCannotAdvanceOrReplaceTeam() {
 		String id = matchId(accepted("home", create(homeTeam, "away"))); accepted("away", join(id, awayTeam));
 		String before = matches.rows.get(id).json;
@@ -365,13 +353,13 @@ class MatchServiceTest {
 	}
 
 	private JsonObject accepted(String owner, JsonObject request) { JsonObject response = invoke(owner, request); assertEquals("ACCEPTED", response.getString("code", null)); return response; }
-	private JsonObject invoke(String owner, JsonObject request) { return json.handle(service, owner, request.toString()); }
+	private JsonObject invoke(String owner, JsonObject request) { return fixture.invoke(service, owner, request); }
 	private String matchId(JsonObject response) { return response.get("document").asObject().getString("matchId", null); }
 	private JsonObject create(String team, String invited) { return header("create").add("teamId", team).add("expectedDocumentVersion", 1).add("intendedOpponent", invited); }
 	private JsonObject join(String id, String team) { return header("join").add("matchId", id).add("expectedRevision", 1).add("teamId", team).add("expectedDocumentVersion", 1); }
 	private JsonObject activate(String id) { return header("activate").add("matchId", id).add("expectedRevision", 2); }
 	private JsonObject load(String id) { return header("load").add("matchId", id); }
-	private JsonObject header(String operation) { return new JsonObject().add("version", 1).add("type", "preparedMatch").add("requestId", UUID.randomUUID().toString()).add("operation", operation); }
+	private JsonObject header(String operation) { return new JsonObject().add("requestId", UUID.randomUUID().toString()).add("operation", operation); }
 	private TeamDraft draft(int rerolls) {
 		List<TeamDraft.Player> players = new ArrayList<>();
 		for (int slot = 1; slot <= 11; slot++) players.add(new TeamDraft.Player("p" + slot, slot, "lineman", Collections.emptyList()));

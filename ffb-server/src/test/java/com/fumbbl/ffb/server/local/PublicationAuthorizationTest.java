@@ -722,7 +722,7 @@ class PublicationAuthorizationTest {
 				when(outcome.response()).thenReturn(state("home").add("requestId", call.<JsonObject>getArgument(1).get("requestId"))); when(outcome.publish()).thenReturn(!"load".equals(call.<JsonObject>getArgument(1).getString("operation", ""))); return outcome;
 			});
 			V2PreparationService preparation = mock(V2PreparationService.class);
-			when(preparation.handle(anyString(), any(PreparationCommand.class))).thenReturn(new PreparationResult("test", "ACCEPTED", false, "home", new JsonObject().add("matchId", MATCH), null, null));
+			when(preparation.handle(anyString(), any(PreparationCommand.ForAccount.class))).thenReturn(new PreparationResult("test", "ACCEPTED", false, "home", new JsonObject().add("matchId", MATCH), null, null));
 			adapter = new BrowserV2Adapter(authenticator, access, setup, mock(MatchService.class), preparation,
 				mock(BrowserSavedTeamJson.class), new com.fumbbl.ffb.server.match.ComputerOpponentService(null), clock);
 		}

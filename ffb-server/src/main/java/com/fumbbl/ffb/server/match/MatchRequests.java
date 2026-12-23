@@ -61,6 +61,8 @@ public final class MatchRequests {
 					yield PreparationResult.rejected(load.requestId(), failure.code);
 				} catch (SQLException failure) {
 					yield PreparationResult.rejected(load.requestId(), "PERSISTENCE_FAILED");
+				} catch (RuntimeException failure) {
+					yield PreparationResult.rejected(load.requestId(), "INVALID_REQUEST");
 				}
 			}
 			case PreparationCommand.Activate activate -> {
@@ -77,7 +79,7 @@ public final class MatchRequests {
 				yield preparation.releaseAbandoned(principal.accountId(), id, release.requestId(),
 					opponent != null && !connected.test(opponent));
 			}
-			default -> preparation.handle(principal.accountId(), command);
+			case PreparationCommand.ForAccount account -> preparation.handle(principal.accountId(), account);
 		};
 	}
 

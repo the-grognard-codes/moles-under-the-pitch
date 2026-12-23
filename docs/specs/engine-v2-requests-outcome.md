@@ -8,6 +8,68 @@
 The control is `4325e189f1305fff5974b3ad66278322d60839c7`. The candidate
 is the working tree for #826. The dispatcher assigns the PR and revision.
 
+## PR #874 review follow-up
+
+The damaged-row regression in [MatchRequestFlowTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/MatchRequestFlowTest.java)
+passed on the control and reproduced `error` / `MALFORMED_MESSAGE` on
+load at `d07604f36cd74d3dbd29f4be0bde241bc94d42a0`. It feeds a compressed
+row with an incorrect decoded length through the JDBC repository and
+storage codec using a mock result set. The revised V2 adapter returns
+`preparedMatch` / `INVALID_REQUEST` with the original request ID for
+both load and the final activation read. The document, caller role and
+recovery ID are null, the duplicate flag is false and the committed
+checkpoint is unchanged. A failed activation preflight still returns
+`error` / `MALFORMED_MESSAGE`, as on the control.
+
+The production version-1 preparation decoder was removed. Malformed
+envelope and lost-acknowledgement tests now use the V2 adapter. The
+role-based storage fixtures call the service directly. Account and
+member commands have separate sealed types. In temporary compilation
+checks, adding an unhandled member command failed in `MatchRequests`
+and adding an unhandled account command failed in `V2PreparationService`.
+The two existing JDBC exceptions in the dependency inventory follow
+the narrower service signature.
+
+All 138 focused tests passed. Both `mvn clean install` and `mvn test`
+reported 1,265 tests, 13 conditional skips and no failures. Both ran
+in checkout-local copies with identical changed Java inputs. The four
+shard inventories matched 195 native suites. The packaged server
+includes the account contract and excludes the test fixture.
+
+The ten isolated MariaDB contracts passed all 75 cases across runs,
+including the two process recovery cases after preloading Mockito in
+child JVMs. The role-based JDBC fixture passed on
+loopback with local connection settings. The candidate restored the
+control checkpoint and matched the replay totals below. All 20 replay
+checks passed. Chromium viewer expiry, 13 hosted and 76 interaction
+scripts, 680 client tests and the static delivery checks passed.
+The optional computer-player and preview-copy failures described below
+reproduced on both revisions. The private recovery artifact and live
+DEV credentials remain unavailable.
+
+All 23 synthetic JDBC checks passed across runs. The fresh-connection
+worker intermittently returned `PERSISTENCE_FAILED` on both revisions
+under concurrent load. Successful load/action p99 samples were
+83.17/92.22 ms on the control and 63.61/83.54 ms on the candidate.
+
+The following storage measurements are from the Windows worker. Each
+pair shows early and late results in milliseconds. Restores use only
+ten observations per interval. **These samples cannot establish desktop
+compliance.**
+
+| Run | Write p99 | Worker p99 | Full-time p99 | Restore p90 |
+| --- | --- | --- | --- | --- |
+| Concurrent candidate | 104.53 / 57.83 | 195.07 / 116.56 | 91.81 / 104.96 | 39.76 / 42.00 |
+| Concurrent candidate retry | 54.41 / 74.18 | 90.36 / 120.75 | 74.82 / 112.07 | 37.70 / 47.49 |
+| Concurrent control | 37.68 / 33.03 | 79.72 / 93.17 | 46.52 / 59.36 | 25.34 / 22.98 |
+| Concurrent candidate repeat | 41.98 / 39.19 | 73.85 / 102.97 | 77.51 / 106.57 | 25.42 / 27.75 |
+| Isolated candidate | 24.98 / 23.66 | 47.22 / 44.54 | 25.91 / 45.75 | 16.90 / 14.67 |
+| Isolated control | 36.86 / 35.81 | 54.17 / 58.15 | 53.86 / 54.56 | 20.17 / 18.43 |
+
+After the other builds finished, a fresh pair in reverse order did
+not reproduce the higher late worker or full-time times. The reference
+desktop comparison below remains required before merge.
+
 ## Ownership
 
 [BrowserMatchCommands](../../ffb-server/src/main/java/com/fumbbl/ffb/server/local/BrowserMatchCommands.java)
@@ -69,7 +131,7 @@ matched uninterrupted play. Totals were 932 decisions, 284 draws with
 929 records, 2,640 outcomes, 30 keyframes and a 0–1 score. All 20
 replay checks passed, including deliberate changes to the recorded inputs.
 
-## Worker checks
+## Initial worker checks
 
 The Java checks used JDK 21.0.11 and Maven 3.9.9. Both
 `mvn clean install` and `mvn test` passed with 1,264 tests reported,
@@ -114,7 +176,7 @@ is available. The private recovery artifact and DEV Firebase tokens
 were unavailable. The synthetic checkpoint and local authorization
 checks above do not depend on either.
 
-## Local measurements
+## Initial local measurements
 
 The isolated storage run on the Windows worker recorded early and late
 write p99 of 30.35 and 24.53 ms, worker p99 of 58.25 and 71.47 ms and

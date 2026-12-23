@@ -45,7 +45,7 @@ public final class V2PreparationService {
 		this.connections = connections; this.teams = teams; this.catalog = catalog; this.clock = clock; this.computers = computers;
 	}
 
-	public PreparationResult handle(String accountId, PreparationCommand command) {
+	public PreparationResult handle(String accountId, PreparationCommand.ForAccount command) {
 		String requestId = command.requestId();
 		try {
 			account(accountId);
@@ -55,7 +55,6 @@ public final class V2PreparationService {
 				case PreparationCommand.CreateComputer computer -> createComputer(accountId, computer);
 				case PreparationCommand.Join join -> join(accountId, join);
 				case PreparationCommand.Invitation invitation -> inviteMutation(accountId, invitation);
-				default -> throw new Failure("INVALID_REQUEST");
 			};
 		} catch (NotStarted failure) { return refused(requestId, failure); }
 		catch (Unavailable failure) { return PreparationResult.rejected(requestId, "PERSISTENCE_FAILED"); }
