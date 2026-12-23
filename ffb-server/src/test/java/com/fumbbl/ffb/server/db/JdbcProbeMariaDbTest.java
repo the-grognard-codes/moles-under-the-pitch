@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.db;
 
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
+import com.fumbbl.ffb.server.local.PreparationExchange;
 import com.fumbbl.ffb.server.match.V2PreparationService;
 import com.fumbbl.ffb.server.team.JdbcSavedTeamRepository;
 import com.fumbbl.ffb.server.team.SavedTeamService;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JdbcProbeMariaDbTest {
+	private final PreparationExchange exchange = new PreparationExchange();
 	@Test void preparedCreateRecoversThroughNestedTeamLoadWithinTheSingleProbeTask() throws Exception {
 		String base = System.getenv("JDBC_BOUNDS_TEST_URL"), password = System.getenv("JDBC_BOUNDS_TEST_PASSWORD");
 		Assumptions.assumeTrue(base != null && password != null, "Explicit synthetic JDBC bounds database required");
@@ -59,12 +61,12 @@ class JdbcProbeMariaDbTest {
 				V2PreparationService service = new V2PreparationService(source::open, teams, catalog, Clock.systemUTC());
 				for (int index = 0; index < 3; index++) breaker.acquire().failure(new SQLException("synthetic outage", "08000"));
 				nanos.set(5_000_000_000L);
-				JsonObject request = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "create")
+				JsonObject request = new JsonObject().add("version", 2).add("type", "preparedMatch").add("operation", "create")
 					.add("requestId", "recovered_create").add("teamId", team).add("expectedDocumentVersion", 1);
 				CaptureRequestProbe scope = new CaptureRequestProbe();
-				JsonObject response = scope.within(() -> service.handle(account, request));
+				JsonObject response = scope.within(() -> exchange.send(service, account, request));
 				assertEquals("ACCEPTED", response.getString("code", null));
-				JsonObject retry = scope.within(() -> service.handle(account, request));
+				JsonObject retry = scope.within(() -> exchange.send(service, account, request));
 				assertEquals("ACCEPTED", retry.getString("code", null)); assertTrue(retry.getBoolean("duplicate", false));
 			}
 		} finally {

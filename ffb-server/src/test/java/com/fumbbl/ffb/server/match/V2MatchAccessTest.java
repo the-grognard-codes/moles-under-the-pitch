@@ -52,6 +52,30 @@ class V2MatchAccessTest {
 		verifyNoInteractions(memberships);
 	}
 
+	@Test void refreshCannotRebindTheAccountProviderOrExpiryOrUseAnotherMembership() throws Exception {
+		var scopes = EnumSet.of(ApplicationScope.PLAYER);
+		var principal = new AuthenticatedPrincipal(account, scopes, 2000, "issuer", "subject");
+		var other = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+		for (var changed : List.of(new AuthenticatedPrincipal(other, scopes, 2000, "issuer", "subject"),
+			new AuthenticatedPrincipal(account, scopes, 2000, "issuer", "changed"),
+			new AuthenticatedPrincipal(account, scopes, 2001, "issuer", "subject"),
+			new AuthenticatedPrincipal(account, scopes, 1000, "issuer", "subject"))) {
+			when(directory.reauthorize(principal)).thenReturn(changed);
+			assertEquals("AUTHENTICATION_REQUIRED", assertThrows(MatchService.Failure.class,
+				() -> access.playerRole(principal, match)).code);
+		}
+		verifyNoInteractions(memberships);
+		when(directory.reauthorize(principal)).thenReturn(new AuthenticatedPrincipal(account, scopes, 1800));
+		var refreshed = access.require(principal, ApplicationScope.PLAYER);
+		assertEquals("subject", refreshed.subject());
+		assertEquals("issuer", refreshed.issuer());
+		assertEquals(1800, refreshed.expiresAtMillis());
+		for (var wrong : List.of(new MatchMembership(other, account, "home"), new MatchMembership(match, other, "home"))) {
+			when(memberships.find(match, account)).thenReturn(wrong);
+			assertEquals("NOT_FOUND", assertThrows(MatchService.Failure.class, () -> access.playerRole(principal, match)).code);
+		}
+	}
+
 	@Test void expiredAndMissingIdentityDenyBeforeDirectoryAndMatchReads() {
 		assertThrows(MatchService.Failure.class, () -> access.browse(null));
 		assertThrows(MatchService.Failure.class, () -> access.browse(principal(1000, ApplicationScope.SPECTATOR)));

@@ -35,7 +35,7 @@ public final class MatchJdbcAcceptance {
 	private JdbcMatchRepository.Connections connections;
 	private SavedTeamService teams;
 	private RosterCatalog catalog;
-	private final MatchJson json = new MatchJson();
+	private final MatchServiceFixture fixture = new MatchServiceFixture();
 
 	public static void main(String[] arguments) throws Exception { new MatchJdbcAcceptance().run(); }
 
@@ -62,17 +62,17 @@ public final class MatchJdbcAcceptance {
 		check(id.equals(retry.get("document").asObject().getString("matchId", null)), "duplicate created another match");
 
 		JsonObject join = join(id, homeTeam);
-		String rejected = json.handle(normal, "away", join.toString()).getString("code", null);
+		String rejected = fixture.invoke(normal, "away", join).getString("code", null);
 		check(!"ACCEPTED".equals(rejected), "creator took invited seat");
 		check(initial.equals(repository.find(id).json), "authorization rejection changed document");
 
 		// Inject a failure after SQL executes but before COMMIT, exercising real rollback.
 		MatchService failed = service(faultConnections(false));
-		JsonObject failedResponse = json.handle(failed, "home", join.toString());
+		JsonObject failedResponse = fixture.invoke(failed, "home", join);
 		check("PERSISTENCE_FAILED".equals(failedResponse.getString("code", null)), "precommit failure misclassified");
 		check(initial.equals(repository.find(id).json), "precommit failure left partial membership");
 		long before = count();
-		JsonObject failedCreate = json.handle(failed, "home", create(homeTeam, "away").toString());
+		JsonObject failedCreate = fixture.invoke(failed, "home", create(homeTeam, "away"));
 		check("PERSISTENCE_FAILED".equals(failedCreate.getString("code", null)), "failed insert misclassified");
 		check(before == count(), "failed create orphaned snapshot");
 
@@ -81,7 +81,7 @@ public final class MatchJdbcAcceptance {
 		try {
 			java.util.concurrent.Callable<JsonObject> attempt = () -> {
 				ready.countDown(); start.await();
-				return json.handle(service(connections), "home", join(id, homeTeam).toString());
+				return fixture.invoke(service(connections), "home", join(id, homeTeam));
 			};
 			Future<JsonObject> first = workers.submit(attempt), second = workers.submit(attempt);
 			check(ready.await(10, TimeUnit.SECONDS), "concurrent workers not ready"); start.countDown();
@@ -95,14 +95,14 @@ public final class MatchJdbcAcceptance {
 
 		// Commit really succeeds, but the acknowledgement is lost. Retry must resolve that same row.
 		JsonObject unknownCreate = create(homeTeam, "away");
-		JsonObject unknown = json.handle(service(faultConnections(true)), "home", unknownCreate.toString());
+		JsonObject unknown = fixture.invoke(service(faultConnections(true)), "home", unknownCreate);
 		check("MATCH_OUTCOME_UNKNOWN".equals(unknown.getString("code", null)), "lost acknowledgement not unknown");
 		check(unknown.get("document").isNull(), "unknown outcome exposed attempted document as authoritative");
 		JsonObject reconciled = accepted(service(connections), "home", unknownCreate);
 		check(reconciled.getBoolean("duplicate", false), "unknown create retry duplicated mutation");
 		String recoveredId = reconciled.get("document").asObject().getString("matchId", null);
 		JsonObject unknownJoin = join(recoveredId, awayTeam).set("expectedDocumentVersion", 2);
-		unknown = json.handle(service(faultConnections(true)), "away", unknownJoin.toString());
+		unknown = fixture.invoke(service(faultConnections(true)), "away", unknownJoin);
 		check("MATCH_OUTCOME_UNKNOWN".equals(unknown.getString("code", null)), "join acknowledgement not unknown");
 		reconciled = accepted(service(connections), "away", unknownJoin);
 		check(reconciled.getBoolean("duplicate", false), "join retry not duplicate");
@@ -125,9 +125,9 @@ public final class MatchJdbcAcceptance {
 		} finally { creators.shutdownNow(); }
 		JsonObject activation = header("activate").add("matchId", recoveredId).add("expectedRevision", 2);
 		String unactivated = repository.find(recoveredId).json;
-		check("PERSISTENCE_FAILED".equals(json.handle(service(faultConnections(false)), "away", activation.toString()).getString("code", null)), "activation rollback misclassified");
+		check("PERSISTENCE_FAILED".equals(fixture.invoke(service(faultConnections(false)), "away", activation).getString("code", null)), "activation rollback misclassified");
 		check(unactivated.equals(repository.find(recoveredId).json), "activation rollback changed durable state");
-		check("MATCH_OUTCOME_UNKNOWN".equals(json.handle(service(faultConnections(true)), "away", activation.toString()).getString("code", null)), "activation lost acknowledgement misclassified");
+		check("MATCH_OUTCOME_UNKNOWN".equals(fixture.invoke(service(faultConnections(true)), "away", activation).getString("code", null)), "activation lost acknowledgement misclassified");
 		check(accepted(service(connections), "away", activation).getBoolean("duplicate", false), "activation retry not duplicate");
 		check(repository.find(recoveredId).documentVersion == 3, "activation retry advanced revision");
 		ExecutorService activators = Executors.newFixedThreadPool(2);
@@ -135,7 +135,7 @@ public final class MatchJdbcAcceptance {
 		try {
 			java.util.concurrent.Callable<JsonObject> attempt = () -> {
 				activationReady.countDown(); activationStart.await();
-				return json.handle(service(connections), "away", header("activate").add("matchId", id).add("expectedRevision", 2).toString());
+				return fixture.invoke(service(connections), "away", header("activate").add("matchId", id).add("expectedRevision", 2));
 			};
 			Future<JsonObject> first = activators.submit(attempt), second = activators.submit(attempt);
 			check(activationReady.await(10, TimeUnit.SECONDS), "activation workers not ready"); activationStart.countDown();
@@ -149,13 +149,13 @@ public final class MatchJdbcAcceptance {
 
 	private MatchService service(JdbcMatchRepository.Connections source) { return new MatchService(new JdbcMatchRepository(source), teams, catalog); }
 	private JsonObject accepted(MatchService service, String owner, JsonObject request) {
-		JsonObject response = json.handle(service, owner, request.toString());
+		JsonObject response = fixture.invoke(service, owner, request);
 		check("ACCEPTED".equals(response.getString("code", null)), "expected acceptance, received " + response.getString("code", null));
 		return response;
 	}
 	private JsonObject create(String teamId, String opponent) { return header("create").add("teamId", teamId).add("expectedDocumentVersion", 1).add("intendedOpponent", opponent); }
 	private JsonObject join(String matchId, String teamId) { return header("join").add("matchId", matchId).add("expectedRevision", 1).add("teamId", teamId).add("expectedDocumentVersion", 1); }
-	private JsonObject header(String operation) { return new JsonObject().add("version", 1).add("type", "preparedMatch").add("requestId", UUID.randomUUID().toString()).add("operation", operation); }
+	private JsonObject header(String operation) { return new JsonObject().add("requestId", UUID.randomUUID().toString()).add("operation", operation); }
 	private TeamDraft draft(int rerolls) {
 		List<TeamDraft.Player> players = new ArrayList<>();
 		for (int slot = 1; slot <= 11; slot++) players.add(new TeamDraft.Player("jdbc" + slot, slot, "lineman", Collections.emptyList()));

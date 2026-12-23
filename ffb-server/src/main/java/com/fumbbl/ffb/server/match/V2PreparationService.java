@@ -4,9 +4,7 @@ import com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted;
 import com.fumbbl.ffb.server.db.JdbcConnections.CleanupNotStarted;
 import com.fumbbl.ffb.server.db.JdbcConnections.NotStarted;
 import com.fumbbl.ffb.server.db.JdbcConnections.Unavailable;
-
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
+import com.fumbbl.ffb.server.match.command.PreparationCommand;
 import com.fumbbl.ffb.server.team.SavedTeamService;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 
@@ -19,9 +17,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,25 +45,25 @@ public final class V2PreparationService {
 		this.connections = connections; this.teams = teams; this.catalog = catalog; this.clock = clock; this.computers = computers;
 	}
 
-	public JsonObject handle(String accountId, JsonObject request) {
-		String requestId = request == null ? null : request.getString("requestId", null);
+	public PreparationResult handle(String accountId, PreparationCommand.ForAccount command) {
+		String requestId = command.requestId();
 		try {
-			account(accountId); header(request);
-			String operation = request.getString("operation", null);
-			if ("create".equals(operation)) return create(accountId, request);
-			if ("createComputer".equals(operation)) return createComputer(accountId, request);
-			if ("join".equals(operation)) return join(accountId, request);
-			if ("reissue".equals(operation)) return reissue(accountId, request);
-			if ("revoke".equals(operation)) return revoke(accountId, request);
-			throw new Failure("INVALID_REQUEST");
+			account(accountId);
+			requestId(requestId);
+			return switch (command) {
+				case PreparationCommand.Create create -> create(accountId, create);
+				case PreparationCommand.CreateComputer computer -> createComputer(accountId, computer);
+				case PreparationCommand.Join join -> join(accountId, join);
+				case PreparationCommand.Invitation invitation -> inviteMutation(accountId, invitation);
+			};
 		} catch (NotStarted failure) { return refused(requestId, failure); }
-		catch (Unavailable failure) { return response(requestId, "PERSISTENCE_FAILED", false, null, null, null); }
-		catch (CommitUnknown failure) { return response(requestId, "MATCH_OUTCOME_UNKNOWN", false, null, null, null); }
-		catch (Failure failure) { return response(requestId, failure.code, false, null, null, null); }
-		catch (SavedTeamService.Failure failure) { return response(requestId, failure.code, false, null, null, null); }
+		catch (Unavailable failure) { return PreparationResult.rejected(requestId, "PERSISTENCE_FAILED"); }
+		catch (CommitUnknown failure) { return PreparationResult.rejected(requestId, "MATCH_OUTCOME_UNKNOWN"); }
+		catch (Failure failure) { return PreparationResult.rejected(requestId, failure.code); }
+		catch (SavedTeamService.Failure failure) { return PreparationResult.rejected(requestId, failure.code); }
 		// A JDBC close may fail after COMMIT; preparation callers must reconcile rather than assume rollback.
-		catch (SQLException failure) { return response(requestId, "MATCH_OUTCOME_UNKNOWN", false, null, null, null); }
-		catch (RuntimeException failure) { return response(requestId, "INVALID_REQUEST", false, null, null, null); }
+		catch (SQLException failure) { return PreparationResult.rejected(requestId, "MATCH_OUTCOME_UNKNOWN"); }
+		catch (RuntimeException failure) { return PreparationResult.rejected(requestId, "INVALID_REQUEST"); }
 	}
 
 	/** Authorized only through the separate computer WebSocket credential. */
@@ -141,18 +137,18 @@ public final class V2PreparationService {
 	}
 
 	/** A disconnect tracker must grant this permission; clients cannot express it through {@link #handle}. */
-	public JsonObject releaseAbandoned(String creatorAccountId, String matchId, String requestId, boolean disconnectConfirmed) {
+	public PreparationResult releaseAbandoned(String creatorAccountId, String matchId, String requestId, boolean disconnectConfirmed) {
 		try { return release(creatorAccountId, matchId, requestId, disconnectConfirmed); }
 		catch (NotStarted failure) { return refused(requestId, failure); }
-		catch (Unavailable failure) { return response(requestId, "PERSISTENCE_FAILED", false, null, null, null); }
-		catch (CommitUnknown failure) { return response(requestId, "MATCH_OUTCOME_UNKNOWN", false, null, null, null); }
-		catch (Failure failure) { return response(requestId, failure.code, false, null, null, null); }
-		catch (SQLException failure) { return response(requestId, "MATCH_OUTCOME_UNKNOWN", false, null, null, null); }
+		catch (Unavailable failure) { return PreparationResult.rejected(requestId, "PERSISTENCE_FAILED"); }
+		catch (CommitUnknown failure) { return PreparationResult.rejected(requestId, "MATCH_OUTCOME_UNKNOWN"); }
+		catch (Failure failure) { return PreparationResult.rejected(requestId, failure.code); }
+		catch (SQLException failure) { return PreparationResult.rejected(requestId, "MATCH_OUTCOME_UNKNOWN"); }
 	}
-	private JsonObject refused(String requestId, NotStarted failure) {
-		return response(requestId, failure instanceof CleanupNotStarted ? "MATCH_OUTCOME_UNKNOWN" : "PERSISTENCE_FAILED", false, null, null, null);
+	private PreparationResult refused(String requestId, NotStarted failure) {
+		return PreparationResult.rejected(requestId, failure instanceof CleanupNotStarted ? "MATCH_OUTCOME_UNKNOWN" : "PERSISTENCE_FAILED");
 	}
-	private JsonObject release(String creatorAccountId, String matchId, String requestId, boolean disconnectConfirmed) throws SQLException {
+	private PreparationResult release(String creatorAccountId, String matchId, String requestId, boolean disconnectConfirmed) throws SQLException {
 		account(creatorAccountId); uuid(matchId); requestId(requestId);
 		String fingerprint = "release|" + matchId;
 		try (Connection connection = connections.open()) {
@@ -184,9 +180,9 @@ public final class V2PreparationService {
 		}
 	}
 
-	private JsonObject create(String accountId, JsonObject request) throws SQLException {
-		exact(request, "version", "type", "operation", "requestId", "teamId", "expectedDocumentVersion");
-		String requestId = request.getString("requestId", null), teamId = uuid(request.getString("teamId", null)); int version = positive(request.get("expectedDocumentVersion").asInt()); requestId(requestId);
+	private PreparationResult create(String accountId, PreparationCommand.Create command) throws SQLException {
+		String requestId = command.requestId(), teamId = uuid(command.team().id());
+		int version = positive(command.team().version());
 		String matchId = UUID.nameUUIDFromBytes(("v2-prepared-match\n" + accountId + "\n" + requestId).getBytes(StandardCharsets.UTF_8)).toString();
 		String fingerprint = "create|" + teamId + "|" + version + "|away";
 		try (Connection connection = connections.open()) {
@@ -206,16 +202,13 @@ public final class V2PreparationService {
 		}
 	}
 
-	private JsonObject createComputer(String accountId, JsonObject request) throws SQLException {
-		exact(request, "version", "type", "operation", "requestId", "teamId", "expectedDocumentVersion",
-			"computerId", "computerTeamId", "expectedComputerDocumentVersion");
-		String requestId = request.getString("requestId", null), teamId = uuid(request.getString("teamId", null));
-		String computerTeamId = uuid(request.getString("computerTeamId", null));
-		int version = positive(request.get("expectedDocumentVersion").asInt());
-		int computerVersion = positive(request.get("expectedComputerDocumentVersion").asInt());
-		String computerId = request.getString("computerId", null);
+	private PreparationResult createComputer(String accountId, PreparationCommand.CreateComputer command) throws SQLException {
+		String requestId = command.requestId(), teamId = uuid(command.team().id());
+		String computerTeamId = uuid(command.opponent().id());
+		int version = positive(command.team().version());
+		int computerVersion = positive(command.opponent().version());
+		String computerId = command.computerId();
 		if (!computers.supports(computerId)) throw new Failure("INVALID_REQUEST");
-		requestId(requestId);
 		String matchId = UUID.nameUUIDFromBytes(("v2-prepared-match\n" + accountId + "\n" + requestId)
 			.getBytes(StandardCharsets.UTF_8)).toString();
 		String fingerprint = "create|" + teamId + "|" + version + "|away";
@@ -259,9 +252,9 @@ public final class V2PreparationService {
 		}
 	}
 
-	private JsonObject join(String accountId, JsonObject request) throws SQLException {
-		exact(request, "version", "type", "operation", "requestId", "invitationCode", "teamId", "expectedDocumentVersion");
-		String requestId = request.getString("requestId", null), code = token(request.getString("invitationCode", null)), teamId = uuid(request.getString("teamId", null)); int version = positive(request.get("expectedDocumentVersion").asInt()); requestId(requestId);
+	private PreparationResult join(String accountId, PreparationCommand.Join command) throws SQLException {
+		String requestId = command.requestId(), code = token(command.invitationCode()), teamId = uuid(command.team().id());
+		int version = positive(command.team().version());
 		try (Connection connection = connections.open()) {
 			connection.setAutoCommit(false);
 			try {
@@ -290,10 +283,9 @@ public final class V2PreparationService {
 		}
 	}
 
-	private JsonObject reissue(String accountId, JsonObject request) throws SQLException { return inviteMutation(accountId, request, false); }
-	private JsonObject revoke(String accountId, JsonObject request) throws SQLException { return inviteMutation(accountId, request, true); }
-	private JsonObject inviteMutation(String accountId, JsonObject request, boolean revoke) throws SQLException {
-		exact(request, "version", "type", "operation", "requestId", "matchId"); String requestId = request.getString("requestId", null), matchId = uuid(request.getString("matchId", null)); requestId(requestId);
+	private PreparationResult inviteMutation(String accountId, PreparationCommand.Invitation command) throws SQLException {
+		String requestId = command.requestId(), matchId = uuid(command.matchId());
+		boolean revoke = command.revoke();
 		String fingerprint = (revoke ? "revoke|" : "reissue|") + matchId;
 		try (Connection connection = connections.open()) {
 			connection.setAutoCommit(false);
@@ -358,17 +350,10 @@ public final class V2PreparationService {
 	private void insertInvite(Connection connection, String matchId, String accountId, String code) throws SQLException { try (PreparedStatement write = connection.prepareStatement("INSERT INTO ffb_v2_preparation_invites(matchid,token_hash,creator_account_id,expires_at_epoch_ms,generation,state,accepted_account_id) VALUES (?,?,?,?,1, 'ACTIVE',NULL)")) { write.setString(1, matchId); write.setString(2, hash(code)); write.setString(3, accountId); write.setLong(4, clock.millis() + INVITATION_LIFETIME_MS); if (write.executeUpdate() != 1) throw new SQLException("Invitation write failed"); } }
 	/** Retry metadata deliberately stores no bearer value. A caller that lost a code must use reissue. */
 	private void insertRetry(Connection connection, String matchId, String accountId, String requestId, String fingerprint) throws SQLException { try (PreparedStatement write = connection.prepareStatement("INSERT INTO ffb_v2_preparation_requests(matchid,account_id,request_id,fingerprint) VALUES (?,?,?,?)")) { write.setString(1, matchId); write.setString(2, accountId); write.setString(3, requestId); write.setString(4, fingerprint); if (write.executeUpdate() != 1) throw new SQLException("Retry metadata write failed"); } }
-	private JsonObject accepted(String requestId, MatchDocument document, String role, Retry retry, boolean duplicate) { return response(requestId, "ACCEPTED", duplicate, role, json.publicDocument(document), retry.code); }
-	private JsonObject response(String requestId, String code, boolean duplicate, String role, JsonObject document, String invitationCode) {
-		JsonObject result = new JsonObject().add("version", 1).add("type", "preparedMatch").add("code", code).add("duplicate", duplicate)
-			.add("document", document == null ? JsonValue.NULL : document).add("recoveryMatchId", JsonValue.NULL);
-		result.add("requestId", requestId == null ? JsonValue.NULL : JsonValue.valueOf(requestId));
-		result.add("callerRole", role == null ? JsonValue.NULL : JsonValue.valueOf(role));
-		return result.add("invitationCode", invitationCode == null ? JsonValue.NULL : JsonValue.valueOf(invitationCode));
+	private PreparationResult accepted(String requestId, MatchDocument document, String role, Retry retry, boolean duplicate) {
+		return new PreparationResult(requestId, "ACCEPTED", duplicate, role, new PreparationData().encode(document), retry.code, null);
 	}
 	private boolean compatible(FrozenTeam home, FrozenTeam away) { return home.ruleset.equals(away.ruleset) && home.catalogVersion.equals(away.catalogVersion) && home.presetId.equals(away.presetId) && home.presetVersion.equals(away.presetVersion) && home.teamName.isEmpty() == away.teamName.isEmpty(); }
-	private void header(JsonObject request) { if (request == null || request.getInt("version", -1) != 1 || !"preparedMatch".equals(request.getString("type", null))) throw new Failure("INVALID_REQUEST"); }
-	private void exact(JsonObject request, String... names) { if (request.size() != names.length || !new HashSet<String>(request.names()).equals(new HashSet<String>(Arrays.asList(names)))) throw new Failure("INVALID_REQUEST"); }
 	private void account(String value) { uuid(value); }
 	private String uuid(String value) { if (value == null || !value.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) throw new Failure("INVALID_REQUEST"); return value; }
 	private int positive(int value) { if (value < 1 || value > 2147483646) throw new Failure("INVALID_REQUEST"); return value; }

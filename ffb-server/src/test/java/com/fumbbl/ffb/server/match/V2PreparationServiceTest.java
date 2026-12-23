@@ -1,6 +1,8 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.db.JdbcConnections;
+import com.fumbbl.ffb.server.local.PreparationExchange;
+
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import com.fumbbl.ffb.server.team.SavedTeamRepository;
@@ -40,22 +42,23 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class V2PreparationServiceTest {
+	private final PreparationExchange exchange = new PreparationExchange();
 	@Test void definiteAdmissionRefusalsStayDistinctFromCleanupUncertaintyForEveryPreparationEntry() {
 		String account = "00000000-0000-0000-0000-000000000001", match = "00000000-0000-0000-0000-000000000002";
 		for (SQLException failure : new SQLException[] {new JdbcConnections.NotStarted(), new JdbcConnections.CommitNotStarted(),
 			new JdbcConnections.Unavailable(), new JdbcConnections.CleanupNotStarted()}) {
 			V2PreparationService service = new V2PreparationService(() -> { throw failure; }, null, null, Clock.systemUTC());
 			String expected = failure instanceof JdbcConnections.CleanupNotStarted ? "MATCH_OUTCOME_UNKNOWN" : "PERSISTENCE_FAILED";
-			assertEquals(expected, service.handle(account, create("refused", match)).getString("code", null));
-			JsonObject join = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "join")
+			assertEquals(expected, exchange.send(service, account, create("refused", match)).getString("code", null));
+			JsonObject join = new JsonObject().add("version", 2).add("type", "preparedMatch").add("operation", "join")
 				.add("requestId", "refused_join").add("invitationCode", "abcdefghijklmnopqrstuv").add("teamId", match).add("expectedDocumentVersion", 1);
-			assertEquals(expected, service.handle(account, join).getString("code", null));
+			assertEquals(expected, exchange.send(service, account, join).getString("code", null));
 			for (String operation : new String[] {"reissue", "revoke"}) {
-				JsonObject request = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", operation)
+				JsonObject request = new JsonObject().add("version", 2).add("type", "preparedMatch").add("operation", operation)
 					.add("requestId", "refused_" + operation).add("matchId", match);
-				assertEquals(expected, service.handle(account, request).getString("code", null));
+				assertEquals(expected, exchange.send(service, account, request).getString("code", null));
 			}
-			assertEquals(expected, service.releaseAbandoned(account, match, "refused_release", true).getString("code", null));
+			assertEquals(expected, exchange.reply(service.releaseAbandoned(account, match, "refused_release", true)).getString("code", null));
 		}
 	}
 	@Test void createsBogrukWithASeparateFrozenCloneAndPreservesHisRosterChoice() throws Exception {
@@ -68,12 +71,12 @@ class V2PreparationServiceTest {
 		SavedTeamService teams = teamService(catalog, account);
 		String teamId = teams.list(account).get(0).teamId;
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.systemUTC());
-		JsonObject request = new JsonObject().add("version", 1).add("type", "preparedMatch")
+		JsonObject request = new JsonObject().add("version", 2).add("type", "preparedMatch")
 			.add("operation", "createComputer").add("requestId", "bogruk_1")
 			.add("teamId", teamId).add("expectedDocumentVersion", 1)
 			.add("computerId", ComputerOpponentService.BOGRUK_ID)
 			.add("computerTeamId", teamId).add("expectedComputerDocumentVersion", 1);
-		JsonObject response = service.handle(account, request);
+		JsonObject response = exchange.send(service, account, request);
 		assertEquals("ACCEPTED", response.getString("code", null));
 		JsonObject document = response.get("document").asObject();
 		String matchId = document.getString("matchId", null);
@@ -101,12 +104,12 @@ class V2PreparationServiceTest {
 		SavedTeamService teams = teamService(catalog, account);
 		String teamId = teams.list(account).get(0).teamId;
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.systemUTC());
-		JsonObject request = new JsonObject().add("version", 1).add("type", "preparedMatch")
+		JsonObject request = new JsonObject().add("version", 2).add("type", "preparedMatch")
 			.add("operation", "createComputer").add("requestId", "computer_1")
 			.add("teamId", teamId).add("expectedDocumentVersion", 1)
 			.add("computerId", ComputerOpponentService.BUGMAN_ID)
 			.add("computerTeamId", teamId).add("expectedComputerDocumentVersion", 1);
-		JsonObject response = service.handle(account, request);
+		JsonObject response = exchange.send(service, account, request);
 		assertEquals("ACCEPTED", response.getString("code", null));
 		JsonObject document = response.get("document").asObject();
 		assertEquals("AWAITING_SETUP", document.getString("lifecycle", null));
@@ -140,12 +143,12 @@ class V2PreparationServiceTest {
 		String humanTeamId = teams.create(account, "human-seed", namedDraft(catalog)).document.teamId;
 		String orcTeamId = teams.create(account, "orc-seed", namedOrcDraft(catalog)).document.teamId;
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.systemUTC());
-		JsonObject request = new JsonObject().add("version", 1).add("type", "preparedMatch")
+		JsonObject request = new JsonObject().add("version", 2).add("type", "preparedMatch")
 			.add("operation", "createComputer").add("requestId", "computer_orcs")
 			.add("teamId", humanTeamId).add("expectedDocumentVersion", 1)
 			.add("computerId", ComputerOpponentService.BUGMAN_ID)
 			.add("computerTeamId", orcTeamId).add("expectedComputerDocumentVersion", 1);
-		JsonObject response = service.handle(account, request);
+		JsonObject response = exchange.send(service, account, request);
 		assertEquals("ACCEPTED", response.getString("code", null));
 		JsonObject document = response.get("document").asObject();
 		assertEquals("human", document.get("home").asObject().getString("rosterId", null));
@@ -169,13 +172,13 @@ class V2PreparationServiceTest {
 		imported.get("draft").asObject().set("teamName", ComputerOpponentService.BUGMAN_TEAM_NAME);
 		repository.insert(new SavedTeamRepository.Record(cloneId, account, 1, source.catalogVersion, imported.toString()));
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.systemUTC());
-		JsonObject request = new JsonObject().add("version", 1).add("type", "preparedMatch")
+		JsonObject request = new JsonObject().add("version", 2).add("type", "preparedMatch")
 			.add("operation", "createComputer").add("requestId", requestId)
 			.add("teamId", cloneId).add("expectedDocumentVersion", 1)
 			.add("computerId", ComputerOpponentService.BUGMAN_ID)
 			.add("computerTeamId", seed).add("expectedComputerDocumentVersion", 1);
 
-		assertEquals("INCOMPATIBLE_TEAM", service.handle(account, request).getString("code", null));
+		assertEquals("INCOMPATIBLE_TEAM", exchange.send(service, account, request).getString("code", null));
 		verify(connection, never()).prepareStatement(startsWith("INSERT INTO ffb_prepared_matches"));
 	}
 
@@ -244,7 +247,7 @@ class V2PreparationServiceTest {
 	@Test
 	void rejectsMalformedAccountBeforeOpeningDatabase() {
 		V2PreparationService service = new V2PreparationService(() -> { throw new AssertionError("database must not be opened"); }, null, null, Clock.systemUTC());
-		JsonObject response = service.handle("not-an-account", new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "create").add("requestId", "create_1").add("teamId", "00000000-0000-0000-0000-000000000001").add("expectedDocumentVersion", 1));
+		JsonObject response = exchange.send(service, "not-an-account", new JsonObject().add("version", 2).add("type", "preparedMatch").add("operation", "create").add("requestId", "create_1").add("teamId", "00000000-0000-0000-0000-000000000001").add("expectedDocumentVersion", 1));
 		assertEquals("INVALID_REQUEST", response.getString("code", null));
 		assertTrue(response.get("document").isNull());
 		assertTrue(response.get("invitationCode").isNull());
@@ -253,7 +256,7 @@ class V2PreparationServiceTest {
 	@Test
 	void failureResponseNeverProjectsAccountIdentifiers() {
 		V2PreparationService service = new V2PreparationService(() -> { throw new AssertionError("database must not be opened"); }, null, null, Clock.systemUTC());
-		JsonObject response = service.handle("00000000-0000-0000-0000-000000000001", new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "join").add("requestId", "join_1").add("invitationCode", "not-a-valid-bearer-code").add("teamId", "00000000-0000-0000-0000-000000000002").add("expectedDocumentVersion", 1));
+		JsonObject response = exchange.send(service, "00000000-0000-0000-0000-000000000001", new JsonObject().add("version", 2).add("type", "preparedMatch").add("operation", "join").add("requestId", "join_1").add("invitationCode", "not-a-valid-bearer-code").add("teamId", "00000000-0000-0000-0000-000000000002").add("expectedDocumentVersion", 1));
 		assertEquals("INVITATION_INVALID", response.getString("code", null));
 		assertEquals(JsonValue.NULL, response.get("callerRole"));
 		assertTrue(!response.toString().contains("00000000-0000-0000-0000-000000000001"));
@@ -265,7 +268,7 @@ class V2PreparationServiceTest {
 		SavedTeamService teams = teamService(catalog, account);
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.fixed(Instant.ofEpochMilli(1000), ZoneOffset.UTC));
 		String teamId = teams.list(account).get(0).teamId;
-		JsonObject response = service.handle(account, create("create_1", teamId));
+		JsonObject response = exchange.send(service, account, create("create_1", teamId));
 		assertEquals("ACCEPTED", response.getString("code", null));
 		assertEquals("home", response.getString("callerRole", null));
 		assertEquals(3, response.get("document").asObject().getInt("formatVersion", -1));
@@ -283,7 +286,7 @@ class V2PreparationServiceTest {
 		SavedTeamService.Loaded saved = teams.create(account, "orc-seed", namedOrcDraft(catalog));
 		assertEquals("CURRENT", teams.load(account, saved.document.teamId).versionStatus);
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.fixed(Instant.ofEpochMilli(1000), ZoneOffset.UTC));
-		JsonObject response = service.handle(account, create("orc-create", saved.document.teamId));
+		JsonObject response = exchange.send(service, account, create("orc-create", saved.document.teamId));
 		assertEquals("ACCEPTED", response.getString("code", null));
 		JsonObject home = response.get("document").asObject().get("home").asObject();
 		assertEquals("orc", home.getString("rosterId", null));
@@ -296,7 +299,7 @@ class V2PreparationServiceTest {
 		Connection connection = connection(true); RosterCatalog catalog = new RosterCatalog(); String account = "00000000-0000-0000-0000-000000000001";
 		SavedTeamService teams = teamService(catalog, account);
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.fixed(Instant.ofEpochMilli(1000), ZoneOffset.UTC));
-		JsonObject response = service.handle(account, create("create_2", teams.list(account).get(0).teamId));
+		JsonObject response = exchange.send(service, account, create("create_2", teams.list(account).get(0).teamId));
 		assertEquals("MATCH_OUTCOME_UNKNOWN", response.getString("code", null));
 		verify(connection).rollback(); verify(connection, never()).commit();
 	}
@@ -335,9 +338,9 @@ class V2PreparationServiceTest {
 		Connection db = connection(false);
 		var service = new V2PreparationService(() -> db, teams, catalog, Clock.systemUTC());
 		var request = create("select", current.teamId).set("expectedDocumentVersion", 7);
-		assertEquals("NOT_FOUND", service.handle("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", request).getString("code", null));
-		assertEquals("STALE_TEAM_REVISION", service.handle(current.owner, request.set("expectedDocumentVersion", 6)).getString("code", null));
-		assertEquals("MIGRATION_REQUIRED", service.handle(legacy.owner,
+		assertEquals("NOT_FOUND", exchange.send(service, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", request).getString("code", null));
+		assertEquals("STALE_TEAM_REVISION", exchange.send(service, current.owner, request.set("expectedDocumentVersion", 6)).getString("code", null));
+		assertEquals("MIGRATION_REQUIRED", exchange.send(service, legacy.owner,
 			create("legacy", legacy.teamId).set("expectedDocumentVersion", 7)).getString("code", null));
 		verify(db, never()).prepareStatement(startsWith("INSERT"));
 		verify(db, never()).commit();
@@ -357,7 +360,7 @@ class V2PreparationServiceTest {
 		when(stored.executeUpdate()).thenReturn(1);
 		var service = new V2PreparationService(() -> db, teams, catalog, Clock.systemUTC());
 		var request = create("create", original.teamId).set("expectedDocumentVersion", 7);
-		var response = service.handle(original.owner, request);
+		var response = exchange.send(service, original.owner, request);
 		assertEquals("ACCEPTED", response.getString("code", null));
 		ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
 		verify(stored).setString(eq(3), payload.capture());
@@ -379,7 +382,7 @@ class V2PreparationServiceTest {
 		var retry = singleRow(db, "SELECT fingerprint FROM ffb_v2_preparation_requests");
 		when(retry.getString(1)).thenReturn("create|" + original.teamId + "|7|away");
 
-		var duplicate = service.handle(original.owner, request);
+		var duplicate = exchange.send(service, original.owner, request);
 		assertEquals("ACCEPTED", duplicate.getString("code", null));
 		assertTrue(duplicate.getBoolean("duplicate", false));
 		assertEquals(expectedPublic, duplicate.get("document").asObject().get("home"));
@@ -415,7 +418,7 @@ class V2PreparationServiceTest {
 		service.create(account, "seed", namedDraft(catalog)); return service;
 	}
 
-	private JsonObject create(String requestId, String teamId) { return new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "create").add("requestId", requestId).add("teamId", teamId).add("expectedDocumentVersion", 1); }
+	private JsonObject create(String requestId, String teamId) { return new JsonObject().add("version", 2).add("type", "preparedMatch").add("operation", "create").add("requestId", requestId).add("teamId", teamId).add("expectedDocumentVersion", 1); }
 	private TeamDraft draft(RosterCatalog catalog) {
 		List<TeamDraft.Player> players = new ArrayList<>(); for (int slot = 1; slot <= 11; slot++) players.add(new TeamDraft.Player("player" + slot, slot, "lineman", Collections.emptyList()));
 		Map<String, Integer> resources = new LinkedHashMap<>(); for (String resource : catalog.getResources().keySet()) resources.put(resource, 0);

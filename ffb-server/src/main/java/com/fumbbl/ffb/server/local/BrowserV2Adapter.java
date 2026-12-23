@@ -8,18 +8,21 @@ import com.fumbbl.ffb.server.match.FrozenTeam;
 import com.fumbbl.ffb.server.match.LobbyReadBudget;
 import com.fumbbl.ffb.server.match.MatchChat;
 import com.fumbbl.ffb.server.match.MatchDocument;
-import com.fumbbl.ffb.server.match.MatchJson;
-import com.fumbbl.ffb.server.match.MatchPersistenceLog;
 import com.fumbbl.ffb.server.match.MatchMembership;
+import com.fumbbl.ffb.server.match.MatchPersistenceLog;
+import com.fumbbl.ffb.server.match.MatchRequests;
 import com.fumbbl.ffb.server.match.MatchResultJson;
 import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.server.match.PreparationResult;
 import com.fumbbl.ffb.server.match.ProviderSessionRejection;
 import com.fumbbl.ffb.server.match.SetupApplication;
-import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2MatchAccess.PublicationDenial;
+import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2PreparationService;
 import com.fumbbl.ffb.server.match.V2PrincipalAuthenticator;
 import com.fumbbl.ffb.server.match.V2PublicationAuthorization;
+import com.fumbbl.ffb.server.match.command.HistoryQuery;
+import com.fumbbl.ffb.server.match.command.PreparationCommand;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferenceService;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
@@ -49,7 +52,8 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 	private final SetupApplication setup;
 	private final ActiveMatchPublisher publisher;
 	private final PublicationDelivery delivery;
-	private final MatchService matches;
+	private final MatchRequests requests;
+	private final BrowserMatchCommands commands = new BrowserMatchCommands();
 	private final V2PreparationService preparation;
 	private final BrowserSavedTeamJson teams;
 	private final ComputerOpponentService computers;
@@ -84,7 +88,8 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 	BrowserV2Adapter(V2PrincipalAuthenticator authenticator, V2MatchAccess access, SetupApplication setup,
 		MatchService matches, V2PreparationService preparation, BrowserSavedTeamJson teams, ComputerOpponentService computers, Clock clock) {
 		this.authenticator = authenticator; this.access = access; this.setup = setup;
-		this.matches = matches; this.preparation = preparation; this.teams = teams;
+		this.requests = new MatchRequests(access, setup, matches, preparation);
+		this.preparation = preparation; this.teams = teams;
 		this.computers = computers;
 		this.clock = clock;
 		this.delivery = new PublicationDelivery(access);
@@ -384,25 +389,10 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				if (!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) throw new IllegalArgumentException();
 				historyMatchId = id;
 				int revision = request.get(seek ? "target" : "from").asInt(), limit = request.get("limit").asInt();
-				boolean player = true;
-				if (revision < 0 || limit < 1 || limit > 8) throw new IllegalArgumentException();
-				try { if (playerRole(connection, principal, id) == null) throw new MatchService.Failure("NOT_FOUND"); }
-				catch (MatchService.Failure membership) {
-					if (!"NOT_FOUND".equals(membership.code) && !"AUTHORIZATION".equals(membership.code)) throw membership;
-					player = false;
-					spectatorTranscript(connection, principal, id);
-				}
-				JsonObject page;
-				if (seek) page = setup.seekMatchRecords(id, revision, limit);
-				else if (compact) page = setup.matchRecordPage(id, revision, limit);
-				else if (publisher.usesLiveTranscript(connection)) {
-					var reader = principal;
-					boolean participant = player;
-					page = setup.authorizedTranscriptPage(id, revision, limit, () -> {
-						if (!participant) spectatorTranscript(connection, reader, id);
-						else if (playerRole(connection, reader, id) == null) throw new MatchService.Failure("NOT_FOUND");
-					});
-				} else page = setup.transcriptPage(id, revision, limit);
+				HistoryQuery.Kind kind = seek ? HistoryQuery.Kind.SEEK : compact ? HistoryQuery.Kind.RECORDS
+					: publisher.usesLiveTranscript(connection) ? HistoryQuery.Kind.LIVE_TRANSCRIPT : HistoryQuery.Kind.TRANSCRIPT;
+				var query = new HistoryQuery(requestId, id, kind, revision, limit);
+				JsonObject page = requests.history(principal, query, denial(connection));
 				send(connection, new JsonObject().add("type", type.wireName()).add("requestId", requestId)
 					.add("code", "ACCEPTED").add("matchId", id).add("page", page));
 				return;
@@ -491,27 +481,12 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				if ("send".equals(operation) && !duplicate) publisher.publishChat(id, connection, page);
 				return;
 			}
-			String authorizationMatchId = switch (type) {
-				case SETUP -> setupMatchId;
-				case MATCH_RESULT, COMPUTER -> request.getString("matchId", null);
-				case PREPARED_MATCH -> switch (request.getString("operation", "")) {
-					case "activate", "load", "release" -> request.getString("matchId", null);
-					default -> null;
-				};
-				default -> null;
-			};
-			principal = requirePlayerScope(connection, principal, authorizationMatchId);
-			request.set("version", 1); // Internal R2 contract remains version 1.
 			JsonObject response;
 			Double soakSpeed = null;
-			if (type == BrowserV2RequestType.COMPUTER) {
-				handleComputer(connection, principal, request);
-				return;
-			} else if (type == BrowserV2RequestType.SETUP) {
+			if (type == BrowserV2RequestType.SETUP) {
+				principal = requirePlayerScope(connection, principal, setupMatchId);
 				String id = request.get("matchId").asString();
-				String role = playerRole(connection, principal, id);
-				if (!publisher.usesCoachChanges(connection)) throw new MatchService.Failure("RELOAD_REQUIRED");
-				SetupApplication.HandleOutcome outcome = setup.handlePlayerWithOutcome(role, request, principal.accountId());
+				var outcome = requests.play(principal, commands.play(request), publisher.usesCoachChanges(connection), denial(connection));
 				response = outcome.response();
 				timing.soakPosition(response);
 				if ("ACCEPTED".equals(response.getString("code", ""))) {
@@ -548,41 +523,60 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				}
 				return;
 			} else if (type == BrowserV2RequestType.MATCH_RESULT) {
-				// This endpoint only reads results and replays. Concessions commit through setup.
-				String role = playerRole(connection, principal, request.get("matchId").asString());
-				response = new MatchResultJson().handle(matches, setup, role, request);
-			}
-			else if (type == BrowserV2RequestType.PREPARED_MATCH) {
-				String operation = request.getString("operation", "");
-				if ("release".equals(operation)) {
-					fields(request, "version", "type", "operation", "requestId", "matchId");
-					String id = request.get("matchId").asString();
+				principal = requirePlayerScope(connection, principal, request.getString("matchId", null));
+				String id = request.get("matchId").asString();
+				MatchResultJson.Query query;
+				try { query = commands.result(request); }
+				catch (RuntimeException invalid) {
 					playerRole(connection, principal, id);
-					if (preparation.isComputerMatch(id)) throw new MatchService.Failure("RELEASE_NOT_PERMITTED");
-					String opponent = access.opponentAccount(principal, id);
-					boolean disconnected = opponent != null && principals.values().stream().noneMatch(p -> p.accountId().equals(opponent));
-					response = preparation.releaseAbandoned(principal.accountId(), id, requestId, disconnected);
-				} else if ("activate".equals(operation) || "load".equals(operation)) {
-					String role = playerRole(connection, principal, request.get("matchId").asString());
-					if ("activate".equals(operation) && request.get("soakSpeed") != null) {
+					send(connection, commands.resultReply(new MatchResultJson.Result(requestId, "INVALID_REQUEST", JsonValue.NULL, null)));
+					return;
+				}
+				response = commands.resultReply(requests.result(principal, query, denial(connection)));
+			} else if (type == BrowserV2RequestType.PREPARED_MATCH) {
+				String operation = request.getString("operation", "");
+				boolean member = "activate".equals(operation) || "load".equals(operation);
+				boolean soak = "activate".equals(operation) && request.get("soakSpeed") != null;
+				PreparationCommand command;
+				try {
+					if (soak) {
 						if (!diagnosticsAllowed) throw new IllegalArgumentException();
 						soakSpeed = request.get("soakSpeed").asDouble();
 						if (soakSpeed != 0 && !new PresentationBudget().validSpeed(soakSpeed)) throw new IllegalArgumentException();
 						request.remove("soakSpeed");
 					}
-					response = "activate".equals(operation) ? setup.activate(role, request.toString())
-						: new MatchJson().handle(matches, role, request.toString());
-				} else response = preparation.handle(principal.accountId(), request);
-			} else if (type == BrowserV2RequestType.SAVED_TEAM) response = teams.handle(principal.accountId(), request.toString());
-			else if (type == BrowserV2RequestType.CATALOG) {
-				if (request.get("rosterId") == null) fields(request, "version", "type", "requestId");
-				else fields(request, "version", "type", "requestId", "rosterId");
-				response = catalog.catalog(requestId, request.get("rosterId") == null ? "human" : request.get("rosterId").asString());
+					command = commands.preparation(request);
+				} catch (RuntimeException invalid) {
+					// A malformed request still refreshes local permissions before returning an operation-specific error.
+					boolean release = "release".equals(operation);
+					String id = member || release ? request.getString("matchId", null) : null;
+					principal = requirePlayerScope(connection, principal, id);
+					if (member) playerRole(connection, principal, request.get("matchId").asString());
+					if (release || soak && request.get("soakSpeed") != null) throw invalid;
+					send(connection, commands.prepared(PreparationResult.rejected(requestId, "INVALID_REQUEST"), !member));
+					return;
+				}
+				var prepared = requests.prepare(principal, command,
+					account -> principals.values().stream().anyMatch(p -> p.accountId().equals(account)), denial(connection));
+				response = commands.prepared(prepared, !member);
+			} else {
+				principal = requirePlayerScope(connection, principal,
+					type == BrowserV2RequestType.COMPUTER ? request.getString("matchId", null) : null);
+				if (type == BrowserV2RequestType.COMPUTER) {
+					handleComputer(connection, principal, request);
+					return;
+				}
+				if (type == BrowserV2RequestType.SAVED_TEAM) response = teams.handle(principal.accountId(), request.set("version", 1).toString());
+				else if (type == BrowserV2RequestType.CATALOG) {
+					if (request.get("rosterId") == null) fields(request, "version", "type", "requestId");
+					else fields(request, "version", "type", "requestId", "rosterId");
+					response = catalog.catalog(requestId, request.get("rosterId") == null ? "human" : request.get("rosterId").asString());
+				}
+				else if (type == BrowserV2RequestType.VALIDATE_TEAM) { fields(request, "version", "type", "requestId", "draft");
+					if (request.get("draft").asObject().getInt("draftVersion", -1) != 2) throw new IllegalArgumentException("Unsupported draft version");
+					response = catalog.evaluate(requestId, request.get("draft").asObject()); }
+				else { fail(connection, requestId, "UNSUPPORTED_MESSAGE"); return; }
 			}
-			else if (type == BrowserV2RequestType.VALIDATE_TEAM) { fields(request, "version", "type", "requestId", "draft");
-				if (request.get("draft").asObject().getInt("draftVersion", -1) != 2) throw new IllegalArgumentException("Unsupported draft version");
-				response = catalog.evaluate(requestId, request.get("draft").asObject()); }
-			else { fail(connection, requestId, "UNSUPPORTED_MESSAGE"); return; }
 			send(connection, response);
 			if (type == BrowserV2RequestType.PREPARED_MATCH && "ACCEPTED".equals(response.getString("code", ""))) {
 				String id = response.get("document").asObject().getString("matchId", null);
@@ -604,6 +598,10 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			fail(connection, requestId, lobbyRead && unavailable instanceof JdbcConnections.NotStarted ? "RATE_LIMITED" : "PERSISTENCE_FAILED");
 		}
 		catch (RuntimeException malformed) { fail(connection, requestId, "MALFORMED_MESSAGE"); }
+	}
+
+	private MatchRequests.Denial denial(BrowserConnection connection) {
+		return (id, audience, code) -> publisher.authorizationDenied(connection, id, audience, code);
 	}
 
 	private AuthenticatedPrincipal requirePlayerScope(BrowserConnection connection, AuthenticatedPrincipal principal,
@@ -683,15 +681,9 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			if (!watch) dispatcher.jobs(activeMatches, null);
 		} else if (type == BrowserV2RequestType.SETUP) {
 			String matchId = request.get("matchId").asString();
-			String role = preparation.computerMembershipRole(matchId);
-			if (role == null) {
-				publisher.authorizationDenied(connection, matchId, V2PublicationAuthorization.Audience.COMPUTER, "NOT_FOUND");
-				throw new MatchService.Failure("NOT_FOUND");
-			}
-			request.set("version", 1);
 			boolean pacing = "load".equals(request.getString("operation", "")) && JsonValue.TRUE.equals(request.get("pacing"));
 			if (pacing) request.remove("pacing");
-			SetupApplication.HandleOutcome outcome = setup.handleComputerWithOutcome(role, request);
+			SetupApplication.HandleOutcome outcome = requests.computer(commands.play(request), denial(connection));
 			JsonObject response = outcome.response();
 			boolean supportsProbes = publisher.supportsComputerProbes(connection, matchId)
 				|| "load".equals(request.getString("operation", "")) && request.get("seenGeneration") != null;
