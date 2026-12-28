@@ -41,7 +41,7 @@ class RerollChoiceProgressTest {
 	}
 
 	private void assertSuccessfulReroll(boolean preferences, boolean restore) throws Exception {
-		SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(2);
+		MatchTurnFixture fixture = new MatchTurnFixture(2);
 		fixture.advanceToTurn();
 		Field field = SetupSession.class.getDeclaredField("state");
 		field.setAccessible(true);

@@ -312,7 +312,7 @@ class RoundupActionFlowTest {
     }
 
     private final class Scenario {
-        final SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
+        final MatchTurnFixture fixture = new MatchTurnFixture(0, true);
         final GameState state;
         final Game game;
         final String role;

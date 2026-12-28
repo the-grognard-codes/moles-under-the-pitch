@@ -87,7 +87,7 @@ class SkillMarkerProjectionTest {
     }
 
     @Test void compactRecoveryRebuildsLiveMarkerFactsWhenTheRecordedBaselineOmitsThem() {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject before = fixture.session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
         CompactSessionFixture restored = fixture.session.restart();
         assertEquals(before.get("players"), restored.reply("after", "ACCEPTED", false, "home").get("state").asObject().get("players"));

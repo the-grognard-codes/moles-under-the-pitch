@@ -136,7 +136,7 @@ class OperatingEnvelopeTest {
 			var store = new CompactMatchStore(connections::open, () -> CompactMatchStore.RESERVATION_BYTES);
 			JdbcMatchRepository documents = new JdbcMatchRepository(connections::open);
 			JdbcMatchMembershipRepository membership = new JdbcMatchMembershipRepository(connections);
-			SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
+			MatchTurnFixture fixture = new MatchTurnFixture(0, true);
 			var seed = new JdbcMatchTestSeed();
 			var seedDigests = new JsonArray();
 			if (!compact) report.add("seedDigests", seedDigests);

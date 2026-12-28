@@ -197,7 +197,7 @@ class OptionalReactionSkillUseTest {
 	}
 
 	private static final class Fixture {
-		final SetupSessionMovementTest.Fixture base = new SetupSessionMovementTest.Fixture();
+		final MatchTurnFixture base = new MatchTurnFixture();
 		final CompactSessionFixture session = base.session;
 		final GameState state;
 		final Game game;

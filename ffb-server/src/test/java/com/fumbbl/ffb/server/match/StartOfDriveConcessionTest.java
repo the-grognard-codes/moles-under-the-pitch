@@ -16,12 +16,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StartOfDriveConcessionTest {
     @Test void priorityCoachCanConcedeEveryStartOfDriveDecisionWithNativeReplayAndRecovery() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
+        MatchTurnFixture fixture = new MatchTurnFixture(0, true);
         nativeState(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
         JsonObject view = fixture.session.spectatorView();
         Set<String> phases = new LinkedHashSet<>();
         for (int index = 0; index < 30; index++) {
-            view = SetupSessionMovementTest.Fixture.actingView(fixture.session, view);
+            view = MatchTurnFixture.actingView(fixture.session, view);
             phases.add(view.getString("phase", null));
             CompactSessionFixture restored = fixture.session.restart();
             String role = view.getString("actor", null);

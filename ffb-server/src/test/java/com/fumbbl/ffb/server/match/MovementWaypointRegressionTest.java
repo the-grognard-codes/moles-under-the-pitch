@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MovementWaypointRegressionTest {
     @Test void plannedDetourRecalculatesRangeWithoutChangingTheNativePlayer() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         Player<?> player = isolate(game, PlayerState.STANDING);
@@ -41,7 +41,7 @@ class MovementWaypointRegressionTest {
     }
 
     @Test void blitzAppendsAnApproachAfterAllRequestedWaypoints() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         Player<?> player = isolate(game, PlayerState.STANDING);
@@ -59,7 +59,7 @@ class MovementWaypointRegressionTest {
     }
 
     @Test void explicitBlitzAllowsReadOnlyWaypointsBeforeSelectingItsTarget() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         Player<?> player = isolate(game, PlayerState.STANDING);
@@ -85,7 +85,7 @@ class MovementWaypointRegressionTest {
     }
 
     @Test void proneBlitzerDeclaresItsTargetBeforeStandingAndKeepsThePlannedApproach() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         Player<?> player = isolate(game, PlayerState.PRONE);
@@ -105,7 +105,7 @@ class MovementWaypointRegressionTest {
     }
 
     @Test void anotherPlayerCanMoveWhileThePreviousBlitzerWasAwaitingATarget() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         Player<?> player = isolate(game, PlayerState.STANDING);
@@ -127,7 +127,7 @@ class MovementWaypointRegressionTest {
     }
 
     @Test void pronePlayerCanStandInPlaceAndThenFollowARouteBackToTheirSquare() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         Player<?> player = isolate(game, PlayerState.PRONE);
