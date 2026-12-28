@@ -33,7 +33,7 @@ import static org.mockito.Mockito.when;
 class CompactResidentAdmissionTest {
     private static final long MIB = 1024 * 1024;
     private final CompactApplicationFixture storage = new CompactApplicationFixture();
-    private final SetupSessionMovementTest.Fixture base = new SetupSessionMovementTest.Fixture();
+    private final MatchTurnFixture base = new MatchTurnFixture();
     private final MatchService matches = mock(MatchService.class);
     private final Clock clock = mock(Clock.class);
     private long now = 1_000_000;
@@ -332,7 +332,7 @@ class CompactResidentAdmissionTest {
     }
 
     private String reaction() throws Exception {
-        var fixture = new SetupSessionMovementTest.Fixture(0, true, null, nextId());
+        var fixture = new MatchTurnFixture(0, true, null, nextId());
         ReactiveDecisionFixture.pendingStandFirm(fixture);
         assertFalse(fixture.session.expireReactiveDecision(now));
         fixture.session.startSaveResumeRetention(now);
@@ -343,7 +343,7 @@ class CompactResidentAdmissionTest {
     }
 
     private String clockCheck() throws Exception {
-        var fixture = new SetupSessionMovementTest.Fixture(0, false, "home", nextId());
+        var fixture = new MatchTurnFixture(0, false, "home", nextId());
         assertFalse(fixture.session.hasPendingReactiveDecision());
         assertTrue(fixture.session.engine().needsHumanDecisionClockUpdate());
         register(fixture.document, fixture.session, 5);

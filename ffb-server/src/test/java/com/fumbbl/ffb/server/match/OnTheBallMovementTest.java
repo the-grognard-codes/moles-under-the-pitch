@@ -55,7 +55,7 @@ class OnTheBallMovementTest {
                 scenario.state.getDiceRoller().setRecoveryRoll(sides -> dodgeTarget);
                 JsonObject paused = scenario.fixture.session.apply(scenario.role, scenario.fixture.request("movement", "dodge-route", accepted)
                     .add("playerId", scenario.attacker.getId()).add("kind", "move").add("waypoints", points)).get("state").asObject();
-                paused = SetupSessionMovementTest.Fixture.actingView(scenario.fixture.session, paused);
+                paused = MatchTurnFixture.actingView(scenario.fixture.session, paused);
                 assertNotNull(Roundup5NativeActionsTest.action(paused, "reactiveSkill"), paused.toString());
                 assertFalse(JsonObject.readFrom(scenario.fixture.session.snapshot()).get("pendingRoute").isNull());
                 JsonObject artifact = JsonObject.readFrom(scenario.fixture.session.snapshot());
@@ -109,7 +109,7 @@ class OnTheBallMovementTest {
                 assertThrows(IllegalArgumentException.class, () -> scenario.fixture.session.restore(artifact.toString()));
             }
             CompactSessionFixture recovered = scenario.fixture.session.restart();
-            paused = SetupSessionMovementTest.Fixture.actingView(scenario.fixture.session, paused);
+            paused = MatchTurnFixture.actingView(scenario.fixture.session, paused);
             JsonObject answer = byId(paused, "reaction-decline");
             JsonObject request = scenario.fixture.request("action", "holder-decline", paused).add("actionId", answer.get("id"));
             scenario.state.getDiceRoller().setRecoveryRoll(sides -> success ? 6 : 1);
@@ -145,7 +145,7 @@ class OnTheBallMovementTest {
                 assertThrows(IllegalArgumentException.class, () -> scenario.fixture.session.restore(artifact.toString()));
             }
             CompactSessionFixture recovered = scenario.fixture.session.restart();
-            paused = SetupSessionMovementTest.Fixture.actingView(scenario.fixture.session, paused);
+            paused = MatchTurnFixture.actingView(scenario.fixture.session, paused);
             JsonObject answer = byId(paused, "reaction-player:" + holder.getId());
             JsonObject request = scenario.fixture.request("action", "holder-use", paused).add("actionId", answer.get("id"));
             AtomicInteger originalRolls = new AtomicInteger(), restoredRolls = new AtomicInteger();

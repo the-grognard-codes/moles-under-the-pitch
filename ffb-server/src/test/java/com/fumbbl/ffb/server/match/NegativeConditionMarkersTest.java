@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NegativeConditionMarkersTest {
     @Test void activationClearsDistractedAndEyeGougedMarkersButRetainsActiveEnhancements() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         String role = ready.getString("actor", null);
         Game game = nativeState(fixture.session).getGame();
@@ -55,7 +55,7 @@ class NegativeConditionMarkersTest {
     }
 
     @Test void newDriveRemovesDodgySnackButRetainsGameLongGreasyCleats() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         String role = ready.getString("actor", null);
         Game game = nativeState(fixture.session).getGame();
@@ -76,7 +76,7 @@ class NegativeConditionMarkersTest {
     }
 
     @Test void allConditionsProjectTogetherForBothCoachesAndSpectatorsWithoutReplacingPosture() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         fixture.advanceToTurn();
         Game game = nativeState(fixture.session).getGame();
         Player<?> player = game.getActingTeam().getPlayers()[0];
@@ -109,7 +109,7 @@ class NegativeConditionMarkersTest {
     }
 
     @Test void chompProjectionRemainsUntilTheLastChomperReleasesThePlayer() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         fixture.advanceToTurn();
         Game game = nativeState(fixture.session).getGame();
         Player<?> victim = game.getActingTeam().getPlayers()[0];
@@ -128,7 +128,7 @@ class NegativeConditionMarkersTest {
     }
 
     @Test void activeEffectsSurviveAcceptedTurnChangesReplayAndRecoveryIncludingOffPitchPlayers() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         String role = ready.getString("actor", null);
         Game game = nativeState(fixture.session).getGame();
@@ -166,7 +166,7 @@ class NegativeConditionMarkersTest {
     }
 
     @Test void compactRecoveryUsesNativeStateWhenTheRecordedBaselineOmitsConditions() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         fixture.advanceToTurn();
         Game game = nativeState(fixture.session).getGame();
         Player<?> affectedPlayer = game.getActingTeam().getPlayers()[0];
@@ -185,7 +185,7 @@ class NegativeConditionMarkersTest {
     }
 
     @Test void compactReplayBaselineAcceptsOptionalConditions() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         String role = ready.getString("actor", null);
         fixture.session.apply(role, fixture.request("concede", "condition-validation", ready));

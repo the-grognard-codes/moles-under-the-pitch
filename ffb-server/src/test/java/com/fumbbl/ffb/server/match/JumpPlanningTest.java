@@ -176,7 +176,7 @@ class JumpPlanningTest {
 	private JsonObject point(int x, int y) { return new JsonObject().add("x", x).add("y", y); }
 
 	private final class Fixture {
-		final SetupSessionMovementTest.Fixture base = new SetupSessionMovementTest.Fixture(1);
+		final MatchTurnFixture base = new MatchTurnFixture(1);
 		final CompactSessionFixture session = base.session;
 		final Game game;
 		final String role;

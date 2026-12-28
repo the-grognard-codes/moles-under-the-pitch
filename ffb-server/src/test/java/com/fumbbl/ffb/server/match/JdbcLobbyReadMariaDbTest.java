@@ -50,7 +50,7 @@ class JdbcLobbyReadMariaDbTest {
 		JsonArray lanes = new JsonArray();
 		try (JdbcRequestConnections connections = new JdbcRequestConnections(url, ContractDatabase.user(), password)) {
 			JdbcMatchRepository prepared = new JdbcMatchRepository(() -> { opens.incrementAndGet(); return connections.open(); });
-			SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
+			MatchTurnFixture fixture = new MatchTurnFixture(0, true);
 			List<String> ids = new ArrayList<>();
 			var store = new CompactMatchStore(() -> { opens.incrementAndGet(); return connections.open(); },
 				() -> CompactMatchStore.RESERVATION_BYTES);
