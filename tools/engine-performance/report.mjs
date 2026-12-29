@@ -13,6 +13,9 @@ const series = values => values.map(number).join(' / ');
 
 export function markdown({ pr, plan, host, results, verdict, started, error, harnesses, runner }) {
   const lines = ['# Desktop comparison for PR #' + pr + ' · ' + verdict, '', started, ''];
+  lines.push('**WSL2 relative results are advisory under ADR 0015.** The exit code reports the historical screen. ' +
+    'Absolute budgets still apply. A base-only miss does not establish a candidate regression.', '',
+    'This runner groups three base controls before the candidate. Alternating runs and final merge rules follow in #878.', '');
   if (error) lines.push('**Blocked** ' + error, '');
   if (plan) {
     lines.push('Profile **' + plan.profile + '** covers ' + plan.workloads.join(', ') + '.', '',
@@ -39,7 +42,17 @@ export function markdown({ pr, plan, host, results, verdict, started, error, har
     if (!result) continue;
     if (result.error) lines.push(result.error, '');
     if (result.warnings?.length) lines.push('Warnings included ' + result.warnings.join(', ') + '.', '');
-    for (const reason of [...(result.failures ?? []), ...(result.uncertain ?? [])]) lines.push('- ' + reason);
+    for (const reason of result.advisory ?? []) lines.push('- **Advisory (WSL2)** ' + reason);
+    for (const { budget, base, candidate, baseTrials, candidateTrials } of result.budgetMisses ?? []) {
+      const label = !candidate ? 'Base only' : !base ? 'Candidate only' : 'Base and candidate';
+      lines.push(`- **${label}** ${budget} (base ${base}/${baseTrials}, candidate ${candidate}/${candidateTrials})`);
+    }
+    if (result.budgetMisses?.some(miss => miss.base && miss.candidate)) {
+      lines.push('', 'For shared intermittent latency misses, verify no higher frequency or severity under a rule set in advance. ' +
+        'An exception requires a tracking issue with rate and owner, and maintainer acceptance on the PR with evidence. ' +
+        'Insufficient runs are inconclusive. No exception applies to wrong outcomes, failed recovery or the 2,000 ms failure ceiling.', '');
+    }
+    for (const reason of result.uncertain ?? []) lines.push('- ' + reason);
     if (name === 'teams') {
       lines.push('', 'Synthetic storage excludes JDBC and network latency.');
       if (!result.rows) lines.push('**Provisional limits require maintainer approval.**');

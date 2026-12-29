@@ -3,20 +3,26 @@
 [Issue #865](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/865) · [Requirements](engine-performance-runner.md) · [ADR 0015](../adr/0015-engine-separation.md#measuring-a-slice) · [Per-slice rules](game-engine-review-adr.md#checks-for-each-production-slice)
 
 Run from the **trusted runner checkout** on the reference desktop. Leave the application checkout alone.
-Use PowerShell at the repository root. Run each command after the preceding one finishes.
+Use PowerShell at the repository root. Supply an **open** PR from this repository.
+The example uses #874. Substitute the current number if it has closed.
+The original #862 and #863 runs are [archived below](#reference-desktop-results).
 
 ```powershell
-.\tools\engine-performance.ps1 -PR 862
-.\tools\engine-performance.ps1 -PR 863
+.\tools\engine-performance.ps1 -PR 874
 ```
 
 To inspect scope and exact revisions from another machine without building or running PR code,
 use `-PlanOnly` with Windows Node 26. The plan alone cannot approve a change.
 
 ```powershell
-.\tools\engine-performance.ps1 -PR 862 -PlanOnly
-.\tools\engine-performance.ps1 -PR 863 -Profile Full -PlanOnly
+.\tools\engine-performance.ps1 -PR 874 -Profile Full -PlanOnly
 ```
+
+**This runner measures only the historical WSL2 environment.**
+Under [ADR 0015](../adr/0015-engine-separation.md#baselines-and-run-conditions),
+WSL2 relative results are advisory pending an approved native Ubuntu baseline.
+Do not apply the WSL2 limits on native Linux. [#878](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/878)
+covers the new host, alternating runs, team limits and final verdict rules.
 
 ## Setup and evidence
 
@@ -57,7 +63,7 @@ use `-PlanOnly` with Windows Node 26. The plan alone cannot approve a change.
 
 | Profile | Workloads |
 | --- | --- |
-| Auto | Teams for #862, Worker for #863, Full for other PRs |
+| Auto | Full for current PRs. Historically Teams for #862 and Worker for #863. |
 | Teams | Worker assertions, recorded replay, storage, cold restore and saved-team probes |
 | Worker | Worker assertions, recorded replay, storage, cold restore and the training matrix |
 | Full | All six workloads |
@@ -67,11 +73,25 @@ Only the named operations contribute to a profile verdict. Use Full if a change 
 these boundaries. A partial diagnostic cannot clear a broader PR. Live sign-in, general
 compatibility tests, CI, review, cloud measurements and the sustained soak remain separate.
 
-| Exit | Verdict | Action |
+The exit code describes the historical diagnostic. Apply ADR 0015 separately to
+the merge decision. These runs group three base controls before the candidate
+and use a fresh pair on warning. They do not implement the new alternating schedule.
+
+| Exit | Screen result | Action |
 | --- | --- | --- |
-| 0 | PASS | Verify the recorded head, scope and controls before attaching evidence. |
-| 1 | FAIL | Hold affected changes. Investigate the named repeatable regression, drift or budget failure. |
-| 2 | INCONCLUSIVE | Correct missing evidence or host conditions and run again. No merge clearance. |
+| 0 | PASS | Check the head, scope, controls and independent budgets before relying on the evidence. |
+| 1 | FAIL | Investigate the repeated warning. WSL2 relative failures are advisory. Check absolute misses separately for the base and candidate. |
+| 2 | INCONCLUSIVE | Inspect the gap, including missing qualification, noise or an unsupported host. Do not infer clearance. |
+
+See `advisory` and `budgetMisses` in each assessed workload in `result.json`.
+A base-only miss does not establish a candidate regression. For a shared intermittent
+latency miss, [ADR 0015](../adr/0015-engine-separation.md#measuring-a-slice)
+requires evidence that the candidate misses no more often and by no more than the
+unchanged base under the same conditions and a rule fixed in advance. Too few
+observations are inconclusive. A larger or more frequent miss holds the change.
+An exception needs an open issue with the observed rate and owner, plus maintainer
+acceptance on the PR linked to the evidence. Wrong outcomes, failed recovery and
+breaches of the 2,000 ms failure ceiling always hold the change.
 
 **Teams and Full cannot return PASS while the team limits await maintainer
 approval.** A confirmed regression still returns FAIL. The runner has no
@@ -95,8 +115,12 @@ Historical #793 thresholds are specific to their original build.
    CRLF. See `harnesses` in `result.json` for both SHA-256 values and changed
    paths. Changes to training, storage or restore harnesses block that workload
    with INCONCLUSIVE. Other workloads still run. Storage and restore
-   also pin the controller, analyzers and Java setup including
-   `OperatingEnvelopeTest.java` to the accepted reference. Missing files block
+   require the same reviewed harness on the controller, base and head.
+   The [pins](../../tools/engine-performance/storage.mjs) include the analyzers,
+   `OperatingEnvelopeTest.java` and its seed fixture. Stage 0 uses the nested
+   `SetupSessionMovementTest.Fixture`. #877 extracted the same constructor
+   into `MatchTurnFixture.java` at `4bdb18e40`. Use a runner checkout with the
+   matching harness. The accepted timing limits are unchanged. Missing files block
    the affected workload. **Inspect changed worker test files in the report**
    because PRs can add deadline cases. The plan records `deadlineCasesRequired`
    and the candidate must also retain deadline coverage found on the base.
@@ -113,7 +137,11 @@ Historical #793 thresholds are specific to their original build.
    two seed-42 games under each worker/JVM/recycle configuration, including
    startup and checking decision hashes, scores and other outcomes.
 3. The [team probe](../../tools/engine-performance/fixtures/teams/README.md)
-   measures the application and codecs with in-memory storage. No historical
+   compiles against the reference, base and head before measurements begin.
+   Check `build/<side>/teams-compile.log` for incompatibilities. Preparation and
+   joining go through the V2 browser adapter with in-memory storage, including
+   request decoding, freezing and response encoding on both service APIs.
+   Compare only runs using this same probe boundary. No historical
    team-specific timings were published. It builds the pinned reference and
    derives **provisional** limits from three trials. Round the maximum plus
    the range up to 0.001 ms for both the pinned controls and the merge base.
@@ -141,7 +169,7 @@ Historical #793 thresholds are specific to their original build.
    recipients, playback, growth and resource limits. Cold restore uses two
    separate matches and requires at least 100 qualifying active restores per half.
 5. A warning triggers a fresh base and candidate pair for the affected workload.
-   A repeatable candidate slowdown with a clean control holds the slice.
+   Investigate a repeatable candidate slowdown with a clean control as an advisory WSL2 result.
    Repeated historical warnings on the base are reported as drift. A fresh
    control that also misses the base comparison makes attribution inconclusive.
    Independent [worker](../adr/0006-single-engine-worker.md#aggregate-budget)
@@ -158,10 +186,10 @@ node --test tools/engine-performance/*.test.mjs tools/diagnostics/storage-gate/r
 
 The original 2026-12-22 run passed 48 tests under WSL, including local Git isolation,
 a changed PR head, both threshold directions, incomplete samples, noisy repeats,
-cumulative drift and independent tail budgets. The Windows entry point selected
-the following live plans against clean merge base `7ef06d0f6`.
+cumulative drift and independent tail budgets. The Windows entry point originally selected
+the following plans against clean merge base `7ef06d0f6`.
 
-| Acceptance case | Head inspected | Evidence so far |
+| Acceptance case | Head inspected | Initial functional checks |
 | --- | --- | --- |
 | [#862](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/862) | `3c9a80ee1` | Seven team-operation medians, unchanged behavior under an injected delay and matching synthetic team observations across the base and changed code. |
 | [#863](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/863) | `64c65bb4f` | Six worker suites, recorded replay and all three training configurations exercised. Stock and cold-restore smoke runs extracted 19 and four measurements respectively. |
@@ -201,7 +229,7 @@ pending approval. A 0.040 candidate repeated at 0.040 with a fresh 0.020 base
 fails. Both delayed controls exceed the screen. The old 0.1 ms rounding would
 have missed both. Historical operations still use tenths.
 
-The Windows plan checks resolved both heads in the acceptance table again.
+Before merge, the Windows plan checks resolved both heads in the acceptance table again.
 Comparing the selected sources at those heads with the merge base, without
 running either PR, found no harness changes for #862. **#863 at `64c65bb4f`
 changes `RecordedMatch.java` and `tools/validation/engine-replay.mjs`.**
@@ -213,12 +241,42 @@ All 27 runner tests passed with Windows Node 26.12.1. The combined command
 passed 49 of 50 tests. The worker denied creation of a directory junction in
 the existing restore-report test on both the PR and its base. The Git fixture
 uses local bundles on Windows and the original directory transport on Linux.
-The worker also denied WSL access and Java path resolution. **The revised
-proportional delay still needs a real JVM run on the reference desktop.**
+The Windows worker also denied WSL access and Java path resolution.
 
-The adapter smoke tests above were separate functional checks. The first
-[desktop run for #862](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/862#issuecomment-7966375091)
-recorded clean-base drift and a transient delivery budget breach. The first
-[run for #863](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/863#issuecomment-7967344156)
-left replay timing inconclusive. Rerun both commands after updating the
-runner and inspect the current head, host and workload evidence.
+### Reference desktop results
+
+The [desktop evidence summary](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/867#issuecomment-7969917349)
+records two serial rounds on the qualified Ryzen 7 5700X under WSL2. Both
+acceptance PRs have since merged. The links preserve the screen results at
+the measured heads. The raw artifacts remain in the operator's local history.
+
+| PR and measured head | Original runner `fed4f14f6` | Revised runner `159bef6f8` |
+| --- | --- | --- |
+| #862 `3c9a80ee1` | [FAIL](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/862#issuecomment-7966375091) with base drift and a transient delivery miss | [FAIL](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/862#issuecomment-7968785714) with repeated activation and early ordinary worker warnings |
+| #863 `64c65bb4f` | [PASS audited as INCONCLUSIVE](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/863#issuecomment-7967344156) because the replay harness differed | [FAIL](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/863#issuecomment-7969840637) with repeated delivery misses and drift on the clean base |
+
+Both revised candidates met the measured absolute budgets. The #863 rerun used
+identical trusted replay inputs on both sides and repeats. Different warnings
+on the initial candidate and repeat left replay timing inconclusive.
+
+**Team qualification remains incomplete.** In the revised #862 desktop run,
+both validation holdouts exceeded 0.048 ms. The two proportional catalog
+slowdowns measured 0.048320 and 0.051175 ms, both below the 0.069 ms screen.
+The runner withheld the team verdict. The catalog operation still lacks the
+slowdown detection required by the fourth acceptance criterion. The measurements
+do not approve team limits or recalibrate any historical threshold.
+
+### Follow-up verification
+
+The combined command passed all 52 tests on Linux with Node 26.13.1.
+The `local-review-tools` job now runs all 29 runner tests, including the fixture
+pins, advisory labels, budget attribution and compilation order. All 15 tests
+in `runner.test.mjs` and `storage.test.mjs` also passed with the #877 harness
+sources. The seed constructors match after the class rename and indentation
+change. A change to the seed fixture invalidated both workloads.
+
+A Java 21 smoke check exercised all seven operations with and without delay on
+the original JSON service and a synthetic service with the reported typed
+signature. All four runs produced the same behavior fingerprint. **The exact
+#874 head and a qualified desktop run of this new probe remain unverified.**
+These functional checks supply no timing evidence.

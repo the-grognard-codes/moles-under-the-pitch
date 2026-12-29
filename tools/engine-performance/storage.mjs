@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { cp, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -7,12 +8,19 @@ const matchTests = 'ffb-server/src/test/java/com/fumbbl/ffb/server/match/';
 const runtime = { java: /^21\.0\.11\+10(?:-LTS)?$/, database: /^11\.8\.9(?:-|$)/, chromium: '151.0.7922.34' };
 const timingPrefix = 'FFB_BROWSER_TIMING ';
 const halves = ['early', 'late'];
-// Stock workload, inputs and analyzers at #822's cee783ca1. A change in both
-// the controller and target checkouts must not silently change the reference.
-export const stockFingerprints = {
-  storage: 'storage:d670b073f7b3379a54f4cdf5a251cfad04ad3873b8c06cb6e5524bb99e242790',
-  restore: 'restore:393e15311d5d76b5eaf852d66a7ac2511188ebeb7df333937428d78e856fdbbb',
-};
+// Each reviewed set includes the Java fixture that seeds the measured matches.
+export const stockFingerprints = [
+  {
+    revision: 'cee783ca1', // #822 Stage 0 with the nested SetupSessionMovementTest.Fixture.
+    storage: 'storage:7acbc971db7498044ba7acae3951a1b884bb1c4ed19259e9e86c1508615d42ee',
+    restore: 'restore:a886f53f5bf043453750c908111859c99d77148fdf933a7a2f56948d96e8775f',
+  },
+  {
+    revision: '4bdb18e40', // #877 extracted MatchTurnFixture with the same constructor and seed documents.
+    storage: 'storage:4be4b8625f2e45a104133d9dd62584f563548113c2c85db37290640af520fc8f',
+    restore: 'restore:b26c43986e97bdcf719ecd00f23f042f69031fb6da0732b34e80edcc8e4dfdc0',
+  },
+];
 const heapBytes = 768 * 1024 ** 2;
 const workerInvestigationMs = 250;
 
@@ -78,18 +86,20 @@ function inspectWorkerTail(result, label, rows) {
   if (times.length) result.investigate.push(label + ' above ' + workerInvestigationMs + ' ms');
 }
 
-export function storageFiles(mode) {
+export function storageFiles(mode, cwd = join(import.meta.dirname, '../..')) {
   if (mode !== 'storage' && mode !== 'restore') throw new Error('Unknown storage gate mode: ' + mode);
   const analyzer = mode === 'storage' ? 'report.mjs' : 'restore-report.mjs';
   const paths = [matchTests + 'StorageAcceptanceWorkload.java', matchTests + 'OperatingEnvelopeTest.java',
     gate + '/run.sh', gate + '/compose.yaml', gate + '/' + analyzer, 'tools/diagnostics/history-analysis.mjs'];
   if (mode === 'storage') paths.push('browser-client/test/storage-gate-playback.mjs');
+  const extracted = matchTests + 'MatchTurnFixture.java';
+  paths.push(existsSync(join(cwd, extracted)) ? extracted : matchTests + 'SetupSessionMovementTest.java');
   return paths;
 }
 
 export async function storageFingerprint(cwd, mode) {
   const hash = createHash('sha256').update(mode);
-  for (const path of storageFiles(mode)) {
+  for (const path of storageFiles(mode, cwd)) {
     const raw = (await readFile(join(cwd, path), 'utf8')).replaceAll('\r\n', '\n');
     hash.update(path + ':' + Buffer.byteLength(raw) + ':' + raw);
   }

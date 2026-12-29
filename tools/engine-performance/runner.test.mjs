@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -61,6 +60,18 @@ test('changed measurements block only affected workloads and changed worker suit
     await copyFile(join(repo, path), join(root, path));
   }
   const edit = file => writeFile(join(root, [...paths].find(path => path.endsWith('/' + file))), 'changed');
+  const seed = [...paths].find(path => /\/(MatchTurnFixture|SetupSessionMovementTest)\.java$/.test(path));
+  assert.ok(seed, 'Storage and restore must hash the active match seed fixture');
+  await writeFile(join(root, seed), 'changed');
+  for (const other of [repo, root]) {
+    const altered = { plan, results: {} };
+    await checkHarnesses(altered, other, root);
+    for (const name of ['storage', 'restore']) {
+      assert.equal(altered.results[name].verdict, 'INCONCLUSIVE');
+      if (other === repo) assert.deepEqual(altered.harnesses[name].changed, [seed]);
+    }
+  }
+  await copyFile(join(repo, seed), join(root, seed));
   for (const file of ['RecordedMatch.java', 'engine-replay.mjs']) await edit(file);
   const matched = { plan, results: {} };
   await checkHarnesses(matched, repo, root);
@@ -132,33 +143,34 @@ test('team reports preserve proportional controls and require approval even when
 test('local Git snapshots isolate exact clean revisions, preserve a dirty source and reuse public objects', async t => {
   const root = await temporary(t);
   const origin = join(root, 'origin');
-  const git = (...args) => execFileSync('git', ['-C', origin, ...args], { encoding: 'utf8' }).trim();
-  execFileSync('git', ['init', '-q', origin]);
+  // The fixture must not inherit the caller's Git directory, work tree or index.
+  const run = commandRunner(root);
+  const git = (...args) => run('git', args, { cwd: origin });
+  await run('git', ['init', '-q', origin], { cwd: root });
   const revisions = [];
   for (const value of ['reference', 'base', 'head']) {
     await writeFile(join(origin, 'file'), value);
-    git('add', 'file');
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', value);
-    revisions.push(git('rev-parse', 'HEAD'));
+    await git('add', 'file');
+    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', value);
+    revisions.push((await git('rev-parse', 'HEAD')).trim());
   }
   await writeFile(join(origin, 'file'), 'unrelated');
-  const run = commandRunner(root);
   const cache = join(root, 'cache');
   // Git for Windows uses an MSYS shell for local directory transports. Bundles
   // exercise native Git in restricted Windows jobs. Linux uses the desktop path.
-  function transport(directory) {
+  async function transport(directory) {
     if (process.platform !== 'win32') return directory;
     const file = directory + '.bundle';
-    execFileSync('git', ['-C', directory, 'bundle', 'create', file, '--all']);
+    await run('git', ['bundle', 'create', file, '--all'], { cwd: directory });
     return file;
   }
   if (process.platform === 'win32') {
-    for (const revision of revisions) git('branch', 'source-' + revision, revision);
+    for (const revision of revisions) await git('branch', 'source-' + revision, revision);
   }
-  const remote = transport(origin);
+  const remote = await transport(origin);
   await fetchRevisions(cache, revisions.slice(0, 2), run, remote);
   await fetchRevisions(cache, revisions, run, remote);
-  const snapshots = transport(cache);
+  const snapshots = await transport(cache);
   for (const [index, revision] of revisions.entries()) {
     const cwd = join(root, 'isolated ' + index);
     await checkout(cwd, revision, run, snapshots);

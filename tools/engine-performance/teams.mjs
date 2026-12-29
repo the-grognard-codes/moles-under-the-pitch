@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,20 +39,40 @@ export function readTeamMeasurement(stdout, slowdown = false) {
   return { values, fingerprint, result };
 }
 
-export async function captureTeams({ cwd, dir, run, slowdown = false }) {
+function jdk(name) {
+  const command = process.platform === 'win32' ? name + '.exe' : name;
+  return process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', command) : command;
+}
+
+async function teamClasspath(cwd, classes) {
   const dependencies = (await readFile(join(cwd, 'ffb-server/target/comparison-dependencies.txt'), 'utf8')).trim();
   assert.ok(dependencies, 'Missing dependencies for the compiled server');
-  const classes = join(dir, 'team-classes');
-  await mkdir(classes, { recursive: true });
   const moduleClasses = ['ffb-server', 'ffb-common', 'ffb-match-worker']
     .map(module => join(cwd, module, 'target/classes'));
-  const classpath = [classes, ...moduleClasses, dependencies].join(delimiter);
-  const jdk = name => {
-    const command = process.platform === 'win32' ? name + '.exe' : name;
-    return process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', command) : command;
-  };
-  await run(jdk('javac'), ['--release', '21', '-cp', classpath, '-d', classes,
+  return [classes, ...moduleClasses, dependencies].join(delimiter);
+}
+
+async function compileTeamProbe({ cwd, dir, run }) {
+  const classes = join(dir, 'team-classes');
+  await mkdir(classes);
+  await run(jdk('javac'), ['--release', '21', '-cp', await teamClasspath(cwd, classes), '-d', classes,
     join(fixtures, 'TeamPerformanceProbe.java')], { cwd, log: join(dir, 'teams-compile.log') });
+}
+
+export async function prepareTeamProbes(checkouts) {
+  for (const checkout of Object.values(checkouts)) await compileTeamProbe(checkout);
+}
+
+export async function captureTeams({ cwd, dir, run, buildDir, slowdown = false }) {
+  const classes = join(dir, 'team-classes');
+  if (buildDir) {
+    // The trial sandbox cannot access the build logs or change subsequent trials' classes.
+    await cp(join(buildDir, 'team-classes'), classes, { recursive: true, force: false, errorOnExist: true });
+  } else {
+    // Standalone smoke checks have only one checkout and no comparison build directory.
+    await compileTeamProbe({ cwd, dir, run });
+  }
+  const classpath = await teamClasspath(cwd, classes);
   const stdout = await run(jdk('java'), ['-Xbatch', '-Xms768m', '-Xmx768m', '-XX:+UseG1GC',
     '-Duser.timezone=UTC', '-Duser.language=en', '-Duser.country=US', '-cp', classpath,
     'com.fumbbl.ffb.server.match.TeamPerformanceProbe', fixtures, String(slowdown)],

@@ -1,12 +1,15 @@
 package com.fumbbl.ffb.server.match;
 
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
+import com.fumbbl.ffb.server.local.BrowserConnection;
 import com.fumbbl.ffb.server.local.BrowserSavedTeamJson;
 import com.fumbbl.ffb.server.local.BrowserTeamJson;
+import com.fumbbl.ffb.server.local.BrowserV2Adapter;
 import com.fumbbl.ffb.server.team.SavedTeamRepository;
 import com.fumbbl.ffb.server.team.SavedTeamService;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
+
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
@@ -22,6 +25,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /** Synthetic application probe. The two in-memory stores never open a database connection. */
@@ -40,6 +44,8 @@ public final class TeamPerformanceProbe {
     private final BrowserTeamJson browser = new BrowserTeamJson(catalog);
     private final V2PreparationService preparation = new V2PreparationService(matches::open, teams, catalog,
         Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+    private final PreparationClient creator;
+    private final PreparationClient opponent;
     private final List<SavedTeamRepository.Record> fixtures;
     private final SavedTeamRepository.Record away;
     private final boolean slowdown;
@@ -54,6 +60,8 @@ public final class TeamPerformanceProbe {
         JsonObject copy = JsonObject.readFrom(fixtures.getLast().json).set("teamId", AWAY_TEAM);
         copy.get("owner").asObject().set("subject", AWAY);
         away = record(copy.toString());
+        creator = new PreparationClient(fixtures.get(1).owner);
+        opponent = new PreparationClient(away.owner);
         for (Operation operation : Operation.values()) nanos.put(operation, new JsonArray());
     }
 
@@ -118,14 +126,16 @@ public final class TeamPerformanceProbe {
             .getInt("rerolls", 0) == 3, "reroll edit was not applied");
 
         JsonObject create = request("preparedMatch", "create").add("teamId", id).add("expectedDocumentVersion", nextVersion);
-        JsonObject prepared = time(Operation.prepare, measured, () -> preparation.handle(owner, create));
+        String createRequest = create.set("version", 2).toString();
+        JsonObject prepared = JsonObject.readFrom(time(Operation.prepare, measured, () -> creator.exchange(createRequest)));
         requireCode(prepared, "ACCEPTED");
         String code = prepared.getString("invitationCode", "");
         require(code.length() == 22, "missing invitation");
         String privatePreparation = matches.document;
         JsonObject join = request("preparedMatch", "join").add("teamId", away.teamId)
             .add("invitationCode", code).add("expectedDocumentVersion", away.documentVersion);
-        JsonObject joined = time(Operation.join, measured, () -> preparation.handle(away.owner, join));
+        String joinRequest = join.set("version", 2).toString();
+        JsonObject joined = JsonObject.readFrom(time(Operation.join, measured, () -> opponent.exchange(joinRequest)));
         requireCode(joined, "ACCEPTED");
         JsonObject preparedDocument = prepared.get("document").asObject(), joinedDocument = joined.get("document").asObject();
         require(preparedDocument.get("home").equals(joinedDocument.get("home")), "joining altered the frozen home team");
@@ -148,9 +158,45 @@ public final class TeamPerformanceProbe {
             && version == member.getInt("sourceDocumentVersion", -1), "unexpected frozen " + role + " selection");
     }
 
-    private JsonObject time(Operation operation, boolean measured, Supplier<JsonObject> action) {
+    // Both service APIs sit behind the same browser contract. Separate clients keep
+    // subscription pushes out of the measurement. Authenticate once before warmup.
+    private final class PreparationClient implements BrowserConnection {
+        private final BrowserV2Adapter adapter;
+        private String reply;
+
+        PreparationClient(String owner) {
+            V2PrincipalDirectory directory = new V2PrincipalDirectory() {
+                @Override public AuthenticatedPrincipal authenticate(VerifiedIdentity identity) {
+                    throw new IllegalStateException("unexpected provider authentication");
+                }
+                @Override public AuthenticatedPrincipal reauthorize(AuthenticatedPrincipal principal) {
+                    return principal;
+                }
+            };
+            var access = new V2MatchAccess(null, directory, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+            adapter = new BrowserV2Adapter(bearer -> new AuthenticatedPrincipal(bearer, Set.of(ApplicationScope.PLAYER),
+                Long.MAX_VALUE), access, null, null, preparation, saved);
+            var auth = new JsonObject().add("version", 2).add("type", "authenticate").add("requestId", "auth")
+                .add("purpose", "preparation").add("bearer", owner);
+            requireCode(JsonObject.readFrom(exchange(auth.toString())), "ACCEPTED");
+        }
+
+        String exchange(String request) {
+            reply = null;
+            adapter.receive(this, request);
+            require(reply != null, "missing preparation reply");
+            return reply;
+        }
+
+        @Override public void send(String message) {
+            require(reply == null, "unexpected extra preparation reply");
+            reply = message;
+        }
+    }
+
+    private <T> T time(Operation operation, boolean measured, Supplier<T> action) {
         long start = System.nanoTime();
-        JsonObject result = action.get();
+        T result = action.get();
         if (measured && slowdown) {
             long delayStart = System.nanoTime();
             long delayNanos = delayStart - start;

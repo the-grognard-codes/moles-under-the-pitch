@@ -97,22 +97,28 @@ export function assess(metrics, base, candidate, repeat, referenceFingerprint) {
       flag(key + ' regression vs base', worse(row.candidate[0], limit), repeat && worse(row.candidate[1], limit));
     }
   }
+  // Retain the historical screen verdict separately from its ADR 0015 interpretation.
+  const advisory = [...failures];
+  const budgetMisses = [];
   for (const [name, group] of [['base', controls], ['candidate', heads]]) {
     for (const cohort of new Set(group.flatMap(s => s.investigate ?? []))) {
       const label = name + ' ' + cohort;
       warnings.push(label);
       if (group.filter(s => s.investigate?.includes(cohort)).length > 1) uncertain.push(label);
     }
-    const breaches = group.flatMap(s => s.breaches ?? []);
-    for (const breach of new Set(breaches)) {
-      const count = group.filter(s => s.breaches?.includes(breach)).length;
-      flag(name + ' budget: ' + breach, count > 0, count > 1, true);
+  }
+  for (const budget of new Set([...controls, ...heads].flatMap(sample => sample.breaches ?? []))) {
+    const count = group => group.filter(sample => sample.breaches?.includes(budget)).length;
+    const misses = { budget, base: count(controls), candidate: count(heads), baseTrials: controls.length, candidateTrials: heads.length };
+    budgetMisses.push(misses);
+    for (const side of ['base', 'candidate']) {
+      flag(side + ' budget: ' + budget, misses[side] > 0, misses[side] > 1, true);
     }
   }
   if (rows.some(row => row.provisional)) uncertain.push('Provisional limits require maintainer approval.');
   const retry = !repeat && warnings.length > 0;
   const verdict = failures.length ? 'FAIL' : retry || uncertain.length ? 'INCONCLUSIVE' : 'PASS';
-  return { verdict, rows, warnings, failures, uncertain, retry };
+  return { verdict, rows, warnings, failures, advisory, budgetMisses, uncertain, retry };
 }
 
 export async function compareWorkload(metrics, collect, collectBase) {

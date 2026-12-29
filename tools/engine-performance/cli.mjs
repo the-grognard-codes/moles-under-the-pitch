@@ -9,7 +9,7 @@ import { commandRunner, inspectHost, prepare, validateHost } from './host.mjs';
 import { saveReport } from './report.mjs';
 import { checkRevision, checkout, fetchRevisions, resolvePlan } from './revisions.mjs';
 import { captureRestore, captureStorage, restoreMetrics, storageMetrics } from './storage.mjs';
-import { captureTeams, teamMetrics } from './teams.mjs';
+import { captureTeams, prepareTeamProbes, teamMetrics } from './teams.mjs';
 import { captureWorker } from './worker.mjs';
 
 const workloads = {
@@ -27,7 +27,7 @@ async function measure(root, plan, checkouts, name, harness) {
     const { cwd, run } = checkouts[side];
     console.log('Measuring', name, side, label);
     await checkRevision(cwd, plan[side], run);
-    const sample = await capture({ cwd, dir, run, revision: plan[side], slowdown,
+    const sample = await capture({ cwd, dir, run, buildDir: checkouts[side].dir, revision: plan[side], slowdown,
       deadlineCasesRequired: deadlines && side === 'head', trustedReplay: name === 'replay' && !!harness?.trusted }, count);
     if (side === 'base' && sample.hasDeadlines) deadlines = true;
     await checkRevision(cwd, plan[side], run);
@@ -67,7 +67,15 @@ export async function execute(plan, root, report) {
       const { cwd, dir, run } = checkouts[side];
       await prepare(cwd, plan[side], dir, storage && side !== 'reference', run);
     }
+    if (pending.includes('teams')) {
+      try {
+        await prepareTeamProbes(checkouts);
+      } catch (error) {
+        report.results.teams = { verdict: 'INCONCLUSIVE', error: error.message };
+      }
+    }
     for (const name of pending) {
+      if (report.results[name]) continue;
       const result = await measure(root, plan, checkouts, name, report.harnesses[name]);
       report.results[name] = result;
       console.log(name, result.verdict, result.error ?? '');

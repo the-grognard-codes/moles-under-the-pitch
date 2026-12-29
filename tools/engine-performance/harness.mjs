@@ -18,8 +18,8 @@ const files = {
     ...['benchmark', 'config', 'diagnostics', 'engine', 'features', 'inference',
       'match', 'records', 'run', 'seed-trace', 'worker'].map(name => 'computer-player/training/' + name + '.mjs')],
   worker: workerFiles,
-  storage: storageFiles('storage'),
-  restore: storageFiles('restore'),
+  storage: storageFiles('storage', trustedRoot),
+  restore: storageFiles('restore', trustedRoot),
   teams: [], // The controller supplies the probe and its fixtures.
 };
 
@@ -61,12 +61,13 @@ export async function checkHarnesses(report, base, head) {
       } else {
         error = 'Harness changed in ' + changed.join(', ');
       }
-    }
-    else if (Object.hasOwn(stockFingerprints, name)) {
-      for (const cwd of [trustedRoot, base, head]) {
-        if (await storageFingerprint(cwd, name) !== stockFingerprints[name]) {
-          error = 'The ' + name + ' harness differs from the pinned reference';
-        }
+    } else if (name === 'storage' || name === 'restore') {
+      const controller = await storageFingerprint(trustedRoot, name);
+      const pin = stockFingerprints.find(entry => entry[name] === controller);
+      if (!pin || await storageFingerprint(base, name) !== controller || await storageFingerprint(head, name) !== controller) {
+        error = 'The ' + name + ' harness must match the controller and a reviewed reference';
+      } else {
+        report.harnesses[name].reference = pin.revision;
       }
     }
     if (error) report.results[name] = { verdict: 'INCONCLUSIVE', error };

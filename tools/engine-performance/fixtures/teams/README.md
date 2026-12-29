@@ -13,9 +13,18 @@ iteration. The edit changes rerolls from two to three, then match creation
 freezes that revision. Joining freezes the opponent's copy of the fixed
 format 4 team. The preparation store checks the submitted SQL parameters
 and saves the real preparation documents in memory. The timing covers
-the application and codecs, including freeze work inside both preparation
-and join. Network transport, database timing and storage contention require
-separate workloads.
+the application and codecs. For both preparation and join, pre-authenticated
+synthetic clients submit V2 requests through `BrowserV2Adapter.receive`.
+The timed call includes decoding, local scope checks, freezing and response
+serialization whether the service takes JSON or a typed command. Request
+construction and client-side reply parsing are outside the timer. Each client
+has a separate adapter to exclude subscriber pushes. Network transport,
+database timing and storage contention require separate workloads.
+
+The controller compiles the trusted probe separately for each revision before
+the first trial and copies only that revision's classes into each trial.
+Compilation logs are under `build/<side>/`. An incompatible API makes the
+team workload inconclusive without spending time on calibration.
 
 Each invocation starts a fresh JVM with synchronous JIT compilation (`-Xbatch`),
 runs 800 warmup iterations, then records

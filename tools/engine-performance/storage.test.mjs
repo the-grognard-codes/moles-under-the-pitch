@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
 
-import { captureRestore, captureStorage, restoreMetrics, stockFingerprints, storageFingerprint, storageMetrics } from './storage.mjs';
+import { captureRestore, captureStorage, restoreMetrics, stockFingerprints, storageFiles, storageFingerprint, storageMetrics } from './storage.mjs';
 
 const revision = 'c'.repeat(40);
 const gate = 'tools/diagnostics/storage-gate';
@@ -16,7 +16,12 @@ const invoke = promisify(execFile);
 const environment = { databaseVersion: '11.8.9-MariaDB-ubu2404', javaVersion: '21.0.11+10-LTS', maxHeapBytes: 805306368 };
 
 test('the trusted controller and both analyzers still match the pinned workloads', async () => {
-  for (const mode of ['storage', 'restore']) assert.equal(await storageFingerprint(repo, mode), stockFingerprints[mode]);
+  for (const mode of ['storage', 'restore']) {
+    const current = await storageFingerprint(repo, mode);
+    assert.ok(stockFingerprints.some(pin => pin[mode] === current), 'Unreviewed ' + current);
+    const fixture = storageFiles(mode, repo).find(path => /\/(MatchTurnFixture|SetupSessionMovementTest)\.java$/.test(path));
+    assert.ok(fixture, 'The match seed fixture must be pinned');
+  }
 });
 
 async function reporter(mode, directory) {
@@ -32,12 +37,7 @@ async function reporter(mode, directory) {
 async function fixture(t, mode, { data, rows, browser, raw = {} }) {
   const cwd = await mkdtemp(join(tmpdir(), 'engine-storage-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  const paths = [
-    'ffb-server/src/test/java/com/fumbbl/ffb/server/match/StorageAcceptanceWorkload.java',
-    'ffb-server/src/test/java/com/fumbbl/ffb/server/match/OperatingEnvelopeTest.java',
-    gate + '/run.sh', gate + '/compose.yaml', gate + '/report.mjs', gate + '/restore-report.mjs',
-    'tools/diagnostics/history-analysis.mjs', 'browser-client/test/storage-gate-playback.mjs',
-  ];
+  const paths = storageFiles(mode, repo);
   for (const path of paths) {
     await mkdir(dirname(join(cwd, path)), { recursive: true });
     await copyFile(join(repo, path), join(cwd, path));

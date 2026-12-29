@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assess, compareWorkload, limitOf, qualify } from './compare.mjs';
+import { markdown } from './report.mjs';
 import { teamMetrics } from './teams.mjs';
 
 const metrics = { step: { baseline: 1.5, unit: 'ms' }, rate: { baseline: 6, unit: 'matches/min', lower: true } };
@@ -29,16 +30,37 @@ test('a single warning is repeated with a fresh base and candidate', async () =>
   assert.ok(failed.failures.includes('step base drift'));
 });
 
-test('reproducible slice regression below desktop limits and cumulative drift both hold', () => {
+test('the historical screen detects both a relative regression and cumulative drift', () => {
   const slower = trial(1.45, 7.7);
   const result = assess(metrics, base, slower, repeat(slower));
   assert.equal(result.verdict, 'FAIL');
   assert.deepEqual(result.failures, ['step regression vs base', 'rate regression vs base']);
+  assert.deepEqual(result.advisory, result.failures);
   const drift = trial(1.6);
   const both = assess(metrics, [drift, drift, drift], drift, repeat(drift, drift));
   assert.ok(both.failures.includes('step base drift'));
   assert.ok(both.failures.includes('step candidate drift'));
   assert.ok(!both.failures.includes('step regression vs base'));
+});
+
+test('WSL2 reports distinguish advisory drift, base-only misses and candidate budgets', () => {
+  const render = result => markdown({ plan: { workloads: ['storage'] }, results: { storage: result }, verdict: result.verdict });
+  const drift = trial(1.6);
+  const both = assess(metrics, [drift, drift, drift], drift, repeat(drift, drift));
+  assert.deepEqual(both.advisory, ['step base drift', 'step candidate drift']);
+  assert.match(render(both), /WSL2 relative results are advisory/);
+  assert.match(render(both), /Advisory.*step candidate drift/);
+  const miss = trial(1.3, 8, ['delivery']);
+  const existing = assess(metrics, [miss, miss, trial()], trial(), repeat(trial()));
+  assert.deepEqual(existing.budgetMisses, [{ budget: 'delivery', base: 2, candidate: 0, baseTrials: 4, candidateTrials: 2 }]);
+  assert.match(render(existing), /Base only.*delivery.*base 2\/4, candidate 0\/2/);
+  const shared = assess(metrics, [miss, trial(), trial()], miss, repeat(miss));
+  assert.match(render(shared), /Base and candidate.*delivery/);
+  assert.match(render(shared), /maintainer acceptance/);
+  const introduced = assess(metrics, base, miss, repeat(miss));
+  assert.match(render(introduced), /Candidate only.*delivery/);
+  assert.deepEqual(introduced.advisory, []);
+  assert.equal(introduced.verdict, 'FAIL');
 });
 
 test('independent absolute breaches cannot be cleared by a fast relative comparison', () => {
