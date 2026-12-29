@@ -37,7 +37,7 @@ class DriveTrackerMatchTest {
     }
 
     private void playCompleteMatch(int die, String kickoffEvent) throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
+        MatchTurnFixture fixture = new MatchTurnFixture(0, true);
         CompactSessionFixture session = fixture.session;
         GameState nativeState = sessionField(session, "state", GameState.class);
         nativeState.getDiceRoller().setRecoveryRoll(sides -> Math.min(sides, die));
@@ -133,8 +133,8 @@ class DriveTrackerMatchTest {
         }
     }
 
-    private JsonObject decision(SetupSessionMovementTest.Fixture fixture, JsonObject live, int revision) {
-		live = SetupSessionMovementTest.Fixture.actingView(fixture.session, live);
+    private JsonObject decision(MatchTurnFixture fixture, JsonObject live, int revision) {
+		live = MatchTurnFixture.actingView(fixture.session, live);
         JsonObject request = fixture.request("action", "tracker-" + revision, live);
         if ("SETUP".equals(live.getString("phase", null))) return request.set("operation", "confirm");
         if (!live.get("prompt").isNull()) {

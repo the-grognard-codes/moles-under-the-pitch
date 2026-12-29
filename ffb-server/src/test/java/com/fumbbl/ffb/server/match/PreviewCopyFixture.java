@@ -11,7 +11,7 @@ import java.lang.reflect.Method;
 import java.util.Random;
 
 final class PreviewCopyFixture {
-    final SetupSessionMovementTest.Fixture match = new SetupSessionMovementTest.Fixture(1, true);
+    final MatchTurnFixture match = new MatchTurnFixture(1, true);
     final GameState state;
     final JsonObject turn;
 

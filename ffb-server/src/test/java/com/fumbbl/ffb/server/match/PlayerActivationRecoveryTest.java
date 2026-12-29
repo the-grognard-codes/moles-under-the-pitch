@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerActivationRecoveryTest {
     @Test void queuedMovementResumesAfterEndActivationSkillAndSurvivesRecovery() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         String role = ready.getString("actor", null);
         GameState nativeState = nativeState(fixture.session);
@@ -112,7 +112,7 @@ class PlayerActivationRecoveryTest {
     }
 
     @Test void adjacentFoulPreviewKeepsCurrentActivationAndRejectsProtectedTarget() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         String role = ready.getString("actor", null);
         Game game = nativeState(fixture.session).getGame();

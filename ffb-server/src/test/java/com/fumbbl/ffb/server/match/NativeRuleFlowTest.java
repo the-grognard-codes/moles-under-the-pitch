@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeRuleFlowTest {
     @Test void actualGetTheRefKickoffPublishesBothBribesDuringTheLiveTurn() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         nativeState(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
         JsonObject view = fixture.advanceToTurn();
         assertEquals(1, view.get("homeResources").asObject().getInt("bribes", -1));
@@ -40,7 +40,7 @@ class NativeRuleFlowTest {
 
     @Test void completedBlockOffersHitAndRunSquaresDirectlyAndResumesAfterEitherCoachChooses() throws Exception {
         for (boolean home : new boolean[] {true, false}) {
-            SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+            MatchTurnFixture fixture = new MatchTurnFixture();
             nativeState(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
             fixture.advanceToTurn();
             GameState state = nativeState(fixture.session);
@@ -91,7 +91,7 @@ class NativeRuleFlowTest {
     }
 
     @Test void stunnedPlayersRemainStunnedThroughoutTheirTurnAndRecoverAtItsEnd() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         nativeState(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
         JsonObject view = fixture.advanceToTurn();
         Game game = nativeState(fixture.session).getGame();
@@ -123,11 +123,11 @@ class NativeRuleFlowTest {
         assertEquals(PlayerState.PRONE, recovered.getFieldModel().getPlayerState(recovered.getPlayerById(newStun.getId())).getBase());
     }
 
-    private JsonObject endTurn(SetupSessionMovementTest.Fixture fixture, JsonObject view, String id) {
+    private JsonObject endTurn(MatchTurnFixture fixture, JsonObject view, String id) {
         return endTurn(fixture, fixture.session, view, id);
     }
 
-    private JsonObject endTurn(SetupSessionMovementTest.Fixture fixture, CompactSessionFixture session, JsonObject view, String id) {
+    private JsonObject endTurn(MatchTurnFixture fixture, CompactSessionFixture session, JsonObject view, String id) {
         view = session.reply("load", "ACCEPTED", false, view.getString("actor", null)).get("state").asObject();
         return session.apply(view.getString("actor", null), fixture.request("action", id, view)
             .add("actionId", action(view, "endTurn").get("id"))).get("state").asObject();

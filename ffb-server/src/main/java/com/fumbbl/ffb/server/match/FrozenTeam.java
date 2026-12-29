@@ -1,7 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.server.local.BrowserTeamJson;
 import com.fumbbl.ffb.server.team.TeamColors;
+import com.fumbbl.ffb.server.team.TeamData;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 import com.fumbbl.ffb.server.team.bb2025.TeamFormations;
@@ -11,8 +11,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
-import com.eclipsesource.json.JsonObject;
 
 /** Immutable accepted facts. Catalog content is resolved once, never refreshed when reading a match. */
 public final class FrozenTeam {
@@ -32,12 +30,8 @@ public final class FrozenTeam {
 			freezePlayers(draft, catalog.forRoster(draft.rosterId)), draft.resources, frozenCatalog(catalog.forRoster(draft.rosterId)), null, draft.effectiveColors(), draft.formations != null || draft.draftVersion == TeamDraft.FORMAT_VERSION ? draft.effectiveFormations() : null);
 	}
 
-	private static String frozenCatalog(RosterCatalog catalog) {
-		JsonObject resolved = new BrowserTeamJson(catalog).catalog(null, catalog.getRosterId());
-		resolved.remove("draftVersion");
-		return resolved.add("validationPolicy", new JsonObject().add("formatVersion", 1).add("primarySkillPoints", 1)
-					.add("secondarySkillPoints", 2).add("maximumPurchasesPerPlayer", 1).add("purchasedSkillGold", 0)
-					.add("captainSkillId", "pro").add("captainGold", 0).add("captainSkillPoints", 0).add("unspentBudgetLost", true)).toString();
+	private static String frozenCatalog(TeamData<?> catalog) {
+		return catalog.frozenCatalog();
 	}
 
 	public FrozenTeam(String sourceTeamId, int sourceDocumentVersion, String owner, String ruleset, String catalogVersion,

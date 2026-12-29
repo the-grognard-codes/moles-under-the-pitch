@@ -69,6 +69,8 @@ public final class CoreTurnActions {
                 if (!at.isAdjacent(from) && (path == null || path.length == 0)) continue;
                 result.add(new Action("target-" + target.getId(), "blitzTarget", "Blitz " + target.getName(), role, new ClientCommandTargetSelected(target.getId()), target.getId()));
             }
+            if (result.isEmpty())
+                result.add(endAction(role));
             if (allowActivationSwitch) declarations(game, role, result, false);
             return result;
         }
@@ -78,7 +80,7 @@ public final class CoreTurnActions {
         if (acting.getPlayer() == null) return result;
         String id = acting.getPlayerId();
         FieldCoordinate from = game.getFieldModel().getPlayerCoordinate(acting.getPlayer());
-        result.add(new Action("end-action", "endAction", "End player action", role, new ClientCommandActingPlayer(null, null, false)));
+        result.add(endAction(role));
         PlayerAction action = acting.getPlayerAction();
         if (action != null && (action.isMoving() || action.isStandingUp())) {
             JumpMechanic jump = game.getMechanic(Mechanic.Type.JUMP);
@@ -112,6 +114,9 @@ public final class CoreTurnActions {
             }
         }
         return result;
+    }
+    private Action endAction(String role) {
+        return new Action("end-action", "endAction", "End player action", role, new ClientCommandActingPlayer(null, null, false));
     }
     public List<Action> playerActionMenu() {
         List<Action> result = new ArrayList<>();

@@ -27,7 +27,10 @@ ffb-server/.../server/local/
   BrowserMatchServlet, BrowserMatchSocket     transport, connection lifecycle
   BrowserV2Adapter                            the one authenticated V2 protocol:
                                               preparation, play, observation
+ffb-server/.../server/team/
+  SavedTeamJson, TeamData                    saved formats 1–4 and catalog-owned draft and frozen facts
 ffb-server/.../server/match/
+  MatchJson                                  private preparation envelope and public projection
   MatchService, V2PreparationService          durable preparation (no engine)
   SetupSession                                setup and engine hand-off
   *Actions (CoreTurnActions, KickoffActions…) browser decisions → native commands

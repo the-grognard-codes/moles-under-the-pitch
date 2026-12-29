@@ -106,7 +106,7 @@ class MatchAnnouncementPresentationTest {
         boolean offTurn = scoringTurnOwner == ScoringTurn.OPPONENTS;
         boolean lastTurn = boundary == Boundary.HALFTIME;
         boolean useSkill = response == StarResponse.ACCEPT;
-        SetupSessionMovementTest.Fixture fixture = fixture(STARTING_TEAM_RE_ROLLS);
+        MatchTurnFixture fixture = fixture(STARTING_TEAM_RE_ROLLS);
         JsonObject ready = advanceToFirstTurn(fixture, scorerHome != offTurn);
         Game game = state(fixture.session).getGame();
         assertStarReRolls(game, scorerHome, STARTING_TEAM_RE_ROLLS, 0);
@@ -207,7 +207,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void concessionDuringFirstHalfCleanupSkipsStraightToFullTime() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         JsonObject paused = pauseAtFirstHalfStarOfTheShow(fixture);
         CompactSessionFixture resumed = fixture.session.restart();
         String role = paused.getString("actor", null);
@@ -241,7 +241,7 @@ class MatchAnnouncementPresentationTest {
         assertEquals(1, countEvents(restored, "halfTime"));
     }
 
-    private JsonObject pauseAtFirstHalfStarOfTheShow(SetupSessionMovementTest.Fixture fixture) throws Exception {
+    private JsonObject pauseAtFirstHalfStarOfTheShow(MatchTurnFixture fixture) throws Exception {
         JsonObject ready = fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         setLastTurnOfFirstHalf(game);
@@ -280,7 +280,7 @@ class MatchAnnouncementPresentationTest {
 
     private void starCreditsTheScorerAfterRestoredSendOff(boolean scorerHome, boolean lastTurn, ScoringTurn scoringTurnOwner) throws Exception {
         boolean offTurn = scoringTurnOwner == ScoringTurn.OPPONENTS;
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         JsonObject ready = advanceToFirstTurn(fixture, scorerHome != offTurn);
         Game game = state(fixture.session).getGame();
         Team scoringTeam = scorerHome ? game.getTeamHome() : game.getTeamAway();
@@ -332,12 +332,12 @@ class MatchAnnouncementPresentationTest {
         assertEquals(lastTurn ? 1 : 0, countEvents(sendOffSession, "halfTime"));
     }
 
-    private JsonObject starAcceptanceRequest(SetupSessionMovementTest.Fixture fixture, JsonObject offer) {
+    private JsonObject starAcceptanceRequest(MatchTurnFixture fixture, JsonObject offer) {
         return fixture.request("action", "accept-star-before-send-off", offer)
             .add("actionId", actionWithSuffix(offer, "skill:true"));
     }
 
-    private CompactSessionFixture restoreCheckpoint(SetupSessionMovementTest.Fixture fixture, String resourceName) throws IOException {
+    private CompactSessionFixture restoreCheckpoint(MatchTurnFixture fixture, String resourceName) throws IOException {
         try (InputStream resource = getClass().getResourceAsStream(resourceName)) {
             assertNotNull(resource, resourceName);
             try (GZIPInputStream compressed = new GZIPInputStream(resource)) {
@@ -347,7 +347,7 @@ class MatchAnnouncementPresentationTest {
         }
     }
 
-    private JsonObject retryStarThenDeclineSendOff(SetupSessionMovementTest.Fixture fixture, CompactSessionFixture sendOffSession,
+    private JsonObject retryStarThenDeclineSendOff(MatchTurnFixture fixture, CompactSessionFixture sendOffSession,
         String role, JsonObject accept) {
         assertTrue(sendOffSession.apply(role, accept).getBoolean("duplicate", false));
         JsonObject argue = sendOffSession.reply("load", "ACCEPTED", false, role).get("state").asObject();
@@ -377,14 +377,14 @@ class MatchAnnouncementPresentationTest {
         assertEquals(scorerHome ? 0 : expected, game.getTurnDataAway().getReRollShowStarOneDrive(), "away drive re-rolls");
     }
 
-    private JsonObject advanceToFirstTurn(SetupSessionMovementTest.Fixture fixture, boolean homeActsFirst) {
+    private JsonObject advanceToFirstTurn(MatchTurnFixture fixture, boolean homeActsFirst) {
         JsonObject ready = fixture.advanceToTurn(homeActsFirst ? "kick" : "receive");
         assertEquals(homeActsFirst ? "home" : "away", ready.getString("actor", null));
         return ready;
     }
 
     @Test void secretWeaponChoicesFollowTheTouchdown() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         JsonObject ready = fixture.advanceToTurn();
         JsonObject paused = openFirstSecretWeaponBribe(fixture, ready, TurnEnding.OWN_TURN_TOUCHDOWN);
         assertEquals(ready.getInt("drive", -1) + 1, paused.getInt("drive", -1));
@@ -413,7 +413,7 @@ class MatchAnnouncementPresentationTest {
         }
     }
 
-    private JsonObject openFirstSecretWeaponBribe(SetupSessionMovementTest.Fixture fixture, JsonObject ready, TurnEnding ending)
+    private JsonObject openFirstSecretWeaponBribe(MatchTurnFixture fixture, JsonObject ready, TurnEnding ending)
         throws Exception {
         GameState nativeState = state(fixture.session);
         Game game = nativeState.getGame();
@@ -470,7 +470,7 @@ class MatchAnnouncementPresentationTest {
         return current;
     }
 
-    private JsonObject failPickupAndDeclineReroll(SetupSessionMovementTest.Fixture fixture, JsonObject ready) throws Exception {
+    private JsonObject failPickupAndDeclineReroll(MatchTurnFixture fixture, JsonObject ready) throws Exception {
         GameState nativeState = state(fixture.session);
         Game game = nativeState.getGame();
         Player<?> active = game.getActingTeam().getPlayers()[0];
@@ -488,7 +488,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     private void assertHalftimeAfterRestoringSecretWeaponChain(boolean homeActs, TurnEnding ending) throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         JsonObject ready = advanceToFirstTurn(fixture, homeActs);
         Game game = state(fixture.session).getGame();
         boolean offTurnTouchdown = ending == TurnEnding.OFF_TURN_TOUCHDOWN;
@@ -520,7 +520,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void voluntaryLastTurnWithNoCleanupChoiceAnnouncesHalftimeInTheSameRevision() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         JsonObject ready = fixture.advanceToTurn();
         setLastTurnOfFirstHalf(state(fixture.session).getGame());
 
@@ -533,7 +533,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void lastTurnTurnoverWithNoCleanupChoicePrecedesHalftime() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         JsonObject ready = fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         setLastTurnOfFirstHalf(game);
@@ -551,7 +551,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void voluntaryEndAndRecoveryProduceOnlyTheNextAuthoritativeTurnStart() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         JsonObject ready = fixture.advanceToTurn();
         List<JsonObject> initial = allEvents(fixture.session);
         assertEquals(List.of("weather", "kickoff", "turnStart"), initial.stream().map(e -> e.getString("kind", null)).toList());
@@ -574,7 +574,7 @@ class MatchAnnouncementPresentationTest {
 
     @Test void ownAndOffTurnScoresTakePrecedenceAndPrecedeNewSetup() throws Exception {
         for (boolean offTurn : new boolean[] {false, true}) {
-            SetupSessionMovementTest.Fixture fixture = fixture();
+            MatchTurnFixture fixture = fixture();
             JsonObject ready = fixture.advanceToTurn();
             Game game = state(fixture.session).getGame();
             boolean scorerHome = offTurn != game.isHomePlaying();
@@ -608,7 +608,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void friendlyThrowCollisionUsesConfirmedVictimAndRetainsResolutionOrder() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         fixture.advanceToTurn();
         GameState state = state(fixture.session);
         Game game = state.getGame();
@@ -630,7 +630,7 @@ class MatchAnnouncementPresentationTest {
 
     @Test void thrownPlayerExitingThePitchHasAConfirmedCauseWithAndWithoutTheBall() throws Exception {
         for (boolean ball : new boolean[] {false, true}) {
-            SetupSessionMovementTest.Fixture fixture = fixture();
+            MatchTurnFixture fixture = fixture();
             fixture.advanceToTurn();
             GameState state = state(fixture.session);
             Player<?> thrown = state.getGame().getActingTeam().getPlayers()[1];
@@ -646,7 +646,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void failedLandingWithoutTheBallDoesNotAnnounceATurnover() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         fixture.advanceToTurn();
         GameState state = state(fixture.session);
         boolean home = state.getGame().isHomePlaying();
@@ -659,7 +659,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void pendingConfirmedCauseSurvivesCheckpointAndBonusModesDoNotStartNumberedTurns() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
@@ -692,7 +692,7 @@ class MatchAnnouncementPresentationTest {
 
     @Test void rerolledPickupSuccessAndDeclinedPickupFailureRemainDistinctAcrossRecovery() throws Exception {
         for (boolean reroll : new boolean[] {true, false}) {
-            SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(1, true);
+            MatchTurnFixture fixture = new MatchTurnFixture(1, true);
             state(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
             JsonObject ready = fixture.advanceToTurn();
             GameState nativeState = state(fixture.session);
@@ -726,7 +726,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void nativeAttackerDownNamesTheBlockingPlayer() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         JsonObject ready = fixture.advanceToTurn();
         GameState nativeState = state(fixture.session);
         Game game = nativeState.getGame();
@@ -755,7 +755,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void revertedEndTurnClearsCauseAndConfirmedFinalTurnStillAnnounces() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture(); fixture.advanceToTurn();
+        MatchTurnFixture fixture = fixture(); fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
         presentation.cause(game, StepId.MOVE_DODGE, true);
@@ -890,7 +890,7 @@ class MatchAnnouncementPresentationTest {
         for (KickoffResult result : List.of(KickoffResult.QUICK_SNAP, KickoffResult.HIGH_KICK, KickoffResult.CHARGE)) {
             List<String> kickers = new ArrayList<>();
             for (String receiveOption : List.of("receive", "kick")) {
-                SetupSessionMovementTest.Fixture fixture = fixture();
+                MatchTurnFixture fixture = fixture();
                 GameState engine = state(fixture.session);
                 int firstDie = result == KickoffResult.HIGH_KICK ? 2 : 4;
                 int secondDie = result == KickoffResult.CHARGE ? 6 : result == KickoffResult.QUICK_SNAP ? 5 : 3;
@@ -987,7 +987,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void halfEndingTouchdownPrecedesHalfTimeAndConcessionIsLast() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
@@ -1044,7 +1044,7 @@ class MatchAnnouncementPresentationTest {
         game.getTurnDataAway().setTurnNr(8);
     }
 
-    private JsonObject applyAction(SetupSessionMovementTest.Fixture fixture, JsonObject view, String requestId, String actionId) {
+    private JsonObject applyAction(MatchTurnFixture fixture, JsonObject view, String requestId, String actionId) {
         return fixture.session.apply(view.getString("actor", null), fixture.request("action", requestId, view).add("actionId", actionId))
             .get("state").asObject();
     }
@@ -1110,12 +1110,12 @@ class MatchAnnouncementPresentationTest {
         return -1;
     }
 
-    private SetupSessionMovementTest.Fixture fixture() throws Exception {
+    private MatchTurnFixture fixture() throws Exception {
         return fixture(0);
     }
 
-    private SetupSessionMovementTest.Fixture fixture(int teamReRolls) throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(teamReRolls, true);
+    private MatchTurnFixture fixture(int teamReRolls) throws Exception {
+        MatchTurnFixture fixture = new MatchTurnFixture(teamReRolls, true);
         state(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
         return fixture;
     }

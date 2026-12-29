@@ -84,7 +84,7 @@ class JdbcHealthyWorkerMariaDbTest {
 		// Record a separate complete native warmup; do not disguise JVM/class warmup as steady-state p99.
 		int matches = 20;
 		for (int repeat = -1; repeat < matches; repeat++) {
-			SetupSessionMovementTest.Fixture engine = new SetupSessionMovementTest.Fixture(0, true);
+			MatchTurnFixture engine = new MatchTurnFixture(0, true);
 
 			try (JdbcRequestConnections connections = new JdbcRequestConnections(url, "root", password, Boolean.parseBoolean(System.getenv("JDBC_BOUNDS_POOL")))) {
 				JdbcMatchRepository prepared = new JdbcMatchRepository(connections::open);
@@ -203,7 +203,7 @@ class JdbcHealthyWorkerMariaDbTest {
 		String actor = state.getString("actor", null);
 		if (!actor.equals(state.getString("callerRole", null)))
 			state = scope.within(() -> application.publishedState(id, actor, false)).get("state").asObject();
-		JsonObject endTurn = SetupSessionMovementTest.Fixture.requireRegularEndTurn(state);
+		JsonObject endTurn = MatchTurnFixture.requireRegularEndTurn(state);
 		return load(id, requestId).set("operation", "action")
 			.add("expectedRevision", state.getInt("revision", -1)).add("actionId", endTurn.get("id"));
 	}

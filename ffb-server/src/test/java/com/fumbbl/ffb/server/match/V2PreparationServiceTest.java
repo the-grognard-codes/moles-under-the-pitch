@@ -323,6 +323,79 @@ class V2PreparationServiceTest {
 		MatchDocument decoded = new MatchJson().decode(json.getValue(), expectedNewVersion); assertEquals(document.lifecycle, decoded.lifecycle); assertEquals(document.away == null, decoded.away == null);
 	}
 
+	@Test
+	void preparationRejectsForeignStaleAndMigrationRequiredRowsBeforeWriting() throws Exception {
+		var current = SavedTeamCompatibilityTest.row(3);
+		var legacy = SavedTeamCompatibilityTest.row(2);
+		var rows = new SavedTeamCompatibilityTest.Rows();
+		rows.insert(current);
+		rows.insert(legacy);
+		var catalog = new RosterCatalog();
+		var teams = new SavedTeamService(rows, catalog);
+		Connection db = connection(false);
+		var service = new V2PreparationService(() -> db, teams, catalog, Clock.systemUTC());
+		var request = create("select", current.teamId).set("expectedDocumentVersion", 7);
+		assertEquals("NOT_FOUND", service.handle("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", request).getString("code", null));
+		assertEquals("STALE_TEAM_REVISION", service.handle(current.owner, request.set("expectedDocumentVersion", 6)).getString("code", null));
+		assertEquals("MIGRATION_REQUIRED", service.handle(legacy.owner,
+			create("legacy", legacy.teamId).set("expectedDocumentVersion", 7)).getString("code", null));
+		verify(db, never()).prepareStatement(startsWith("INSERT"));
+		verify(db, never()).commit();
+		assertEquals(List.of(current, legacy), teams.list(current.owner));
+	}
+
+	@Test
+	void historicalTeamFreezesTheSamePrivateFactsAndSurvivesLaterEdits() throws Exception {
+		var original = SavedTeamCompatibilityTest.row(4);
+		var rows = new SavedTeamCompatibilityTest.Rows();
+		rows.insert(original);
+		var catalog = new RosterCatalog();
+		var teams = new SavedTeamService(rows, catalog);
+		Connection db = connection(false);
+		PreparedStatement stored = mock(PreparedStatement.class);
+		when(db.prepareStatement(startsWith("INSERT INTO ffb_prepared_matches"))).thenReturn(stored);
+		when(stored.executeUpdate()).thenReturn(1);
+		var service = new V2PreparationService(() -> db, teams, catalog, Clock.systemUTC());
+		var request = create("create", original.teamId).set("expectedDocumentVersion", 7);
+		var response = service.handle(original.owner, request);
+		assertEquals("ACCEPTED", response.getString("code", null));
+		ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+		verify(stored).setString(eq(3), payload.capture());
+		var json = new MatchJson();
+		String prior = SavedTeamCompatibilityTest.fixture("preparation");
+		assertEquals(prior, json.storageText(json.decode(prior, 1)));
+		var expected = JsonObject.readFrom(prior).get("home");
+		assertEquals(expected, JsonObject.readFrom(payload.getValue()).get("home"));
+		var expectedPublic = json.publicDocument(json.decode(prior, 1)).get("home");
+		assertEquals(expectedPublic, response.get("document").asObject().get("home"));
+		response.get("document").asObject().get("home").asObject().set("teamName", "Presentation only");
+		teams.update(original.owner, original.teamId, 7, namedDraft(catalog));
+		assertEquals("The Moles", teams.load(original.owner, original.teamId).document.draft.teamName);
+
+		var document = singleRow(db, "SELECT document_version,document_json FROM ffb_prepared_matches");
+		when(document.getInt(1)).thenReturn(1);
+		when(document.getString(2)).thenReturn(payload.getValue());
+		singleRow(db, "SELECT 1 FROM ffb_v2_match_members");
+		var retry = singleRow(db, "SELECT fingerprint FROM ffb_v2_preparation_requests");
+		when(retry.getString(1)).thenReturn("create|" + original.teamId + "|7|away");
+
+		var duplicate = service.handle(original.owner, request);
+		assertEquals("ACCEPTED", duplicate.getString("code", null));
+		assertTrue(duplicate.getBoolean("duplicate", false));
+		assertEquals(expectedPublic, duplicate.get("document").asObject().get("home"));
+		verify(document).getString(2);
+		verify(stored).executeUpdate();
+	}
+
+	private ResultSet singleRow(Connection db, String sqlPrefix) throws SQLException {
+		PreparedStatement query = mock(PreparedStatement.class);
+		ResultSet result = mock(ResultSet.class);
+		when(db.prepareStatement(startsWith(sqlPrefix))).thenReturn(query);
+		when(query.executeQuery()).thenReturn(result);
+		when(result.next()).thenReturn(true, false);
+		return result;
+	}
+
 	private Connection connection(boolean failThirdWrite) throws Exception {
 		Connection connection = mock(Connection.class); ResultSet empty = mock(ResultSet.class); when(empty.next()).thenReturn(false);
 		AtomicInteger writes = new AtomicInteger();

@@ -21,7 +21,7 @@ import java.lang.reflect.Field;
 final class ReactiveDecisionFixture {
     private ReactiveDecisionFixture() { }
 
-    static void pendingStandFirm(SetupSessionMovementTest.Fixture fixture) throws Exception {
+    static void pendingStandFirm(MatchTurnFixture fixture) throws Exception {
         state(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
         fixture.advanceToTurn();
         fixture.session.snapshot();
@@ -31,7 +31,7 @@ final class ReactiveDecisionFixture {
         log.discardCapturedCommands(log.size());
     }
 
-    static void pushback(SetupSessionMovementTest.Fixture fixture, String skill, boolean own) throws Exception {
+    static void pushback(MatchTurnFixture fixture, String skill, boolean own) throws Exception {
         GameState state = state(fixture.session);
         Game game = state.getGame();
         game.setHomePlaying(true);
