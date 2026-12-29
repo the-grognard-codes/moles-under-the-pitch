@@ -102,8 +102,10 @@ export async function compare({ resolve, path, root, runner, measurePlan = execu
     const revisions = await resolve();
     report.plan = { ...revisions, ...record };
     await measurePlan(report.plan, root, report, check);
-    assert.deepEqual(await resolve(), revisions, revisions.pr ? 'PR head or target changed during measurement' :
-      'Named revisions or main changed during measurement');
+    const current = await resolve();
+    // resolveNamed has rechecked both commits against the latest main tip.
+    if (revisions.pr) assert.deepEqual(current, revisions, 'PR head or target changed during measurement');
+    else assert.deepEqual(current, { ...revisions, main: current.main }, 'Named revisions changed during measurement');
     await check();
   } catch (error) {
     report.error = error.message;

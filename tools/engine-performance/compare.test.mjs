@@ -85,7 +85,7 @@ test('each relative workload detects a known delay only in separate controls, wi
       for (const [key, metric] of Object.entries(definitions)) {
         assert.ok(!Object.hasOwn(metric, 'baseline'));
         values[key] = delayed ? (metric.lower ? 50 : 200) : 100;
-        counts[key] = 300;
+        counts[key] = name === 'restore' ? 148 : 300;
       }
       return { values, counts, fingerprint: 'same', breaches: delayed ? ['artificial'] : [] };
     };
@@ -103,6 +103,34 @@ test('each relative workload detects a known delay only in separate controls, wi
   const unsupported = await compareWorkload('unsupported', metrics, async () => trial(), settings);
   assert.match(unsupported.warnings.join(), /No injected slowdown/);
   assert.equal(unsupported.verdict, 'INCONCLUSIVE');
+});
+
+test('cold restore needs both worker p90 signals even when both native p99s exceed the threshold', async () => {
+  const collect = async (side, label, control) => {
+    const delayed = control === 'delayed';
+    return {
+      fingerprint: 'restore',
+      counts: Object.fromEntries(Object.keys(restoreMetrics).map(key => [key, 148])),
+      values: { earlyNativeRestoreP99: delayed ? 20 : 10, lateNativeRestoreP99: delayed ? 20 : 10,
+        earlyColdWorkerP90: delayed ? 40 : 30, lateColdWorkerP90: 30 },
+    };
+  };
+  const result = await compareWorkload('restore', restoreMetrics, collect, settings);
+  assert.equal(result.slowdown.detected, false);
+  assert.deepEqual(result.slowdown.missed, ['lateColdWorkerP90']);
+  assert.match(render(result), /Injected slowdown missed/);
+});
+
+test('warning-only targets cannot qualify an injected slowdown even with enough hits', async () => {
+  const collect = async (side, label, control) => ({
+    fingerprint: 'storage',
+    counts: Object.fromEntries(Object.keys(storageMetrics).map(key => [key, 150])),
+    values: Object.fromEntries(Object.keys(storageMetrics).map(key => [key, control === 'delayed' ? 20 : 10])),
+  });
+  const result = await compareWorkload('storage', storageMetrics, collect, settings);
+  assert.equal(result.slowdown.detected, false);
+  assert.deepEqual(result.slowdown.missed, ['earlyOrdinaryWriteP99', 'lateOrdinaryWriteP99']);
+  assert.doesNotMatch(render(result), /Injected slowdown detected/);
 });
 
 test('missing observations, changed behavior and interrupted comparisons never pass', async () => {

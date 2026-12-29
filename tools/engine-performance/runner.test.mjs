@@ -259,6 +259,25 @@ test('a missing or edited plan invalidates the comparison and the original bytes
   assert.match(text, /loadAverage/);
 });
 
+test('named comparisons retain a budget failure when main advances but recheck ancestry', async t => {
+  for (const removed of [false, true]) {
+    let main = ancestor;
+    const git = async (command, tip, revision) => {
+      if (command === 'for-each-ref') return main;
+      return removed && tip !== ancestor && revision === head.sha ? base.sha : revision;
+    };
+    const resolve = () => resolveNamed({ base: base.sha, head: head.sha }, git);
+    const report = await comparison(await temporary(t), resolve, async (plan, dir, report) => {
+      report.results.worker = { verdict: 'FAIL' };
+      main = 'd'.repeat(40);
+    });
+    assert.equal(report.plan.main, ancestor);
+    assert.equal(report.verdict, removed ? 'INCONCLUSIVE' : 'FAIL');
+    if (removed) assert.match(report.error, /not on main/);
+    else assert.equal(report.error, undefined);
+  }
+});
+
 test('changed PR invalidates otherwise passing results and retains both reports', async t => {
   const root = await temporary(t);
   const plan = await resolvePlan(862, 'auto', request);

@@ -10,7 +10,7 @@ export const targets = {
   replay: ['decisionP50'],
   training: ['1/1/1', '1/2/50', '2/1/50'],
   storage: ['earlyOrdinaryWriteP99', 'lateOrdinaryWriteP99'],
-  restore: ['earlyNativeRestoreP99', 'lateNativeRestoreP99'],
+  restore: ['earlyColdWorkerP90', 'lateColdWorkerP90'],
   teams: Object.keys(teamMetrics),
 };
 

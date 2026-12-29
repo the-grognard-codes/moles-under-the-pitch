@@ -26,7 +26,9 @@ A repeated absolute budget miss still fails. No plan can grant approval.
    Use the default browser cache or set PLAYWRIGHT_BROWSERS_PATH.
 4. Fetch the public repository's main branch with full history into
    `origin/main`. Named comparisons check both full commit IDs against that
-   tip. A detached checkout without the ref can verify history through the
+   tip before and after measurement. The report keeps the starting tip.
+   An advance is harmless if both commits remain on main.
+   A detached checkout without the ref can verify history through the
    reviewed main snapshot `e42e6d281`. PR mode queries the public GitHub API
    without credentials, requires an open same-repository PR and rechecks
    its head, target and merge base at the end.
@@ -120,8 +122,11 @@ diagnostic cannot clear a broader change.
   controls load it, with zero delay for the first. It waits inside the replay
   decision timer, each training JVM startup, the storage checkpoint span or
   the cold recovery span. The report retains call counts. Check decision
-  p50, all three throughput rates, ordinary write p99 and native restore p99
-  in each half respectively. The [team probe](../../tools/engine-performance/fixtures/teams/README.md)
+  p50, all three throughput rates, ordinary write p99 in each half and
+  cold worker p90 in each half respectively. Every target must signal.
+  With 148 restores per half, native restore p99 has only two tail
+  observations and can only warn on relative changes. Its absolute budget
+  still applies. The [team probe](../../tools/engine-performance/fixtures/teams/README.md)
   adds one measured call duration per operation and checks all seven medians.
   Worker assertions have only absolute budgets.
 - Read `report.md` and schema 2 `result.json` in the printed evidence
@@ -158,15 +163,20 @@ node --test tools/engine-performance/*.test.mjs tools/diagnostics/storage-gate/r
 
 The #881 worker rehearsal resolved all four commits, found Stage 0 storage
 and restore on both sides of every pair and selected the trusted replay
-driver for #863. All 56 tests in the command above passed on Node 26.13.1.
+driver for #863. All 60 tests in the command above passed on Node 26.13.1.
 They cover the host, recorded plan, alternation, ancestry, harness pins,
 slowdown decisions and budget attribution. Both `mutp-ci local-review-tools`
 and `mutp-ci baseline` passed. The jobs skipped a Windows-only mount test
 and an opt-in Chromium viewer-expiry test respectively.
 
-A Java 21 smoke check exercised the checkpoint, restore and training hooks
-and recorded 2,796 delayed decisions across two replay integrity passes and
-one trial. All seven team operations ran with matching behavior fingerprints
+For #863, the worker compiled the trusted `RecordedMatch` and `ReplayProbe`
+sources matching `1587e31a3` against the Java 21 build of `dbe384101`.
+Plain and delayed captures each completed both integrity passes and one
+trial with 932 decisions, 284 draws and a restore at revision 465.
+Both matched the pinned corpus. The delayed capture recorded 2,796 calls.
+
+A Java 21 smoke check exercised the checkpoint, restore and training hooks.
+All seven team operations ran with matching behavior fingerprints
 with and without delay. These checks verify injection on the worker.
 **Native desktop calibration, the two remeasurements and approval remain
 with #878.** No production code or absolute budget changed.

@@ -95,7 +95,7 @@ export async function compareWorkload(name, metrics, collect, settings) {
     }
     checkSamples([...result.samples, ...result.controls], metrics);
     result.controlRows = rowsFor(metrics, result.controls, settings.rule);
-    const missed = targets[name].filter(key => !result.controlRows.some(row => row.key === key && row.hits >= settings.rule.requiredPairs));
+    const missed = targets[name].filter(key => !result.controlRows.some(row => row.key === key && row.signal));
     result.slowdown = { detected: !missed.length, missed, delayMs: settings.delaysMs[name] ?? 'one call duration' };
     if (missed.length) result.warnings.push('Injected slowdown missed for ' + missed.join(', '));
   } catch (error) {

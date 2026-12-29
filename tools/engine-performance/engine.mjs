@@ -36,7 +36,7 @@ export function replaySamples(data, count) {
   });
 }
 
-async function captureTrustedReplay(cwd, dir, run, count) {
+async function captureTrustedReplay(cwd, dir, run) {
   const trustedRoot = join(import.meta.dirname, '../..');
   const fixture = join(dir, 'corpus');
   const classes = join(dir, 'replay-classes');
@@ -62,7 +62,7 @@ async function captureTrustedReplay(cwd, dir, run, count) {
   const classpath = [classes, dependencies].join(delimiter);
   const output = await run('java', ['-Xmx1024m', '-XX:ActiveProcessorCount=1', '-javaagent:' + agent,
     '-Duser.timezone=UTC', '-Duser.language=en', '-Duser.country=US', '-cp', classpath,
-    'com.fumbbl.ffb.server.match.RecordedMatch', 'replay', fixture, '0', String(count)],
+    'com.fumbbl.ffb.server.match.RecordedMatch', 'replay', fixture, '0', '1'],
   { cwd, log: join(dir, 'replay.log') });
   const replay = JSON.parse(output);
   assert.equal(replay.decisions, summary.decisions);
@@ -72,12 +72,11 @@ async function captureTrustedReplay(cwd, dir, run, count) {
   return data;
 }
 
-export async function captureReplay({ cwd, dir, run, trustedReplay }, count = 1) {
-  const data = trustedReplay ? await captureTrustedReplay(cwd, dir, run, count) :
+export async function captureReplay({ cwd, dir, run, trustedReplay }) {
+  const data = trustedReplay ? await captureTrustedReplay(cwd, dir, run) :
     JSON.parse(await run(process.execPath, ['tools/validation/engine-replay.mjs', 'replay',
-      'tools/fixtures/engine-replay-v1', '0', String(count)], { cwd, log: join(dir, 'replay.log') }));
-  const samples = replaySamples(data, count);
-  return count === 1 ? samples[0] : samples;
+      'tools/fixtures/engine-replay-v1', '0', '1'], { cwd, log: join(dir, 'replay.log') }));
+  return replaySamples(data, 1)[0];
 }
 
 const decisions = [
