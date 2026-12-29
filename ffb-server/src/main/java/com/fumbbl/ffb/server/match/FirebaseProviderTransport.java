@@ -64,6 +64,8 @@ public class FirebaseProviderTransport extends HttpTransport implements AutoClos
 		if (!noNetwork) throw new IllegalArgumentException("Use the production constructor for network transport");
 		this.bounds = bounds; this.client = null; this.dns = null; this.restrictedEndpoints = true;
 	}
+	// The loopback fixture controls the shared allocation. DNS and Jetty still use real socket timeouts.
+	protected long operationNanos() { return System.nanoTime(); }
 	protected int connectPort(URI uri) { return uri.getPort(); }
 	public Operation begin() throws IOException {
 		if (current.get() != null) throw new FirebaseProviderFailure(FirebaseProviderFailure.Kind.POLICY);
@@ -143,7 +145,7 @@ public class FirebaseProviderTransport extends HttpTransport implements AutoClos
 		// Channel creation may run on a Jetty thread. Capture the worker deadline at admission.
 		private final WorkerDeadline budget;
 		private Operation(WorkerDeadline budget) { this.budget = budget; }
-		private final long started = System.nanoTime();
+		private final long started = operationNanos();
 		private final long ioDeadline = started + TimeUnit.MILLISECONDS.toNanos(bounds.ioMillis());
 		private final List<SelectableChannel> channels = new ArrayList<>();
 		private final List<Destination> destinations = new ArrayList<>();
@@ -152,9 +154,9 @@ public class FirebaseProviderTransport extends HttpTransport implements AutoClos
 		private boolean cancelled;
 		private boolean released;
 		private int attempts;
-		public long elapsedMillis() { return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started); }
+		public long elapsedMillis() { return TimeUnit.NANOSECONDS.toMillis(operationNanos() - started); }
 		public void requireCompleted() throws FirebaseProviderFailure {
-			if (System.nanoTime() - started > TimeUnit.MILLISECONDS.toNanos(bounds.operationMillis())
+			if (operationNanos() - started > TimeUnit.MILLISECONDS.toNanos(bounds.operationMillis())
 				|| budget != null && budget.remainingNanos() < TimeUnit.MILLISECONDS.toNanos(FirebaseProviderBounds.REQUEST_RESERVE_MILLIS))
 				throw new FirebaseProviderFailure(FirebaseProviderFailure.Kind.AVAILABILITY);
 		}
@@ -163,7 +165,7 @@ public class FirebaseProviderTransport extends HttpTransport implements AutoClos
 		public int completedWrites() { return writes.get(); }
 		public List<Integer> statuses() { return List.copyOf(statuses); }
 		synchronized long remainingIo() throws SocketTimeoutException {
-			long remaining = ioDeadline - System.nanoTime();
+			long remaining = ioDeadline - operationNanos();
 			if (budget != null) {
 				long reserve = TimeUnit.MILLISECONDS.toNanos(FirebaseProviderBounds.REQUEST_RESERVE_MILLIS
 					+ FirebaseProviderBounds.CLEANUP_RESERVE_MILLIS);
