@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, loadavg } from 'node:os';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { codes, compareWorkload } from './compare.mjs';
+import { delayedCapture, targets } from './delay.mjs';
+import { recordedPlan } from './plan.mjs';
 import { captureReplay, captureTraining, replayMetrics, trainingMetrics } from './engine.mjs';
-import { checkHarnesses } from './harness.mjs';
+import { checkHarnesses, readHarness } from './harness.mjs';
 import { commandRunner, inspectHost, prepare, validateHost } from './host.mjs';
 import { saveReport } from './report.mjs';
-import { checkRevision, checkout, fetchRevisions, resolvePlan } from './revisions.mjs';
+import { checkRevision, checkout, fetchRevisions, remeasurements, resolveNamed, resolvePlan } from './revisions.mjs';
 import { captureRestore, captureStorage, restoreMetrics, storageMetrics } from './storage.mjs';
 import { captureTeams, prepareTeamProbes, teamMetrics } from './teams.mjs';
 import { captureWorker } from './worker.mjs';
@@ -18,34 +21,34 @@ const workloads = {
   training: [trainingMetrics, captureTraining],
 };
 
-async function measure(root, plan, checkouts, name, harness) {
+async function measure(root, plan, checkouts, name, harness, check) {
   const [metrics, capture] = workloads[name];
   let deadlines = plan.deadlineCasesRequired;
-  const collect = async (side, label, slowdown = false, count = 1) => {
+  const collect = async (side, label, control) => {
+    await check();
     const dir = join(root, name, label);
     await mkdir(dir, { recursive: true });
     const { cwd, run } = checkouts[side];
     console.log('Measuring', name, side, label);
     await checkRevision(cwd, plan[side], run);
-    const sample = await capture({ cwd, dir, run, buildDir: checkouts[side].dir, revision: plan[side], slowdown,
-      deadlineCasesRequired: deadlines && side === 'head', trustedReplay: name === 'replay' && !!harness?.trusted }, count);
+    const options = { cwd, dir, run, buildDir: checkouts[side].dir, revision: plan[side],
+      deadlineCasesRequired: deadlines && side === 'head', trustedReplay: name === 'replay' && !!harness?.trusted };
+    const loadAverage = loadavg();
+    const sample = control ? await delayedCapture(name, control === 'delayed', plan.settings, capture, options)
+      : await capture(options);
+    if (sample.evidence) sample.evidence = join(name, label, 'stock');
     if (side === 'base' && sample.hasDeadlines) deadlines = true;
     await checkRevision(cwd, plan[side], run);
-    return sample;
+    return { ...sample, loadAverage };
   };
-  // Reproduce #811's three calibration trials in a single JVM after the two integrity passes.
-  const batch = name === 'replay' ? () => collect('base', 'control-batch', false, 3) : undefined;
-  return compareWorkload(metrics, collect, batch);
+  return compareWorkload(name, metrics, collect, plan.settings);
 }
 
-export async function execute(plan, root, report) {
-  const storage = plan.workloads.includes('storage');
+export async function execute(plan, root, report, check) {
   const scratch = await mkdtemp(join(root, 'builds-'));
   try {
-    report.host = await inspectHost(scratch, storage, commandRunner(scratch));
-    validateHost(report.host, storage);
     const checkouts = {};
-    const sides = plan.workloads.includes('teams') ? ['reference', 'base', 'head'] : ['base', 'head'];
+    const sides = ['base', 'head'];
     const cache = join(root, '../source.git');
     console.log('Fetching source snapshots');
     await fetchRevisions(cache, sides.map(side => plan[side]), commandRunner(scratch));
@@ -65,7 +68,7 @@ export async function execute(plan, root, report) {
     if (!pending.length) return;
     for (const side of sides) {
       const { cwd, dir, run } = checkouts[side];
-      await prepare(cwd, plan[side], dir, storage && side !== 'reference', run);
+      await prepare(cwd, plan[side], dir, pending.includes('storage'), run);
     }
     if (pending.includes('teams')) {
       try {
@@ -76,7 +79,8 @@ export async function execute(plan, root, report) {
     }
     for (const name of pending) {
       if (report.results[name]) continue;
-      const result = await measure(root, plan, checkouts, name, report.harnesses[name]);
+      await check();
+      const result = await measure(root, plan, checkouts, name, report.harnesses[name], check);
       report.results[name] = result;
       console.log(name, result.verdict, result.error ?? '');
     }
@@ -86,12 +90,21 @@ export async function execute(plan, root, report) {
   }
 }
 
-export async function comparePR(pr, profile, root, resolve = resolvePlan, measurePlan = execute, runner) {
-  const report = { schema: 1, pr, runner, started: new Date().toISOString(), results: {} };
+const repository = join(import.meta.dirname, '../..');
+const git = (...args) => commandRunner(repository)('git', args, { cwd: repository });
+
+export async function compare({ resolve, path, root, runner, measurePlan = execute, inspect = inspectHost }) {
+  const report = { schema: 2, runner, started: new Date().toISOString(), results: {} };
   try {
-    report.plan = await resolve(pr, profile);
-    await measurePlan(report.plan, root, report);
-    assert.deepEqual(await resolve(pr, profile), report.plan, 'PR head or target changed during measurement');
+    report.host = await inspect(root, commandRunner(root));
+    validateHost(report.host);
+    const { check, ...record } = await recordedPlan(path, root);
+    const revisions = await resolve();
+    report.plan = { ...revisions, ...record };
+    await measurePlan(report.plan, root, report, check);
+    assert.deepEqual(await resolve(), revisions, revisions.pr ? 'PR head or target changed during measurement' :
+      'Named revisions or main changed during measurement');
+    await check();
   } catch (error) {
     report.error = error.message;
   }
@@ -99,22 +112,51 @@ export async function comparePR(pr, profile, root, resolve = resolvePlan, measur
   return report;
 }
 
-async function main([number, selection = 'auto', flag, ...extra]) {
-  assert.ok(/^\d+$/.test(number) && !extra.length && (flag === '--plan' || /^[a-f0-9]{40}$/.test(flag)),
-    'Expected PR_NUMBER PROFILE --plan|RUNNER_REVISION');
-  const pr = Number(number);
-  if (flag === '--plan') {
-    console.log('PLAN ONLY. No measurements or merge verdict.');
-    console.log(JSON.stringify(await resolvePlan(pr, selection), null, 2));
+export async function preview(plan, read = readHarness) {
+  const report = { plan, results: {} };
+  const gaps = ['No approved native limits. Relative results cannot pass.'];
+  try {
+    await checkHarnesses(report, await read(plan.base, git), await read(plan.head, git));
+  } catch {
+    gaps.push('Cannot inspect harnesses. Fetch the exact revisions into the trusted checkout.');
+  }
+  for (const [name, result] of Object.entries(report.results)) gaps.push(name + ': ' + result.error);
+  for (const name of plan.workloads) {
+    if (Object.keys(workloads[name][0]).length && !Object.hasOwn(targets, name)) gaps.push(name + ': no delay control');
+  }
+  return { ...plan, gaps, harnesses: Object.fromEntries(Object.entries(report.harnesses ?? {}).map(([name, h]) =>
+    [name, { changed: h.changed, reference: h.reference, trustedReplay: !!h.trusted }])) };
+}
+
+async function main(args) {
+  const { values } = parseArgs({ args, options: {
+    pr: { type: 'string' }, base: { type: 'string' }, candidate: { type: 'string' }, profile: { type: 'string' },
+    plan: { type: 'string' }, 'plan-only': { type: 'boolean' }, deadlines: { type: 'boolean' }, '878': { type: 'boolean' },
+  } });
+  const { pr, base, candidate: head, profile, deadlines, plan: path } = values;
+  const batch = values['878'];
+  assert.ok([!!pr, !!(base || head), !!batch].filter(Boolean).length === 1 &&
+    (!batch || (values['plan-only'] && !profile)) && (!deadlines || base),
+  'Choose --pr NUMBER, --base SHA --candidate SHA [--deadlines], or --plan-only --878');
+  const resolve = pr ? () => resolvePlan(Number(pr), profile ?? 'auto') :
+    () => resolveNamed({ base, head, profile, deadlines }, git);
+  if (values['plan-only']) {
+    const { check, ...record } = await recordedPlan(path);
+    const plans = batch ? await Promise.all(remeasurements.map(pair => resolveNamed(pair, git))) : [await resolve()];
+    console.log('PLAN ONLY. No builds, measurements or merge verdict.');
+    for (const plan of plans) console.log(JSON.stringify(await preview({ ...plan, ...record }), null, 2));
+    await check();
     return 0;
   }
-  assert.equal(process.platform, 'linux', 'Run desktop measurements through WSL2');
+  assert.equal(process.platform, 'linux', 'Run desktop measurements on native Ubuntu');
   process.umask(0o077);
+  const runner = (await git('rev-parse', 'HEAD')).trim();
+  await checkRevision(repository, runner, commandRunner(repository));
   const history = join(homedir(), '.local/state/mutp/engine-performance');
   await mkdir(history, { recursive: true });
-  const root = await mkdtemp(join(history, new Date().toISOString().replaceAll(':', '-') + '-pr' + pr + '-'));
+  const root = await mkdtemp(join(history, new Date().toISOString().replaceAll(':', '-') + '-'));
   console.log('Local evidence:', root);
-  const report = await comparePR(pr, selection, root, resolvePlan, execute, flag);
+  const report = await compare({ resolve, path, root, runner });
   console.log(report.verdict, report.error ?? '', join(root, 'report.md'));
   return codes[report.verdict];
 }

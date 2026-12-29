@@ -23,9 +23,21 @@ const files = {
   teams: [], // The controller supplies the probe and its fixtures.
 };
 
+// Read only the harness blobs from local history. Planning never checks out or runs a revision.
+export async function readHarness(revision, git) {
+  const paths = new Set([...Object.values(files).flat(), match + 'SetupSessionMovementTest.java', match + 'MatchTurnFixture.java']);
+  const present = new Set((await git('ls-tree', '--name-only', revision, '--', ...paths)).split('\n'));
+  const sources = new Map();
+  for (const path of paths) {
+    if (present.has(path)) sources.set(path, await git('show', revision + ':' + path));
+  }
+  return sources;
+}
+
 async function digest(root, path) {
   try {
-    const source = await readFile(join(root, path), 'utf8');
+    const source = root instanceof Map ? root.get(path) : await readFile(join(root, path), 'utf8');
+    if (source === undefined) return null;
     return createHash('sha256').update(source.replaceAll('\r\n', '\n')).digest('hex');
   } catch (error) {
     if (error.code === 'ENOENT') return null;
@@ -33,14 +45,21 @@ async function digest(root, path) {
   }
 }
 
+export function reviewedStock(name, base, head, controller) {
+  if (base !== head || !stockFingerprints.some(entry => entry[name] === controller)) return undefined;
+  return stockFingerprints.find(entry => entry[name] === base)?.revision;
+}
+
 // Inspect the clean sources before either build. Keep both digests even if a later build fails.
-export async function checkHarnesses(report, base, head) {
+export async function checkHarnesses(report, base, head, controllerRoot = trustedRoot) {
   report.harnesses = {};
   for (const name of report.plan.workloads) {
     if (!files[name].length) continue;
     const hashes = {}, changed = [], missing = [];
     report.harnesses[name] = { hashes, changed };
-    for (const path of files[name]) {
+    const stock = name === 'storage' || name === 'restore';
+    const paths = stock ? new Set([...storageFiles(name, base), ...storageFiles(name, head)]) : files[name];
+    for (const path of paths) {
       const pair = { base: await digest(base, path), head: await digest(head, path) };
       hashes[path] = pair;
       if (!pair.base || !pair.head) missing.push(path);
@@ -53,21 +72,24 @@ export async function checkHarnesses(report, base, head) {
       if (name === 'replay' && changed.every(path => replacedReplayFiles.has(path))) {
         const trusted = Object.fromEntries(await Promise.all(files.replay.map(async path =>
           [path, await digest(trustedRoot, path)])));
-        if (files.replay.every(path => trusted[path] === hashes[path].base)) {
+        if (['base', 'head'].some(side => files.replay.every(path => trusted[path] === hashes[path][side]))) {
           report.harnesses.replay.trusted = trusted;
         } else {
-          error = 'Trusted replay harness differs from the clean merge base';
+          error = 'Trusted replay harness matches neither measured revision';
         }
       } else {
         error = 'Harness changed in ' + changed.join(', ');
       }
-    } else if (name === 'storage' || name === 'restore') {
-      const controller = await storageFingerprint(trustedRoot, name);
-      const pin = stockFingerprints.find(entry => entry[name] === controller);
-      if (!pin || await storageFingerprint(base, name) !== controller || await storageFingerprint(head, name) !== controller) {
-        error = 'The ' + name + ' harness must match the controller and a reviewed reference';
+    } else if (stock) {
+      // Only scripts and analyzers run from the controller. Both reviewed sets pin
+      // identical copies of those files. The Java fixture runs from each checkout.
+      const controller = await storageFingerprint(controllerRoot, name).catch(() => null);
+      const reference = reviewedStock(name, await storageFingerprint(base, name), await storageFingerprint(head, name), controller);
+      if (!reference) {
+        error = 'Unreviewed ' + name + ' harness on the controller or measured revisions';
       } else {
-        report.harnesses[name].reference = pin.revision;
+        report.harnesses[name].reference = reference;
+        report.harnesses[name].controller = controller;
       }
     }
     if (error) report.results[name] = { verdict: 'INCONCLUSIVE', error };

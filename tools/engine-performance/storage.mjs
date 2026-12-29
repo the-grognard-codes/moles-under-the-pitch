@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { desktop, storageRuntime } from './host.mjs';
 
 const gate = 'tools/diagnostics/storage-gate';
 const matchTests = 'ffb-server/src/test/java/com/fumbbl/ffb/server/match/';
-const runtime = { java: /^21\.0\.11\+10(?:-LTS)?$/, database: /^11\.8\.9(?:-|$)/, chromium: '151.0.7922.34' };
 const timingPrefix = 'FFB_BROWSER_TIMING ';
 const halves = ['early', 'late'];
 // Each reviewed set includes the Java fixture that seeds the measured matches.
@@ -24,43 +24,23 @@ export const stockFingerprints = [
 const heapBytes = 768 * 1024 ** 2;
 const workerInvestigationMs = 250;
 
-// #792 comment 7933937936 qualified these screens with the fresh-control rule.
-// Comment 7926161979 supplied the provisional rows that cleared both hold-outs
-// and sit below the corresponding absolute budget.
-const storageScreens = {
-  liveOfferP50: 11.0,
-  sessionApplicationP50: 12.0,
-  earlyKeyframeWorkerP90: 67.1,
-  earlyKeyframeDeliveryP90: 2.0,
-  lateKeyframeWorkerP90: 51.8,
-  lateKeyframeDeliveryP90: 0.9,
-  earlyRestoreLoadWorkerP90: 48.6,
-  lateHistoryWorkerP90: 27.9,
-  earlyOrdinaryWriteP99: 18.1,
-  earlyKeyframeWriteP99: 14.0,
-  lateOrdinaryWriteP99: 16.2,
-  lateKeyframeWriteP99: 18.6,
-  earlyOrdinaryWorkerP99: 89.4,
-  lateOrdinaryWorkerP99: 60.9,
-  earlyOrdinaryDeliveryP99: 4.7,
-  lateOrdinaryDeliveryP99: 1.5,
-  earlyFullTimeWorkerP99: 37.5,
-  lateFullTimeWorkerP99: 44.9,
-  otherMatchWorkerP99: 10.8,
-};
-const restoreScreens = {
-  earlyNativeRestoreP99: 18.7,
-  lateNativeRestoreP99: 25.8,
-  earlyColdWorkerP90: 41.3,
-  lateColdWorkerP90: 39.2,
-};
-
-function metricDefinitions(screens) {
-  return Object.fromEntries(Object.entries(screens).map(([name, baseline]) => [name, { unit: 'ms', baseline }]));
+function metricDefinitions(keys) {
+  return Object.fromEntries(keys.map(name => [name, { unit: 'ms' }]));
 }
 
-export const storageMetrics = metricDefinitions(storageScreens);
-export const restoreMetrics = metricDefinitions(restoreScreens);
+export const storageMetrics = metricDefinitions([
+  'liveOfferP50', 'sessionApplicationP50', 'earlyKeyframeWorkerP90',
+  'earlyKeyframeDeliveryP90', 'lateKeyframeWorkerP90', 'lateKeyframeDeliveryP90',
+  'earlyRestoreLoadWorkerP90', 'lateHistoryWorkerP90', 'earlyOrdinaryWriteP99',
+  'earlyKeyframeWriteP99', 'lateOrdinaryWriteP99', 'lateKeyframeWriteP99',
+  'earlyOrdinaryWorkerP99', 'lateOrdinaryWorkerP99', 'earlyOrdinaryDeliveryP99',
+  'lateOrdinaryDeliveryP99', 'earlyFullTimeWorkerP99', 'lateFullTimeWorkerP99',
+  'otherMatchWorkerP99',
+]);
+export const restoreMetrics = metricDefinitions([
+  'earlyNativeRestoreP99', 'lateNativeRestoreP99', 'earlyColdWorkerP90',
+  'lateColdWorkerP90',
+]);
 
 function requireEvidence(condition, message) {
   if (!condition) throw new Error('Invalid storage gate evidence: ' + message);
@@ -93,14 +73,14 @@ export function storageFiles(mode, cwd = join(import.meta.dirname, '../..')) {
     gate + '/run.sh', gate + '/compose.yaml', gate + '/' + analyzer, 'tools/diagnostics/history-analysis.mjs'];
   if (mode === 'storage') paths.push('browser-client/test/storage-gate-playback.mjs');
   const extracted = matchTests + 'MatchTurnFixture.java';
-  paths.push(existsSync(join(cwd, extracted)) ? extracted : matchTests + 'SetupSessionMovementTest.java');
+  paths.push((cwd instanceof Map ? cwd.has(extracted) : existsSync(join(cwd, extracted))) ? extracted : matchTests + 'SetupSessionMovementTest.java');
   return paths;
 }
 
 export async function storageFingerprint(cwd, mode) {
   const hash = createHash('sha256').update(mode);
   for (const path of storageFiles(mode, cwd)) {
-    const raw = (await readFile(join(cwd, path), 'utf8')).replaceAll('\r\n', '\n');
+    const raw = (cwd instanceof Map ? cwd.get(path) : await readFile(join(cwd, path), 'utf8')).replaceAll('\r\n', '\n');
     hash.update(path + ':' + Buffer.byteLength(raw) + ':' + raw);
   }
   return mode + ':' + hash.digest('hex');
@@ -144,7 +124,8 @@ async function capture({ cwd, dir, run }, mode) {
   requireEvidence((await read('java.exit')).trim() === '0', 'Java workload failed');
   const data = await readJson('workload.json');
   requireEvidence(data.completed === true, 'Java workload did not finish');
-  requireEvidence(runtime.java.test(data.javaVersion) && runtime.database.test(data.databaseVersion), 'Java or MariaDB version differs from the desktop reference');
+  requireEvidence(data.javaVersion?.replace(/-LTS$/, '') === desktop.java.replace('Temurin-', '') &&
+    data.databaseVersion?.split('-')[0] === storageRuntime.database, 'Java or MariaDB version differs from the desktop reference');
   requireEvidence(data.maxHeapBytes === heapBytes && /^\[[^\n]*\] Using G1$/m.test(await read('gc.log')),
     '768 MiB G1 JVM was not verified');
 
@@ -160,14 +141,15 @@ async function capture({ cwd, dir, run }, mode) {
     requireEvidence(await readFile(join(original, 'restore-summary.json'), 'utf8') === restoreReport,
       'stock restore JSON did not regenerate byte for byte');
     return { ...restoreComparison(data, JSON.parse(restoreReport), await read('run.log')),
-      fingerprint: resultFingerprint, evidence };
+      fingerprint: resultFingerprint, evidence, database: data.databaseVersion };
   }
   const browser = await readJson('browser.json');
-  requireEvidence((await read('browser.exit')).trim() === '0' && browser.chromium === runtime.chromium &&
+  requireEvidence((await read('browser.exit')).trim() === '0' && browser.chromium === storageRuntime.chromium &&
     browser.repaired === true && browser.revision === data.fiveRecipientRevisions, 'Chromium playback or repair failed');
   await Promise.all(['playback.json', 'repair.json'].map(async file => requireEvidence(
     (await read(file)).trim().length > 0, 'missing ' + file)));
-  return { ...storageComparison(data, summary, await read('run.log'), exit), fingerprint: resultFingerprint, evidence };
+  return { ...storageComparison(data, summary, await read('run.log'), exit), fingerprint: resultFingerprint, evidence,
+    database: data.databaseVersion, chromium: browser.chromium };
 }
 
 export const captureStorage = options => capture(options, 'storage');
@@ -186,7 +168,7 @@ function restoreComparison(data, report, log) {
     'cold restore contains incomplete or unqualified attempts');
   requireEvidence(report.byHalf?.length === 2 &&
     report.qualified === report.byHalf[0].native.count + report.byHalf[1].native.count, 'cold restore half counts disagree');
-  const values = {};
+  const values = {}, counts = {};
   const breaches = [];
   const workerTail = { workerOutliers: {}, investigate: [] };
   const timings = new Map(timingRows(log).map(row => [row.requestId, row]));
@@ -195,6 +177,8 @@ function restoreComparison(data, report, log) {
     requireEvidence(half === index + 1 && native.count >= 100 && worker.count === native.count && queue.count === native.count &&
       [native.p99, worker.p90, worker.p99, queue.p99].every(value => Number.isFinite(value) && value >= 0) &&
       worker.p99 >= native.p99 && worker.p99 >= worker.p90, stage + ' cold restore has insufficient or invalid timing samples');
+    counts[stage + 'NativeRestoreP99'] = native.count;
+    counts[stage + 'ColdWorkerP90'] = worker.count;
     values[stage + 'NativeRestoreP99'] = native.p99;
     values[stage + 'ColdWorkerP90'] = worker.p90;
     if (native.p99 > 60) breaches.push(stage + ' native restore p99 ≤ 60 ms');
@@ -206,7 +190,7 @@ function restoreComparison(data, report, log) {
     workerLabel + ' timings disagree with the stock summary');
     inspectWorkerTail(workerTail, workerLabel, rows);
   }
-  return { values, breaches, ...workerTail };
+  return { values, counts, breaches, ...workerTail };
 }
 
 function storageComparison(data, summary, log, exit) {
@@ -227,7 +211,7 @@ function storageComparison(data, summary, log, exit) {
     checks.set(match[1], { observed: match[2], status: match[3] });
   }
   const breaches = [];
-  const values = {};
+  const values = {}, counts = {};
   const workerTail = { workerOutliers: {}, investigate: [] };
   function latency(label, rows, field, limit, fraction = .99) {
     const check = label + ' p' + (fraction * 100) + ' ≤ ' + limit + ' ms';
@@ -243,6 +227,7 @@ function storageComparison(data, summary, log, exit) {
   }
 
   const nonterminal = moves.slice(0, -1);
+  counts.liveOfferP50 = counts.sessionApplicationP50 = nonterminal.length;
   values.liveOfferP50 = nearestRank(nonterminal, 'coachOfferMs', .5, 'live offer');
   values.sessionApplicationP50 = nearestRank(nonterminal, 'sessionApplyMs', .5, 'session application');
   for (const stage of halves) {
@@ -252,12 +237,14 @@ function storageComparison(data, summary, log, exit) {
       const label = stage + ' ' + kind.toLowerCase();
       const key = stage + kind;
       requireEvidence(selected.length >= (kind === 'Ordinary' ? 100 : 1), 'too few stock moves for ' + label);
+      const percentile = kind === 'Ordinary' ? '99' : '90';
+      counts[key + 'WriteP99'] = counts[key + 'WorkerP' + percentile] = counts[key + 'DeliveryP' + percentile] = selected.length;
       values[key + 'WriteP99'] = latency(label + ' write', selected, 'checkpointMs', 60);
       const workerP99 = latency(label + ' worker', selected, 'handlingMs', 100);
       const deliveryP99 = latency(label + ' projection and delivery', selected, 'liveDeliveryMs', 5);
-      values[key + 'WorkerP' + (kind === 'Ordinary' ? '99' : '90')] =
+      values[key + 'WorkerP' + percentile] =
         kind === 'Ordinary' ? workerP99 : nearestRank(selected, 'handlingMs', .9, label);
-      values[key + 'DeliveryP' + (kind === 'Ordinary' ? '99' : '90')] =
+      values[key + 'DeliveryP' + percentile] =
         kind === 'Ordinary' ? deliveryP99 : nearestRank(selected, 'liveDeliveryMs', .9, label);
     }
 
@@ -279,6 +266,8 @@ function storageComparison(data, summary, log, exit) {
     latency(stage + ' repair worker (8 records across keyframe)', cohort('repair', pageRevisions), 'handlingMs', 100);
     const history = cohort('log', pageRevisions);
     latency(stage + ' log worker (8 records across keyframe)', history, 'handlingMs', 100);
+    if (stage === 'early') counts.earlyRestoreLoadWorkerP90 = restores.length;
+    if (stage === 'late') counts.lateHistoryWorkerP90 = history.length;
     if (stage === 'early') values.earlyRestoreLoadWorkerP90 = nearestRank(restores, 'handlingMs', .9, 'early restore load');
     if (stage === 'late') values.lateHistoryWorkerP90 = nearestRank(history, 'handlingMs', .9, 'late history');
     const repetitions = Array.from({ length: 99 }, (_, index) => index + 1);
@@ -286,11 +275,13 @@ function storageComparison(data, summary, log, exit) {
     if (stage === 'late') terminals.push(moves.at(-1));
     requireEvidence(repetitions.every(index => byId.has('other-' + stage + '-terminal-' + index)),
       'missing concurrent reads during ' + stage + ' terminal repetitions');
+    counts[stage + 'FullTimeWorkerP99'] = terminals.length;
     values[stage + 'FullTimeWorkerP99'] = latency(stage + ' full time worker', terminals, 'handlingMs', 100);
   }
   const other = measured.filter(row => row.requestId.startsWith('other-'));
   requireEvidence(byId.has('other-' + last) &&
     moves.every((_, index) => index % 16 !== 0 || byId.has('other-' + (index + 1))), 'missing concurrent match reads');
+  counts.otherMatchWorkerP99 = other.length;
   values.otherMatchWorkerP99 = latency('Other match read on worker', other, 'handlingMs', 100);
 
   // Completion, outcome and playback checks must all pass before a timing HOLD
@@ -305,5 +296,5 @@ function storageComparison(data, summary, log, exit) {
   const verdict = breaches.length ? 'HOLD' : 'PASS';
   requireEvidence(summary.startsWith('# Storage cutover: ' + verdict + '\n') && exit === (breaches.length ? '1' : '0'),
     'stock verdict disagrees with the evidence');
-  return { values, breaches, ...workerTail };
+  return { values, counts, breaches, ...workerTail };
 }

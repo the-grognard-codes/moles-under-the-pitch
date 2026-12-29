@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { comparePR } from './cli.mjs';
-import { codes, compareWorkload } from './compare.mjs';
-import { checkHarnesses } from './harness.mjs';
-import { commandRunner, validateHost } from './host.mjs';
-import { checkRevision, checkout, fetchRevisions, reference, resolvePlan } from './revisions.mjs';
+import { compare, preview } from './cli.mjs';
+import { delayedCapture } from './delay.mjs';
+import { checkHarnesses, reviewedStock } from './harness.mjs';
+import { commandRunner, databaseDrive, desktop, inspectHost, validateHost } from './host.mjs';
+import { checkRevision, checkout, fetchRevisions, remeasurements, resolveNamed, resolvePlan } from './revisions.mjs';
 import { verdictOf } from './report.mjs';
-import { teamMetrics } from './teams.mjs';
+import { stockFingerprints } from './storage.mjs';
 
 const repo = { full_name: 'the-grognard-codes/moles-under-the-pitch' };
 const base = { sha: 'b'.repeat(40), repo, ref: 'release' };
@@ -28,6 +28,19 @@ async function temporary(t) {
   return root;
 }
 
+const host = { cpu: 'AMD Ryzen 7 5700X 8-Core Processor', cores: 16, memoryMiB: 30988, kernel: '7.0.0-56-generic',
+  os: 'Ubuntu 26.04.1 LTS', node: '26.7.0', filesystem: 'ext4', maven: 'Apache Maven 3.9.9',
+  mavenJava: 'Java version: 21.0.11, vendor: Eclipse Adoptium', java: 'Temurin-21.0.11+10',
+  compose: '5.8.1', databaseDrive: 'nvme0n1', loadAverage: [0.1, 0.2, 0.3], runningContainers: 0 };
+const settings = { pairs: 2, rule: { percent: 10, requiredPairs: 2 }, falseAlarmRate: .05,
+  delaysMs: { training: 5000, restore: 10, storage: 10, replay: 1 } };
+
+async function comparison(root, resolve, measurePlan) {
+  const path = join(root, 'input.json');
+  await writeFile(path, JSON.stringify(settings));
+  return compare({ root, resolve, measurePlan, path, inspect: async () => host });
+}
+
 test('plans both acceptance profiles with the merge base, not a moving branch tip', async () => {
   for (const [pr, profile, required] of [[862, 'teams', 'teams'], [863, 'worker', 'training'], [901, 'full', 'teams']]) {
     const plan = await resolvePlan(pr, 'auto', request);
@@ -37,7 +50,6 @@ test('plans both acceptance profiles with the merge base, not a moving branch ti
     assert.equal(plan.head, head.sha);
     assert.equal(plan.profile, profile);
     assert.equal(plan.deadlineCasesRequired, pr === 863);
-    assert.equal(plan.reference, reference);
     for (const check of ['replay', 'worker', 'storage', 'restore', required]) assert.ok(plan.workloads.includes(check));
   }
   assert.equal((await resolvePlan(862, 'full', request)).workloads.length, 6);
@@ -80,6 +92,9 @@ test('changed measurements block only affected workloads and changed worker suit
   for (const path of matched.harnesses.replay.changed) {
     assert.equal(matched.harnesses.replay.trusted[path], matched.harnesses.replay.hashes[path].base);
   }
+  const reversed = { plan, results: {} };
+  await checkHarnesses(reversed, root, repo);
+  assert.ok(reversed.harnesses.replay.trusted, 'the trusted driver can also match the newer side of #863');
   await edit('CompactSessionFixture.java');
   const isolated = { plan, results: {} };
   await checkHarnesses(isolated, repo, root);
@@ -89,7 +104,7 @@ test('changed measurements block only affected workloads and changed worker suit
   assert.equal(verdictOf(isolated), 'INCONCLUSIVE');
   for (const file of ['RecordedMatch.java', 'engine-replay.mjs', 'run.mjs', 'OperatingEnvelopeTest.java',
     'BrowserEngineQueueTest.java']) await edit(file);
-  await comparePR(863, 'full', root, async () => plan, async (plan, dir, report) => checkHarnesses(report, repo, dir));
+  await comparison(root, async () => plan, async (plan, dir, report) => checkHarnesses(report, repo, dir));
   const saved = JSON.parse(await readFile(join(root, 'result.json')));
   const text = await readFile(join(root, 'report.md'), 'utf8');
   assert.equal(saved.verdict, 'INCONCLUSIVE');
@@ -101,6 +116,12 @@ test('changed measurements block only affected workloads and changed worker suit
   assert.equal(saved.results.worker, undefined);
   assert.match(saved.harnesses.worker.changed[0], /BrowserEngineQueueTest.java/);
   assert.match(text, /Review changed worker assertions[\s\S]*BrowserEngineQueueTest.java/);
+  await copyFile(join(repo, [...paths].find(path => path.endsWith('/OperatingEnvelopeTest.java'))),
+    join(root, [...paths].find(path => path.endsWith('/OperatingEnvelopeTest.java'))));
+  await edit('run.sh');
+  const controller = { plan, results: {} };
+  await checkHarnesses(controller, repo, repo, root);
+  for (const name of ['storage', 'restore']) assert.match(controller.results[name].error, /controller/);
   await rm(join(root, saved.harnesses.worker.changed[0]));
   const missing = { plan, results: {} };
   await checkHarnesses(missing, repo, root);
@@ -108,36 +129,29 @@ test('changed measurements block only affected workloads and changed worker suit
   assert.match(missing.results.worker.error, /Missing harness files .*BrowserEngineQueueTest.java/);
 });
 
-test('team reports preserve proportional controls and require approval even when comparisons are clean', async t => {
-  const root = await temporary(t);
-  const plan = await resolvePlan(862, 'auto', request);
-  const sample = value => ({ fingerprint: 'frozen', values: Object.fromEntries(Object.keys(teamMetrics).map(k => [k, value])) });
-  const measurements = [0.02, 0.021, 0.019, 0.022, 0.021, 0.04, 0.042, 0.02, 0.021, 0.019, 0.023];
-  const run = async values => compareWorkload(teamMetrics, async () => sample(values.shift()));
-  await comparePR(862, 'auto', root, async () => plan, async (plan, dir, report) => {
-    for (const name of plan.workloads) report.results[name] = { verdict: 'PASS' };
-    report.results.teams = await run([...measurements]);
-  });
-  const saved = JSON.parse(await readFile(join(root, 'result.json')));
-  assert.equal(codes[saved.verdict], 2);
-  const teams = saved.results.teams;
-  assert.equal(teams.verdict, 'INCONCLUSIVE');
-  assert.equal(teams.retry, false);
-  assert.equal(teams.rows.length, 7);
-  assert.ok(teams.rows.every(r => r.provisional && r.limit === 0.023 && r.baseline === 0.023));
-  assert.equal(teams.referenceRows[0].firstIncreaseNs, 3001);
-  const text = await readFile(join(root, 'report.md'), 'utf8');
-  assert.match(text, /Provisional limits require maintainer approval/);
-  assert.match(text, /teams.edit.p50 .*0.023 \(provisional\)/);
-  assert.match(text, /0.02 \/ 0.021 \/ 0.019 .*3001 .*0.04 \/ 0.042/);
-  const slow = await run([...measurements.slice(0, -1), 0.04, 0.02, 0.04]);
-  assert.equal(slow.verdict, 'FAIL');
-  assert.ok(slow.failures.includes('teams.edit.p50 regression vs base'));
-  const noisy = await run([0.02, 0.021, 0.019, 0.024, 0.021, 0.025, ...measurements.slice(5)]);
-  assert.equal(noisy.verdict, 'INCONCLUSIVE');
-  assert.match(noisy.error, /Inconclusive reference controls/);
-  assert.equal(noisy.referenceRows[0].confirmation, 0.025);
-  assert.deepEqual(noisy.referenceRows[0].slowed, [0.04, 0.042]);
+test('Stage 0 measurements accept the #877 controller but neither mixed nor unknown harnesses', async () => {
+  const [stage0, extracted] = stockFingerprints;
+  for (const name of ['storage', 'restore']) {
+    assert.equal(reviewedStock(name, stage0[name], stage0[name], extracted[name]), stage0.revision);
+    assert.equal(reviewedStock(name, extracted[name], extracted[name], stage0[name]), extracted.revision);
+    assert.equal(reviewedStock(name, stage0[name], extracted[name], extracted[name]), undefined);
+    assert.equal(reviewedStock(name, 'unknown', 'unknown', extracted[name]), undefined);
+    assert.equal(reviewedStock(name, stage0[name], stage0[name], 'changed analyzer'), undefined);
+  }
+});
+
+test('the #878 preview resolves four full SHAs and exposes unavailable harnesses without building', async () => {
+  const git = async (command, main, sha) => command === 'for-each-ref' ? ancestor : sha;
+  const plans = [];
+  for (const pair of remeasurements) {
+    const plan = await resolveNamed(pair, git);
+    const output = await preview(plan, async () => new Map());
+    assert.ok(output.gaps.some(gap => gap.startsWith('storage: Missing harness')));
+    plans.push(output);
+  }
+  assert.equal(plans[0].base, plans[0].head);
+  assert.equal(plans[1].deadlineCasesRequired, true);
+  assert.equal(new Set(plans.flatMap(plan => [plan.base, plan.head])).size, 4);
 });
 
 test('local Git snapshots isolate exact clean revisions, preserve a dirty source and reuse public objects', async t => {
@@ -153,6 +167,14 @@ test('local Git snapshots isolate exact clean revisions, preserve a dirty source
     await git('add', 'file');
     await git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', value);
     revisions.push((await git('rev-parse', 'HEAD')).trim());
+  }
+  await git('update-ref', 'refs/remotes/origin/main', revisions[1]);
+  const pair = { base: revisions[0], head: revisions[1], deadlines: true };
+  assert.equal((await resolveNamed(pair, git)).deadlineCasesRequired, true);
+  assert.equal((await resolveNamed({ ...pair, head: pair.base }, git)).head, pair.base);
+  for (const side of ['base', 'head']) {
+    await assert.rejects(resolveNamed({ ...pair, [side]: revisions[2] }, git), /not on main/);
+    await assert.rejects(resolveNamed({ ...pair, [side]: revisions[1].slice(0, 9) }, git), /full commit/);
   }
   await writeFile(join(origin, 'file'), 'unrelated');
   const cache = join(root, 'cache');
@@ -181,15 +203,60 @@ test('local Git snapshots isolate exact clean revisions, preserve a dirty source
   assert.equal(await readFile(join(origin, 'file'), 'utf8'), 'unrelated');
 });
 
-test('host checks fail closed on an example machine or mismatched tools', () => {
-  const host = { cpu: 'AMD Ryzen 7 5700X 8-Core Processor', cores: 16, memoryMiB: 20001, kernel: '6.18.58.1-microsoft-standard-WSL2',
-    os: 'Ubuntu 26.04.1 LTS', node: '26.7.0', filesystem: 'ext4', maven: 'Apache Maven 3.9.9',
-    mavenJava: 'Java version: 21.0.11, vendor: Eclipse Adoptium', java: 'OpenJDK Runtime Environment Temurin-21.0.11+10',
-    compose: 'v5.8.1' };
-  validateHost(host, true);
-  for (const key of Object.keys(host)) {
-    assert.throws(() => validateHost({ ...host, [key]: null }, true), /Outside the qualified/);
+test('each native desktop mismatch is named and WSL is rejected', () => {
+  validateHost(host);
+  for (const key of Object.keys(desktop)) {
+    assert.throws(() => validateHost({ ...host, [key]: null }), new RegExp(key));
   }
+  assert.throws(() => validateHost({ ...host, memoryMiB: 30987, kernel: '6.18.58.1-microsoft-standard-WSL2' }),
+    /memoryMiB.*kernel/);
+});
+
+test('a running dispatcher prevents startup and is named locally without publishing container identifiers', async t => {
+  const root = await temporary(t);
+  const messages = [];
+  t.mock.method(console, 'error', (...parts) => messages.push(parts.join(' ')));
+  const run = async (file, args) => {
+    if (file === 'docker' && args[0] === 'ps') return 'dispatcher-one\nother-two\n';
+    if (file === 'docker' && args[0] === 'info') return '/private/docker';
+    if (file === 'findmnt') return JSON.stringify({ filesystems: [
+      { target: '/', 'maj:min': '8:0' }, { target: '/private/docker/volumes', 'maj:min': '8:1' }] });
+    if (file === 'lsblk' && args.at(-1) === '/dev/block/8:1') return 'sdb1 part\nsdb disk';
+    return '';
+  };
+  assert.equal(await databaseDrive(run), 'sdb');
+  const actual = await inspectHost(root, run);
+  let started = false;
+  const result = await compare({ root, inspect: async () => ({ ...host, runningContainers: actual.runningContainers }),
+    resolve: async () => { started = true; } });
+  assert.equal(started, false);
+  assert.match(messages.join(), /dispatcher-one, other-two/);
+  assert.match(result.error, /runningContainers/);
+  assert.doesNotMatch(JSON.stringify(result), /dispatcher-one|other-two|private/);
+});
+
+test('a missing or edited plan invalidates the comparison and the original bytes remain in evidence', async t => {
+  const resolve = () => resolvePlan(862, 'auto', request);
+  const root = await temporary(t);
+  const missing = await compare({ root, resolve, inspect: async () => host });
+  assert.equal(missing.verdict, 'INCONCLUSIVE');
+  assert.match(missing.error, /Missing recorded plan/);
+  const dir = await temporary(t);
+  const changed = await comparison(dir, resolve, async (plan, root, report, check) => {
+    assert.deepEqual(plan.order, ['base-1', 'candidate-1', 'base-2', 'candidate-2']);
+    assert.deepEqual(plan.settings, settings);
+    assert.match(plan.sha256, /^[a-f0-9]{64}$/);
+    assert.equal(await readFile(join(root, 'plan.json'), 'utf8'), JSON.stringify(settings));
+    report.results.worker = { verdict: 'FAIL' };
+    await writeFile(join(root, 'input.json'), JSON.stringify({ ...settings, pairs: 3 }));
+    await assert.rejects(check(), /plan changed/);
+  });
+  assert.match(changed.error, /plan changed/);
+  assert.equal(changed.verdict, 'INCONCLUSIVE');
+  const text = await readFile(join(dir, 'report.md'), 'utf8');
+  assert.match(text, /requiredPairs/);
+  assert.match(text, /databaseDrive.*nvme0n1/);
+  assert.match(text, /loadAverage/);
 });
 
 test('changed PR invalidates otherwise passing results and retains both reports', async t => {
@@ -197,7 +264,7 @@ test('changed PR invalidates otherwise passing results and retains both reports'
   const plan = await resolvePlan(862, 'auto', request);
   let calls = 0;
   const resolve = async () => calls++ ? { ...plan, head: 'd'.repeat(40) } : plan;
-  const report = await comparePR(862, 'auto', root, resolve, async (plan, dir, report) => {
+  const report = await comparison(root, resolve, async (plan, dir, report) => {
     for (const name of plan.workloads) report.results[name] = { verdict: 'PASS' };
   });
   assert.equal(report.verdict, 'INCONCLUSIVE');
@@ -205,7 +272,7 @@ test('changed PR invalidates otherwise passing results and retains both reports'
   const saved = JSON.parse(await readFile(join(root, 'result.json'), 'utf8'));
   assert.equal(saved.plan.head, head.sha);
   assert.equal(saved.verdict, 'INCONCLUSIVE');
-  await assert.rejects(comparePR(862, 'auto', root, resolve, async () => {}), /EEXIST/);
+  await assert.rejects(comparison(root, resolve, async () => {}), /EEXIST/);
 });
 
 test('incomplete evidence cannot pass and a confirmed failure is retained', () => {
@@ -214,5 +281,39 @@ test('incomplete evidence cannot pass and a confirmed failure is retained', () =
   report.results.restore = { verdict: 'FAIL' };
   assert.equal(verdictOf(report), 'FAIL');
   report.results.restore.verdict = 'PASS';
-  assert.equal(verdictOf(report), 'PASS');
+  assert.equal(verdictOf(report), 'INCONCLUSIVE');
+});
+
+test('positive controls load the agent on both sides and reject a missing hook', async t => {
+  const cwd = await temporary(t);
+  const target = join(cwd, 'ffb-server/target');
+  await mkdir(target, { recursive: true });
+  await writeFile(join(target, 'comparison-dependencies.txt'), '/fixture/byte-buddy-1.17.7.jar');
+  for (const name of ['storage', 'restore', 'training', 'replay']) {
+    for (const delayed of [false, true]) {
+      const dir = await temporary(t);
+      const run = async (command, args, { env }) => {
+        if (command === 'java') {
+          const nanos = delayed ? settings.delaysMs[name] * 1e6 : 0;
+          assert.ok(env.JAVA_TOOL_OPTIONS.endsWith('delay.jar=' + name + ',' + nanos + '"'));
+          await writeFile(env.MUTP_DELAY_LOG, '12\n');
+        } else {
+          assert.ok(['javac', 'jar'].includes(command));
+          assert.equal(env, undefined);
+        }
+      };
+      const capture = async ({ run }) => {
+        await run('java', [], {});
+        return { fingerprint: 'same' };
+      };
+      const result = await delayedCapture(name, delayed, settings, capture, { cwd, dir, run });
+      assert.deepEqual(result.delayCalls, [12]);
+      assert.equal(result.fingerprint, 'same');
+    }
+  }
+  await assert.rejects(delayedCapture('training', true, settings, async () => ({}),
+    { cwd, dir: await temporary(t), run: async () => {} }), /No verified delay/);
+  for (const delayed of [false, true]) {
+    assert.equal(await delayedCapture('teams', delayed, settings, async options => options.slowdown, {}), delayed);
+  }
 });

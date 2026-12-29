@@ -157,6 +157,9 @@ test('storage uses nearest ranks on stock cohorts without making game length par
   const a = await captureStorage(shortRun);
   const b = await captureStorage(await fixture(t, 'storage', long));
   assert.equal(a.values.liveOfferP50, 9); // the 400th of 800 nonterminal actions
+  assert.deepEqual(Object.keys(a.counts).sort(), Object.keys(storageMetrics).sort());
+  assert.equal(a.counts.earlyFullTimeWorkerP99, 100);
+  assert.equal(a.counts.earlyKeyframeWriteP99, 13);
   assert.equal(a.fingerprint, baselineFingerprint);
   assert.equal(a.fingerprint, b.fingerprint);
   assert.deepEqual(Object.keys(a.values).sort(), Object.keys(storageMetrics).sort());
@@ -205,6 +208,8 @@ test('cold restore checks each half and its native and whole-worker budgets sepa
   }
   const result = await captureRestore(await fixture(t, 'restore', input));
   assert.deepEqual(Object.keys(result.values).sort(), Object.keys(restoreMetrics).sort());
+  assert.deepEqual(Object.keys(result.counts).sort(), Object.keys(restoreMetrics).sort());
+  assert.equal(result.counts.earlyNativeRestoreP99, 100);
   assert.equal(result.values.earlyNativeRestoreP99, 10);
   assert.equal(result.values.lateNativeRestoreP99, 61);
   assert.equal(result.values.lateColdWorkerP90, 30);
