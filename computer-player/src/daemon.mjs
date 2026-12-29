@@ -41,6 +41,7 @@ let watchSuspension = true;
 let registeredMatches;
 let activeMatches;
 const queued = new Set();
+const published = new Set();
 const children = new Map();
 const failures = new Map();
 const waiting = new Map();
@@ -79,12 +80,21 @@ function parkWorker(matchId, revision, observedGeneration, storageGeneration) {
   waiting.set(matchId, { revision, storageGeneration, attempts, retryAt: Date.now() + delay, generation: observedGeneration });
   log(`Match ${matchId} yielded its idle worker; waiting for a change or retry after ${delay} ms.`);
 }
+function queuePublished(matchId) {
+  waiting.delete(matchId);
+  queued.add(matchId);
+  published.add(matchId);
+}
+function dequeue(matchId) {
+  queued.delete(matchId);
+  published.delete(matchId);
+}
 function withdrawSuspendedMatch(matchId) {
   activeMatches?.delete(matchId);
   registeredMatches?.delete(matchId);
   waiting.delete(matchId);
   failures.delete(matchId);
-  queued.delete(matchId);
+  dequeue(matchId);
   const worker = children.get(matchId);
   if (worker) {
     worker.withdrawn = true;
@@ -95,7 +105,7 @@ function withdrawSuspendedMatch(matchId) {
 function rememberEndedMatch(matchId) {
   waiting.delete(matchId);
   failures.delete(matchId);
-  queued.delete(matchId);
+  dequeue(matchId);
   completed.add(matchId);
   if (ready && !activeMatches) trimLegacyEndedMatches();
 }
@@ -104,15 +114,15 @@ function trimLegacyEndedMatches() {
 }
 function startQueued() {
   while (!stopped && ready && children.size < maxMatches && queued.size) {
-    // A publication removes the parked record, promoting even an already queued retry.
-    const active = queued.values().find(id => !waiting.has(id));
+    // Published turns precede first loads, then parked fallback checks.
+    const active = published.values().next().value ?? queued.values().find(id => !waiting.has(id));
     const matchId = active ?? queued.values().next().value;
     // Leave room for a publication during a burst of probes. Always allow one
     // probe through. A probe can become a long-running active worker, so
     // it can only reserve the last slot for one refresh interval.
     if (!active && children.size === maxMatches - 1
       && children.values().some(worker => worker.reserveUntil > Date.now())) break;
-    queued.delete(matchId);
+    dequeue(matchId);
     if (children.has(matchId) || completed.has(matchId)
       || (failures.get(matchId)?.retryAt ?? 0) > Date.now()) continue;
     const args = [fileURLToPath(new URL('./main.mjs', import.meta.url)), '--match', matchId,
@@ -142,8 +152,7 @@ function startQueued() {
           // A reconnect can miss publications even if the child exits after registration.
           if (worker.changedRevision > idleRevision
             || worker.saveResumeRevision >= 0 && worker.saveResumeRevision === idleRevision) {
-            waiting.delete(matchId);
-            queued.add(matchId);
+            queuePublished(matchId);
           } else {
             parkWorker(matchId, idleRevision, worker.connectionGeneration, storageGeneration);
             // Older inventories include saved matches. A change-capable server will announce resume.
@@ -189,7 +198,7 @@ function reconcileRegisteredMatches(matches) {
   for (const matchId of waiting.keys()) if (!matches.has(matchId)) waiting.delete(matchId);
   for (const matchId of failures.keys()) if (!matches.has(matchId)) failures.delete(matchId);
   for (const matchId of completed) if (!matches.has(matchId)) completed.delete(matchId);
-  for (const matchId of queued) if (!matches.has(matchId)) queued.delete(matchId);
+  for (const matchId of queued) if (!matches.has(matchId)) dequeue(matchId);
   queueAvailableMatches(matches);
 }
 function receive(raw) {
@@ -253,8 +262,7 @@ function receive(raw) {
     }
     const idleRevision = waiting.get(matchId)?.revision ?? -1;
     if (revision < idleRevision || revision === idleRevision && !saveResumeChanged) return;
-    waiting.delete(matchId);
-    queued.add(matchId);
+    queuePublished(matchId);
     startQueued();
   }
   if (message.type === 'computerJobSuspended') withdrawSuspendedMatch(message.matchId);
@@ -280,6 +288,7 @@ async function connect() {
     socket = null; sentAt = 0; registerId = null; ready = false; authenticated = false;
     connectionGeneration++;
     queued.clear();
+    published.clear();
     activeMatches = undefined;
     watchSuspension = true;
     watchChangesAttempts = 0; watchChangesRetryAt = 0;

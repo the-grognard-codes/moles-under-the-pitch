@@ -5,11 +5,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { test } from 'node:test';
 import { idleWorkerExitCode } from '../src/worker-lifecycle.mjs';
 
-test('published turns jump ahead of 24 due fallback checks with four slots', async t => {
-  const parked = Array.from({ length: 24 }, (_, i) => `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`);
-  const active = parked.slice(-2).map(id => '1' + id.slice(1));
-  const starts = new Map();
-  let socket, registration, checking = false;
+async function startDaemon(t, matches, onStart) {
+  let socket, registration;
   class Inventory extends EventTarget {
     static OPEN = 1;
     readyState = 1;
@@ -24,7 +21,7 @@ test('published turns jump ahead of 24 due fallback checks with four slots', asy
       this.dispatchEvent(new MessageEvent('message', { data }));
     }
     refresh() {
-      this.publish('computerJobs', registration, { code: 'AVAILABLE', matches: parked });
+      this.publish('computerJobs', registration, { code: 'AVAILABLE', matches });
       this.publish('computer', registration, { code: 'READY' });
     }
   }
@@ -45,6 +42,42 @@ test('published turns jump ahead of 24 due fallback checks with four slots', asy
   t.mock.method(childProcess, 'spawn', (_, args) => {
     const child = new EventEmitter();
     const id = args[args.indexOf('--match') + 1];
+    onStart(child, id, args);
+    return child;
+  });
+  syncBuiltinESMExports();
+  await import(`../src/daemon.mjs?test=${encodeURIComponent(t.name)}`);
+  socket.dispatchEvent(new Event('open'));
+  await Promise.resolve();
+  socket.refresh();
+  return socket;
+}
+
+test('published turns take the next free slot ahead of first loads after restart', async t => {
+  const matches = Array.from({ length: 28 }, (_, i) => `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`);
+  const starts = [];
+  const socket = await startDaemon(t, matches, (child, id) => starts.push({ child, id }));
+  assert.equal(starts.length, 4);
+  const publish = matchId => socket.publish('computerJobChanged', null, { matchId, revision: 8, saveResumeChanged: false });
+  publish(matches.at(-1));
+  starts[0].child.emit('close', idleWorkerExitCode);
+  assert.equal(starts[4].id, matches.at(-1));
+
+  // A publication can also race the worker's final idle report.
+  publish(matches[1]);
+  starts[1].child.emit('message', { type: 'idle', revision: 7 });
+  starts[1].child.emit('close', idleWorkerExitCode);
+  assert.equal(starts[5].id, matches[1]);
+  starts[2].child.emit('close', idleWorkerExitCode);
+  assert.equal(starts[6].id, matches[4]);
+});
+
+test('published turns jump ahead of 24 due fallback checks with four slots', async t => {
+  const parked = Array.from({ length: 24 }, (_, i) => `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`);
+  const active = parked.slice(-2).map(id => '1' + id.slice(1));
+  const starts = new Map();
+  let checking = false;
+  const socket = await startDaemon(t, parked, (child, id, args) => {
     if (active.includes(id)) starts.set(id, Date.now());
     else if (starts.size < active.length) {
       // Model a full load without a storage generation, followed by the ordinary
@@ -56,13 +89,7 @@ test('published turns jump ahead of 24 due fallback checks with four slots', asy
         child.emit('close', idleWorkerExitCode);
       }, delay);
     }
-    return child;
   });
-  syncBuiltinESMExports();
-  await import('../src/daemon.mjs');
-  socket.dispatchEvent(new Event('open'));
-  await Promise.resolve();
-  socket.refresh();
   for (let i = 0; i < 6; i++) t.mock.timers.tick(15000);
   assert.equal(childProcess.spawn.mock.callCount(), 24);
   checking = true;
