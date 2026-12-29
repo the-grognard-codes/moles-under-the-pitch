@@ -41,6 +41,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.PrivateKey;
 import java.security.Signature;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -58,6 +59,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -70,6 +72,8 @@ import static org.mockito.Mockito.when;
 class FirebaseOwnedTransportCandidateTest {
 	private static final String PROJECT = "owned-transport-spike";
 	private static final boolean TIMING = Boolean.getBoolean("ffb.firebase.transportTiming");
+	// Allow scheduling delays while requiring the client to return before the fixture's 15-second timeout.
+	private static final Duration STALL_CEILING = Duration.ofSeconds(8);
 	private static final FirebaseProviderBounds CORRECTNESS = new FirebaseProviderBounds(1_850, 1_750, 1_750, 3, 5_000);
 	private static final FirebaseProviderBounds SINGLE = TIMING ? new FirebaseProviderBounds(1_000, 200, 250, 3, 5_000) : CORRECTNESS;
 	private static final FirebaseProviderBounds MULTI_REQUEST_BOUNDS = TIMING ? new FirebaseProviderBounds(1_850, 900, 900, 3, 5_000) : CORRECTNESS;
@@ -100,7 +104,12 @@ class FirebaseOwnedTransportCandidateTest {
 		try (TlsProvider provider = new TlsProvider(new Behavior("*", 200, true, 0)); FirebaseDnsCandidateTest.DnsServer server = dns();
 			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), bounds, nanos)) {
 			FirebaseOwnedTransportCandidate.Operation operation = transport.begin();
-			try (operation) { assertThrows(IOException.class, () -> transport.createRequestFactory().buildGetRequest(new GenericUrl("https://www.googleapis.com/key")).execute()); }
+			assertTimeout(STALL_CEILING, () -> {
+				try (operation) {
+					assertThrows(IOException.class, () -> transport.createRequestFactory()
+						.buildGetRequest(new GenericUrl("https://www.googleapis.com/key")).execute());
+				}
+			});
 			operation.requireCompleted();
 			assertEquals(List.of("/key"), provider.paths);
 			assertEquals(1, operation.attempts());
@@ -330,7 +339,8 @@ class FirebaseOwnedTransportCandidateTest {
 			String token = provider.token(); FirebaseApp app = app(transport, credentials);
 			FirebaseOwnedTransportCandidate.Operation operation = transport.begin();
 			try (operation) {
-				assertThrows(FirebaseAuthException.class, () -> FirebaseAuth.getInstance(app).verifyIdToken(token, true));
+				assertTimeout(STALL_CEILING, () -> assertThrows(FirebaseAuthException.class,
+					() -> FirebaseAuth.getInstance(app).verifyIdToken(token, true)));
 				if (TIMING) assertTrue(operation.elapsedMillis() < 1_000);
 				assertEquals(2, provider.paths.size());
 				assertEquals("/token", provider.paths.getLast());
