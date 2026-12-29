@@ -30,6 +30,7 @@ import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
 import com.fumbbl.ffb.server.step.bb2025.pass.StepHailMaryPass;
 import com.fumbbl.ffb.util.UtilBox;
+import com.fumbbl.ffb.util.UtilPlayer;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -267,6 +268,85 @@ class CompactMatchSnapshotTest {
             JsonObject tackle = restored.decorateSaveResumeState(actorView(restored)).get("reaction").asObject();
             assertEquals("home".equals(role) ? "away" : "home", tackle.getString("actor", null));
             assertTrue(tackle.getString("detail", "").contains("rolled 4"), tackle::toString);
+        }
+    }
+
+    @Test
+    void declinedDodgeCancelsRecipientPassBeforeAndAfterRecovery() throws Exception {
+        assertDeclinedDodgeCancelsPass(false);
+    }
+
+    @Test
+    void declinedDodgeCancelsSquarePassBeforeAndAfterRecovery() throws Exception {
+        assertDeclinedDodgeCancelsPass(true);
+    }
+
+    private void assertDeclinedDodgeCancelsPass(boolean targetSquare) throws Exception {
+        try (BogrukEngineFixture fixture = fixture("Human", "Orc", 43)) {
+            SetupSession baseline = fixture.session.engine();
+            String role = advanceToTurn(fixture).getString("actor", null);
+            GameState state = nativeState(baseline);
+            Game game = state.getGame();
+            boolean homePlaying = game.isHomePlaying();
+            Player<?> passer = game.getActingTeam().getPlayers()[1];
+            Player<?> recipient = game.getActingTeam().getPlayers()[2];
+            Player<?> marker = game.getOtherTeam(game.getActingTeam()).getPlayers()[0];
+            UtilBox.putAllPlayersIntoBox(game);
+            place(game, passer, 7, 7);
+            place(game, recipient, 12, 8);
+            place(game, marker, 6, 7);
+            game.getFieldModel().setBallCoordinate(new FieldCoordinate(7, 7));
+            game.getFieldModel().setBallMoving(false);
+            game.getTurnData().setReRolls(1);
+            if (targetSquare) {
+                JsonObject declaration = action(view(baseline, role), "declarePass", passer.getId());
+                baseline.apply(role, request(baseline, "action", "declare-pass").add("actionId", declaration.get("id")));
+                commit(baseline, 0);
+            }
+
+            forceRolls(state, 1);
+            JsonObject plan = request(baseline, "movement", "pass-after-dodge")
+                .add("playerId", passer.getId()).add("kind", "pass")
+                .add("waypoints", new JsonArray().add(new JsonObject().add("x", 8).add("y", 7)));
+            if (targetSquare) {
+                plan.add("targetPlayerId", JsonValue.NULL).add("targetSquare", new JsonObject().add("x", 12).add("y", 8));
+            } else {
+                plan.add("targetPlayerId", recipient.getId());
+            }
+            baseline.apply(role, plan);
+            String paused = commit(baseline, 0);
+            JsonObject route = JsonObject.readFrom(paused).get("pendingRoute").asObject();
+            assertEquals("pass", route.getString("kind", null));
+            assertEquals(plan.get("targetPlayerId"), route.get("targetPlayerId"));
+            assertEquals(plan.get("targetSquare"), route.get("targetSquare"));
+            assertEquals(StepId.MOVE_DODGE, state.getCurrentStep().getId());
+            assertEquals(1, state.getCurrentStep().toJsonValue().getInt("dodgeRoll", -1));
+            SetupSession restored = restoreAndCompare(fixture, baseline, paused);
+            JsonObject decline = offeredActions(view(restored, role), "reroll")
+                .filter(choice -> choice.getString("id", "").endsWith(":none")).findFirst().orElseThrow();
+            JsonObject input = request(restored, "action", "decline-dodge").add("actionId", decline.get("id"));
+            long now = System.currentTimeMillis();
+            for (SetupSession session : List.of(baseline, restored)) {
+                // A fresh Dodge would succeed on 6. The expected armour roll of 6 + 1 leaves the passer prone.
+                forceRolls(nativeState(session), 6, 1, 6, 6, 6);
+                session.apply(role, input, now);
+            }
+            assertSameCapture(baseline.compactCapture(), restored.compactCapture());
+            for (SetupSession session : List.of(baseline, restored)) {
+                Game continued = nativeState(session).getGame();
+                Player<?> source = continued.getPlayerById(passer.getId());
+                assertEquals(PlayerState.PRONE, continued.getFieldModel().getPlayerState(source).getBase());
+                assertNotEquals(homePlaying, continued.isHomePlaying());
+                assertEquals(List.of("turnover", "turnStart"), announcementKinds(session.compactCapture()));
+                Map<String, Integer> reports = new HashMap<>();
+                countReports(JsonArray.readFrom(session.compactCapture().nativeOutcomes()), reports);
+                assertFalse(reports.containsKey("passRoll"));
+                assertFalse(UtilPlayer.hasBall(continued, continued.getPlayerById(recipient.getId())));
+            }
+            String after = commit(baseline, 0);
+            assertContinuation(after, commit(restored, 0));
+            assertTrue(JsonObject.readFrom(after).get("pendingRoute").isNull());
+            assertViews(baseline, restored);
         }
     }
 
