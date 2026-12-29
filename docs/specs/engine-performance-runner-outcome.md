@@ -1,191 +1,225 @@
 # Desktop performance comparison
 
-[Issue #865](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/865) · [Requirements](engine-performance-runner.md) · [ADR 0015](../adr/0015-engine-separation.md#measuring-a-slice) · [Per-slice rules](game-engine-review-adr.md#checks-for-each-production-slice)
+[Native Ubuntu runner #881](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/881) · [Original runner #865](engine-performance-runner.md) · [ADR 0015](../adr/0015-engine-separation.md#baselines-and-run-conditions) · [Calibration #878](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/878)
 
-Run from the **trusted runner checkout** on the reference desktop. Leave the application checkout alone.
-Use PowerShell at the repository root. Supply an **open** PR from this repository.
-The example uses #874. Substitute the current number if it has closed.
-The original #862 and #863 runs are [archived below](#reference-desktop-results).
+Run from a **clean, trusted checkout** at the repository root on native Ubuntu.
+Use the Bash launcher for the desktop lock. The Windows and WSL2 launcher has been retired.
+**There are no approved Ubuntu limits.** Relative signals cannot clear or fail a change.
+A repeated absolute budget miss still fails. No plan can grant approval.
 
-```powershell
-.\tools\engine-performance.ps1 -PR 874
+## Prepare the desktop
+
+1. Check the [reviewed host record](../../tools/engine-performance/host.mjs).
+   The reference machine has a Ryzen 7 5700X, 16 logical processors, 30,988 MiB,
+   Ubuntu 26.04.1 LTS, kernel 7.0.0-56-generic and ext4 storage.
+   Install Git, Bash, OpenSSL, util-linux (including flock, findmnt and lsblk),
+   bubblewrap with usable user namespaces, Node 26.7.0 with npm,
+   Temurin JDK 21.0.11+10 and Apache Maven 3.9.9. Set JAVA_HOME and put
+   the matching java, javac, jar, mvn, node and npm on PATH.
+2. Use local Docker Engine with Compose 5.8.1. The stock gate pins MariaDB
+   11.8.9 by digest. Keep Docker's local volumes on the same drive across runs.
+   The runner maps Docker's volume mount to its backing disk through findmnt
+   and lsblk. Check `databaseDrive` before comparing reports. It records kernel
+   device names without filesystem paths, drive serials or UUIDs.
+3. Install Chromium 151.0.7922.34 with `npm ci --prefix browser-client` and
+   `(cd browser-client && npx playwright install --with-deps chromium)`.
+   Use the default browser cache or set PLAYWRIGHT_BROWSERS_PATH.
+4. Fetch the public repository's main branch with full history into
+   `origin/main`. Named comparisons check both full commit IDs against that
+   tip before and after measurement. The report keeps the starting tip.
+   An advance is harmless if both commits remain on main.
+   A detached checkout without the ref can verify history through the
+   reviewed main snapshot `e42e6d281`. PR mode queries the public GitHub API
+   without credentials, requires an open same-repository PR and rechecks
+   its head, target and merge base at the end.
+5. Stop the dispatcher and all other containers before measurement. Pause
+   builds, training and other load. The runner refuses a busy or unavailable
+   Docker engine. It names running containers only in the local terminal and
+   saves their count. Check the one-, five- and fifteen-minute load averages
+   at startup and for each run. An unqualified host gives INCONCLUSIVE with
+   the differing fields.
+
+## Record the plan first
+
+Save the agreed JSON outside the checkout before measuring. The following
+numbers are **test inputs only** for rehearsing the command. #878 proposes
+the run count, rule, whole-comparison false-alarm rate and limits for
+maintainer approval. The runner has no defaults for them.
+
+```json
+{
+  "pairs": 2,
+  "rule": { "percent": 10, "requiredPairs": 2 },
+  "falseAlarmRate": 0.05,
+  "delaysMs": { "storage": 10, "restore": 10, "training": 5000, "replay": 1 }
+}
 ```
 
-To inspect scope and exact revisions from another machine without building or running PR code,
-use `-PlanOnly` with Windows Node 26. The plan alone cannot approve a change.
+Each workload runs one base then one candidate per pair, with a fresh
+invocation each time. For each operation the runner counts pairs whose
+slowdown strictly exceeds `percent` of that pair's base. A higher latency or
+lower throughput is slower. At least `requiredPairs` hits give a relative
+signal. The false-alarm rate is a fraction across the whole comparison.
+Verify it with self-comparisons. Recording it does not establish that rate.
+A percentile with at most two observations at or above its nearest rank
+in any run is warning-only. Absolute budgets retain their own sampling rules.
 
-```powershell
-.\tools\engine-performance.ps1 -PR 874 -Profile Full -PlanOnly
+The runner copies the exact bytes to `plan.json` before building and includes
+the settings, SHA-256 and run order in the evidence. It checks the original
+file and copy before each capture and after the final revision check.
+A missing, invalid or changed plan invalidates the comparison. Never edit
+a plan in place during a run.
+
+## Commands for #878
+
+Set PLAN to the saved plan. Preview all three comparisons first. This reads
+local Git blobs and prints full revisions, workload lists, order, changed
+harnesses and gaps without running builds, Docker or measured code.
+
+```sh
+PLAN="$HOME/engine-performance-plan.json"
+bash tools/engine-performance/launch.sh --plan "$PLAN" --plan-only --878
 ```
 
-**This runner measures only the historical WSL2 environment.**
-Under [ADR 0015](../adr/0015-engine-separation.md#baselines-and-run-conditions),
-WSL2 relative results are advisory pending an approved native Ubuntu baseline.
-Do not apply the WSL2 limits on native Linux. [#878](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/878)
-covers the new host, alternating runs, team limits and final verdict rules.
+Once the measurement plan is settled, run each command separately on the
+idle reference machine. Keep every report, including inconclusive runs.
 
-## Setup and evidence
+```sh
+baseline=dbe384101c9e729a0f1fe85822685794775acd46
+worker=1587e31a36fb37990f9f72b8254565f852a5b176
+beforeTeams=5a0326346b7e8f636e44b09167bd6e55c90c4406
+teams=4325e189f1305fff5974b3ad66278322d60839c7
+runner=tools/engine-performance/launch.sh
 
-- Use the [qualified Ryzen 7 5700X desktop](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7933937936)
-  with 16 logical processors and about 20,002 MiB visible under Ubuntu 26.04.1
-  on WSL2. Keep the machine idle throughout. Pause other builds, training, fuzzing
-  and benchmarking first. A local lock prevents overlapping runner invocations.
-- The default distribution is `Ubuntu-26.04`. Supply `-Distribution NAME` if necessary.
-  WSL needs Git, Bash, util-linux, bubblewrap with usable user namespaces, Node 26.7.0,
-  Temurin 21.0.11+10, Maven 3.9.9 and network access for public GitHub and package downloads.
-  [The launcher](../../tools/engine-performance/launch.sh) first checks the Stage 0 tool
-  locations, then uses the login shell's PATH. Keep JAVA_HOME aligned with Maven.
-- Storage requires a running Docker engine, Docker Compose 5.8.1, the pinned MariaDB
-  11.8.9 image, and Playwright Chromium 151.0.7922.34 with Linux dependencies.
-  Install the project's Playwright browser in WSL with `npm ci --prefix browser-client`
-  and `(cd browser-client && npx playwright install --with-deps chromium)` if missing.
-  Use the default browser cache or set PLAYWRIGHT_BROWSERS_PATH before launching.
-- Only run reviewed, trusted changes from the same public repository. The runner rejects forks.
-  It queries GitHub without a token. Builds and probes run in separate bubblewrap mount
-  and process namespaces with a private home, the selected toolchain, the current checkout,
-  synthetic fixtures and trial directory. The parent runs the trusted Compose controller
-  and disposes of each database. Network access remains available for builds and loopback
-  tests. This is a local developer tool for trusted code.
-- Allow several GiB per checkout plus dependencies and retained evidence. Sources are
-  cached in `~/.local/state/mutp/engine-performance/source.git` on Linux storage.
-  Each invocation creates fresh detached checkouts and discards its private build
-  directory on completion. A failed fetch, mismatched SHA, modified checkout or changed
-  PR head or target invalidates the result. The common ancestor is resolved from the two
-  exact commit IDs, including when the target advanced after branching.
-- Run from a clean runner checkout. The Windows launcher records its commit.
-  Each run prints its Linux output directory under `~/.local/state/mutp/engine-performance/`.
-  Open `report.md` for the PR summary. Keep `result.json` for comparisons over time
-  and the named subdirectories for raw evidence, including unsuccessful runs.
-  The launcher posts nothing. Review the Markdown before sharing it. Keep raw build,
-  test and browser logs private. Rerun after a change of head or merge base.
+# First establish the native baseline and check false alarms and delay detection.
+bash "$runner" --plan "$PLAN" --base "$baseline" --candidate "$baseline" --profile full
 
-## Coverage and interpretation
+# Remeasure #863 with candidate deadline assertions, then #862.
+bash "$runner" --plan "$PLAN" --base "$baseline" --candidate "$worker" --profile worker --deadlines
+bash "$runner" --plan "$PLAN" --base "$beforeTeams" --candidate "$teams" --profile teams
 
-| Profile | Workloads |
-| --- | --- |
-| Auto | Full for current PRs. Historically Teams for #862 and Worker for #863. |
-| Teams | Worker assertions, recorded replay, storage, cold restore and saved-team probes |
-| Worker | Worker assertions, recorded replay, storage, cold restore and the training matrix |
-| Full | All six workloads |
-| Replay, Training, Storage | Just the selected diagnostic. Storage includes cold restore. |
+# For a subsequent open PR, substitute its number.
+bash "$runner" --plan "$PLAN" --pr 874 --profile full
+```
 
-Only the named operations contribute to a profile verdict. Use Full if a change crosses
-these boundaries. A partial diagnostic cannot clear a broader PR. Live sign-in, general
-compatibility tests, CI, review, cloud measurements and the sustained soak remain separate.
+Use `--plan-only` on any individual command to preview its scope. For a PR
+whose commits are missing locally the preview reports a harness gap.
+Measurements fetch public snapshots into a separate cache. The full profile
+includes worker, replay, storage, cold restore, teams and training. The worker
+profile omits teams and the teams profile omits training. The diagnostic
+profiles are replay, training and storage (including restore). A partial
+diagnostic cannot clear a broader change.
 
-The exit code describes the historical diagnostic. Apply ADR 0015 separately to
-the merge decision. These runs group three base controls before the candidate
-and use a fresh pair on warning. They do not implement the new alternating schedule.
+## Controls and evidence
 
-| Exit | Screen result | Action |
-| --- | --- | --- |
-| 0 | PASS | Check the head, scope, controls and independent budgets before relying on the evidence. |
-| 1 | FAIL | Investigate the repeated warning. WSL2 relative failures are advisory. Check absolute misses separately for the base and candidate. |
-| 2 | INCONCLUSIVE | Inspect the gap, including missing qualification, noise or an unsupported host. Do not infer clearance. |
+- Each relative workload follows its real pairs with the same number of
+  unchanged-base control and delayed-base pairs. These never enter the
+  candidate comparison or absolute budget totals. Identical outcomes and
+  the same decision rule are required. Check every missed target. A missing
+  injection or a failed capture leaves a gap and cannot yield PASS.
+- The [delay agent](../../tools/engine-performance/fixtures/DelayAgent.java)
+  uses the existing Byte Buddy dependency inside the trial sandbox. Both
+  controls load it, with zero delay for the first. It waits inside the replay
+  decision timer, each training JVM startup, the storage checkpoint span or
+  the cold recovery span. The report retains call counts. Check decision
+  p50, all three throughput rates, ordinary write p99 in each half and
+  cold worker p90 in each half respectively. Every target must signal.
+  With 148 restores per half, native restore p99 has only two tail
+  observations and can only warn on relative changes. Its absolute budget
+  still applies. The [team probe](../../tools/engine-performance/fixtures/teams/README.md)
+  adds one measured call duration per operation and checks all seven medians.
+  Worker assertions have only absolute budgets.
+- Read `report.md` and schema 2 `result.json` in the printed evidence
+  directory. Keep raw build logs, JUnit XML and trial directories private.
+  The controller posts nothing. Only reviewed code should be measured.
+  Builds and probes retain separate bubblewrap namespaces, private homes,
+  synthetic fixtures, selected toolchains and trial mounts. The trusted
+  parent manages Git and Compose. Network access remains for downloads
+  and loopback tests. Disposable build directories are removed at the end.
+- Storage and restore must each match the same reviewed fingerprint on
+  both sides. The controller may use either reviewed set. Their scripts
+  and analyzers agree. The measured checkout supplies its own Java envelope
+  and seed fixture. Stage 0 used the nested fixture and #877 extracted
+  MatchTurnFixture. Missing, mixed or unreviewed inputs block that workload.
+  Replay can replace a changed launcher, driver and probe with the trusted
+  sources on both sides when those match one complete side and all other
+  inputs agree. This covers the #863 driver change. Review changed worker
+  tests and check the candidate retains deadline cases present on the base.
+- Exit 2 is INCONCLUSIVE, including a clean comparison awaiting limits.
+  Exit 1 is FAIL for a repeated absolute miss on either side. Exit 0 is
+  reserved for PASS on measurements and indicates successful inspection
+  in plan-only mode. Inspect base-only, candidate-only and shared misses
+  separately. A base-only miss does not establish a candidate regression.
+  For shared intermittent latency misses follow [ADR 0015](../adr/0015-engine-separation.md#measuring-a-slice),
+  including frequency, severity, an issue with rate and owner and maintainer
+  acceptance. Wrong outcomes, failed recovery and breaches of the 2,000 ms
+  ceiling always hold the change. No automatic waiver is available.
 
-See `advisory` and `budgetMisses` in each assessed workload in `result.json`.
-A base-only miss does not establish a candidate regression. For a shared intermittent
-latency miss, [ADR 0015](../adr/0015-engine-separation.md#measuring-a-slice)
-requires evidence that the candidate misses no more often and by no more than the
-unchanged base under the same conditions and a rule fixed in advance. Too few
-observations are inconclusive. A larger or more frequent miss holds the change.
-An exception needs an open issue with the observed rate and owner, plus maintainer
-acceptance on the PR linked to the evidence. Wrong outcomes, failed recovery and
-breaches of the 2,000 ms failure ceiling always hold the change.
-
-**Teams and Full cannot return PASS while the team limits await maintainer
-approval.** A confirmed regression still returns FAIL. The runner has no
-automatic promotion or approval switch. A clean comparison with provisional
-limits returns INCONCLUSIVE (2). See the per-operation `provisional` flag in
-`result.json` and the corresponding labels in `report.md`.
-
-Use [#822's accepted reference](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/822#issuecomment-7939545526),
-`cee783ca10c85d8943d29ea1e7d2c4a5993c35da`. The runner preserves
-[the original measurements](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7926161979)
-and uses the [later qualified limits](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7933937936)
-for the 12 revised operations. Other phase measurements remain supporting screens.
-Historical #793 thresholds are specific to their original build.
-
-1. Run three clean controls on the PR's merge base and one candidate.
-   For historical elapsed times, round the maximum plus the range up to a tenth.
-   For throughput, round the minimum minus the range down to a tenth.
-   Compare the candidate to that limit and both sides against desktop history.
-2. Before building, the [controller](../../tools/engine-performance/harness.mjs)
-   hashes each selected harness file on the clean base and head, normalizing
-   CRLF. See `harnesses` in `result.json` for both SHA-256 values and changed
-   paths. Changes to training, storage or restore harnesses block that workload
-   with INCONCLUSIVE. Other workloads still run. Storage and restore
-   require the same reviewed harness on the controller, base and head.
-   The [pins](../../tools/engine-performance/storage.mjs) include the analyzers,
-   `OperatingEnvelopeTest.java` and its seed fixture. Stage 0 uses the nested
-   `SetupSessionMovementTest.Fixture`. #877 extracted the same constructor
-   into `MatchTurnFixture.java` at `4bdb18e40`. Use a runner checkout with the
-   matching harness. The accepted timing limits are unchanged. Missing files block
-   the affected workload. **Inspect changed worker test files in the report**
-   because PRs can add deadline cases. The plan records `deadlineCasesRequired`
-   and the candidate must also retain deadline coverage found on the base.
-   The trusted checkout supplies the team probe and fixtures.
-
-   Replay uses the recorded seed-44 corpus with both integrity passes, revision 465 restore,
-   zero extra warmups and three calibration matches in one JVM. If a PR changes only
-   the replay launcher or the Java driver and probe, the controller can use the same
-   trusted reader, corpus and Java sources on both revisions. The trusted harness
-   must match the clean base. The controller compiles those Java sources against each
-   revision in the trial directory, without editing the checkout. The report retains
-   the source hashes and lists the changed checkout files. Changes to the supporting
-   harness files still block replay. Training compares
-   two seed-42 games under each worker/JVM/recycle configuration, including
-   startup and checking decision hashes, scores and other outcomes.
-3. The [team probe](../../tools/engine-performance/fixtures/teams/README.md)
-   compiles against the reference, base and head before measurements begin.
-   Check `build/<side>/teams-compile.log` for incompatibilities. Preparation and
-   joining go through the V2 browser adapter with in-memory storage, including
-   request decoding, freezing and response encoding on both service APIs.
-   The runner sorts object fields recursively for the behavior fingerprint
-   while preserving array order and the exact stored document strings.
-   The raw observations in `teams.json` retain the original field order.
-   Compare only runs using this same probe boundary. No historical
-   team-specific timings were published. It builds the pinned reference and
-   derives **provisional** limits from three trials. Round the maximum plus
-   the range up to 0.001 ms for both the pinned controls and the merge base.
-   Use two untouched holdouts. A single warning requires one more clean
-   confirmation. Repeated warnings or a noisy confirmation are inconclusive.
-   Two separate trials add one measured call duration to each timed call.
-   Both must cross each limit with the same behavior. These results never
-   update the accepted desktop limits. The probe excludes database and network latency.
-   The Markdown control table and `results.teams.referenceRows` retain all
-   seven sets of calibration medians, provisional limits, holdouts, optional
-   confirmation and delayed medians, even for noisy controls. The first
-   detectable increase is the distance from the middle of the three calibration
-   medians to the limit plus 1 ns. Equality passes the screen. This describes
-   the numerical boundary. Actual sensitivity depends on measurement noise.
-
-   Under the printed run directory keep `teams/calibration-{0,1,2}/`,
-   `teams/holdouts-{0,1}/`, `teams/confirmation/` when requested and
-   `teams/slowed-{0,1}/`. Each has a `teams.json` with all 240 timings per
-   operation, the slowdown flag, observations and fingerprint, plus the JVM
-   output in `teams-run.log`. Keep these files outside source control.
-4. The worker tests assert the failed-request ceiling on a stalled loopback
-   operation. The #863 cases also probe nested deadlines, resident p99 and
-   expiry after native work. The [stock gate](../../tools/diagnostics/storage-gate/run.sh)
-   checks separate halves and ordinary/keyframe classes, full time, all five
-   recipients, playback, growth and resource limits. Cold restore uses two
-   separate matches and requires at least 100 qualifying active restores per half.
-5. A warning triggers a fresh base and candidate pair for the affected workload.
-   Investigate a repeatable candidate slowdown with a clean control as an advisory WSL2 result.
-   Repeated historical warnings on the base are reported as drift. A fresh
-   control that also misses the base comparison makes attribution inconclusive.
-   Independent [worker](../adr/0006-single-engine-worker.md#aggregate-budget)
-   and [per-half](../adr/0014-match-state-records-and-live-sync.md#budgets)
-   budgets still apply. Unconfirmed absolute breaches and recurring worker
-   tasks above 250 ms require investigation. Only the maintainer can approve
-   recalibration on evidence.
-
-## Validation and remaining acceptance
+## Native runner verification
 
 ```sh
 node --test tools/engine-performance/*.test.mjs tools/diagnostics/storage-gate/restore-report.test.mjs tools/test/engine-replay.test.mjs computer-player/test/training-determinism.test.mjs
 ```
+
+The #881 worker rehearsal resolved all four commits, found Stage 0 storage
+and restore on both sides of every pair and selected the trusted replay
+driver for #863. All 60 tests in the command above passed on Node 26.13.1.
+They cover the host, recorded plan, alternation, ancestry, harness pins,
+slowdown decisions and budget attribution. Both `mutp-ci local-review-tools`
+and `mutp-ci baseline` passed. The jobs skipped a Windows-only mount test
+and an opt-in Chromium viewer-expiry test respectively.
+
+For #863, the worker compiled the trusted `RecordedMatch` and `ReplayProbe`
+sources matching `1587e31a3` against the Java 21 build of `dbe384101`.
+Plain and delayed captures each completed both integrity passes and one
+trial with 932 decisions, 284 draws and a restore at revision 465.
+Both matched the pinned corpus. The delayed capture recorded 2,796 calls.
+
+A Java 21 smoke check exercised the checkpoint, restore and training hooks.
+All seven team operations ran with matching behavior fingerprints
+with and without delay. These checks verify injection on the worker.
+**Native desktop calibration, the two remeasurements and approval remain
+with #878.** No production code or absolute budget changed.
+
+## Archived WSL2 limits and results
+
+The following limits are historical only. The native runner has no code
+path that applies them. See the [original](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7926161979)
+and [qualified](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7933937936)
+Stage 0 results and [accepted reference](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/822#issuecomment-7939545526).
+
+Replay elapsed was 14.5 s. Phase p50 limits in ms were activation 10.4,
+decision 0.7, step 1.5, offer 0.4, record encode 0.3, checkpoint write 1.3,
+record decode 0.1 and restore 12.7. Training minima in matches/min for
+1/1/1, 1/2/50 and 2/1/50 were 6, 7.6 and 9.7 respectively.
+
+| Storage or restore operation | Historical limit (ms) |
+| --- | ---: |
+| liveOfferP50 | 11.0 |
+| sessionApplicationP50 | 12.0 |
+| earlyKeyframeWorkerP90 | 67.1 |
+| earlyKeyframeDeliveryP90 | 2.0 |
+| lateKeyframeWorkerP90 | 51.8 |
+| lateKeyframeDeliveryP90 | 0.9 |
+| earlyRestoreLoadWorkerP90 | 48.6 |
+| lateHistoryWorkerP90 | 27.9 |
+| earlyOrdinaryWriteP99 | 18.1 |
+| earlyKeyframeWriteP99 | 14.0 |
+| lateOrdinaryWriteP99 | 16.2 |
+| lateKeyframeWriteP99 | 18.6 |
+| earlyOrdinaryWorkerP99 | 89.4 |
+| lateOrdinaryWorkerP99 | 60.9 |
+| earlyOrdinaryDeliveryP99 | 4.7 |
+| lateOrdinaryDeliveryP99 | 1.5 |
+| earlyFullTimeWorkerP99 | 37.5 |
+| lateFullTimeWorkerP99 | 44.9 |
+| otherMatchWorkerP99 | 10.8 |
+| earlyNativeRestoreP99 | 18.7 |
+| lateNativeRestoreP99 | 25.8 |
+| earlyColdWorkerP90 | 41.3 |
+| lateColdWorkerP90 | 39.2 |
+
+### Historical validation
 
 The original 2026-12-22 run passed 48 tests under WSL, including local Git isolation,
 a changed PR head, both threshold directions, incomplete samples, noisy repeats,
@@ -218,8 +252,7 @@ Linux disk, where the runner creates its builds.
 ### Review revision
 
 Run the command above for the regression tests.
-The [report test](../../tools/engine-performance/runner.test.mjs)
-uses the following deterministic inputs for each of list, load, edit, validate,
+The original report test used the following deterministic inputs for each of list, load, edit, validate,
 catalog, prepare and join. The table uses synthetic inputs in milliseconds,
 except for the first increase in nanoseconds.
 

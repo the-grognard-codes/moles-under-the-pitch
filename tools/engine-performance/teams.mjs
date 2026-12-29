@@ -10,7 +10,7 @@ const sampleCount = 240;
 const metric = operation => `teams.${operation}.p50`;
 
 export const teamMetrics = Object.fromEntries(operations.map(operation =>
-  [metric(operation), { unit: 'ms', baseline: null, precision: 1000 }]));
+  [metric(operation), { unit: 'ms', count: sampleCount }]));
 
 // JSON.stringify visits nested objects too. Keep arrays and stored document strings exact.
 function sortObjectFields(_key, value) {

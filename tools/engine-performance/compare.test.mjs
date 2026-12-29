@@ -1,119 +1,148 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assess, compareWorkload, limitOf, qualify } from './compare.mjs';
+import { assess, compareWorkload } from './compare.mjs';
+import { replayMetrics, trainingMetrics } from './engine.mjs';
+import { validatePlan } from './plan.mjs';
 import { markdown } from './report.mjs';
+import { restoreMetrics, storageMetrics } from './storage.mjs';
 import { teamMetrics } from './teams.mjs';
 
-const metrics = { step: { baseline: 1.5, unit: 'ms' }, rate: { baseline: 6, unit: 'matches/min', lower: true } };
-const trial = (step = 1.3, rate = 8, breaches = []) => ({ values: { step, rate }, fingerprint: 'match-44', breaches });
-const base = [trial(), trial(1.2, 8.2), trial(1.25, 8.1)];
-const repeat = (candidate, control = trial()) => ({ candidate, base: control });
+const settings = { pairs: 2, rule: { percent: 10, requiredPairs: 2 }, falseAlarmRate: .05,
+  delaysMs: { training: 5000, restore: 10, storage: 10, replay: 1 } };
+const metrics = { step: { unit: 'ms' }, rate: { unit: 'matches/min', lower: true } };
+const trial = (step = 10, rate = 100, breaches = []) => ({ values: { step, rate }, fingerprint: 'match-44', breaches });
+const render = result => markdown({ plan: { workloads: ['storage'] }, results: { storage: result }, verdict: result.verdict });
 
-test('nearest outward tenth and boundary equality work in both directions', () => {
-  assert.equal(limitOf([10.519, 10.391, 10.040]), 11);
-  assert.equal(limitOf([6.209, 6.161, 6.313], { lower: true }), 6);
-  assert.equal(limitOf([1.1, 1.2, 1.3]), 1.5);
-  assert.equal(assess(metrics, base, trial(1.4, 7.8)).verdict, 'PASS');
-  assert.ok(assess(metrics, base, trial()).rows.every(row => row.provisional === false));
-  assert.throws(() => limitOf([2, 8, 4], { lower: true }), /spread/);
-});
-
-test('a single warning is repeated with a fresh base and candidate', async () => {
+test('the recorded count determines the entire alternating order without extra retries', async () => {
   const calls = [];
-  const captures = [...base, trial(1.6), trial(), trial()];
-  const outcome = await compareWorkload(metrics, async side => { calls.push(side); return captures.shift(); });
-  assert.deepEqual(calls, ['base', 'base', 'base', 'head', 'base', 'head']);
-  assert.equal(outcome.verdict, 'PASS');
-  assert.ok(outcome.warnings.includes('step candidate drift'));
-  const failed = await compareWorkload(metrics, async () => trial(1.6));
-  assert.equal(failed.verdict, 'FAIL');
-  assert.ok(failed.failures.includes('step base drift'));
-});
-
-test('the historical screen detects both a relative regression and cumulative drift', () => {
-  const slower = trial(1.45, 7.7);
-  const result = assess(metrics, base, slower, repeat(slower));
+  const result = await compareWorkload('worker', {}, async (side, label) => {
+    calls.push([side, label]);
+    return { values: {}, fingerprint: 'worker', breaches: ['ceiling'] };
+  }, { ...settings, pairs: 3 });
+  assert.deepEqual(calls, [['base', 'base-1'], ['head', 'candidate-1'], ['base', 'base-2'], ['head', 'candidate-2'],
+    ['base', 'base-3'], ['head', 'candidate-3']]);
   assert.equal(result.verdict, 'FAIL');
-  assert.deepEqual(result.failures, ['step regression vs base', 'rate regression vs base']);
-  assert.deepEqual(result.advisory, result.failures);
-  const drift = trial(1.6);
-  const both = assess(metrics, [drift, drift, drift], drift, repeat(drift, drift));
-  assert.ok(both.failures.includes('step base drift'));
-  assert.ok(both.failures.includes('step candidate drift'));
-  assert.ok(!both.failures.includes('step regression vs base'));
+  assert.match(render(result), /base-1[\s\S]*candidate-1[\s\S]*base-3[\s\S]*candidate-3/);
 });
 
-test('WSL2 reports distinguish advisory drift, base-only misses and candidate budgets', () => {
-  const render = result => markdown({ plan: { workloads: ['storage'] }, results: { storage: result }, verdict: result.verdict });
-  const drift = trial(1.6);
-  const both = assess(metrics, [drift, drift, drift], drift, repeat(drift, drift));
-  assert.deepEqual(both.advisory, ['step base drift', 'step candidate drift']);
-  assert.match(render(both), /WSL2 relative results are advisory/);
-  assert.match(render(both), /Advisory.*step candidate drift/);
-  const miss = trial(1.3, 8, ['delivery']);
-  const existing = assess(metrics, [miss, miss, trial()], trial(), repeat(trial()));
-  assert.deepEqual(existing.budgetMisses, [{ budget: 'delivery', base: 2, candidate: 0, baseTrials: 4, candidateTrials: 2 }]);
-  assert.match(render(existing), /Base only.*delivery.*base 2\/4, candidate 0\/2/);
-  const shared = assess(metrics, [miss, trial(), trial()], miss, repeat(miss));
-  assert.match(render(shared), /Base and candidate.*delivery/);
-  assert.match(render(shared), /maintainer acceptance/);
-  const introduced = assess(metrics, base, miss, repeat(miss));
-  assert.match(render(introduced), /Candidate only.*delivery/);
-  assert.deepEqual(introduced.advisory, []);
-  assert.equal(introduced.verdict, 'FAIL');
+test('the paired rule uses strict boundaries, both directions and the recorded repeat count', () => {
+  const samples = [trial(), trial(11, 90), trial(20, 200), trial(24, 160)];
+  const result = assess(metrics, samples, settings);
+  assert.equal(result.verdict, 'INCONCLUSIVE');
+  for (const row of result.rows) {
+    assert.deepEqual(row.changes, [10, 20]);
+    assert.equal(row.signal, false);
+    assert.equal(row.hits, 1);
+  }
+  const boundary = [trial(1, 1), trial(1.1, .9), trial(1, 1), trial(1.1, .9)];
+  assert.ok(assess(metrics, boundary, settings).rows.every(row => row.hits === 0));
+  for (const rule of [{ percent: 9, requiredPairs: 2 }, { percent: 10, requiredPairs: 1 }]) {
+    const outcome = assess(metrics, samples, { ...settings, rule });
+    assert.ok(outcome.rows.every(row => row.signal));
+    assert.equal(outcome.verdict, 'INCONCLUSIVE');
+  }
+  for (const invalid of [{ pairs: 0 }, { rule: 'execute' }, { rule: { percent: 1, requiredPairs: 3 } },
+    { approved: true }, { falseAlarmRate: -1 }, { delaysMs: {} }]) {
+    assert.throws(() => validatePlan({ ...settings, ...invalid }));
+  }
 });
 
-test('independent absolute breaches cannot be cleared by a fast relative comparison', () => {
-  const held = trial(1.1, 9, ['early keyframe delivery']);
-  assert.equal(assess(metrics, base, held).retry, true);
-  assert.equal(assess(metrics, base, held, repeat(held)).verdict, 'FAIL');
-  assert.equal(assess(metrics, base, held, repeat(trial())).verdict, 'INCONCLUSIVE');
-  assert.equal(assess(metrics, base, trial(1.45), repeat(trial(), trial(1.6))).verdict, 'INCONCLUSIVE');
+test('one or two upper tail observations warn without blocking, independent budgets still fail', () => {
+  const definitions = { tailP99: { unit: 'ms' } };
+  for (const count of [12, 100, 199, 200]) {
+    const samples = [1, 2, 1, 2].map(value => ({ fingerprint: 'f', values: { tailP99: value }, counts: { tailP99: count } }));
+    const result = assess(definitions, samples, settings);
+    assert.equal(result.rows[0].signal, count === 200);
+    assert.equal(result.rows[0].warningOnly, count !== 200);
+    assert.equal(result.verdict, 'INCONCLUSIVE');
+    samples[1].breaches = samples[3].breaches = ['tail budget'];
+    assert.equal(assess(definitions, samples, settings).verdict, 'FAIL');
+  }
 });
 
-test('invalid evidence and failed repeat never pass', async () => {
+test('budget evidence separates the base, candidate and shared misses and retains investigations', () => {
+  const base = trial(10, 100, ['write', 'shared']);
+  const head = { ...trial(10, 100, ['delivery', 'shared']), investigate: ['worker above 250 ms'] };
+  const outcome = assess(metrics, [base, head, base, head], settings);
+  assert.equal(outcome.verdict, 'FAIL');
+  const report = render(outcome);
+  assert.match(report, /Base only.*write.*base 2\/2, candidate 0\/2/);
+  assert.match(report, /Base and candidate.*shared/);
+  assert.match(report, /Candidate only.*delivery/);
+  assert.match(report, /maintainer acceptance/);
+  assert.match(report, /candidate worker above 250 ms/);
+  assert.equal(assess(metrics, [trial(), head, trial(), trial()], settings).verdict, 'INCONCLUSIVE');
+});
+
+test('each relative workload detects a known delay only in separate controls, without historical limits', async () => {
+  for (const [name, definitions] of Object.entries({ teams: teamMetrics, storage: storageMetrics,
+    restore: restoreMetrics, replay: replayMetrics, training: trainingMetrics })) {
+    const calls = [];
+    const collect = async (side, label, control) => {
+      calls.push(label);
+      const delayed = control === 'delayed';
+      const values = {}, counts = {};
+      for (const [key, metric] of Object.entries(definitions)) {
+        assert.ok(!Object.hasOwn(metric, 'baseline'));
+        values[key] = delayed ? (metric.lower ? 50 : 200) : 100;
+        counts[key] = name === 'restore' ? 148 : 300;
+      }
+      return { values, counts, fingerprint: 'same', breaches: delayed ? ['artificial'] : [] };
+    };
+    const outcome = await compareWorkload(name, definitions, collect, settings);
+    assert.deepEqual(calls, ['base-1', 'candidate-1', 'base-2', 'candidate-2', 'control-1', 'delayed-1', 'control-2', 'delayed-2']);
+    assert.equal(outcome.slowdown.detected, true, name);
+    assert.equal(outcome.verdict, 'INCONCLUSIVE');
+    assert.deepEqual(outcome.budgetMisses, []);
+    assert.ok(outcome.rows.every(row => !row.signal));
+    assert.doesNotMatch(render(outcome), /WSL2/);
+    const missed = await compareWorkload(name, definitions, () => collect(), settings);
+    assert.equal(missed.slowdown.detected, false);
+    assert.equal(missed.verdict, 'INCONCLUSIVE');
+  }
+  const unsupported = await compareWorkload('unsupported', metrics, async () => trial(), settings);
+  assert.match(unsupported.warnings.join(), /No injected slowdown/);
+  assert.equal(unsupported.verdict, 'INCONCLUSIVE');
+});
+
+test('cold restore needs both worker p90 signals even when both native p99s exceed the threshold', async () => {
+  const collect = async (side, label, control) => {
+    const delayed = control === 'delayed';
+    return {
+      fingerprint: 'restore',
+      counts: Object.fromEntries(Object.keys(restoreMetrics).map(key => [key, 148])),
+      values: { earlyNativeRestoreP99: delayed ? 20 : 10, lateNativeRestoreP99: delayed ? 20 : 10,
+        earlyColdWorkerP90: delayed ? 40 : 30, lateColdWorkerP90: 30 },
+    };
+  };
+  const result = await compareWorkload('restore', restoreMetrics, collect, settings);
+  assert.equal(result.slowdown.detected, false);
+  assert.deepEqual(result.slowdown.missed, ['lateColdWorkerP90']);
+  assert.match(render(result), /Injected slowdown missed/);
+});
+
+test('warning-only targets cannot qualify an injected slowdown even with enough hits', async () => {
+  const collect = async (side, label, control) => ({
+    fingerprint: 'storage',
+    counts: Object.fromEntries(Object.keys(storageMetrics).map(key => [key, 150])),
+    values: Object.fromEntries(Object.keys(storageMetrics).map(key => [key, control === 'delayed' ? 20 : 10])),
+  });
+  const result = await compareWorkload('storage', storageMetrics, collect, settings);
+  assert.equal(result.slowdown.detected, false);
+  assert.deepEqual(result.slowdown.missed, ['earlyOrdinaryWriteP99', 'lateOrdinaryWriteP99']);
+  assert.doesNotMatch(render(result), /Injected slowdown detected/);
+});
+
+test('missing observations, changed behavior and interrupted comparisons never pass', async () => {
   for (const bad of [trial(NaN), trial(0), { ...trial(), fingerprint: 'different' }, { ...trial(), values: {} }]) {
-    const inputs = [...base, bad];
-    const result = await compareWorkload(metrics, async () => inputs.shift());
+    const result = await compareWorkload('unknown', metrics, async side => side === 'head' ? bad : trial(), settings);
     assert.equal(result.verdict, 'INCONCLUSIVE');
     assert.ok(result.error);
   }
-  const inputs = [...base, trial(1.7)];
-  const result = await compareWorkload(metrics, async () => {
-    if (!inputs.length) throw Error('capture interrupted');
-    return inputs.shift();
-  });
-  assert.equal(result.verdict, 'INCONCLUSIVE');
-  assert.equal(result.error, 'capture interrupted');
-});
-
-test('equally slow fresh controls prevent attribution to the slice', () => {
-  const slower = trial(1.45);
-  for (const head of [slower, trial()]) {
-    const result = assess(metrics, base, slower, repeat(head, slower));
-    assert.equal(result.verdict, 'INCONCLUSIVE');
-    assert.match(result.uncertain.join(), /fresh control/);
-  }
-  const outlier = { ...trial(), investigate: ['late keyframe worker above 250 ms'] };
-  assert.ok(assess(metrics, base, outlier).retry);
-  assert.equal(assess(metrics, base, outlier, repeat(outlier)).verdict, 'INCONCLUSIVE');
-});
-
-test('new team metrics require repeatable holdouts, detected slowdowns and identical results', async () => {
-  const metrics = { teams: teamMetrics['teams.edit.p50'] };
-  const sample = value => ({ fingerprint: 'frozen', values: { teams: value } });
-  const calibration = [sample(0.02), sample(0.021), sample(0.019)];
-  const holdouts = [sample(0.022), sample(0.021)];
-  const slowed = [sample(0.04), sample(0.042)];
-  const run = { calibration, holdouts, slowed };
-  assert.equal(qualify(metrics, run).teams.baseline, 0.023);
-  assert.throws(() => qualify(metrics, { ...run, slowed: holdouts }), /controls/);
-  assert.throws(() => qualify(metrics, { ...run, holdouts: slowed }), /controls/);
-  const noisy = { ...run, holdouts: [sample(.11), sample(.02)] };
-  assert.throws(() => qualify(metrics, noisy), /controls/);
-  assert.throws(() => qualify(metrics, { ...noisy, confirmation: sample(.12) }), /controls/);
-  assert.equal(qualify(metrics, { ...noisy, confirmation: sample(.02) }).teams.baseline, .023);
-  assert.throws(() => qualify({ teams: { baseline: 1 } }, run), /replace/);
-  const inputs = [...calibration, ...holdouts, ...slowed, ...calibration, { ...sample(.02), fingerprint: 'mismatch' }];
-  assert.equal((await compareWorkload(metrics, async () => inputs.shift())).verdict, 'INCONCLUSIVE');
+  const result = await compareWorkload('unknown', metrics, async side => {
+    if (side === 'head') throw Error('interrupted');
+    return trial();
+  }, settings);
+  assert.equal(result.error, 'interrupted');
+  assert.equal(result.samples.length, 1);
 });

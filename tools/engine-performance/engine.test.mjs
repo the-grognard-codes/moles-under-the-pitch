@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { replaySamples, trainingSample } from './engine.mjs';
+import { captureReplay, replaySamples, trainingSample } from './engine.mjs';
 import { workerEvidence } from './worker.mjs';
 
 test('archived replay must cover the pinned phase counts and restored checkpoint', async () => {
@@ -12,6 +12,17 @@ test('archived replay must cover the pinned phase counts and restored checkpoint
   assert.equal(samples[0].values.elapsed, 17.9687222);
   replay.trials[0].phases.step.samples--;
   assert.throws(() => replaySamples(replay, replay.trials.length), /phase count/);
+});
+
+test('a replay capture requests and returns exactly one trial', async () => {
+  const archive = JSON.parse(await readFile(new URL('../../docs/specs/engine-recorded-replay-results.json', import.meta.url)));
+  const replay = { ...archive.match, ...archive.batches[0] };
+  const capture = trials => captureReplay({ dir: 'trial', run: async (file, args) => {
+    assert.deepEqual(args.slice(-2), ['0', '1']);
+    return JSON.stringify({ ...replay, trials });
+  } });
+  assert.deepEqual(await capture([replay.trials[0]]), replaySamples(replay, replay.trials.length)[0]);
+  await assert.rejects(capture(replay.trials), assert.AssertionError);
 });
 
 test('training rates require all three configurations and both exact decision hashes', () => {

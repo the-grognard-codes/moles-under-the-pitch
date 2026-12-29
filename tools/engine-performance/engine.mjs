@@ -9,12 +9,12 @@ import { replayJavaFiles } from './harness.mjs';
 // Stage 0 #792, comment 7926161979. The replay digest covers both the input and expected output.
 const corpus = 'e925b72230a5d144eda98817eed6c041b4c4a2086e3e96f1f1a1b0a01d5a7453';
 const phases = {
-  activation: [1, 10.4], decision: [932, 0.7], step: [1125, 1.5], offer: [2800, 0.4],
-  recordEncode: [929, 0.3], checkpointWrite: [929, 1.3], recordDecode: [929, 0.1], restore: [1, 12.7],
+  activation: 1, decision: 932, step: 1125, offer: 2800,
+  recordEncode: 929, checkpointWrite: 929, recordDecode: 929, restore: 1,
 };
 export const replayMetrics = {
-  elapsed: { unit: 's', baseline: 14.5 },
-  ...Object.fromEntries(Object.entries(phases).map(([name, [, baseline]]) => [name + 'P50', { unit: 'ms', baseline }])),
+  elapsed: { unit: 's' },
+  ...Object.fromEntries(Object.entries(phases).map(([name, count]) => [name + 'P50', { unit: 'ms', count }])),
 };
 
 export function replaySamples(data, count) {
@@ -26,7 +26,7 @@ export function replaySamples(data, count) {
   assert.equal(data.trials.length, count);
   return data.trials.map(trial => {
     const values = { elapsed: trial.elapsedNs / 1e9 };
-    for (const [name, [samples]] of Object.entries(phases)) {
+    for (const [name, samples] of Object.entries(phases)) {
       const phase = trial.phases[name];
       assert.equal(phase.samples, samples, name + ' phase count changed');
       assert.ok(Number.isSafeInteger(phase.p50Ns) && Number.isSafeInteger(trial.elapsedNs));
@@ -36,7 +36,7 @@ export function replaySamples(data, count) {
   });
 }
 
-async function captureTrustedReplay(cwd, dir, run, count) {
+async function captureTrustedReplay(cwd, dir, run) {
   const trustedRoot = join(import.meta.dirname, '../..');
   const fixture = join(dir, 'corpus');
   const classes = join(dir, 'replay-classes');
@@ -62,7 +62,7 @@ async function captureTrustedReplay(cwd, dir, run, count) {
   const classpath = [classes, dependencies].join(delimiter);
   const output = await run('java', ['-Xmx1024m', '-XX:ActiveProcessorCount=1', '-javaagent:' + agent,
     '-Duser.timezone=UTC', '-Duser.language=en', '-Duser.country=US', '-cp', classpath,
-    'com.fumbbl.ffb.server.match.RecordedMatch', 'replay', fixture, '0', String(count)],
+    'com.fumbbl.ffb.server.match.RecordedMatch', 'replay', fixture, '0', '1'],
   { cwd, log: join(dir, 'replay.log') });
   const replay = JSON.parse(output);
   assert.equal(replay.decisions, summary.decisions);
@@ -72,20 +72,19 @@ async function captureTrustedReplay(cwd, dir, run, count) {
   return data;
 }
 
-export async function captureReplay({ cwd, dir, run, trustedReplay }, count = 1) {
-  const data = trustedReplay ? await captureTrustedReplay(cwd, dir, run, count) :
+export async function captureReplay({ cwd, dir, run, trustedReplay }) {
+  const data = trustedReplay ? await captureTrustedReplay(cwd, dir, run) :
     JSON.parse(await run(process.execPath, ['tools/validation/engine-replay.mjs', 'replay',
-      'tools/fixtures/engine-replay-v1', '0', String(count)], { cwd, log: join(dir, 'replay.log') }));
-  const samples = replaySamples(data, count);
-  return count === 1 ? samples[0] : samples;
+      'tools/fixtures/engine-replay-v1', '0', '1'], { cwd, log: join(dir, 'replay.log') }));
+  return replaySamples(data, 1)[0];
 }
 
 const decisions = [
   [601, '621e8e8f1d5fe51102952e733b9497d9e843580ddcff6e0cc60356f6e8b23944'],
   [710, '8cfc64f9b505059bb408d7382ce3ee201a3fd2b8db9d2e6dc83acb7b56ad03d5'],
 ];
-export const trainingMetrics = Object.fromEntries([['1/1/1', 6], ['1/2/50', 7.6], ['2/1/50', 9.7]]
-  .map(([name, baseline]) => [name, { baseline, unit: 'matches/min', lower: true }]));
+export const trainingMetrics = Object.fromEntries(['1/1/1', '1/2/50', '2/1/50']
+  .map(name => [name, { unit: 'matches/min', lower: true }]));
 
 export function trainingSample(summaries, revision) {
   const values = {};

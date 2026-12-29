@@ -1,16 +1,8 @@
 import assert from 'node:assert/strict';
+import { targets } from './delay.mjs';
+import { runOrder, validatePlan } from './plan.mjs';
 
 export const codes = { PASS: 0, FAIL: 1, INCONCLUSIVE: 2 };
-
-export function limitOf(values, { lower = false, precision = 10 } = {}) {
-  assert.ok(values.length === 3 && values.every(n => Number.isFinite(n) && n > 0), 'Invalid control series');
-  const min = Math.min(...values), max = Math.max(...values);
-  // Round outwards, removing binary noise at an exact tick.
-  const ticks = Number(((lower ? 2 * min - max : 2 * max - min) * precision).toFixed(9));
-  const limit = (lower ? Math.floor(ticks) : Math.ceil(ticks)) / precision;
-  assert.ok(limit > 0, 'Control spread masks a throughput regression');
-  return limit;
-}
 
 function checkSamples(samples, metrics) {
   const fingerprint = samples[0]?.fingerprint;
@@ -25,135 +17,89 @@ function checkSamples(samples, metrics) {
   }
 }
 
-// New probes have no historical screen. Run them only on the pinned revision to derive a
-// run-local reference, then challenge it with independent holdouts and two deliberate delays.
-export function needsConfirmation(metrics, { calibration, holdouts }) {
-  return Object.entries(metrics).some(([key, metric]) => {
-    const limit = limitOf(calibration.map(s => s.values[key]), metric);
-    return holdouts.filter(s => s.values[key] > limit).length === 1;
-  });
-}
-
-// Retain the controls even when the holdouts or injected delays fail qualification.
-function referenceRows(metrics, { calibration, holdouts, slowed, confirmation }) {
+function rowsFor(metrics, samples, { percent, requiredPairs }) {
   return Object.entries(metrics).map(([key, metric]) => {
-    const values = samples => samples.map(sample => sample.values[key]);
-    const controls = values(calibration);
-    const limit = limitOf(controls, metric);
-    const median = controls.toSorted((a, b) => a - b)[1];
-    return { key, provisional: true, calibration: controls, limit, holdouts: values(holdouts),
-      confirmation: confirmation?.values[key], slowed: values(slowed),
-      firstIncreaseNs: Math.round((limit - median) * 1e6) + 1 };
+    const base = [], candidate = [], changes = [], tailCounts = [];
+    const percentile = /p(\d+)$/i.exec(key)?.[1];
+    for (const [i, sample] of samples.entries()) {
+      const value = sample.values[key];
+      if (percentile) {
+        const n = metric.count ?? sample.counts?.[key];
+        assert.ok(Number.isSafeInteger(n) && n > 0, 'Missing sample count for ' + key);
+        // Number of observations at or beyond the nearest-rank percentile.
+        tailCounts.push(n - Math.ceil(n * Number(percentile) / 100) + 1);
+      }
+      if (i % 2 === 0) base.push(value);
+      else {
+        candidate.push(value);
+        const control = base.at(-1);
+        changes.push((metric.lower ? control - value : value - control) * 100 / control);
+      }
+    }
+    // Decimal timings such as 1.0 to 1.1 can land a few binary ticks above 10%.
+    const tolerance = 4 * Number.EPSILON * Math.max(100, percent);
+    const hits = changes.filter(change => change - percent > tolerance).length;
+    const warningOnly = tailCounts.some(n => n <= 2);
+    return { key, unit: metric.unit, lower: !!metric.lower, base, candidate, changes, hits, tailCounts, warningOnly,
+      signal: hits >= requiredPairs && !warningOnly };
   });
 }
 
-export function qualify(metrics, { calibration, holdouts, slowed, confirmation }) {
-  assert.equal(holdouts.length, 2);
-  assert.equal(slowed.length, 2);
-  const samples = [...calibration, ...holdouts, ...slowed, ...(confirmation ? [confirmation] : [])];
+export function assess(metrics, samples, settings) {
+  validatePlan(settings);
+  assert.equal(samples.length, 2 * settings.pairs, 'Incomplete comparison');
   checkSamples(samples, metrics);
-  assert.ok(samples.every(sample => !sample.breaches?.length), 'Reference budget exceeded');
-  return Object.fromEntries(Object.entries(metrics).map(([key, definition]) => {
-    assert.equal(definition.baseline, null, 'Cannot replace an existing desktop limit');
-    const baseline = limitOf(calibration.map(s => s.values[key]), definition);
-    const over = sample => sample.values[key] > baseline;
-    const warnings = holdouts.filter(over).length;
-    assert.ok(warnings < 2 && (!warnings || confirmation) && (!confirmation || !over(confirmation)) &&
-      slowed.every(over), 'Inconclusive reference controls for ' + key);
-    return [key, { ...definition, baseline, provisional: true }];
-  }));
-}
-
-export function assess(metrics, base, candidate, repeat, referenceFingerprint) {
-  assert.equal(base.length, 3);
-  const controls = [...base, ...(repeat ? [repeat.base] : [])];
-  const heads = [candidate, ...(repeat ? [repeat.candidate] : [])];
-  checkSamples([...controls, ...heads], metrics);
-  if (referenceFingerprint !== undefined) {
-    assert.equal(candidate.fingerprint, referenceFingerprint, 'Reference behavior mismatch');
+  const rows = rowsFor(metrics, samples, settings.rule);
+  const warnings = [], failures = [], budgetMisses = [];
+  for (const row of rows) {
+    if (row.warningOnly) warnings.push(row.key + ' has only one or two tail observations. Warning only');
+    else if (row.hits) warnings.push(row.key + ' exceeded the paired threshold in ' + row.hits + ' pairs');
   }
-  const warnings = [], failures = [], uncertain = [], rows = [];
-  const flag = (message, first, second, absolute = false) => {
-    if (first || second) warnings.push(message);
-    if (!repeat) return;
-    if (first && second) failures.push(message);
-    else if (second || (first && absolute)) uncertain.push(message);
-  };
-  for (const [key, metric] of Object.entries(metrics)) {
-    const { unit, baseline, lower } = metric;
-    assert.ok(Number.isFinite(baseline) && baseline > 0, 'Missing desktop limit for ' + key);
-    const series = base.map(sample => sample.values[key]);
-    const limit = limitOf(series, metric);
-    const worse = (value, bound) => lower ? value < bound : value > bound;
-    const row = { key, unit, baseline, provisional: metric.provisional === true, limit, direction: lower ? 'min' : 'max', base: series,
-      candidate: heads.map(sample => sample.values[key]), freshBase: repeat?.base.values[key] };
-    rows.push(row);
-    const baseWarns = series.filter(n => worse(n, baseline)).length;
-    flag(key + ' base drift', baseWarns > 0, repeat && (worse(row.freshBase, baseline) || baseWarns > 1));
-    flag(key + ' candidate drift', worse(row.candidate[0], baseline), repeat && worse(row.candidate[1], baseline));
-    if (repeat && worse(row.freshBase, limit) && row.candidate.some(value => worse(value, limit))) {
-      uncertain.push(key + ' fresh control also outside base limit');
-    } else {
-      flag(key + ' regression vs base', worse(row.candidate[0], limit), repeat && worse(row.candidate[1], limit));
-    }
+  const groups = { base: samples.filter((_, i) => i % 2 === 0), candidate: samples.filter((_, i) => i % 2 !== 0) };
+  for (const [name, group] of Object.entries(groups)) {
+    for (const cohort of new Set(group.flatMap(s => s.investigate ?? []))) warnings.push(name + ' ' + cohort);
   }
-  // Retain the historical screen verdict separately from its ADR 0015 interpretation.
-  const advisory = [...failures];
-  const budgetMisses = [];
-  for (const [name, group] of [['base', controls], ['candidate', heads]]) {
-    for (const cohort of new Set(group.flatMap(s => s.investigate ?? []))) {
-      const label = name + ' ' + cohort;
-      warnings.push(label);
-      if (group.filter(s => s.investigate?.includes(cohort)).length > 1) uncertain.push(label);
-    }
-  }
-  for (const budget of new Set([...controls, ...heads].flatMap(sample => sample.breaches ?? []))) {
+  for (const budget of new Set(samples.flatMap(sample => sample.breaches ?? []))) {
     const count = group => group.filter(sample => sample.breaches?.includes(budget)).length;
-    const misses = { budget, base: count(controls), candidate: count(heads), baseTrials: controls.length, candidateTrials: heads.length };
+    const misses = { budget, base: count(groups.base), candidate: count(groups.candidate),
+      baseTrials: groups.base.length, candidateTrials: groups.candidate.length };
     budgetMisses.push(misses);
     for (const side of ['base', 'candidate']) {
-      flag(side + ' budget: ' + budget, misses[side] > 0, misses[side] > 1, true);
+      if (misses[side]) warnings.push(side + ' budget: ' + budget);
+      if (misses[side] > 1) failures.push(side + ' budget: ' + budget);
     }
   }
-  if (rows.some(row => row.provisional)) uncertain.push('Provisional limits require maintainer approval.');
-  const retry = !repeat && warnings.length > 0;
-  const verdict = failures.length ? 'FAIL' : retry || uncertain.length ? 'INCONCLUSIVE' : 'PASS';
-  return { verdict, rows, warnings, failures, advisory, budgetMisses, uncertain, retry };
+  // Only absolute budgets can fail a native comparison until #878 approves limits.
+  return { verdict: failures.length ? 'FAIL' : 'INCONCLUSIVE', rows, warnings, failures, budgetMisses };
 }
 
-export async function compareWorkload(metrics, collect, collectBase) {
-  const result = { samples: {} };
-  const { samples } = result;
+export async function compareWorkload(name, metrics, collect, settings) {
+  const result = { verdict: 'INCONCLUSIVE', samples: [], controls: [] };
   try {
-    let fingerprint;
-    if (Object.values(metrics).some(m => m.baseline === null)) {
-      const reference = { calibration: [], holdouts: [], slowed: [] };
-      samples.reference = reference;
-      for (const group of Object.keys(reference)) {
-        for (let i = 0; i < (group === 'calibration' ? 3 : 2); i++) {
-          reference[group].push(await collect('reference', group + '-' + i, group === 'slowed'));
-        }
-        if (group === 'holdouts' && needsConfirmation(metrics, reference)) {
-          reference.confirmation = await collect('reference', 'confirmation');
-        }
-      }
-      result.referenceRows = referenceRows(metrics, reference);
-      fingerprint = reference.calibration[0].fingerprint;
+    validatePlan(settings);
+    for (const label of runOrder(settings)) {
+      const sample = await collect(label.startsWith('base') ? 'base' : 'head', label);
+      result.samples.push({ ...sample, label });
     }
-    samples.base = [];
-    if (collectBase) samples.base = await collectBase();
-    else for (let i = 0; i < 3; i++) samples.base.push(await collect('base', 'control-' + i));
-    samples.candidate = await collect('head', 'candidate');
-    // Preserve the PR and base measurements even if the provisional reference is too noisy.
-    if (samples.reference) metrics = qualify(metrics, samples.reference);
-    const evaluate = () => assess(metrics, samples.base, samples.candidate, samples.repeat, fingerprint);
-    Object.assign(result, evaluate());
-    if (result.retry) {
-      samples.repeat = { base: await collect('base', 'fresh-control'), candidate: await collect('head', 'repeat') };
-      Object.assign(result, evaluate());
+    Object.assign(result, assess(metrics, result.samples, settings));
+    if (!Object.keys(metrics).length) return result;
+    if (!Object.hasOwn(targets, name)) {
+      result.warnings.push('No injected slowdown available for ' + name);
+      return result;
     }
-    return result;
+    // Separate positive controls on the unchanged base. Their artificial
+    // latency must never count as a real budget miss or a candidate sample.
+    for (const label of runOrder(settings, true)) {
+      const sample = await collect('base', label, label.startsWith('delayed') ? 'delayed' : 'control');
+      result.controls.push({ ...sample, label });
+    }
+    checkSamples([...result.samples, ...result.controls], metrics);
+    result.controlRows = rowsFor(metrics, result.controls, settings.rule);
+    const missed = targets[name].filter(key => !result.controlRows.some(row => row.key === key && row.signal));
+    result.slowdown = { detected: !missed.length, missed, delayMs: settings.delaysMs[name] ?? 'one call duration' };
+    if (missed.length) result.warnings.push('Injected slowdown missed for ' + missed.join(', '));
   } catch (error) {
-    return { ...result, verdict: 'INCONCLUSIVE', error: error.message };
+    result.error = result.rows ? 'Injected slowdown unavailable: ' + error.message : error.message;
   }
+  return result;
 }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
-import { mkdir, readFile, statfs, writeFile } from 'node:fs/promises';
-import { availableParallelism, cpus, homedir, release, totalmem } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { availableParallelism, cpus, homedir, loadavg, release, totalmem } from 'node:os';
 import { join, delimiter, dirname } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { checkRevision } from './revisions.mjs';
@@ -42,30 +42,62 @@ export function commandRunner(home, work) {
   };
 }
 
-export function validateHost(host, storage) {
-  const expected = {
-    cpu: /\bRyzen 7 5700X\b/, kernel: /microsoft-standard-WSL2/i,
-    os: /^Ubuntu 26\.04\.1\b/, node: /^26\.7\.0$/, filesystem: /^ext[24]$/,
-    maven: /Apache Maven 3\.9\.9\b/, java: /Temurin-21\.0\.11\+10\b/,
-    mavenJava: /^Java version: 21\.0\.11, vendor: Eclipse Adoptium/,
-    ...(storage ? { compose: /^v?5\.8\.1$/ } : {}),
-  };
-  const differences = Object.entries(expected).filter(([key, regex]) => !regex.test(host[key])).map(([key]) => key);
-  if (host.cores !== 16 || !Number.isFinite(host.memoryMiB) || Math.abs(host.memoryMiB - 20002) > 2) differences.push('CPU count or memory');
+export const desktop = {
+  cpu: 'AMD Ryzen 7 5700X 8-Core Processor', cores: 16, memoryMiB: 30988,
+  os: 'Ubuntu 26.04.1 LTS', kernel: '7.0.0-56-generic', filesystem: 'ext4',
+  node: '26.7.0', maven: 'Apache Maven 3.9.9', java: 'Temurin-21.0.11+10',
+  mavenJava: 'Java version: 21.0.11, vendor: Eclipse Adoptium', compose: '5.8.1',
+};
+export const storageRuntime = {
+  chromium: '151.0.7922.34', database: '11.8.9',
+  image: 'mariadb:11.8.9@sha256:2439dcd7d14010ecd1ff7a4e1c5abe8e208c34fe35290744deeeaac3569043c3',
+};
+
+export function validateHost(host) {
+  const differences = Object.entries(desktop).filter(([key, value]) => host[key] !== value)
+    .map(([key, value]) => key + ' (expected ' + value + ')');
+  if (!Array.isArray(host.loadAverage) || host.loadAverage.length !== 3 || !host.loadAverage.every(Number.isFinite)) {
+    differences.push('loadAverage unavailable');
+  }
+  if (!host.databaseDrive) differences.push('databaseDrive unavailable');
+  if (host.runningContainers !== 0) differences.push('runningContainers (expected idle Docker)');
   assert.ok(!differences.length, 'Outside the qualified desktop environment: ' + differences.join(', '));
 }
 
-export async function inspectHost(dir, storage, run) {
+// MariaDB's anonymous volume lives under Docker's data root. Read the mount table
+// without traversing root-only Docker directories or publishing paths or serials.
+export async function databaseDrive(run) {
+  const data = (await run('docker', ['info', '--format', '{{.DockerRootDir}}'])).trim();
+  assert.ok(data.startsWith('/'));
+  const volume = join(data, 'volumes') + '/';
+  const mounts = JSON.parse(await run('findmnt', ['--json', '--list', '--output', 'TARGET,MAJ:MIN'])).filesystems;
+  const mount = mounts.filter(row => row.target === '/' || volume.startsWith(row.target + '/'))
+    .sort((a, b) => b.target.length - a.target.length)[0];
+  const device = mount['maj:min'];
+  assert.match(device, /^\d+:\d+$/);
+  const disks = (await run('lsblk', ['-snro', 'KNAME,TYPE', '/dev/block/' + device])).trim().split('\n')
+    .filter(line => /^[-\w]+ disk$/.test(line)).map(line => line.split(' ')[0]);
+  assert.ok(disks.length);
+  return disks.sort().join(', ');
+}
+
+export async function inspectHost(dir, run) {
   const os = await readFile('/etc/os-release', 'utf8');
-  const mvn = (await run('mvn', ['--version'], { cwd: dir })).replace(/\x1b\[[0-9;]*m/g, '');
-  const java = (await run('java', ['--version'], { cwd: dir })).split('\n');
+  const query = (file, args) => run(file, args, { cwd: dir }).then(value => value.trim(), () => 'unavailable');
+  const names = await query('docker', ['ps', '--format', '{{.Names}}']);
+  if (names && names !== 'unavailable') console.error('Stop running containers:', names.split('\n').join(', '));
+  const mvn = (await query('mvn', ['--version'])).replace(/\x1b\[[0-9;]*m/g, '');
+  const java = await query('java', ['--version']);
   return {
-    cpu: cpus()[0]?.model, cores: availableParallelism(), memoryMiB: Math.floor(totalmem() / 1048576),
-    kernel: release(), os: os.match(/^PRETTY_NAME="([^"]+)"/m)?.[1],
-    filesystem: (await statfs(dir)).type === 0xef53 ? 'ext4' : 'other',
-    node: process.versions.node, maven: mvn.split('\n')[0], java: java[1],
-    mavenJava: mvn.split('\n').find(line => line.startsWith('Java version:'))?.split(', runtime:')[0],
-    compose: storage ? (await run('docker', ['compose', 'version', '--short'])).trim() : undefined,
+    cpu: cpus()[0]?.model.trim() ?? 'unavailable', cores: availableParallelism(), memoryMiB: Math.floor(totalmem() / 1048576),
+    kernel: release(), os: os.match(/^PRETTY_NAME="([^"]+)"/m)?.[1] ?? 'unavailable',
+    filesystem: await query('findmnt', ['-nro', 'FSTYPE', '-T', dir]),
+    node: process.versions.node, maven: mvn.split('\n')[0].split(' (')[0],
+    java: java.split('\n')[1]?.split(' (')[0].replace(/^OpenJDK Runtime Environment /, '') ?? 'unavailable',
+    mavenJava: mvn.split('\n').find(line => line.startsWith('Java version:'))?.split(', runtime:')[0] ?? 'unavailable',
+    compose: (await query('docker', ['compose', 'version', '--short'])).replace(/^v/, ''),
+    runningContainers: names === 'unavailable' ? null : names.split('\n').filter(Boolean).length,
+    databaseDrive: await databaseDrive(run).catch(() => null), loadAverage: loadavg(),
   };
 }
 
@@ -83,12 +115,12 @@ export async function prepare(cwd, revision, dir, storage, run) {
   if (storage) {
     await run('npm', ['ci', '--prefix', 'browser-client'], { cwd, log: join(dir, 'npm.log') });
     const compose = await readFile(join(cwd, 'tools/diagnostics/storage-gate/compose.yaml'), 'utf8');
-    assert.ok(compose.includes('image: mariadb:11.8.9@sha256:2439dcd7d14010ecd1ff7a4e1c5abe8e208c34fe35290744deeeaac3569043c3'),
+    assert.ok(compose.includes('image: ' + storageRuntime.image),
       'MariaDB image changed');
     const browser = await run(process.execPath, ['--input-type=module', '-e',
       "import {chromium} from 'playwright'; const b = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}); console.log(b.version()); await b.close()"],
     { cwd: join(cwd, 'browser-client'), log: join(dir, 'chromium.log') });
-    assert.equal(browser.trim(), '151.0.7922.34', 'Chromium version changed');
+    assert.equal(browser.trim(), storageRuntime.chromium, 'Chromium version changed');
   }
   await checkRevision(cwd, revision, run);
 }
