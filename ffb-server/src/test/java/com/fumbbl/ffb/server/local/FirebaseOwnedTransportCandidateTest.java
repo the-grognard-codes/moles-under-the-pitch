@@ -1,11 +1,12 @@
 package com.fumbbl.ffb.server.local;
 
+import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.match.FirebaseProviderBounds;
+import com.fumbbl.ffb.server.match.FirebaseProviderFailure;
 import com.fumbbl.ffb.server.match.FirebaseProviderProbe;
 import com.fumbbl.ffb.server.match.FirebaseV2PrincipalAuthenticator;
 import com.fumbbl.ffb.server.match.V2PrincipalAuthenticator;
-import com.fumbbl.ffb.server.FantasyFootballServer;
-import com.fumbbl.ffb.server.net.ServerCommunication;
+import com.fumbbl.ffb.server.net.ControlledServerCommunication;
 
 import com.google.api.client.http.GenericUrl;
 import com.google.api.client.http.ByteArrayContent;
@@ -48,8 +49,10 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.LongSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -59,14 +62,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/**
+ * PRs advance the operation and worker clocks only for scripted delays. Real DNS, TCP, TLS and
+ * stalled sockets still have finite timeouts. Run with -Dffb.firebase.transportTiming=true
+ * to measure wall time with the original allocations (see the Firebase transport workflow).
+ */
 class FirebaseOwnedTransportCandidateTest {
 	private static final String PROJECT = "owned-transport-spike";
-	// Give the loopback DNS and TLS requests room to run on shared CI executors.
-	private static final FirebaseProviderBounds MULTI_REQUEST_BOUNDS = new FirebaseProviderBounds(1_850, 900, 900, 3, 5_000);
+	private static final boolean TIMING = Boolean.getBoolean("ffb.firebase.transportTiming");
+	private static final FirebaseProviderBounds CORRECTNESS = new FirebaseProviderBounds(1_850, 1_750, 1_750, 3, 5_000);
+	private static final FirebaseProviderBounds SINGLE = TIMING ? new FirebaseProviderBounds(1_000, 200, 250, 3, 5_000) : CORRECTNESS;
+	private static final FirebaseProviderBounds MULTI_REQUEST_BOUNDS = TIMING ? new FirebaseProviderBounds(1_850, 900, 900, 3, 5_000) : CORRECTNESS;
+	private final AtomicLong simulatedNanos = new AtomicLong();
+	private final LongSupplier nanos = TIMING ? System::nanoTime : simulatedNanos::get;
 
 	@Test void explicitRejectionRetiresTrustedSessionEvenWhenSigningKeysCannotBeReusedAfterTheOperation() throws Exception {
 		try (TlsProvider provider = new TlsProvider(new Behavior("", 200, false, 0, 0, true)); FirebaseDnsCandidateTest.DnsServer server = dns();
-			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), MULTI_REQUEST_BOUNDS)) {
+			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), MULTI_REQUEST_BOUNDS, nanos)) {
 			FirebaseProviderProbe probe = new FirebaseProviderProbe(transport, MULTI_REQUEST_BOUNDS);
 			GoogleCredentials credentials = probe.bind(UserCredentials.newBuilder().setClientId("synthetic").setClientSecret("synthetic").setRefreshToken("synthetic").build());
 			FirebaseApp app = app(transport, credentials);
@@ -83,27 +95,30 @@ class FirebaseOwnedTransportCandidateTest {
 		}
 	}
 
-	@Test void measuredProductionDefaultAlsoBoundsStalledIoIncludingCleanup() throws Exception {
-		FirebaseProviderBounds bounds = new FirebaseProviderBounds();
+	@Test void stalledIoReleasesChannelsAndDestinationsWithinTheAllocation() throws Exception {
+		FirebaseProviderBounds bounds = TIMING ? new FirebaseProviderBounds() : CORRECTNESS;
 		try (TlsProvider provider = new TlsProvider(new Behavior("*", 200, true, 0)); FirebaseDnsCandidateTest.DnsServer server = dns();
-			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), bounds)) {
+			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), bounds, nanos)) {
 			FirebaseOwnedTransportCandidate.Operation operation = transport.begin();
 			try (operation) { assertThrows(IOException.class, () -> transport.createRequestFactory().buildGetRequest(new GenericUrl("https://www.googleapis.com/key")).execute()); }
-			operation.requireCompleted(); assertEquals(0, operation.openChannels()); assertEquals(0, transport.destinations());
-			assertTrue(operation.elapsedMillis() < bounds.operationMillis());
-			System.out.println("FIREBASE_PROVIDER_DEFAULT allocationMs=" + bounds.operationMillis() + " stalledMs=" + operation.elapsedMillis());
+			operation.requireCompleted();
+			assertEquals(List.of("/key"), provider.paths);
+			assertEquals(1, operation.attempts());
+			assertEquals(0, operation.openChannels()); assertEquals(0, transport.destinations());
+			if (TIMING) assertTrue(operation.elapsedMillis() < bounds.operationMillis());
+			if (TIMING) System.out.println("FIREBASE_PROVIDER_DEFAULT allocationMs=" + bounds.operationMillis() + " stalledMs=" + operation.elapsedMillis());
 		}
 	}
 
 	@Test void stalledCredentialRefreshReleasesTheActualWorkerForQueuedRequestExpiryAndDisconnect() throws Exception {
 		try (TlsProvider provider = new TlsProvider(new Behavior("/token", 200, true, 0)); FirebaseDnsCandidateTest.DnsServer server = dns();
-			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), provider.port())) {
+			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), SINGLE, nanos)) {
 			FirebaseProviderProbe probe = new FirebaseProviderProbe(transport, new FirebaseProviderBounds(1_000, 200, 250, 1, 5_000));
 			GoogleCredentials credentials = probe.bind(UserCredentials.newBuilder().setClientId("synthetic").setClientSecret("synthetic").setRefreshToken("synthetic").build());
 			FirebaseApp app = app(transport, credentials);
 			FantasyFootballServer host = mock(FantasyFootballServer.class);
-			ServerCommunication queue = new ServerCommunication(host); when(host.getCommunication()).thenReturn(queue);
-			BrowserMatchTransport ingress = new BrowserMatchTransport(host);
+			var queue = new ControlledServerCommunication(host, nanos); when(host.getCommunication()).thenReturn(queue);
+			BrowserMatchTransport ingress = new BrowserMatchTransport(host, new BrowserRequestTiming(nanos, ignored -> { }));
 			Thread worker = new Thread(queue, "bounded-provider-test-worker");
 			try {
 				FirebaseV2PrincipalAuthenticator verifier = probe.verifier(FirebaseAuth.getInstance(app), PROJECT);
@@ -125,8 +140,8 @@ class FirebaseOwnedTransportCandidateTest {
 				ingress.disconnect(socket, () -> order.add("disconnect"));
 				ingress.submit(() -> { assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate(token)); order.add("next-request"); }, () -> completed.completeExceptionally(new AssertionError("Ingress rejected")));
 				queue.execute(() -> completed.complete(null));
-				long started = System.nanoTime(); worker.start(); completed.get(2, TimeUnit.SECONDS);
-				assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 2_000);
+				long started = System.nanoTime(); worker.start(); completed.get(15, TimeUnit.SECONDS);
+				if (TIMING) assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 2_000);
 				assertEquals(List.of("rejection", "expiry", "disconnect", "next-request"), order);
 				JsonObject metrics = ingress.getMetrics().toJson();
 				assertEquals(0, metrics.getLong("activeConnections", -1));
@@ -139,7 +154,7 @@ class FirebaseOwnedTransportCandidateTest {
 	@Test void productionCredentialRebindingAndAuthenticatorShareOneColdOperationAndFailClosedWithoutRetries() throws Exception {
 		for (boolean service : new boolean[] {false, true}) for (boolean unavailable : new boolean[] {false, true}) {
 			try (TlsProvider provider = new TlsProvider(new Behavior("/token", unavailable ? 503 : 200, false, 0)); FirebaseDnsCandidateTest.DnsServer server = dns();
-				FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), MULTI_REQUEST_BOUNDS)) {
+				FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), MULTI_REQUEST_BOUNDS, nanos)) {
 				FirebaseProviderProbe probe = new FirebaseProviderProbe(transport, MULTI_REQUEST_BOUNDS);
 				// Deliberately omit the factory: the production binder must replace the source's default transport.
 				GoogleCredentials original = service ? ServiceAccountCredentials.newBuilder().setClientEmail("synthetic@example.invalid")
@@ -149,19 +164,26 @@ class FirebaseOwnedTransportCandidateTest {
 				try {
 					warmUpTls(transport, provider);
 					FirebaseV2PrincipalAuthenticator verifier = probe.verifier(FirebaseAuth.getInstance(app), PROJECT);
-					String token = provider.token(); long started = System.nanoTime();
+					String token = provider.token();
+					int previousOperations = transport.operations();
+					int previousQueries = server.queries.get();
+					long started = System.nanoTime();
 					if (unavailable) {
 						assertThrows(V2PrincipalAuthenticator.Rejected.class, () -> verifier.authenticate(token));
 						assertEquals(2, provider.paths.size());
 					} else {
 						var principal = assertDoesNotThrow(() -> verifier.authenticate(token),
-							() -> "Cold authentication with service credentials " + service + ", requests: " + provider.paths);
+							() -> "Cold authentication service=" + service + " elapsedMs="
+								+ TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+								+ " dnsQueries=" + (server.queries.get() - previousQueries)
+								+ " connections=" + provider.connections.get() + " TLS requests=" + provider.paths);
 						verifier.reauthorize(principal);
 						assertEquals(3, provider.paths.size());
 					}
 					long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+					assertEquals(previousOperations + 1, transport.operations(), "One allocation must cover all requests");
 					assertEquals(0, transport.destinations());
-					System.out.println("FIREBASE_PROVIDER_BOUND service=" + service + " unavailable=" + unavailable + " elapsedMs=" + elapsed + " httpCalls=" + provider.paths.size());
+					if (TIMING) System.out.println("FIREBASE_PROVIDER_BOUND service=" + service + " unavailable=" + unavailable + " elapsedMs=" + elapsed + " httpCalls=" + provider.paths.size());
 				} finally { app.delete(); }
 			}
 		}
@@ -170,7 +192,7 @@ class FirebaseOwnedTransportCandidateTest {
 	@Test void coldUserAndServiceCredentialsVerifyThroughRealDnsTlsOAuthAndRevocationWithinOneAllocation() throws Exception {
 		for (boolean service : new boolean[] {false, true}) {
 			try (TlsProvider provider = new TlsProvider(); FirebaseDnsCandidateTest.DnsServer server = dns();
-				FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), provider.port())) {
+				FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), SINGLE, nanos)) {
 				GoogleCredentials credentials = service ? ServiceAccountCredentials.newBuilder().setClientEmail("synthetic@example.invalid")
 					.setPrivateKey(provider.privateKey()).setScopes(List.of("https://www.googleapis.com/auth/cloud-platform"))
 					.setHttpTransportFactory(() -> transport).build().createWithCustomRetryStrategy(false)
@@ -185,12 +207,12 @@ class FirebaseOwnedTransportCandidateTest {
 					operation = transport.begin();
 					try (operation) {
 						assertEquals("synthetic", FirebaseAuth.getInstance(app).verifyIdToken(token, true).getUid());
-						assertTrue(operation.elapsedMillis() < 1_000, "Cold operation returned in " + operation.elapsedMillis() + " ms");
+						if (TIMING) assertTrue(operation.elapsedMillis() < 1_000, "Cold operation returned in " + operation.elapsedMillis() + " ms");
 						assertEquals(3, provider.paths.size());
 						assertTrue(provider.paths.get(0).contains("/robot/")); assertEquals("/token", provider.paths.get(1));
 						assertTrue(provider.paths.get(2).contains("accounts:lookup"));
 						assertReleased(operation, transport);
-						System.out.println("FIREBASE_OWNED_SPIKE cold service=" + service + " elapsedMs=" + operation.elapsedMillis() + " dnsQueries=" + server.queries.get());
+						if (TIMING) System.out.println("FIREBASE_OWNED_SPIKE cold service=" + service + " elapsedMs=" + operation.elapsedMillis() + " dnsQueries=" + server.queries.get());
 					}
 				} finally { app.delete(); }
 				assertEquals(0, operation.openChannels()); assertEquals(0, transport.destinations());
@@ -210,16 +232,16 @@ class FirebaseOwnedTransportCandidateTest {
 		metadata.start();
 		try (TlsProvider provider = new TlsProvider(); FirebaseDnsCandidateTest.DnsServer server = dns();
 			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(),
-				uri -> "https".equals(uri.getScheme()) ? provider.port() : metadata.getAddress().getPort())) {
-			GoogleCredentials credentials = new FirebaseProviderProbe(transport).bind(ComputeEngineCredentials.newBuilder().build());
+				uri -> "https".equals(uri.getScheme()) ? provider.port() : metadata.getAddress().getPort(), SINGLE, nanos)) {
+			GoogleCredentials credentials = new FirebaseProviderProbe(transport, SINGLE).bind(ComputeEngineCredentials.newBuilder().build());
 			String token = provider.token(); FirebaseApp app = app(transport, credentials);
 			FirebaseOwnedTransportCandidate.Operation operation = transport.begin();
 			try (operation) {
 				assertEquals("synthetic", FirebaseAuth.getInstance(app).verifyIdToken(token, true).getUid());
-				assertTrue(operation.elapsedMillis() < 1_000);
+				if (TIMING) assertTrue(operation.elapsedMillis() < 1_000);
 				assertEquals(1, metadataCalls.get()); assertEquals(2, provider.paths.size());
 				assertReleased(operation, transport);
-				System.out.println("FIREBASE_OWNED_SPIKE compute elapsedMs=" + operation.elapsedMillis() + " metadataCalls=" + metadataCalls.get());
+				if (TIMING) System.out.println("FIREBASE_OWNED_SPIKE compute elapsedMs=" + operation.elapsedMillis() + " metadataCalls=" + metadataCalls.get());
 			} finally { app.delete(); }
 			assertEquals(0, operation.openChannels()); assertEquals(0, transport.destinations());
 		} finally { metadata.stop(0); }
@@ -227,10 +249,10 @@ class FirebaseOwnedTransportCandidateTest {
 
 	@Test void stalledTlsHandshakeClosesTheActualTcpChannelBeforeOperationReturn() throws Exception {
 		try (ServerSocket listener = new ServerSocket(0); TlsProvider trust = new TlsProvider(); FirebaseDnsCandidateTest.DnsServer server = dns();
-			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), trust.clientTrust(), listener.getLocalPort())) {
+			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), trust.clientTrust(), uri -> listener.getLocalPort(), SINGLE, nanos)) {
 			CompletableFuture<Boolean> closed = CompletableFuture.supplyAsync(() -> {
 				try (Socket peer = listener.accept()) {
-					peer.setSoTimeout(2_000);
+					peer.setSoTimeout(15_000);
 					int first = peer.getInputStream().read();
 					if (first != 22) return false; // TLS handshake record; never respond to it.
 					while (peer.getInputStream().read() >= 0) { }
@@ -240,11 +262,11 @@ class FirebaseOwnedTransportCandidateTest {
 			FirebaseOwnedTransportCandidate.Operation operation = transport.begin();
 			try (operation) {
 				assertThrows(IOException.class, () -> transport.createRequestFactory().buildGetRequest(new GenericUrl("https://www.googleapis.com/key")).execute());
-				assertTrue(operation.elapsedMillis() < 1_000, "TLS stall returned in " + operation.elapsedMillis());
+				if (TIMING) assertTrue(operation.elapsedMillis() < 1_000, "TLS stall returned in " + operation.elapsedMillis());
 				assertEquals(0, operation.openChannels());
 				assertReleased(operation, transport);
-				assertTrue(closed.get(1, TimeUnit.SECONDS));
-				System.out.println("FIREBASE_OWNED_SPIKE tlsStall elapsedMs=" + operation.elapsedMillis() + " peerClosed=true channels=0");
+				assertTrue(closed.get(15, TimeUnit.SECONDS));
+				if (TIMING) System.out.println("FIREBASE_OWNED_SPIKE tlsStall elapsedMs=" + operation.elapsedMillis() + " peerClosed=true channels=0");
 			}
 			assertEquals(0, transport.destinations());
 		}
@@ -253,7 +275,7 @@ class FirebaseOwnedTransportCandidateTest {
 	@Test void realOAuth503DoesNotInvokeServiceOrFirebaseBackoff() throws Exception {
 		for (boolean service : new boolean[] {false, true}) {
 			try (TlsProvider provider = new TlsProvider(new Behavior("/token", 503, false, 0)); FirebaseDnsCandidateTest.DnsServer server = dns();
-				FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), provider.port())) {
+				FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), SINGLE, nanos)) {
 				GoogleCredentials credentials = service ? ServiceAccountCredentials.newBuilder().setClientEmail("synthetic@example.invalid")
 					.setPrivateKey(provider.privateKey()).setScopes(List.of("https://www.googleapis.com/auth/cloud-platform"))
 					.setHttpTransportFactory(() -> transport).build().createWithCustomRetryStrategy(false)
@@ -263,9 +285,9 @@ class FirebaseOwnedTransportCandidateTest {
 				try (operation) {
 					assertThrows(FirebaseAuthException.class, () -> FirebaseAuth.getInstance(app).verifyIdToken(token, true));
 					assertEquals(List.of(200, 503), operation.statuses()); assertEquals(2, provider.paths.size());
-					assertTrue(operation.elapsedMillis() < 1_000, "OAuth failure exceeded allocation");
+					if (TIMING) assertTrue(operation.elapsedMillis() < 1_000, "OAuth failure exceeded allocation");
 					assertReleased(operation, transport);
-					System.out.println("FIREBASE_OWNED_SPIKE oauth503 service=" + service + " elapsedMs=" + operation.elapsedMillis() + " attempts=" + operation.attempts());
+					if (TIMING) System.out.println("FIREBASE_OWNED_SPIKE oauth503 service=" + service + " elapsedMs=" + operation.elapsedMillis() + " attempts=" + operation.attempts());
 				} finally { app.delete(); }
 				assertEquals(0, operation.openChannels()); assertEquals(0, transport.destinations());
 			}
@@ -276,7 +298,7 @@ class FirebaseOwnedTransportCandidateTest {
 		// Each response fits a 1,750 ms I/O budget, but 200 + 200 + 1,500 ms exceeds the shared budget.
 		try (TlsProvider provider = new TlsProvider(new Behavior("*", 200, false, 200, 3_600, false, 1_500));
 			FirebaseDnsCandidateTest.DnsServer server = dns();
-			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), MULTI_REQUEST_BOUNDS)) {
+			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), MULTI_REQUEST_BOUNDS, nanos)) {
 			GoogleCredentials credentials = UserCredentials.newBuilder().setClientId("synthetic").setClientSecret("synthetic").setRefreshToken("synthetic").setHttpTransportFactory(() -> transport).build();
 			String token = provider.token(); FirebaseApp app = app(transport, credentials);
 			try {
@@ -289,6 +311,10 @@ class FirebaseOwnedTransportCandidateTest {
 					// The transport can record a response status before rejecting it for arriving after the deadline.
 					assertEquals(List.of(200, 200), operation.statuses().stream().limit(2).toList(),
 						"Signing key and credential requests must succeed before the account lookup times out");
+					if (!TIMING) {
+						assertEquals(List.of(200, 200, 200), operation.statuses());
+						assertThrows(FirebaseProviderFailure.class, operation::requireCompleted);
+					}
 					assertEquals(0, operation.openChannels());
 				}
 				assertEquals(0, transport.destinations());
@@ -298,17 +324,20 @@ class FirebaseOwnedTransportCandidateTest {
 
 	@Test void stalledOAuthRefreshClosesItsSocketAndCannotBackoffOutsideDeadline() throws Exception {
 		try (TlsProvider provider = new TlsProvider(new Behavior("/token", 200, true, 0)); FirebaseDnsCandidateTest.DnsServer server = dns();
-			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), provider.port())) {
+			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), SINGLE, nanos)) {
 			GoogleCredentials credentials = ServiceAccountCredentials.newBuilder().setClientEmail("synthetic@example.invalid").setPrivateKey(provider.privateKey())
 				.setScopes(List.of("https://www.googleapis.com/auth/cloud-platform")).setHttpTransportFactory(() -> transport).build().createWithCustomRetryStrategy(false);
 			String token = provider.token(); FirebaseApp app = app(transport, credentials);
 			FirebaseOwnedTransportCandidate.Operation operation = transport.begin();
 			try (operation) {
 				assertThrows(FirebaseAuthException.class, () -> FirebaseAuth.getInstance(app).verifyIdToken(token, true));
-				assertTrue(operation.elapsedMillis() < 1_000); assertEquals(2, provider.paths.size());
+				if (TIMING) assertTrue(operation.elapsedMillis() < 1_000);
+				assertEquals(2, provider.paths.size());
+				assertEquals("/token", provider.paths.getLast());
+				assertEquals(2, operation.attempts());
 				assertEquals(0, operation.openChannels());
 				assertReleased(operation, transport);
-				System.out.println("FIREBASE_OWNED_SPIKE oauthStall elapsedMs=" + operation.elapsedMillis() + " attempts=" + operation.attempts());
+				if (TIMING) System.out.println("FIREBASE_OWNED_SPIKE oauthStall elapsedMs=" + operation.elapsedMillis() + " attempts=" + operation.attempts());
 			} finally { app.delete(); }
 		}
 	}
@@ -317,7 +346,7 @@ class FirebaseOwnedTransportCandidateTest {
 		List<Socket> fillers = new ArrayList<>();
 		try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress()); TlsProvider trust = new TlsProvider();
 			FirebaseDnsCandidateTest.DnsServer server = dns();
-			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), trust.clientTrust(), listener.getLocalPort())) {
+			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), trust.clientTrust(), uri -> listener.getLocalPort(), SINGLE, nanos)) {
 			boolean saturated = false;
 			for (int count = 0; count < 32; count++) {
 				Socket socket = new Socket();
@@ -329,10 +358,11 @@ class FirebaseOwnedTransportCandidateTest {
 			FirebaseOwnedTransportCandidate.Operation operation = transport.begin();
 			try (operation) {
 				assertThrows(IOException.class, () -> transport.createRequestFactory().buildGetRequest(new GenericUrl("http://www.googleapis.com/connect")).execute());
-				assertTrue(operation.elapsedMillis() < 1_000); assertEquals(0, operation.requestsWithHeaders());
+				if (TIMING) assertTrue(operation.elapsedMillis() < 1_000);
+				assertEquals(0, operation.requestsWithHeaders());
 				assertEquals(0, operation.openChannels());
 				assertReleased(operation, transport);
-				System.out.println("FIREBASE_OWNED_SPIKE connectFailure elapsedMs=" + operation.elapsedMillis() + " requestsWithHeaders=0 channels=0");
+				if (TIMING) System.out.println("FIREBASE_OWNED_SPIKE connectFailure elapsedMs=" + operation.elapsedMillis() + " requestsWithHeaders=0 channels=0");
 			}
 		} finally { for (Socket socket : fillers) socket.close(); }
 	}
@@ -340,13 +370,13 @@ class FirebaseOwnedTransportCandidateTest {
 	@Test void stalledUploadClosesTheActualChannelWithoutWaitingForWriteCompletion() throws Exception {
 		CountDownLatch release = new CountDownLatch(1);
 		try (ServerSocket listener = uploadListener(); TlsProvider trust = new TlsProvider(); FirebaseDnsCandidateTest.DnsServer server = dns();
-			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), trust.clientTrust(), listener.getLocalPort())) {
+			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), trust.clientTrust(), uri -> listener.getLocalPort(), SINGLE, nanos)) {
 			transport.sendBufferBytes(1_024);
 			CompletableFuture<Boolean> closed = CompletableFuture.supplyAsync(() -> {
 				try (Socket peer = listener.accept()) {
-					peer.setReceiveBufferSize(1_024); peer.setSoTimeout(2_000);
+					peer.setReceiveBufferSize(1_024); peer.setSoTimeout(15_000);
 					int tail = 0; while (tail != 0x0d0a0d0a) { int next = peer.getInputStream().read(); if (next < 0) return false; tail = (tail << 8) | next; }
-					if (!release.await(2, TimeUnit.SECONDS)) return false;
+					if (!release.await(15, TimeUnit.SECONDS)) return false;
 					while (peer.getInputStream().read() >= 0) { }
 					return true;
 				} catch (Exception failure) { throw new IllegalStateException(failure); }
@@ -354,17 +384,18 @@ class FirebaseOwnedTransportCandidateTest {
 			FirebaseOwnedTransportCandidate.Operation operation = transport.begin();
 			try (operation) {
 				assertThrows(IOException.class, () -> transport.createRequestFactory().buildPostRequest(new GenericUrl("http://www.googleapis.com/upload"), new ByteArrayContent("application/octet-stream", new byte[262_144])).execute());
-				assertTrue(operation.elapsedMillis() < 1_000); assertEquals(1, operation.requestsWithHeaders()); assertEquals(0, operation.completedWrites());
+				if (TIMING) assertTrue(operation.elapsedMillis() < 1_000);
+				assertEquals(1, operation.requestsWithHeaders()); assertEquals(0, operation.completedWrites());
 				assertEquals(0, operation.openChannels()); assertReleased(operation, transport);
 				long returnedMillis = operation.elapsedMillis(); release.countDown();
-				assertTrue(closed.get(2, TimeUnit.SECONDS));
-				System.out.println("FIREBASE_OWNED_SPIKE writeStall elapsedMs=" + returnedMillis + " completedWrites=0 channels=0 peerClosed=true");
+				assertTrue(closed.get(15, TimeUnit.SECONDS));
+				if (TIMING) System.out.println("FIREBASE_OWNED_SPIKE writeStall elapsedMs=" + returnedMillis + " completedWrites=0 channels=0 peerClosed=true");
 			} finally { release.countDown(); }
 		}
 	}
 	private void assertReleased(FirebaseOwnedTransportCandidate.Operation operation, FirebaseOwnedTransportCandidate transport) {
 		operation.close();
-		assertTrue(operation.elapsedMillis() < 1_000, "Whole operation including cleanup exceeded allocation: " + operation.elapsedMillis());
+		if (TIMING) assertTrue(operation.elapsedMillis() < 1_000, "Whole operation including cleanup exceeded allocation: " + operation.elapsedMillis());
 		assertEquals(0, operation.openChannels()); assertEquals(0, transport.destinations());
 	}
 
@@ -372,7 +403,7 @@ class FirebaseOwnedTransportCandidateTest {
 		for (boolean wrongHost : new boolean[] {false, true}) {
 			try (TlsProvider provider = new TlsProvider(new Behavior("", 200, true, 0)); FirebaseDnsCandidateTest.DnsServer server = dns();
 				FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()),
-					wrongHost ? provider.clientTrust() : new SslContextFactory.Client(), provider.port())) {
+					wrongHost ? provider.clientTrust() : new SslContextFactory.Client(), uri -> provider.port(), SINGLE, nanos)) {
 				FirebaseOwnedTransportCandidate.Operation operation = transport.begin();
 				try (operation) {
 					IOException failure = assertThrows(IOException.class, () -> transport.createRequestFactory().buildGetRequest(
@@ -386,12 +417,12 @@ class FirebaseOwnedTransportCandidateTest {
 	}
 
 	@Test void exhaustedSharedBudgetAndLateChannelCreationNeverStartNetworkWork() throws Exception {
-		java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
-		BrowserRequestTiming timing = new BrowserRequestTiming(nanos::get, ignored -> { });
+		AtomicLong workerNanos = new AtomicLong();
+		BrowserRequestTiming timing = new BrowserRequestTiming(workerNanos::get, ignored -> { });
 		try (TlsProvider provider = new TlsProvider(); FirebaseDnsCandidateTest.DnsServer server = dns();
-			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), provider.port())) {
+			FirebaseOwnedTransportCandidate transport = new FirebaseOwnedTransportCandidate(new FirebaseDnsCandidate(server.address()), provider.clientTrust(), uri -> provider.port(), SINGLE, nanos)) {
 			try (BrowserRequestTiming.Scope scope = timing.handling(timing.queued())) {
-				nanos.set(1_000_000_000L); assertThrows(IOException.class, transport::begin); assertEquals(0, server.queries.get());
+				workerNanos.set(1_000_000_000L); assertThrows(IOException.class, transport::begin); assertEquals(0, server.queries.get());
 			}
 			FirebaseOwnedTransportCandidate.Operation operation = transport.begin(); operation.close();
 			try (java.nio.channels.SocketChannel late = java.nio.channels.SocketChannel.open()) {
@@ -420,6 +451,7 @@ class FirebaseOwnedTransportCandidateTest {
 				.execute().disconnect();
 		}
 		provider.paths.clear();
+		provider.connections.set(0);
 	}
 
 	private FirebaseApp app(FirebaseOwnedTransportCandidate transport, GoogleCredentials credentials) {
@@ -441,7 +473,8 @@ class FirebaseOwnedTransportCandidateTest {
 			this(path, status, stall, delayMillis, maxAge, disabled, delayMillis);
 		}
 	}
-	private static final class TlsProvider implements AutoCloseable {
+	private final class TlsProvider implements AutoCloseable {
+		final AtomicInteger connections = new AtomicInteger();
 		final List<String> paths = new CopyOnWriteArrayList<>();
 		private final KeyStore store;
 		private final SSLServerSocket server;
@@ -458,7 +491,8 @@ class FirebaseOwnedTransportCandidateTest {
 			thread = Thread.ofPlatform().daemon(true).name("synthetic-firebase-tls").start(() -> {
 				try {
 					while (!server.isClosed()) try (Socket peer = server.accept()) {
-						active = peer; peer.setSoTimeout(2_000);
+						connections.incrementAndGet();
+						active = peer; peer.setSoTimeout(15_000);
 						ByteArrayOutputStream bytes = new ByteArrayOutputStream(); int tail = 0;
 						while (tail != 0x0d0a0d0a) { int value = peer.getInputStream().read(); if (value < 0) throw new IOException("Incomplete request"); bytes.write(value); tail = (tail << 8) | value; }
 						String headers = bytes.toString(StandardCharsets.ISO_8859_1); String path = headers.split(" ")[1]; paths.add(path);
@@ -466,7 +500,10 @@ class FirebaseOwnedTransportCandidateTest {
 						boolean special = behavior.path.equals("*") || path.equals(behavior.path);
 						if (special && behavior.stall) { while (peer.getInputStream().read() >= 0) { } active = null; continue; }
 						int delayMillis = path.endsWith("/accounts:lookup") ? behavior.lookupDelayMillis : behavior.delayMillis;
-						if (special && delayMillis > 0) Thread.sleep(delayMillis);
+						if (special && delayMillis > 0) {
+							if (TIMING) Thread.sleep(delayMillis);
+							else simulatedNanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(delayMillis));
+						}
 						String body;
 						if (path.contains("/robot/")) body = new JsonObject().add("synthetic", "-----BEGIN CERTIFICATE-----\n" + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(store.getCertificate("synthetic").getEncoded()) + "\n-----END CERTIFICATE-----\n").toString();
 						else if (path.equals("/token")) body = "{\"access_token\":\"synthetic\",\"expires_in\":3600,\"token_type\":\"Bearer\"}";
