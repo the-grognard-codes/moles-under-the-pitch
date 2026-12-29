@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Computer opponents now take priority over checks on matches waiting for absent coaches. Unchanged checks release their slot immediately, and the daemon stops retrying unrecoverable matches until they leave the inventory. Daemon and worker logs now include UTC timestamps.
+
 - During a regular turn or a kick-off Blitz, either coach can now end the blitzer's action if no opponent is within reach. The Blitz remains spent.
 
 - Match requests now share one two-second worker deadline through nested calls and cleanup. If time runs out during a move, the server discards the uncommitted change so a retry can resume from the last saved state.

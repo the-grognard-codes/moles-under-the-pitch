@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { assertV2Projection } from '../../browser-client/src/v2-projection.ts';
 import { parseUniqueJson } from '../../browser-client/src/saved-team-protocol.ts';
-import { abandonedWorkerExitCode, idleWorkerExitCode, observeWorkerClose, persistenceUnavailableExitCode, suspendedWorkerExitCode } from './worker-lifecycle.mjs';
+import { terminalWorkerExitCode, idleWorkerExitCode, observeWorkerClose, persistenceUnavailableExitCode, suspendedWorkerExitCode } from './worker-lifecycle.mjs';
 
 const url = option('--url');
 const origin = option('--origin');
@@ -20,7 +20,7 @@ if (!url || !origin || !['ws:', 'wss:'].includes(new URL(url).protocol)
   || !Number.isInteger(maxMatches) || maxMatches < 1 || maxMatches > 64
   || !Number.isInteger(refreshMs) || refreshMs < 1000 || refreshMs > 300000
   || !Number.isInteger(idleTimeoutMs) || idleTimeoutMs < 100 || idleTimeoutMs > 300000) {
-  console.error('Usage: node src/daemon.mjs --url <ws(s)://host/browser/v2> --origin <allowed origin> --service-token-file <path> [--max-matches 4] [--refresh-ms 30000]');
+  console.error(`${new Date().toISOString()} [computer-daemon] Usage: node src/daemon.mjs --url <ws(s)://host/browser/v2> --origin <allowed origin> --service-token-file <path> [--max-matches 4] [--refresh-ms 30000]`);
   process.exit(2);
 }
 
@@ -52,7 +52,7 @@ function option(flag, required = true) {
   if (!process.argv[index + 1] || process.argv[index + 1].startsWith('--')) throw Error(`Missing ${flag} value`);
   return process.argv[index + 1];
 }
-function log(message) { console.log(`[computer-daemon] ${message}`); }
+function log(message) { console.log(`${new Date().toISOString()} [computer-daemon] ${message}`); }
 function send(request) { socket.send(JSON.stringify(request)); sentAt = Date.now(); }
 function register() {
   if (stopped || !authenticated || !socket || socket.readyState !== WebSocket.OPEN || registerId) return;
@@ -104,17 +104,26 @@ function trimLegacyEndedMatches() {
 }
 function startQueued() {
   while (!stopped && ready && children.size < maxMatches && queued.size) {
-    const matchId = queued.values().next().value;
+    // A publication removes the parked record, promoting even an already queued retry.
+    const active = queued.values().find(id => !waiting.has(id));
+    const matchId = active ?? queued.values().next().value;
+    // Leave room for a publication during a burst of probes. Always allow one
+    // probe through. A probe can become a long-running active worker, so
+    // it can only reserve the last slot for one refresh interval.
+    if (!active && children.size === maxMatches - 1
+      && children.values().some(worker => worker.reserveUntil > Date.now())) break;
     queued.delete(matchId);
     if (children.has(matchId) || completed.has(matchId)
       || (failures.get(matchId)?.retryAt ?? 0) > Date.now()) continue;
     const args = [fileURLToPath(new URL('./main.mjs', import.meta.url)), '--match', matchId,
       '--url', url, '--origin', origin, '--pace', '--idle-timeout-ms', String(idleTimeoutMs)];
     const parked = waiting.get(matchId);
-    if (parked?.storageGeneration > 0) args.push('--seen-generation', String(parked.storageGeneration), '--seen-revision', String(parked.revision));
+    if (parked?.revision >= 0) args.push('--seen-revision', String(parked.revision));
+    if (parked?.storageGeneration > 0) args.push('--seen-generation', String(parked.storageGeneration));
     if (tokenFile) args.push('--service-token-file', tokenFile);
     const child = spawn(process.execPath, args, { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: process.env, windowsHide: true });
-    const worker = { child, connectionGeneration, changedRevision: -1, saveResumeRevision: -1, withdrawn: false, readvertised: false };
+    const worker = { child, connectionGeneration, reserveUntil: parked ? Date.now() + refreshMs : 0,
+      changedRevision: -1, saveResumeRevision: -1, withdrawn: false, readvertised: false };
     children.set(matchId, worker);
     log(`Started match ${matchId}; ${children.size} active computer clients.`);
     child.once('error', error => {
@@ -144,7 +153,7 @@ function startQueued() {
         }
       } else if (code === persistenceUnavailableExitCode && !stopped) {
         markFailure(matchId, `Match ${matchId} persistence unavailable`);
-      } else if (code === abandonedWorkerExitCode) rememberEndedMatch(matchId);
+      } else if (code === terminalWorkerExitCode) rememberEndedMatch(matchId);
       else if (code === 0) {
         rememberEndedMatch(matchId);
         log(`Match ${matchId} completed.`);
@@ -280,7 +289,7 @@ async function connect() {
     setTimeout(() => connect().catch(fail), delay);
   });
 }
-function fail(error) { console.error(`[computer-daemon] ${error.message}`); stop(); process.exitCode = 1; }
+function fail(error) { console.error(`${new Date().toISOString()} [computer-daemon] ${error.message}`); stop(); process.exitCode = 1; }
 function stop() {
   stopped = true;
   try { socket?.close(); } catch { /* The socket may still be connecting. */ }

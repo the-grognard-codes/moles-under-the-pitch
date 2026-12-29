@@ -1,7 +1,7 @@
 // The dispatcher parks idle matches separately from failed and completed matches.
 export const idleWorkerExitCode = 75;
 export const persistenceUnavailableExitCode = 76;
-export const abandonedWorkerExitCode = 77;
+export const terminalWorkerExitCode = 77;
 export const suspendedWorkerExitCode = 78;
 
 // ChildProcess closes its IPC channel before emitting close. A queued idle message

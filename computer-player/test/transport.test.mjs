@@ -195,7 +195,7 @@ test('computer worker reloads a delayed large Solid Defence state while waiting 
     })]);
     assert.equal(code, idleWorkerExitCode, output);
     assert.equal(loads, 2, "The delayed publication triggers a fresh read");
-    assert.match(output, /waiting for the human coach; yielding worker capacity/);
+    assert.match(output, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z \[computer-player\] .*waiting for the human coach; yielding worker capacity/m);
     assert.doesNotMatch(output, /Oversized response|aaaaaaaaaa/);
   } finally {
     clearTimeout(timer);
@@ -431,7 +431,7 @@ test('idle human-turn matches yield capacity, ignore refreshes and wake on a new
   }
 });
 
-async function dispatcherHarness(t, handle, nodeArgs = [], refreshMs = 1000) {
+async function dispatcherHarness(t, handle, nodeArgs = [], refreshMs = 1000, idleTimeoutMs = 150) {
   const sockets = new Set();
   const server = createServer();
   server.on('upgrade', (request, socket) => {
@@ -446,7 +446,7 @@ async function dispatcherHarness(t, handle, nodeArgs = [], refreshMs = 1000) {
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const child = spawn(process.execPath, [...nodeArgs, 'src/daemon.mjs', '--url', `ws://127.0.0.1:${server.address().port}/browser/v2`,
-    '--origin', origin, '--max-matches', '1', '--idle-timeout-ms', '150', '--refresh-ms', String(refreshMs)], {
+    '--origin', origin, '--max-matches', '1', '--idle-timeout-ms', String(idleTimeoutMs), '--refresh-ms', String(refreshMs)], {
     cwd: new URL('..', import.meta.url), windowsHide: true,
     env: { ...process.env, FFB_COMPUTER_SERVICE_TOKEN: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }
   });
@@ -468,6 +468,48 @@ async function dispatcherHarness(t, handle, nodeArgs = [], refreshMs = 1000) {
     }
   };
 }
+
+test('unsupported recovery logs once until the match leaves the inventory', { timeout: 10000 }, async t => {
+  let registrations = 0, loads = 0;
+  const { waitFor } = await dispatcherHarness(t, (socket, body) => {
+    if (body.operation === 'register') {
+      registrations++;
+      registeredJobs(socket, body.requestId, [registrations === 4 ? [] : [matchId]]);
+    } else if (body.operation === 'load') {
+      loads++;
+      send(socket, { ...response(body.requestId, null), code: 'RECOVERY_UNSUPPORTED' });
+    }
+  });
+  await waitFor(output => {
+    if (registrations < 4) return false;
+    assert.equal(loads, 1);
+    assert.equal(output.match(/RECOVERY_UNSUPPORTED/g)?.length, 1);
+    assert.doesNotMatch(output, /retrying active match/);
+    assert.match(output, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z \[computer-daemon\] Started match/m);
+    return true;
+  });
+  await waitFor(output => output.match(/RECOVERY_UNSUPPORTED/g)?.length === 2);
+  assert.equal(loads, 2);
+});
+
+test('a full fallback load at the parked revision yields without another idle lease', { timeout: 12000 }, async t => {
+  let dispatcher, loads = 0;
+  const { waitFor } = await dispatcherHarness(t, (socket, body) => {
+    if (body.operation === 'register') {
+      dispatcher = socket;
+      registeredJobs(socket, body.requestId, [[matchId]]);
+    } else if (body.operation === 'load') {
+      loads++;
+      send(socket, response(body.requestId, { ...state, callerRole: 'away' }));
+    }
+  }, [], 1000, 3000);
+  await waitFor(output => output.includes('yielded its idle worker'));
+  dispatcher.destroy();
+  await waitFor(() => loads === 2);
+  const loadedAt = Date.now();
+  await waitFor(output => output.split('yielded its idle worker').length === 3);
+  assert.ok(Date.now() - loadedAt < 2500);
+});
 
 test('dispatcher reconnect staggers parked loads and recovers a missed human publication', { timeout: 9000 }, async t => {
   let dispatcher, loads = 0, action, homeActed = false, reconnectedAt, retryAt;

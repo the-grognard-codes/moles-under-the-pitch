@@ -4,7 +4,7 @@ import { decodeSetupStateValue } from '../../browser-client/src/setup-protocol.t
 import { assertV2Projection } from '../../browser-client/src/v2-projection.ts';
 import { parseV2Response } from '../../browser-client/src/v2-response.ts';
 import { chooseComputerDecision, isComputerGameOperation } from './computer-policy.mjs';
-import { abandonedWorkerExitCode, idleWorkerExitCode, persistenceUnavailableExitCode, suspendedWorkerExitCode } from './worker-lifecycle.mjs';
+import { terminalWorkerExitCode, idleWorkerExitCode, persistenceUnavailableExitCode, suspendedWorkerExitCode } from './worker-lifecycle.mjs';
 import { LivePacing } from './pacing.mjs';
 
 const pacing = process.argv.includes('--pace') ? new LivePacing() : null;
@@ -16,7 +16,7 @@ const tokenFile = value('--service-token-file', false);
 // Direct single-match clients retain their connection unless explicitly leased.
 const idleTimeoutMs = Number(value('--idle-timeout-ms', false) ?? 0);
 if (!uuid.test(matchId ?? '') || !url || !origin || !['ws:', 'wss:'].includes(new URL(url).protocol)) {
-  console.error('Usage: node src/main.mjs --match <uuid> --url <ws(s)://host/browser/v2> --origin <allowed origin> [--service-token-file <path>]');
+  console.error(`${new Date().toISOString()} [computer-player] Usage: node src/main.mjs --match <uuid> --url <ws(s)://host/browser/v2> --origin <allowed origin> [--service-token-file <path>]`);
   process.exit(2);
 }
 if (new URL(url).pathname !== '/browser/v2' || new URL(url).search || new URL(url).hash || !/^https?:\/\/[^/]+$/.test(origin)) {
@@ -44,7 +44,8 @@ let setupKey;
 let setupVariant = 0;
 let idleTimer;
 let storageGeneration = Number(value('--seen-generation', false) ?? 0);
-let seenRevision = Number(value('--seen-revision', false) ?? -1);
+const parkedRevision = Number(value('--seen-revision', false) ?? -1);
+let seenRevision = parkedRevision;
 
 function value(flag, required = true) {
   const index = process.argv.indexOf(flag);
@@ -56,7 +57,7 @@ function send(request) {
   socket.send(JSON.stringify(request));
   if (request.type === 'setup') sentAt = Date.now();
 }
-function log(message) { console.log(`[computer-player] ${message}`); }
+function log(message) { console.log(`${new Date().toISOString()} [computer-player] ${message}`); }
 function clearIdleTimer() { clearTimeout(idleTimer); idleTimer = undefined; }
 function waitingForHuman() {
   if (!state || state.phase === 'FULL_TIME') return false;
@@ -65,7 +66,7 @@ function waitingForHuman() {
   return state.actor !== state.callerRole && state.prompt?.actor !== state.callerRole && state.reaction?.actor !== state.callerRole;
 }
 function yieldIdleWorker() {
-  idleTimer = undefined;
+  clearIdleTimer();
   if (!waitingForHuman()) return;
   // Never discard an unanswered read or an uncertain gameplay mutation.
   if (pending || loadId || !authenticated || socket?.readyState !== WebSocket.OPEN) {
@@ -87,7 +88,7 @@ function stateKey(view) {
     view.phase, view.actor, view.prompt?.id, view.reaction?.id, view.gateRef, view.decisionKind, view.activePlayerId,
     view.actions.map(action => action.id)]);
 }
-function decide() {
+function decide(loaded = false) {
   if (!state || pending || loadId || !authenticated || socket?.readyState !== WebSocket.OPEN) return;
   if (state.phase === 'FULL_TIME') { log(`Match complete at revision ${state.revision}.`); stop(); return; }
   if (idleTimeoutMs && state.saveResume?.status === 'SUSPENDED') {
@@ -108,6 +109,12 @@ function decide() {
   const outcome = chooseComputerDecision(state, { actionsThisTurn, setupVariant });
   const { decision } = outcome;
   if (!decision) {
+    // Older servers can return full state even for an unchanged fallback.
+    // Give same-revision resume decisions a chance before releasing the slot.
+    if (loaded && idleTimeoutMs && state.revision === parkedRevision && waitingForHuman()) {
+      yieldIdleWorker();
+      return;
+    }
     const active = !state.saveResume || state.saveResume.status === 'ACTIVE';
     if (active && state.phase === 'SETUP' && state.actor === state.callerRole) throw Error('No legal setup candidate remains');
     if (active && state.actor === state.callerRole && ['PLAY', 'READY_FOR_KICKOFF'].includes(state.phase)
@@ -154,7 +161,7 @@ function yieldToDaemon() {
 }
 function abandon() {
   log(`Match ${matchId} was abandoned.`);
-  if (process.connected) process.exitCode = abandonedWorkerExitCode;
+  if (process.connected) process.exitCode = terminalWorkerExitCode;
   stop();
 }
 
@@ -174,6 +181,15 @@ function receive(raw) {
     if (message.requestId !== null || message.code !== 'PUBLICATION_DELAYED' || message.matchId !== matchId || message.family !== 'STATE') throw Error('Invalid publication notification');
     pacing?.cancel(); state = null; lastDecisionKey = undefined;
     requestLoad(); return;
+  }
+  if ((message.type === 'error' || message.type === 'setupState')
+      && (loadId && message.requestId === loadId || pending && message.requestId === pending.requestId)
+      && ['RECOVERY_UNSUPPORTED', 'RECOVERY_CORRUPT', 'RECOVERY_LIMIT', 'MATCH_COMPLETED', 'NOT_FOUND'].includes(message.code)) {
+    log(`Match ${matchId} stopped: ${message.code}.`);
+    // The daemon remembers ended jobs until they leave the inventory.
+    process.exitCode = process.connected ? terminalWorkerExitCode : 1;
+    stop();
+    return;
   }
   if ((message.type === 'error' || message.type === 'setupState')
       && message.code === 'PERSISTENCE_FAILED') {
@@ -247,7 +263,7 @@ function receive(raw) {
     sentAt = 0;
     if (message.code === 'NOT_ACTIVATED') { setTimeout(requestLoad, 3000); return; }
     if (message.code !== 'ACCEPTED') throw Error(`Load rejected: ${message.code}`);
-    decide();
+    decide(true);
     return;
   }
   decide();
@@ -279,7 +295,7 @@ async function connect() {
   });
 }
 function fail(error) {
-  console.error(`[computer-player] ${error.message}`);
+  console.error(`${new Date().toISOString()} [computer-player] ${error.message}`);
   stop();
   process.exitCode = 1;
 }
