@@ -29,9 +29,35 @@ test('reports the nearest-rank median in milliseconds and fingerprints only beha
   assert.ok(Object.values(base.values).every(value => value === 0.12));
   assert.ok(Object.values(perturbed.values).every(value => value === 0.24));
   assert.equal(base.fingerprint, perturbed.fingerprint);
-  const changed = measurement();
-  changed.observations[0].joinedBytes = '{"changed":true}';
-  assert.notEqual(readTeamMeasurement(stdout(changed)).fingerprint, base.fingerprint);
+});
+
+test('team fingerprints ignore object field order at every depth without changing the evidence', () => {
+  const base = measurement();
+  const head = measurement();
+  for (const field of ['preparation', 'join']) {
+    base.observations[0][field] = { version: 2, code: 'ACCEPTED', document: { players: [{ id: 'p1', slot: 1 }] } };
+    head.observations[0][field] = { code: 'ACCEPTED', document: { players: [{ slot: 1, id: 'p1' }] }, version: 2 };
+  }
+  const candidate = readTeamMeasurement(stdout(head));
+  assert.equal(candidate.fingerprint, readTeamMeasurement(stdout(base)).fingerprint);
+  assert.equal(JSON.stringify(candidate.result.observations), JSON.stringify(head.observations));
+});
+
+test('team fingerprints detect changed values, array order and exact stored document strings', () => {
+  const base = measurement();
+  base.observations[0].join.document = { players: ['p1', 'p2'] };
+  const fingerprint = readTeamMeasurement(stdout(base)).fingerprint;
+  const changed = structuredClone(base);
+  changed.observations[0].join.code = 'REJECTED';
+  assert.notEqual(readTeamMeasurement(stdout(changed)).fingerprint, fingerprint);
+  const reordered = structuredClone(base);
+  reordered.observations[0].join.document.players.reverse();
+  assert.notEqual(readTeamMeasurement(stdout(reordered)).fingerprint, fingerprint);
+  for (const field of ['savedBytes', 'preparationBytes', 'joinedBytes']) {
+    const rewritten = structuredClone(base);
+    rewritten.observations[0][field] = '{ }';
+    assert.notEqual(readTeamMeasurement(stdout(rewritten)).fingerprint, fingerprint, field);
+  }
 });
 
 test('rejects absent output, incomplete samples and a mismatched slowdown', () => {

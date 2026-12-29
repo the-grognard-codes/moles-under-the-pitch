@@ -141,6 +141,9 @@ Historical #793 thresholds are specific to their original build.
    Check `build/<side>/teams-compile.log` for incompatibilities. Preparation and
    joining go through the V2 browser adapter with in-memory storage, including
    request decoding, freezing and response encoding on both service APIs.
+   The runner sorts object fields recursively for the behavior fingerprint
+   while preserving array order and the exact stored document strings.
+   The raw observations in `teams.json` retain the original field order.
    Compare only runs using this same probe boundary. No historical
    team-specific timings were published. It builds the pinned reference and
    derives **provisional** limits from three trials. Round the maximum plus
@@ -268,8 +271,8 @@ do not approve team limits or recalibrate any historical threshold.
 
 ### Follow-up verification
 
-The combined command passed all 52 tests on Linux with Node 26.13.1.
-The `local-review-tools` job now runs all 29 runner tests, including the fixture
+Before the fingerprint fix, the combined command passed all 52 tests on Linux with Node 26.13.1.
+The `local-review-tools` job runs the runner tests, including the fixture
 pins, advisory labels, budget attribution and compilation order. All 15 tests
 in `runner.test.mjs` and `storage.test.mjs` also passed with the #877 harness
 sources. The seed constructors match after the class rename and indentation
@@ -277,6 +280,16 @@ change. A change to the seed fixture invalidated both workloads.
 
 A Java 21 smoke check exercised all seven operations with and without delay on
 the original JSON service and a synthetic service with the reported typed
-signature. All four runs produced the same behavior fingerprint. **The exact
-#874 head and a qualified desktop run of this new probe remain unverified.**
-These functional checks supply no timing evidence.
+signature. All four runs produced the same behavior fingerprint.
+
+The [reviewer's functional check](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/867#discussion_r5086961396)
+confirmed that the probe at `9e1fd0e29` compiled and ran with and without delay
+on this branch and on the exact #874 head `35595fb95`. All four scenarios
+matched in value. Field order in the preparation and join replies differed,
+which produced different fingerprints before the fix.
+
+After the fix, all 54 tests in the combined command passed on Linux with
+Node 26.13.1. The new tests reproduce the field reordering and check that
+changed values, reordered arrays and edits to stored strings still change
+the fingerprint. **The revised fingerprint has not been checked against
+live #874 captures. Qualified desktop timings for this probe remain unverified.**

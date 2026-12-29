@@ -12,6 +12,12 @@ const metric = operation => `teams.${operation}.p50`;
 export const teamMetrics = Object.fromEntries(operations.map(operation =>
   [metric(operation), { unit: 'ms', baseline: null, precision: 1000 }]));
 
+// JSON.stringify visits nested objects too. Keep arrays and stored document strings exact.
+function sortObjectFields(_key, value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+}
+
 export function readTeamMeasurement(stdout, slowdown = false) {
   const prefix = 'TEAM_PROBE ';
   const rows = stdout.split(/\r?\n/u).filter(line => line.startsWith(prefix));
@@ -35,7 +41,7 @@ export function readTeamMeasurement(stdout, slowdown = false) {
     const sorted = [...samples].sort((a, b) => a - b);
     values[metric(operation)] = sorted[Math.ceil(samples.length / 2) - 1] / 1e6;
   }
-  const fingerprint = createHash('sha256').update(JSON.stringify(result.observations)).digest('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify(result.observations, sortObjectFields)).digest('hex');
   return { values, fingerprint, result };
 }
 
