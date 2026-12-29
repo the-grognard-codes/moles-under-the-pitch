@@ -1,0 +1,65 @@
+name: Firebase transport
+
+# PR shards use a controlled clock. Exercise this workflow itself on PRs that
+# change it, with 30 fresh JVMs. Wall-clock measurement is manual only.
+# Local timing command (omit the last property for correctness):
+# mvn -pl ffb-server -am test -Dtest=FirebaseOwnedTransportCandidateTest -Dsurefire.failIfNoSpecifiedTests=false -Dffb.firebase.transportTiming=true
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/firebase-transport.yml'
+  workflow_dispatch:
+    inputs:
+      timing:
+        description: Measure wall-clock bounds once instead of 30 correctness runs
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  transport:
+    name: Firebase transport ${{ inputs.timing && 'timing' || 'correctness' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: toolchain
+        shell: pwsh
+        run: |
+          $toolchain = Get-Content tools/target-build-toolchain.json -Raw | ConvertFrom-Json
+          "java-version=$($toolchain.java.ciVersion)" >> $env:GITHUB_OUTPUT
+          "maven=.tools/$($toolchain.maven.directory)/bin/mvn" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ steps.toolchain.outputs.java-version }}
+      - shell: pwsh
+        run: ./tools/bootstrap.ps1 -JavaHome $env:JAVA_HOME
+      - name: Run cold transport suite and retain each Surefire report
+        shell: bash
+        env:
+          MAVEN: ${{ steps.toolchain.outputs.maven }}
+          RUNS: ${{ inputs.timing && 1 || 30 }}
+          TIMING: ${{ inputs.timing || false }}
+        run: |
+          chmod +x "$MAVEN"
+          mkdir reports
+          for run in $(seq 1 "$RUNS"); do
+            echo "Run $run of $RUNS"
+            "$MAVEN" -B -ntp -pl ffb-server -am test -Dtest=FirebaseOwnedTransportCandidateTest \
+              -Dsurefire.failIfNoSpecifiedTests=false -Dffb.v2.auth.diagnostics=true \
+              -Dffb.firebase.transportTiming="$TIMING" 2>&1 | tee "reports/$run.log"
+            cp ffb-server/target/surefire-reports/TEST-*.FirebaseOwnedTransportCandidateTest.xml "reports/$run.xml"
+            echo "Run $run passed" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firebase-transport-${{ inputs.timing && 'timing' || 'correctness' }}
+          path: |
+            reports/
+            ffb-server/target/surefire-reports/TEST-*.FirebaseOwnedTransportCandidateTest.xml
