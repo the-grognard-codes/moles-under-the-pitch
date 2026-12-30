@@ -11,12 +11,14 @@ const halves = ['early', 'late'];
 // Each reviewed set includes the Java fixture that seeds the measured matches.
 export const stockFingerprints = [
   {
-    revision: 'cee783ca1', // #822 Stage 0 with the nested SetupSessionMovementTest.Fixture.
+    label: 'Stage 0',
+    revision: 'cee783ca1', // #822 with the nested SetupSessionMovementTest.Fixture.
     storage: 'storage:7acbc971db7498044ba7acae3951a1b884bb1c4ed19259e9e86c1508615d42ee',
     restore: 'restore:a886f53f5bf043453750c908111859c99d77148fdf933a7a2f56948d96e8775f',
   },
   {
-    revision: '4bdb18e40', // #877 extracted MatchTurnFixture with the same constructor and seed documents.
+    label: '#877',
+    revision: '4bdb18e40', // Extracted MatchTurnFixture with the same constructor and seed documents.
     storage: 'storage:4be4b8625f2e45a104133d9dd62584f563548113c2c85db37290640af520fc8f',
     restore: 'restore:b26c43986e97bdcf719ecd00f23f042f69031fb6da0732b34e80edcc8e4dfdc0',
   },

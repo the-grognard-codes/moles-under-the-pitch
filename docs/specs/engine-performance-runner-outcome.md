@@ -5,8 +5,9 @@
 Run from a **clean, trusted checkout** at the repository root on native Ubuntu.
 Use the Bash launcher for the desktop lock. The Windows and WSL2 launcher has been retired.
 The [native Ubuntu baseline](engine-ubuntu-baseline-outcome.md) sets the limits for the reference desktop.
-**The runner does not apply them yet.** Relative signals cannot clear or fail a change by themselves.
-A repeated absolute budget miss still fails. No plan can grant approval.
+The trusted runner applies those limits to every base and candidate run.
+Training rates must meet or exceed their minimums. All other values must be
+at or below their maximums. Neither measured revision nor the plan sets these limits.
 
 ## Prepare the desktop
 
@@ -42,15 +43,14 @@ A repeated absolute budget miss still fails. No plan can grant approval.
 
 ## Record the plan first
 
-Save the agreed JSON outside the checkout before measuring. The following
-numbers are **test inputs only** for rehearsing the command. #878 proposes
-the run count, rule, whole-comparison false-alarm rate and limits for
-maintainer approval. The runner has no defaults for them.
+Save this approved #878 plan outside the checkout before measuring.
+The runner requires an explicit plan. Other valid settings can run for
+diagnosis but cannot yield PASS.
 
 ```json
 {
-  "pairs": 2,
-  "rule": { "percent": 10, "requiredPairs": 2 },
+  "pairs": 10,
+  "rule": { "percent": 10, "requiredPairs": 9 },
   "falseAlarmRate": 0.05,
   "delaysMs": { "storage": 10, "restore": 10, "training": 5000, "replay": 1 }
 }
@@ -115,7 +115,7 @@ diagnostic cannot clear a broader change.
 
 - Each relative workload follows its real pairs with the same number of
   unchanged-base control and delayed-base pairs. These never enter the
-  candidate comparison or absolute budget totals. Identical outcomes and
+  candidate comparison, native limit checks or absolute budget totals. Identical outcomes and
   the same decision rule are required. Check every missed target. A missing
   injection or a failed capture leaves a gap and cannot yield PASS.
 - The [delay agent](../../tools/engine-performance/fixtures/DelayAgent.java)
@@ -146,15 +146,34 @@ diagnostic cannot clear a broader change.
   sources on both sides when those match one complete side and all other
   inputs agree. This covers the #863 driver change. Review changed worker
   tests and check the candidate retains deadline cases present on the base.
-- Exit 2 is INCONCLUSIVE, including a clean comparison awaiting limits.
-  Exit 1 is FAIL for a repeated absolute miss on either side. Exit 0 is
-  reserved for PASS on measurements and indicates successful inspection
-  in plan-only mode. Inspect base-only, candidate-only and shared misses
-  separately. A base-only miss does not establish a candidate regression.
-  For shared intermittent latency misses follow [ADR 0015](../adr/0015-engine-separation.md#measuring-a-slice),
-  including frequency, severity, an issue with rate and owner and maintainer
-  acceptance. Wrong outcomes, failed recovery and breaches of the 2,000 ms
-  ceiling always hold the change. No automatic waiver is available.
+
+## Reading the result
+
+- **PASS (exit 0)** requires the approved plan, all ten pairs with matching
+  behavior, no paired signal, no blocking limit breach, no budget miss and
+  detection of every targeted slowdown. Replay, teams and training must also
+  match their #878 fingerprints. The report identifies the reviewed storage
+  and restore harnesses. Worker runs need all required assertions, including
+  applicable deadline cases, and have no timing controls. **Review changed
+  worker assertions even after PASS.** Every planned workload must pass and
+  host, plan, revision and harness checks must succeed. In plan-only mode
+  exit 0 means the inspection completed.
+- **INCONCLUSIVE (exit 2)** covers gaps in evidence, a different plan or
+  fingerprint, and missed controls. Correct those issues before rerunning.
+  For a paired signal, a single budget miss or any run outside a blocking
+  limit, repeat the workload in a separate session with a fresh base.
+  Compare reports by hand. One session cannot establish a repeated regression.
+  If only the candidate is outside again, hold and investigate the change.
+  If the base is outside, investigate drift first. Warning-only percentiles
+  appear in the report but cannot signal or block PASS on their own.
+- **FAIL (exit 1)** means the same absolute budget was missed more than
+  once on the same side. Any such workload fails the report, even if another
+  check also reports an error. Inspect base-only, candidate-only and shared
+  misses separately. For shared intermittent latency misses follow
+  [ADR 0015](../adr/0015-engine-separation.md#measuring-a-slice), including
+  frequency, severity, an issue with rate and owner and maintainer acceptance.
+  Wrong outcomes, failed recovery and breaches of the 2,000 ms ceiling always
+  hold the change. No automatic waiver is available.
 
 ## Native runner verification
 

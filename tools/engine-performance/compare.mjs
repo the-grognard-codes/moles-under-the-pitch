@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { approvedPlan, fingerprints, limits } from './baseline.mjs';
 import { targets } from './delay.mjs';
 import { runOrder, validatePlan } from './plan.mjs';
 
@@ -45,13 +46,27 @@ function rowsFor(metrics, samples, { percent, requiredPairs }) {
   });
 }
 
-export function assess(metrics, samples, settings) {
+export function assess(metrics, samples, settings, name) {
   validatePlan(settings);
   assert.equal(samples.length, 2 * settings.pairs, 'Incomplete comparison');
   checkSamples(samples, metrics);
   const rows = rowsFor(metrics, samples, settings.rule);
   const warnings = [], failures = [], budgetMisses = [];
+  const matches = !Object.hasOwn(fingerprints, name) || fingerprints[name] === samples[0].fingerprint;
+  if (!matches) warnings.push('Workload fingerprint differs from #878. Native limits do not apply');
+  const approved = approvedPlan(settings);
+  if (!approved) warnings.push('The recorded plan differs from #878 and cannot pass');
+  let outside = false;
   for (const row of rows) {
+    if (matches && Object.hasOwn(limits[name] ?? {}, row.key)) {
+      row.limit = limits[name][row.key];
+      const misses = value => row.lower ? value < row.limit : value > row.limit;
+      row.outside = { base: row.base.filter(misses).length, candidate: row.candidate.filter(misses).length };
+      if (row.outside.base || row.outside.candidate) {
+        if (!row.warningOnly) outside = true;
+        if (row.outside.base) warnings.push(row.key + ': investigate base drift before blaming the change');
+      }
+    }
     if (row.warningOnly) warnings.push(row.key + ' has only one or two tail observations. Warning only');
     else if (row.hits) warnings.push(row.key + ' exceeded the paired threshold in ' + row.hits + ' pairs');
   }
@@ -69,8 +84,12 @@ export function assess(metrics, samples, settings) {
       if (misses[side] > 1) failures.push(side + ' budget: ' + budget);
     }
   }
-  // Only absolute budgets can fail a native comparison until #878 approves limits.
-  return { verdict: failures.length ? 'FAIL' : 'INCONCLUSIVE', rows, warnings, failures, budgetMisses };
+  const repeat = outside || rows.some(row => row.signal) || budgetMisses.length > 0;
+  if (repeat && !failures.length) warnings.push('Repeat in a separate session with a fresh base');
+  const covered = name === 'worker' ? !rows.length :
+    rows.length === Object.keys(limits[name] ?? {}).length && rows.every(row => row.limit !== undefined);
+  const eligible = approved && matches && covered && !repeat;
+  return { verdict: failures.length ? 'FAIL' : 'INCONCLUSIVE', eligible, rows, warnings, failures, budgetMisses };
 }
 
 export async function compareWorkload(name, metrics, collect, settings) {
@@ -81,8 +100,13 @@ export async function compareWorkload(name, metrics, collect, settings) {
       const sample = await collect(label.startsWith('base') ? 'base' : 'head', label);
       result.samples.push({ ...sample, label });
     }
-    Object.assign(result, assess(metrics, result.samples, settings));
-    if (!Object.keys(metrics).length) return result;
+    // Keep the verdict inconclusive until all required controls have finished.
+    const { eligible, ...assessment } = assess(metrics, result.samples, settings, name);
+    Object.assign(result, assessment);
+    if (name === 'worker') {
+      if (eligible) result.verdict = 'PASS';
+      return result;
+    }
     if (!Object.hasOwn(targets, name)) {
       result.warnings.push('No injected slowdown available for ' + name);
       return result;
@@ -98,6 +122,7 @@ export async function compareWorkload(name, metrics, collect, settings) {
     const missed = targets[name].filter(key => !result.controlRows.some(row => row.key === key && row.signal));
     result.slowdown = { detected: !missed.length, missed, delayMs: settings.delaysMs[name] ?? 'one call duration' };
     if (missed.length) result.warnings.push('Injected slowdown missed for ' + missed.join(', '));
+    else if (eligible) result.verdict = 'PASS';
   } catch (error) {
     result.error = result.rows ? 'Injected slowdown unavailable: ' + error.message : error.message;
   }

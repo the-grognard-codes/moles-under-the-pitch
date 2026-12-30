@@ -1,12 +1,16 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { approvedPlan } from './baseline.mjs';
+import { stockFingerprints } from './storage.mjs';
 
 export function verdictOf({ plan, results, error }) {
-  if (error || !plan) return 'INCONCLUSIVE';
-  const status = plan.workloads.map(name => results[name]?.verdict);
-  if (status.includes('FAIL')) return 'FAIL';
-  return 'INCONCLUSIVE'; // No approved Ubuntu limits, even for a clean self-comparison.
+  if (!plan) return 'INCONCLUSIVE';
+  const planned = plan.workloads.map(name => results[name]);
+  if (planned.some(result => result?.verdict === 'FAIL')) return 'FAIL';
+  if (error || !approvedPlan(plan.settings) || !planned.length) return 'INCONCLUSIVE';
+  return planned.every(result => result?.verdict === 'PASS' && !result.error)
+    ? 'PASS' : 'INCONCLUSIVE';
 }
 
 const number = n => n == null ? '—' : Number(n.toFixed(6));
@@ -15,8 +19,9 @@ const series = values => values.map(number).join(' / ');
 export function markdown({ plan, host, results, verdict, started, error, harnesses, runner }) {
   const subject = plan?.pr ? 'PR #' + plan.pr : 'named revisions';
   const lines = ['# Native Ubuntu comparison for ' + subject + ' · ' + verdict, '', started, '',
-    '**No approved native limits.** Relative signals are diagnostic. Absolute budgets still apply. ' +
+    'Native Ubuntu limits (#878) apply to base and candidate runs only. Absolute budgets apply separately. ' +
     'A base-only miss does not establish a candidate regression.', ''];
+  if (plan?.settings && !approvedPlan(plan.settings)) lines.push('Only the approved #878 plan can pass.', '');
   if (error) lines.push('**Blocked** ' + error, '');
   if (plan) {
     lines.push('Profile **' + plan.profile + '** covers ' + plan.workloads.join(', ') + '.', '',
@@ -35,6 +40,9 @@ export function markdown({ plan, host, results, verdict, started, error, harness
   for (const name of plan?.workloads ?? []) {
     const result = results[name];
     lines.push('## ' + name + ' · ' + (result?.verdict ?? 'not measured'), '');
+    const reference = harnesses?.[name]?.reference;
+    const harness = stockFingerprints.find(entry => entry.revision === reference);
+    if (harness) lines.push('Reviewed harness ' + harness.label + ' (`' + reference + '`).', '');
     if (name === 'worker' && harnesses?.worker?.changed.length) {
       lines.push('**Review changed worker assertions before relying on these results.**', '',
         ...harnesses.worker.changed.map(path => '- `' + path + '`'), '');
@@ -69,10 +77,13 @@ export function markdown({ plan, host, results, verdict, started, error, harness
     if (result.slowdown) lines.push('', '**Injected slowdown ' + (result.slowdown.detected ? 'detected' : 'missed') + '**');
     for (const [rows, sides] of [[result.rows, 'Base | Candidate'], [result.controlRows, 'Control | Delayed base']]) {
       if (!rows?.length) continue;
-      lines.push('', '| Operation | ' + sides + ' | Slowdown % by pair | Pairs over threshold | Signal |',
-        '| --- | ---: | ---: | ---: | ---: | --- |');
+      lines.push('', '| Operation | Limit | Outside limit | ' + sides + ' | Slowdown % by pair | Pairs over threshold | Signal |',
+        '| --- | ---: | --- | ---: | ---: | ---: | ---: | --- |');
       for (const r of rows) {
-        lines.push('| ' + [r.key + ' (' + r.unit + ')', series(r.base), series(r.candidate), series(r.changes),
+        const limit = r.limit == null ? '—' : (r.lower ? '≥ ' : '≤ ') + r.limit;
+        const { base, candidate } = r.outside ?? {};
+        const outside = !base && !candidate ? '—' : !base ? 'Candidate only' : !candidate ? 'Base only' : 'Base and candidate';
+        lines.push('| ' + [r.key + ' (' + r.unit + ')', limit, outside, series(r.base), series(r.candidate), series(r.changes),
           r.hits, r.warningOnly ? 'warning only' : r.signal ? 'yes' : 'no'].join(' | ') + ' |');
       }
     }
