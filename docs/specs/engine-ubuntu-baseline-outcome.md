@@ -36,7 +36,8 @@ They apply only to the host below. No ADR 0006 or ADR 0014 budget changes.
 
 Behavior matched on both sides of every session: replay reproduced the recorded
 corpus, and training and team operations gave identical fingerprints. The runner
-reports INCONCLUSIVE for all three because it has no built-in native limits.
+reported INCONCLUSIVE for all three because it had no built-in native limits
+at the time.
 
 In the tables, **†** marks a percentile that rests on one or two observations
 in each run. It can warn but never hold a change.
@@ -302,10 +303,11 @@ includes #825, and session 2 did not measure team operations, so this could be
 | teams.prepare.p50 | 0.7375 (0.7327–0.7438) | 0.7398 (0.7334–0.7455) | +0.0% | 0 of 10 |
 | teams.join.p50 | 1.669 (1.648–1.683) | 1.674 (1.655–1.687) | -0.0% | 0 of 10 |
 
-## Remaining work
+## Using the baseline
 
-- **Runner:** it does not apply these limits yet and still returns INCONCLUSIVE.
-  Compare by hand until a separate change adds them.
+- **Runner:** since #885, the [performance runner](engine-performance-runner-outcome.md#reading-the-result)
+  applies these limits to base and candidate runs. Compare reports from
+  separate sessions by hand when a repeat is needed.
 - **[#817](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/817):**
   no delivery budget miss occurred in the 60 storage runs here. The maintainer
   decides whether the WSL2 investigation is still needed.

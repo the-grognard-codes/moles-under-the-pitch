@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { homedir, loadavg } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { approvedPlan } from './baseline.mjs';
 import { codes, compareWorkload } from './compare.mjs';
 import { delayedCapture, targets } from './delay.mjs';
 import { recordedPlan } from './plan.mjs';
@@ -116,7 +117,7 @@ export async function compare({ resolve, path, root, runner, measurePlan = execu
 
 export async function preview(plan, read = readHarness) {
   const report = { plan, results: {} };
-  const gaps = ['No approved native limits. Relative results cannot pass.'];
+  const gaps = approvedPlan(plan.settings) ? [] : ['Only the approved #878 plan can pass.'];
   try {
     await checkHarnesses(report, await read(plan.base, git), await read(plan.head, git));
   } catch {
@@ -126,7 +127,7 @@ export async function preview(plan, read = readHarness) {
   for (const name of plan.workloads) {
     if (Object.keys(workloads[name][0]).length && !Object.hasOwn(targets, name)) gaps.push(name + ': no delay control');
   }
-  return { ...plan, gaps, harnesses: Object.fromEntries(Object.entries(report.harnesses ?? {}).map(([name, h]) =>
+  return { ...plan, baseline: 'Native Ubuntu #878', gaps, harnesses: Object.fromEntries(Object.entries(report.harnesses ?? {}).map(([name, h]) =>
     [name, { changed: h.changed, reference: h.reference, trustedReplay: !!h.trusted }])) };
 }
 
