@@ -4,7 +4,7 @@
 
 - Computer opponents now take priority over checks on matches waiting for absent coaches. Unchanged checks release their slot immediately, and the daemon stops retrying unrecoverable matches until they leave the inventory. Daemon and worker logs now include UTC timestamps.
 
-- The [desktop performance runner](docs/specs/engine-performance-runner-outcome.md) now compares open PRs or merged revisions on native Ubuntu using a recorded, alternating schedule. Relative results remain diagnostic until native limits are approved.
+- The [desktop performance runner](docs/specs/engine-performance-runner-outcome.md) now compares open PRs or merged revisions on native Ubuntu using a recorded, alternating schedule. It applies the approved Ubuntu limits and can now return PASS for a clean comparison. Reports identify which side exceeded each limit and when to repeat a session.
 
 - During a regular turn or a kick-off Blitz, either coach can now end the blitzer's action if no opponent is within reach. The Blitz remains spent.
 

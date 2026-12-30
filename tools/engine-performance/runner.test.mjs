@@ -235,7 +235,7 @@ test('a running dispatcher prevents startup and is named locally without publish
   assert.doesNotMatch(JSON.stringify(result), /dispatcher-one|other-two|private/);
 });
 
-test('a missing or edited plan invalidates the comparison and the original bytes remain in evidence', async t => {
+test('missing or edited plans are reported and edits cannot erase a budget failure', async t => {
   const resolve = () => resolvePlan(862, 'auto', request);
   const root = await temporary(t);
   const missing = await compare({ root, resolve, inspect: async () => host });
@@ -252,7 +252,7 @@ test('a missing or edited plan invalidates the comparison and the original bytes
     await assert.rejects(check(), /plan changed/);
   });
   assert.match(changed.error, /plan changed/);
-  assert.equal(changed.verdict, 'INCONCLUSIVE');
+  assert.equal(changed.verdict, 'FAIL');
   const text = await readFile(join(dir, 'report.md'), 'utf8');
   assert.match(text, /requiredPairs/);
   assert.match(text, /databaseDrive.*nvme0n1/);
@@ -272,7 +272,7 @@ test('named comparisons retain a budget failure when main advances but recheck a
       main = 'd'.repeat(40);
     });
     assert.equal(report.plan.main, ancestor);
-    assert.equal(report.verdict, removed ? 'INCONCLUSIVE' : 'FAIL');
+    assert.equal(report.verdict, 'FAIL');
     if (removed) assert.match(report.error, /not on main/);
     else assert.equal(report.error, undefined);
   }
