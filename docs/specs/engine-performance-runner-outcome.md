@@ -4,7 +4,8 @@
 
 Run from a **clean, trusted checkout** at the repository root on native Ubuntu.
 Use the Bash launcher for the desktop lock. The Windows and WSL2 launcher has been retired.
-**There are no approved Ubuntu limits.** Relative signals cannot clear or fail a change.
+The [native Ubuntu baseline](engine-ubuntu-baseline-outcome.md) sets the limits for the reference desktop.
+**The runner does not apply them yet.** Relative signals cannot clear or fail a change by themselves.
 A repeated absolute budget miss still fails. No plan can grant approval.
 
 ## Prepare the desktop
