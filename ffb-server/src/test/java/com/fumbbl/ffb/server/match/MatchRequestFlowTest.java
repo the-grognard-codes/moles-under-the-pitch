@@ -36,7 +36,7 @@ import static org.mockito.Mockito.when;
 
 /** Real protocol, local authorization, native execution and cold restore with in-memory committed rows. */
 class MatchRequestFlowTest {
-	private final SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+	private final MatchTurnFixture fixture = new MatchTurnFixture();
 	private final String id = fixture.document.matchId;
 	private final Clock clock = Clock.fixed(Instant.ofEpochMilli(1_000_000), ZoneOffset.UTC);
 	private final MatchService matches = mock(MatchService.class);
