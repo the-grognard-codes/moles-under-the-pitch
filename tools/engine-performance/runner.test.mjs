@@ -9,7 +9,7 @@ import { delayedCapture } from './delay.mjs';
 import { checkHarnesses, reviewedStock } from './harness.mjs';
 import { commandRunner, databaseDrive, desktop, inspectHost, validateHost } from './host.mjs';
 import { checkRevision, checkout, fetchRevisions, remeasurements, resolveNamed, resolvePlan } from './revisions.mjs';
-import { verdictOf } from './report.mjs';
+import { followUpCommands, verdictOf } from './report.mjs';
 import { stockFingerprints } from './storage.mjs';
 
 const repo = { full_name: 'the-grognard-codes/moles-under-the-pitch' };
@@ -292,6 +292,24 @@ test('changed PR invalidates otherwise passing results and retains both reports'
   assert.equal(saved.plan.head, head.sha);
   assert.equal(saved.verdict, 'INCONCLUSIVE');
   await assert.rejects(comparison(root, resolve, async () => {}), /EEXIST/);
+});
+
+test('changed PR head requires a new short comparison even with a replay finding', async t => {
+  const root = await temporary(t);
+  const revisions = await resolvePlan(862, 'full', request);
+  let current = revisions;
+  const report = await compare({ root, short: true, resolve: async () => current, inspect: async () => host,
+    measurePlan: async (plan, dir, report) => {
+      for (const name of plan.workloads) report.results[name] = { verdict: 'PASS' };
+      report.results.replay = { verdict: 'INCONCLUSIVE', repeat: true };
+      current = { ...revisions, head: 'd'.repeat(40) };
+    } });
+  assert.equal(report.verdict, 'INCONCLUSIVE');
+  assert.match(report.error, /PR head or target changed/);
+  assert.deepEqual(followUpCommands(report), []);
+  const text = await readFile(join(root, 'report.md'), 'utf8');
+  assert.match(text, /Start a new short comparison/);
+  assert.doesNotMatch(text, /--follow-up/);
 });
 
 test('incomplete evidence cannot pass and a confirmed failure is retained', () => {

@@ -15,8 +15,8 @@ export function comparisonDescription(plan, preview = false) {
     (omitted.length ? ' Excluded workloads: ' + omitted.join(', ') + '.' : '');
 }
 
-export function followUpCommands({ plan, results }) {
-  if (!isShort(plan?.settings)) return [];
+export function followUpCommands({ plan, results, error }) {
+  if (error || !isShort(plan?.settings)) return [];
   const subject = plan.pr ? '--pr ' + plan.pr : '--base ' + plan.base + ' --candidate ' + plan.head;
   return plan.workloads.filter(name => results[name]?.repeat).map(name =>
     'bash tools/engine-performance/launch.sh ' + subject + ' --follow-up ' + name +
@@ -46,10 +46,13 @@ export function markdown({ plan, host, results, verdict, started, error, harness
     lines.push(comparisonDescription(plan), '');
     if (!approvedPlan(plan.settings)) lines.push('Only the approved #878 full or #889 short plan can pass.', '');
     if (plan.followUp && verdict === 'PASS') lines.push('The finding did not repeat in this session.', '');
-    const commands = followUpCommands({ plan, results });
+    const commands = followUpCommands({ plan, results, error });
     if (commands.length) lines.push('Repeat each affected workload in a fresh session.', '', '```sh', ...commands, '```', '');
   }
-  if (error) lines.push('**Blocked** ' + error, '');
+  if (error) {
+    lines.push('**Blocked** ' + error, '');
+    if (isShort(plan?.settings)) lines.push('Start a new short comparison after resolving the error.', '');
+  }
   if (plan) {
     lines.push('Profile **' + plan.profile + '** covers ' + plan.workloads.join(', ') + '.', '',
       '| Revision | Commit |', '| --- | --- |');

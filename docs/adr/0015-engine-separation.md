@@ -1,6 +1,6 @@
 # Separate the engine through selective replacement
 
-Status: accepted by the maintainer on 2026-12-20 ([approval](../specs/game-engine-review-adr.md#maintainer-acceptance)). See [Changes](#changes).
+Status: accepted by the maintainer on 2026-12-20 ([approval](../specs/game-engine-review-adr.md#maintainer-acceptance)). Last changed 2026-12-30. See [Changes](#changes).
 Sources: [Strategy #792](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792) · [Map #550](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/550) · [ADR request](../specs/game-engine-review-adr.md)
 
 Keep the native step executor and continuation stack. They already preserve
@@ -72,7 +72,7 @@ The historical 10.8 ms offer threshold was specific to one desktop and revision.
 
 | Environment | How to use the measurements |
 | --- | --- |
-| Desktop | Primary target. Keep a long-term record. Run the affected performance checks for each production PR and enforce the accepted absolute budgets here. |
+| Desktop | Primary target. Keep a long-term record. Run the comparisons specified under [Baselines and run conditions](#baselines-and-run-conditions) and enforce the accepted absolute budgets here. |
 | Hosted GCP DEV (`dev-remote`) | Second long-term target when available. Establish its own baseline on the actual service and track comparable hosted runs at major milestones and final separation verification. Record the deployed revision, resources and workload. |
 | Laptop and older Intel NUC | Initial baselines and examples of hardware variation. If either machine misses a budget, record the result without blocking acceptance. Neither machine requires recurring PR or milestone runs. |
 
@@ -646,3 +646,10 @@ and recovery paths while making each boundary independently testable.
 - **Previously:** Each production PR ran affected checks. The desktop runner required ten pairs and injected slowdowns for a passing comparison.
 - **Why:** Three pairs reduce desktop downtime. Fresh follow-ups address the higher false signal rate, and periodic full comparisons check cumulative drift and delay detection.
 - **Source:** [#889 timing estimates and replay of the #878 measurements](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/889)
+
+### 2026-12-30T21:45:05Z — Reference machines
+
+- **Changed:** The Desktop row points to the schedule for short comparisons, follow-ups and full comparisons.
+- **Previously:** The table still directed each production PR to run only the affected checks.
+- **Why:** Each engine separation PR needs a short comparison across all six workloads.
+- **Source:** [#890 review of the Desktop row](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/890#discussion_r5103372067)
