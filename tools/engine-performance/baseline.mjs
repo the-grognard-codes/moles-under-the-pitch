@@ -1,13 +1,25 @@
 import { isDeepStrictEqual } from 'node:util';
 
 // Reviewed #878 inputs belong to the trusted runner, independent of either checkout.
-const plan = {
+const full = {
   pairs: 10, rule: { percent: 10, requiredPairs: 9 }, falseAlarmRate: 0.05,
   delaysMs: { storage: 10, restore: 10, training: 5000, replay: 1 },
 };
 
+const short = {
+  ...full, pairs: 3, rule: { percent: 10, requiredPairs: 3 }, falseAlarmRate: 0.2,
+};
+
+export function builtInPlan(followUp) {
+  return structuredClone(followUp ? full : short);
+}
+
+export function isShort(settings) {
+  return isDeepStrictEqual(settings, short);
+}
+
 export function approvedPlan(settings) {
-  return isDeepStrictEqual(settings, plan);
+  return isDeepStrictEqual(settings, full) || isShort(settings);
 }
 
 export const fingerprints = {

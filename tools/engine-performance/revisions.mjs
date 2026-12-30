@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isShort } from './baseline.mjs';
 
 const repository = 'the-grognard-codes/moles-under-the-pitch';
 // Reviewed main snapshot for offline planning in detached checkouts without remote refs.
@@ -20,6 +21,19 @@ const profiles = {
   training: ['training'],
   replay: ['replay'],
 };
+
+export const allWorkloads = profiles.full;
+
+export function scopeComparison(revisions, record) {
+  const { followUp } = record;
+  if (followUp) {
+    assert.ok(allWorkloads.includes(followUp), 'Unknown follow-up workload');
+    return { ...revisions, ...record, profile: 'follow-up', workloads: [followUp],
+      deadlineCasesRequired: followUp === 'worker' && revisions.deadlineCasesRequired };
+  }
+  if (isShort(record.settings)) assert.deepEqual(revisions.workloads, allWorkloads, 'Short comparison needs all workloads');
+  return { ...revisions, ...record };
+}
 
 async function github(path) {
   const response = await fetch('https://api.github.com/repos/' + repository + path, {

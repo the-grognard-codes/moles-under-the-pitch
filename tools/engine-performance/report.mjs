@@ -1,14 +1,35 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { approvedPlan } from './baseline.mjs';
+import { approvedPlan, isShort } from './baseline.mjs';
+import { allWorkloads } from './revisions.mjs';
 import { stockFingerprints } from './storage.mjs';
+
+export function comparisonDescription(plan, preview = false) {
+  const skipped = preview ? 'Injected slowdowns will not run.' : 'Injected slowdowns were not run.';
+  if (isShort(plan.settings)) return 'Short comparison. Expected false signals in about 1 in 5 comparisons. ' + skipped;
+  if (plan.followUp) return 'Follow-up covers ' + plan.followUp + ' only and cannot clear other workloads. ' + skipped;
+  const kind = approvedPlan(plan.settings) ? 'Full comparison' : 'Diagnostic comparison';
+  const omitted = allWorkloads.filter(name => !plan.workloads.includes(name));
+  return kind + ' with injected slowdowns for relative workloads.' +
+    (omitted.length ? ' Excluded workloads: ' + omitted.join(', ') + '.' : '');
+}
+
+export function followUpCommands({ plan, results }) {
+  if (!isShort(plan?.settings)) return [];
+  const subject = plan.pr ? '--pr ' + plan.pr : '--base ' + plan.base + ' --candidate ' + plan.head;
+  return plan.workloads.filter(name => results[name]?.repeat).map(name =>
+    'bash tools/engine-performance/launch.sh ' + subject + ' --follow-up ' + name +
+    (!plan.pr && name === 'worker' && plan.deadlineCasesRequired ? ' --deadlines' : ''));
+}
 
 export function verdictOf({ plan, results, error }) {
   if (!plan) return 'INCONCLUSIVE';
   const planned = plan.workloads.map(name => results[name]);
   if (planned.some(result => result?.verdict === 'FAIL')) return 'FAIL';
   if (error || !approvedPlan(plan.settings) || !planned.length) return 'INCONCLUSIVE';
+  if (isShort(plan.settings) && !allWorkloads.every(name => plan.workloads.includes(name))) return 'INCONCLUSIVE';
+  if (plan.followUp && (planned.length !== 1 || plan.workloads[0] !== plan.followUp)) return 'INCONCLUSIVE';
   return planned.every(result => result?.verdict === 'PASS' && !result.error)
     ? 'PASS' : 'INCONCLUSIVE';
 }
@@ -21,7 +42,13 @@ export function markdown({ plan, host, results, verdict, started, error, harness
   const lines = ['# Native Ubuntu comparison for ' + subject + ' · ' + verdict, '', started, '',
     'Native Ubuntu limits (#878) apply to base and candidate runs only. Absolute budgets apply separately. ' +
     'A base-only miss does not establish a candidate regression.', ''];
-  if (plan?.settings && !approvedPlan(plan.settings)) lines.push('Only the approved #878 plan can pass.', '');
+  if (plan?.settings) {
+    lines.push(comparisonDescription(plan), '');
+    if (!approvedPlan(plan.settings)) lines.push('Only the approved #878 full or #889 short plan can pass.', '');
+    if (plan.followUp && verdict === 'PASS') lines.push('The finding did not repeat in this session.', '');
+    const commands = followUpCommands({ plan, results });
+    if (commands.length) lines.push('Repeat each affected workload in a fresh session.', '', '```sh', ...commands, '```', '');
+  }
   if (error) lines.push('**Blocked** ' + error, '');
   if (plan) {
     lines.push('Profile **' + plan.profile + '** covers ' + plan.workloads.join(', ') + '.', '',
@@ -33,7 +60,7 @@ export function markdown({ plan, host, results, verdict, started, error, harness
     if (plan.settings) lines.push('', 'Recorded plan `' + plan.sha256 + '`', '',
       '```json', JSON.stringify(plan.settings, null, 2), '```', '',
       'Planned order per workload — ' + plan.order.join(' → '), '',
-      'Separate controls for relative workloads — ' + plan.controlOrder.join(' → '), '',
+      ...(plan.controlOrder.length ? ['Separate controls for relative workloads — ' + plan.controlOrder.join(' → '), ''] : []),
       'Candidate deadline cases required — ' + plan.deadlineCasesRequired, '');
   }
   if (host) lines.push(...Object.entries(host).map(([key, value]) => '- **' + key + '** ' + value), '');

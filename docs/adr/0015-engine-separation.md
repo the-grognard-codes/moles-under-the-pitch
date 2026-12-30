@@ -91,22 +91,35 @@ any of them, including a move from WSL2 to native Linux, requires a new
 baseline. Keep the old one as history and do not apply its limits to the
 new environment.
 
-- **First baseline on native Ubuntu.** Measure `dbe384101`. Its production
-  source and build files match the Stage 0 revision `cee783ca1`, so a shift
-  comes from the environment or harness. Then compare later merges with it.
+- **First baseline on native Ubuntu.** The reference commit is `dbe384101`.
+  Its production source and build files match the Stage 0 revision
+  `cee783ca1`. Keep the maintainer-approved limits until recalibration.
 - **Conditions.** Use an otherwise idle machine and record background load.
   Keep database storage on the same drive for every run. Alternate base and
   candidate runs so a temporary slowdown cannot affect only one side.
 - **Limits.** Before measuring a candidate, record the number of runs, the
   decision rule and the accepted false-alarm rate for the whole comparison,
   across all its metrics. Compare the base with itself to verify that rate.
-  Repeat the injected slowdowns to show what the rule still detects.
+  Use full comparisons to verify detection with injected slowdowns.
 - **Small samples.** Do not block on a relative limit for a percentile that
   rests on one or two observations in each run. Report it as a warning.
 
-The run counts and limits are set with the first native Ubuntu baseline and
-approved by the maintainer. Until then, a relative result from the WSL2
-limits is advisory. Absolute budgets still apply.
+Use the [native Ubuntu limits](../specs/engine-ubuntu-baseline-outcome.md)
+and absolute budgets for all three uses of the [desktop runner](../specs/engine-performance-runner-outcome.md).
+
+- For each engine separation PR, run the short comparison on all six
+  workloads. A slowdown over 10% in all three pairs signals. Expect a false
+  signal in about one comparison in five across the whole set.
+- For each signal, blocking limit breach or single budget miss, run just
+  that workload again in a separate session with fresh base runs. Compare
+  reports manually. A clean follow-up means the finding did not repeat
+  for that workload alone. Follow-ups and full comparisons signal above
+  10% in at least nine of ten pairs. Only full comparisons inject slowdowns.
+- Run the full comparison across all six workloads after about every five
+  engine separation merges. Compare current `main` with the `main` measured
+  at the previous milestone to detect cumulative regressions. Also require
+  it for final verification in #850 and after changes to comparison or
+  measurement code, the baseline or the reference desktop.
 
 ### Measuring a slice
 
@@ -124,7 +137,7 @@ recalibration on recorded evidence. Independent work can proceed.
 Recalibration cannot waive an accepted budget.
 
 A breach is *repeated* when it recurs in separate measurement sessions under
-the recorded decision rule. Two metrics that each warn once are not a repeat.
+the decision rule recorded for each session. Two metrics that each warn once are not a repeat.
 
 | Result | Effect on the merge |
 | --- | --- |
@@ -626,3 +639,10 @@ and recovery paths while making each boundary independently testable.
 - **Previously:** a breach was repeated once with a fresh base control. The record did not define a repeated breach, the number of runs or how to treat a miss that also occurs on unchanged code.
 - **Why:** the [#863 rerun](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/863#issuecomment-7969840637) failed on its clean base, whose production code matched the accepted baseline. All three initial base runs missed the delivery budget and the later ones did not. The desktop is also moving from WSL2 to native Ubuntu.
 - **Source:** [#863 performance exception](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/863#issuecomment-7980543288), [Stage 0 baseline](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/822#issuecomment-7939545526)
+
+### 2026-12-30T21:28:12Z — Desktop comparisons for engine separation
+
+- **Changed:** Baselines and run conditions now specify short PR comparisons, single-workload follow-ups and full milestone and verification runs. Measuring a slice applies each session’s recorded rule.
+- **Previously:** Each production PR ran affected checks. The desktop runner required ten pairs and injected slowdowns for a passing comparison.
+- **Why:** Three pairs reduce desktop downtime. Fresh follow-ups address the higher false signal rate, and periodic full comparisons check cumulative drift and delay detection.
+- **Source:** [#889 timing estimates and replay of the #878 measurements](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/889)

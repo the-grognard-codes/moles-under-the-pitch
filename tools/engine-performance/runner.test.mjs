@@ -336,3 +336,26 @@ test('positive controls load the agent on both sides and reject a missing hook',
     assert.equal(await delayedCapture('teams', delayed, settings, async options => options.slowdown, {}), delayed);
   }
 });
+
+test('built-in sessions record the schedule, preserve worker deadlines and recheck the evidence', async t => {
+  const resolve = () => resolvePlan(863, 'full', request);
+  for (const options of [{ short: true }, { followUp: 'worker' }, { followUp: 'restore' }]) {
+    const root = await temporary(t);
+    const report = await compare({ root, resolve, ...options, inspect: async () => host,
+      measurePlan: async (plan, dir, report) => {
+        for (const name of plan.workloads) report.results[name] = { verdict: 'PASS' };
+        if (options.followUp === 'restore') await writeFile(join(dir, 'plan.json'), '{}');
+      } });
+    assert.equal(report.plan.deadlineCasesRequired, options.followUp !== 'restore');
+    assert.deepEqual(report.plan.workloads, options.short ? (await resolve()).workloads : [options.followUp]);
+    assert.deepEqual(report.plan.controlOrder, []);
+    assert.equal(report.plan.order.length, options.short ? 6 : 20);
+    if (options.followUp === 'restore') {
+      assert.match(report.error, /plan changed/);
+      assert.equal(report.verdict, 'INCONCLUSIVE');
+    } else {
+      assert.equal(report.verdict, 'PASS');
+      assert.deepEqual(JSON.parse(await readFile(join(root, 'plan.json'), 'utf8')), report.plan.settings);
+    }
+  }
+});

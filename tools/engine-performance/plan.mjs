@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { builtInPlan, isShort } from './baseline.mjs';
 
 function fields(object, keys) {
   assert.ok(object && typeof object === 'object' && !Array.isArray(object) &&
@@ -31,16 +32,17 @@ export function runOrder({ pairs }, controls = false) {
   return Array.from({ length: pairs }, (_, i) => sides.map(side => side + '-' + (i + 1))).flat();
 }
 
-export async function recordedPlan(path, root) {
-  assert.ok(path, 'Missing recorded plan. Supply --plan FILE');
+export async function recordedPlan(path, root, { short, followUp } = {}) {
+  assert.ok([path, short, followUp].filter(Boolean).length <= 1, 'Choose one of --plan, --short or --follow-up');
+  assert.ok(short || followUp || path, 'Missing recorded plan. Supply --plan FILE, --short or --follow-up NAME');
   const metadata = async () => {
     const { ino, ctimeNs } = await stat(path, { bigint: true });
     return [ino, ctimeNs];
   };
   let original, bytes, input;
   try {
-    original = await metadata();
-    bytes = await readFile(path);
+    if (path) original = await metadata();
+    bytes = path ? await readFile(path) : Buffer.from(JSON.stringify(builtInPlan(followUp)) + '\n');
     input = JSON.parse(bytes);
   } catch {
     throw Error('Missing, unreadable or malformed recorded plan');
@@ -51,13 +53,16 @@ export async function recordedPlan(path, root) {
   if (copy) await writeFile(copy, bytes, { flag: 'wx' });
   async function check() {
     try {
-      assert.deepEqual(await metadata(), original);
-      assert.ok(bytes.equals(await readFile(path)));
+      if (path) {
+        assert.deepEqual(await metadata(), original);
+        assert.ok(bytes.equals(await readFile(path)));
+      }
       if (copy) assert.ok(bytes.equals(await readFile(copy)));
     } catch {
       throw Error('Recorded plan changed or disappeared during comparison');
     }
   }
   await check();
-  return { settings, sha256, order: runOrder(settings), controlOrder: runOrder(settings, true), check };
+  const controlOrder = followUp || isShort(settings) ? [] : runOrder(settings, true);
+  return { settings, sha256, order: runOrder(settings), controlOrder, followUp, check };
 }

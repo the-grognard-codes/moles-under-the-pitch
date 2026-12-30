@@ -10,8 +10,8 @@ import { recordedPlan } from './plan.mjs';
 import { captureReplay, captureTraining, replayMetrics, trainingMetrics } from './engine.mjs';
 import { checkHarnesses, readHarness } from './harness.mjs';
 import { commandRunner, inspectHost, prepare, validateHost } from './host.mjs';
-import { saveReport } from './report.mjs';
-import { checkRevision, checkout, fetchRevisions, remeasurements, resolveNamed, resolvePlan } from './revisions.mjs';
+import { comparisonDescription, followUpCommands, saveReport } from './report.mjs';
+import { checkRevision, checkout, fetchRevisions, remeasurements, resolveNamed, resolvePlan, scopeComparison } from './revisions.mjs';
 import { captureRestore, captureStorage, restoreMetrics, storageMetrics } from './storage.mjs';
 import { captureTeams, prepareTeamProbes, teamMetrics } from './teams.mjs';
 import { captureWorker } from './worker.mjs';
@@ -42,7 +42,7 @@ async function measure(root, plan, checkouts, name, harness, check) {
     await checkRevision(cwd, plan[side], run);
     return { ...sample, loadAverage };
   };
-  return compareWorkload(name, metrics, collect, plan.settings);
+  return compareWorkload(name, metrics, collect, plan.settings, plan.followUp);
 }
 
 export async function execute(plan, root, report, check) {
@@ -94,14 +94,14 @@ export async function execute(plan, root, report, check) {
 const repository = join(import.meta.dirname, '../..');
 const git = (...args) => commandRunner(repository)('git', args, { cwd: repository });
 
-export async function compare({ resolve, path, root, runner, measurePlan = execute, inspect = inspectHost }) {
+export async function compare({ resolve, path, root, runner, short, followUp, measurePlan = execute, inspect = inspectHost }) {
   const report = { schema: 2, runner, started: new Date().toISOString(), results: {} };
   try {
     report.host = await inspect(root, commandRunner(root));
     validateHost(report.host);
-    const { check, ...record } = await recordedPlan(path, root);
+    const { check, ...record } = await recordedPlan(path, root, { short, followUp });
     const revisions = await resolve();
-    report.plan = { ...revisions, ...record };
+    report.plan = scopeComparison(revisions, record);
     await measurePlan(report.plan, root, report, check);
     const current = await resolve();
     // resolveNamed has rechecked both commits against the latest main tip.
@@ -117,7 +117,7 @@ export async function compare({ resolve, path, root, runner, measurePlan = execu
 
 export async function preview(plan, read = readHarness) {
   const report = { plan, results: {} };
-  const gaps = approvedPlan(plan.settings) ? [] : ['Only the approved #878 plan can pass.'];
+  const gaps = approvedPlan(plan.settings) ? [] : ['Only the approved #878 full or #889 short plan can pass.'];
   try {
     await checkHarnesses(report, await read(plan.base, git), await read(plan.head, git));
   } catch {
@@ -125,29 +125,39 @@ export async function preview(plan, read = readHarness) {
   }
   for (const [name, result] of Object.entries(report.results)) gaps.push(name + ': ' + result.error);
   for (const name of plan.workloads) {
-    if (Object.keys(workloads[name][0]).length && !Object.hasOwn(targets, name)) gaps.push(name + ': no delay control');
+    if (plan.controlOrder?.length && Object.keys(workloads[name][0]).length && !Object.hasOwn(targets, name)) {
+      gaps.push(name + ': no delay control');
+    }
   }
-  return { ...plan, baseline: 'Native Ubuntu #878', gaps, harnesses: Object.fromEntries(Object.entries(report.harnesses ?? {}).map(([name, h]) =>
-    [name, { changed: h.changed, reference: h.reference, trustedReplay: !!h.trusted }])) };
+  return { ...plan, comparison: comparisonDescription(plan, true), baseline: 'Native Ubuntu #878', gaps,
+    harnesses: Object.fromEntries(Object.entries(report.harnesses ?? {}).map(([name, h]) =>
+      [name, { changed: h.changed, reference: h.reference, trustedReplay: !!h.trusted }])) };
 }
 
 async function main(args) {
   const { values } = parseArgs({ args, options: {
+    short: { type: 'boolean' }, 'follow-up': { type: 'string' },
     pr: { type: 'string' }, base: { type: 'string' }, candidate: { type: 'string' }, profile: { type: 'string' },
     plan: { type: 'string' }, 'plan-only': { type: 'boolean' }, deadlines: { type: 'boolean' }, '878': { type: 'boolean' },
   } });
   const { pr, base, candidate: head, profile, deadlines, plan: path } = values;
+  const { short, 'follow-up': followUp } = values;
   const batch = values['878'];
   assert.ok([!!pr, !!(base || head), !!batch].filter(Boolean).length === 1 &&
     (!batch || (values['plan-only'] && !profile)) && (!deadlines || base),
   'Choose --pr NUMBER, --base SHA --candidate SHA [--deadlines], or --plan-only --878');
-  const resolve = pr ? () => resolvePlan(Number(pr), profile ?? 'auto') :
+  if (short || followUp !== undefined) {
+    assert.ok(!profile && !batch && !path && followUp !== '' && !(short && followUp),
+      'Use --short or --follow-up NAME without a profile, plan file or batch');
+    assert.ok(!deadlines || !followUp || followUp === 'worker', 'Deadline cases require worker');
+  }
+  const resolve = pr ? () => resolvePlan(Number(pr), short || followUp ? 'full' : profile ?? 'auto') :
     () => resolveNamed({ base, head, profile, deadlines }, git);
   if (values['plan-only']) {
-    const { check, ...record } = await recordedPlan(path);
+    const { check, ...record } = await recordedPlan(path, undefined, { short, followUp });
     const plans = batch ? await Promise.all(remeasurements.map(pair => resolveNamed(pair, git))) : [await resolve()];
     console.log('PLAN ONLY. No builds, measurements or merge verdict.');
-    for (const plan of plans) console.log(JSON.stringify(await preview({ ...plan, ...record }), null, 2));
+    for (const plan of plans) console.log(JSON.stringify(await preview(scopeComparison(plan, record)), null, 2));
     await check();
     return 0;
   }
@@ -159,7 +169,8 @@ async function main(args) {
   await mkdir(history, { recursive: true });
   const root = await mkdtemp(join(history, new Date().toISOString().replaceAll(':', '-') + '-'));
   console.log('Local evidence:', root);
-  const report = await compare({ resolve, path, root, runner });
+  const report = await compare({ resolve, path, root, runner, short, followUp });
+  for (const command of followUpCommands(report)) console.log(command);
   console.log(report.verdict, report.error ?? '', join(root, 'report.md'));
   return codes[report.verdict];
 }
