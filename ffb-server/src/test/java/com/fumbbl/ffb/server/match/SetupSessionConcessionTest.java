@@ -28,7 +28,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 class SetupSessionConcessionTest {
     @Test void recoverableSessionsPersistAndRetryConcessionsForEitherCoach() {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         for (String role : new String[] { "home", "away" }) {
             for (boolean saveResume : new boolean[] {true, false}) {
                 CompactSessionFixture session = new CompactSessionFixture(fixture.server, fixture.document, -3, true, saveResume);
@@ -42,7 +42,7 @@ class SetupSessionConcessionTest {
         }
     }
     @Test void concessionAfterPassDeclarationPersistsEarlierPassingGuidance() {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         String role = ready.getString("actor", null);
         JsonObject pass = null;
@@ -136,7 +136,7 @@ class SetupSessionConcessionTest {
     private JsonObject advanceToTurn(CompactSessionFixture session, String matchId, String actingRole) {
         JsonObject view = session.reply("load", "ACCEPTED", false, "home").get("state").asObject();
         for (int index = 0; index < 100; index++) {
-            view = SetupSessionMovementTest.Fixture.actingView(session, view);
+            view = MatchTurnFixture.actingView(session, view);
             JsonObject endTurn = null;
             for (JsonValue item : view.get("actions").asArray())
                 if ("endTurn".equals(item.asObject().getString("kind", null))) endTurn = item.asObject();

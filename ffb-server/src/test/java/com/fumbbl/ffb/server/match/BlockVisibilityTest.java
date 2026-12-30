@@ -87,7 +87,7 @@ class BlockVisibilityTest {
             assertEquals(context, recovered.reply("load", "ACCEPTED", false, scenario.role).get("state").asObject().get("blockContext"));
             JsonObject resolved = rolled;
             for (int index = 0; index < 12 && resolved.names().contains("blockContext"); index++) {
-                resolved = SetupSessionMovementTest.Fixture.actingView(recovered, resolved);
+                resolved = MatchTurnFixture.actingView(recovered, resolved);
                 JsonObject choice = null;
                 for (JsonValue value : resolved.get("actions").asArray()) {
                     JsonObject action = value.asObject(); String kind = action.getString("kind", "");
@@ -310,7 +310,7 @@ class BlockVisibilityTest {
         assertFalse(scenario.role.equals(opponent.getString("actor", "")));
         assertEquals(scenario.other[1].getId(), opponent.get("blockContext").asObject().getString("activeTargetPlayerId", ""));
         assertTrue(opponent.get("actions").asArray().isEmpty());
-        JsonObject die = SetupSessionMovementTest.Fixture.actingView(scenario.fixture.session, opponent).get("actions").asArray().get(0).asObject();
+        JsonObject die = MatchTurnFixture.actingView(scenario.fixture.session, opponent).get("actions").asArray().get(0).asObject();
         assertEquals("blockDie", die.getString("kind", ""));
         assertThrows(MatchService.Failure.class, () -> scenario.fixture.session.apply(scenario.role,
             scenario.fixture.request("action", "wrong-mixed-owner", opponent).add("actionId", die.get("id"))));
@@ -404,14 +404,14 @@ class BlockVisibilityTest {
             assertEquals(context, paused.get("blockContext"));
             assertEquals(context, scenario.fixture.session.spectatorView().get("blockContext"));
             assertEquals("skill", scenario.fixture.session.spectatorView().getString("decisionKind", null));
-            assertTrue(SetupSessionMovementTest.Fixture.actingView(scenario.fixture.session, paused).get("actions").asArray().values().stream().anyMatch(value ->
+            assertTrue(MatchTurnFixture.actingView(scenario.fixture.session, paused).get("actions").asArray().values().stream().anyMatch(value ->
                 "skill".equals(value.asObject().getString("kind", null))), paused.toString());
 
             // A paused decision and its rolled assists survive recovery even if account policy changes.
             scenario.place(scenario.own[1], 20, 8);
             CompactSessionFixture restored = scenario.fixture.session.restart();
             restored.configureSkillUsePreferences(SkillUsePreferences.defaults(), SkillUsePreferences.defaults());
-            JsonObject pending = SetupSessionMovementTest.Fixture.actingView(restored, paused);
+            JsonObject pending = MatchTurnFixture.actingView(restored, paused);
             assertEquals(context, pending.get("blockContext"));
             JsonObject answer = pending.get("actions").asArray().values().stream().map(JsonValue::asObject)
                 .filter(action -> action.getString("id", "").endsWith(":skill:" + useDodge)).findFirst()
@@ -420,7 +420,7 @@ class BlockVisibilityTest {
                 scenario.fixture.request("action", "answer-dodge", pending).add("actionId", answer.get("id")))
                 .get("state").asObject();
             assertEquals(context, push.get("blockContext"));
-            push = SetupSessionMovementTest.Fixture.actingView(restored, push);
+            push = MatchTurnFixture.actingView(restored, push);
             JsonObject square = push.get("actions").asArray().values().stream().map(JsonValue::asObject)
                 .filter(action -> "push".equals(action.getString("kind", null))).findFirst().get();
             JsonObject moved = restored.apply(square.getString("actor", null),
@@ -431,7 +431,7 @@ class BlockVisibilityTest {
     }
 
     private static final class Scenario {
-        final SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(1, true);
+        final MatchTurnFixture fixture = new MatchTurnFixture(1, true);
         final String role;
         final GameState state;
         final Game game;

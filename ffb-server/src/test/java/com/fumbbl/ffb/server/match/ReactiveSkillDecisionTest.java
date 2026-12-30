@@ -52,7 +52,7 @@ import static org.mockito.Mockito.when;
 
 class ReactiveSkillDecisionTest {
     @Test void concessionClearsAnOptionalReactionThroughRestore() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = pushback("Stand Firm", false);
+        MatchTurnFixture fixture = pushback("Stand Firm", false);
         long now = System.currentTimeMillis();
         fixture.session.expireReactiveDecision(now);
         var before = live(fixture.session, "away");
@@ -72,7 +72,7 @@ class ReactiveSkillDecisionTest {
 
     @Test void nativeTackleAndTentaclesPromptsExposeCalculatedTargetsAndTimeoutAsDeclines() throws Exception {
         for (String name : new String[] {"Diving Tackle", "Tentacles"}) {
-            SetupSessionMovementTest.Fixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
+            MatchTurnFixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
             game.setHomePlaying(true); game.setThrowerId(null); UtilBox.putAllPlayersIntoBox(game);
             Player<?> mover = game.getTeamHome().getPlayers()[0], reactor = game.getTeamAway().getPlayers()[0];
             place(game, mover, 9, 7); place(game, reactor, 7, 8);
@@ -99,7 +99,7 @@ class ReactiveSkillDecisionTest {
     }
 
     @Test void alreadyCommittedSideStepRecoveryCompletesALegalDestinationAtExpiry() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = pushback("Sidestep", false);
+        MatchTurnFixture fixture = pushback("Sidestep", false);
         GameState state = state(fixture.session); Player<?> defender = state.getGame().getDefender();
         fixture.session.expireReactiveDecision(System.currentTimeMillis());
         state.handleCommand(new com.fumbbl.ffb.server.net.ReceivedCommand(new ClientCommandUseSkill(
@@ -114,7 +114,7 @@ class ReactiveSkillDecisionTest {
     }
 
     @Test void ownTurnBallPlacementRetainsClockOwnershipAndTeamControlAcrossRecovery() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
+        MatchTurnFixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
         game.setHomePlaying(true); Player<?> carrier = game.getTeamHome().getPlayers()[0];
         UtilBox.putAllPlayersIntoBox(game); place(game, carrier, 8, 7);
         ((RosterPlayer) carrier).addSkill(((SkillFactory) game.getFactory(FactoryType.Factory.SKILL)).forName("Safe Pair of Hands"));
@@ -131,7 +131,7 @@ class ReactiveSkillDecisionTest {
     }
 
     @Test void selectedPlayersOptionalRerollSharesTheActivationDeadline() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
+        MatchTurnFixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
         game.setHomePlaying(true); Player<?> player = game.getTeamAway().getPlayers()[0];
         game.setDialogParameter(new DialogPlayerChoiceParameter(game.getTeamAway().getId(), PlayerChoiceMode.SHADOWING, new Player<?>[] {player}, null, 1));
         ReactiveDecision decision = new ReactiveDecision();
@@ -146,7 +146,7 @@ class ReactiveSkillDecisionTest {
     }
 
     @Test void movementTimerWaitsForTheOtherCoachsNestedReactionWithoutResettingItsAllowance() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
+        MatchTurnFixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
         game.setHomePlaying(false); game.setTurnMode(com.fumbbl.ffb.TurnMode.PASS_BLOCK); game.getActingPlayer().setPlayerId(null);
         game.setDialogParameter(null);
         ReactiveDecision decision = new ReactiveDecision(); ReactiveSkillActions catalog = new ReactiveSkillActions();
@@ -176,7 +176,7 @@ class ReactiveSkillDecisionTest {
     }
 
     @Test void idleServerDeadlineDeclinesAndPublishesWithoutAnyCoachRequest() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = pushback("Stand Firm", false);
+        MatchTurnFixture fixture = pushback("Stand Firm", false);
         long now = System.currentTimeMillis();
         fixture.session.startSaveResumeRetention(now);
         fixture.session.expireReactiveDecision(now);
@@ -199,7 +199,7 @@ class ReactiveSkillDecisionTest {
     }
 
     @Test void onTheBallKeepsCompletedMoveAndStopsRemainingMovementAtTheOriginalDeadline() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
+        MatchTurnFixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
         game.setHomePlaying(true); UtilBox.putAllPlayersIntoBox(game);
         Player<?> passer = game.getTeamHome().getPlayers()[0], reactor = game.getTeamAway().getPlayers()[0];
         place(game, passer, 10, 7); place(game, reactor, 15, 7);
@@ -227,7 +227,7 @@ class ReactiveSkillDecisionTest {
 
     @Test void tricksterAndSafePairOfHandsHaveAtomicTargetsAndCanDeclineBeforeCommitting() throws Exception {
         for (String skill : new String[] {"Trickster", "Safe Pair of Hands", "Dump-Off"}) {
-            SetupSessionMovementTest.Fixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
+            MatchTurnFixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
             game.setHomePlaying(true); UtilBox.putAllPlayersIntoBox(game);
             Player<?> attacker = game.getTeamHome().getPlayers()[0], defender = game.getTeamAway().getPlayers()[0];
             place(game, attacker, 7, 7); place(game, defender, 8, 7);
@@ -269,7 +269,7 @@ class ReactiveSkillDecisionTest {
     }
 
     @Test void allApprovedNativeSkillDialogsHaveCorrectOwnerAndDeclineWithoutChangingAutomaticBehavior() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         GameState state = state(fixture.session);
         Game game = state.getGame();
         game.getActingPlayer().setPlayerId(game.getActingTeam().getPlayers()[0].getId());
@@ -295,7 +295,7 @@ class ReactiveSkillDecisionTest {
     }
 
     @Test void playerSelectorsUseNativeModesAndCanAlwaysDeclineOptionalUse() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         GameState state = state(fixture.session);
         Game game = state.getGame();
         Player<?> player = game.getTeamAway().getPlayers()[0];
@@ -312,7 +312,7 @@ class ReactiveSkillDecisionTest {
     }
 
     @Test void nativeStandFirmTimeoutDeclinesAndRetainsClockDeadlineAcrossRecovery() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = pushback("Stand Firm", false);
+        MatchTurnFixture fixture = pushback("Stand Firm", false);
         CompactSessionFixture session = fixture.session;
         session.expireReactiveDecision(System.currentTimeMillis());
         JsonObject before = live(session, "away");
@@ -367,7 +367,7 @@ class ReactiveSkillDecisionTest {
     }
 
     private LateReaction lateReaction(String computerRole) throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true, computerRole);
+        MatchTurnFixture fixture = new MatchTurnFixture(0, true, computerRole);
         ReactiveDecisionFixture.pendingStandFirm(fixture);
         long started = System.currentTimeMillis();
         assertFalse(fixture.session.expireReactiveDecision(started));
@@ -399,7 +399,7 @@ class ReactiveSkillDecisionTest {
 
     @Test void nativeSideStepCommitsUseAndDestinationInOneActionForEitherCoach() throws Exception {
         for (boolean own : new boolean[] {false, true}) {
-            SetupSessionMovementTest.Fixture fixture = pushback("Sidestep", own);
+            MatchTurnFixture fixture = pushback("Sidestep", own);
             fixture.session.expireReactiveDecision(System.currentTimeMillis());
             String role = own ? "home" : "away";
             JsonObject before = live(fixture.session, role);
@@ -424,7 +424,7 @@ class ReactiveSkillDecisionTest {
 
     @Test void sidestepTimeoutDeclinesOptionalUseWithoutChoosingADestination() throws Exception {
         for (boolean own : new boolean[] { false, true }) {
-            SetupSessionMovementTest.Fixture fixture = pushback("Sidestep", own);
+            MatchTurnFixture fixture = pushback("Sidestep", own);
             fixture.session.expireReactiveDecision(System.currentTimeMillis());
             String role = own ? "home" : "away";
             JsonObject before = live(fixture.session, role);
@@ -438,7 +438,7 @@ class ReactiveSkillDecisionTest {
     }
 
     @Test void nativeShadowingHasUseAndDeclineAndRecoversItsOptionalState() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+        MatchTurnFixture fixture = fixture();
         GameState state = state(fixture.session);
         Game game = state.getGame();
         game.setHomePlaying(true);
@@ -467,14 +467,14 @@ class ReactiveSkillDecisionTest {
         assertEquals(new FieldCoordinate(8, 7), state(using).getGame().getFieldModel().getPlayerCoordinate(state(using).getGame().getPlayerById(shadower.getId())));
     }
 
-    private SetupSessionMovementTest.Fixture fixture() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+    private MatchTurnFixture fixture() throws Exception {
+        MatchTurnFixture fixture = new MatchTurnFixture();
         state(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
         fixture.advanceToTurn();
         return fixture;
     }
 
-    private JsonObject perform(SetupSessionMovementTest.Fixture fixture, JsonObject view, String kind, String role) {
+    private JsonObject perform(MatchTurnFixture fixture, JsonObject view, String kind, String role) {
         JsonObject action = view.get("actions").asArray().values().stream().map(JsonValue::asObject)
             .filter(value -> kind.equals(value.getString("kind", "")) && !value.getString("id", "").contains("decline"))
             .findFirst().orElseThrow(() -> new AssertionError("Missing " + kind + " in " + view));
@@ -482,8 +482,8 @@ class ReactiveSkillDecisionTest {
         return live(fixture.session, role);
     }
 
-    private SetupSessionMovementTest.Fixture pushback(String skill, boolean own) throws Exception {
-        SetupSessionMovementTest.Fixture fixture = fixture();
+    private MatchTurnFixture pushback(String skill, boolean own) throws Exception {
+        MatchTurnFixture fixture = fixture();
         ReactiveDecisionFixture.pushback(fixture, skill, own);
         return fixture;
     }

@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LimitedActionTagsTest {
     @Test void confirmedDeclarationsAreSharedAndSurviveRecovery() throws Exception {
         for (String kind : new String[] { "blitz", "declarePass", "declareHandOff", "declareFoul" }) {
-            SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+            MatchTurnFixture fixture = new MatchTurnFixture();
             JsonObject ready = fixture.advanceToTurn();
             String role = ready.getString("actor", null);
             Game game = nativeState(fixture.session).getGame();
@@ -78,7 +78,7 @@ class LimitedActionTagsTest {
     }
 
     @Test void plannedRouteOnlyConsumesWhenConfirmedAndEndTurnClearsTags() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         JsonObject ready = fixture.advanceToTurn();
         String role = ready.getString("actor", null);
         GameState state = nativeState(fixture.session);
@@ -110,7 +110,7 @@ class LimitedActionTagsTest {
     }
 
     @Test void metadataRoundTripsCopiesAndClearsAtUnnumberedWindowAndTerminalBoundaries() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         fixture.advanceToTurn();
         Game game = nativeState(fixture.session).getGame();
         TurnData source = game.getTurnData();
@@ -138,7 +138,7 @@ class LimitedActionTagsTest {
 
     @Test void failedActivationTraitsKeepTheConfirmedPassTag() throws Exception {
         for (String skillName : new String[] { "Bone Head", "Really Stupid", "Bloodlust" }) {
-            SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+            MatchTurnFixture fixture = new MatchTurnFixture();
             JsonObject ready = fixture.advanceToTurn();
             String role = ready.getString("actor", null);
             GameState state = nativeState(fixture.session);

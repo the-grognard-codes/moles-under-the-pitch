@@ -381,7 +381,7 @@ class Roundup5NativeActionsTest {
         Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true); return (GameState) field.get(session.engine());
     }
     static final class Scenario {
-        final SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        final MatchTurnFixture fixture = new MatchTurnFixture();
         final GameState state;
         final Game game;
         final Player<?> attacker, defender;

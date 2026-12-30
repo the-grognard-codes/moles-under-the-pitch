@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FoulBribeFlowTest {
     @Test void singlePlayerBribeDialogOutsideFoulPreservesExistingProjection() throws Exception {
-        SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture();
+        MatchTurnFixture fixture = new MatchTurnFixture();
         nativeState(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
         fixture.advanceToTurn();
         Game game = nativeState(fixture.session).getGame();
@@ -83,7 +83,7 @@ class FoulBribeFlowTest {
                 "Fouler state; home=" + home + ", recover=" + recover);
             assertEquals(saved, scenario.role.equals(scenario.view.getString("actor", null)));
             assertEquals(use ? 0 : 1, scenario.bribes());
-            assertFalse(SetupSessionMovementTest.Fixture.actingView(scenario.session, scenario.view).get("actions").asArray().isEmpty());
+            assertFalse(MatchTurnFixture.actingView(scenario.session, scenario.view).get("actions").asArray().isEmpty());
             int revision = scenario.view.getInt("revision", -1);
             assertTrue(scenario.session.apply(scenario.role, request).getBoolean("duplicate", false));
             assertEquals(revision, scenario.session.spectatorView().getInt("revision", -1));
@@ -137,7 +137,7 @@ class FoulBribeFlowTest {
             assertEquals(PlayerState.BANNED,
                 scenario.game().getFieldModel().getPlayerState(scenario.game().getPlayerById(scenario.foulerId)).getBase());
             assertFalse(scenario.role.equals(scenario.view.getString("actor", null)));
-            assertFalse(SetupSessionMovementTest.Fixture.actingView(scenario.session, scenario.view).get("actions").asArray().isEmpty());
+            assertFalse(MatchTurnFixture.actingView(scenario.session, scenario.view).get("actions").asArray().isEmpty());
         }
     }
 
@@ -159,7 +159,7 @@ class FoulBribeFlowTest {
     }
 
     private final class Scenario {
-        final SetupSessionMovementTest.Fixture fixture = new SetupSessionMovementTest.Fixture(0, true);
+        final MatchTurnFixture fixture = new MatchTurnFixture(0, true);
         CompactSessionFixture session = fixture.session;
         final String role, foulerId;
         JsonObject view;

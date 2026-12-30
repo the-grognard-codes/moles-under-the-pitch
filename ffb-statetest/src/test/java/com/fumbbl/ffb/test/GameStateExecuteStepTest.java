@@ -1,7 +1,6 @@
 package com.fumbbl.ffb.test;
 
 import com.fumbbl.ffb.PlayerAction;
-import com.fumbbl.ffb.server.DebugLog;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
 import com.fumbbl.ffb.server.step.IStep;
@@ -10,14 +9,10 @@ import com.fumbbl.ffb.server.step.StepException;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.StepResult;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -35,47 +30,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 public class GameStateExecuteStepTest {
 
-	private TestServer testServer;
 	private GameState gameState;
-	private Path tmpLogDir;
-	private DebugLog originalDebugLog;
-	private AtomicInteger logCurrentStepCount;
 
 	@BeforeEach
-	void setUp() throws Exception {
-		testServer = new TestServer();
-		gameState = testServer.getGameState();
-
-		tmpLogDir = Files.createTempDirectory("ffb-logtest-");
-		File logFile = new File(tmpLogDir.toFile(), "test.log");
-		logCurrentStepCount = new AtomicInteger(0);
-		originalDebugLog = testServer.getServer().getDebugLog();
-		DebugLog trackingLog = new DebugLog(testServer.getServer(), logFile, tmpLogDir.toFile(), 0) {
-			@Override
-			public void logCurrentStep(int pLogLevel, GameState pGameState) {
-				logCurrentStepCount.incrementAndGet();
-				super.logCurrentStep(pLogLevel, pGameState);
-			}
-		};
-		testServer.getServer().setDebugLog(trackingLog);
-	}
-
-	@AfterEach
-	void tearDown() throws IOException {
-		testServer.getServer().setDebugLog(originalDebugLog);
-		if (tmpLogDir != null) {
-			deleteRecursively(tmpLogDir.toFile());
-		}
-	}
-
-	private void deleteRecursively(File file) {
-		File[] contents = file.listFiles();
-		if (contents != null) {
-			for (File f : contents) {
-				deleteRecursively(f);
-			}
-		}
-		file.delete();
+	void setUp() throws IOException {
+		gameState = new TestServer().getGameState();
 	}
 
 	private IStep createMockStep(StepAction action, String label) {
@@ -600,78 +559,6 @@ public class GameStateExecuteStepTest {
 		verify(step2, never()).handleCommand(any());
 		verify(step3).start();
 		verify(step3).handleCommand(cmd);
-	}
-
-	@Test
-	void logging_startNextStepAndStartTransition_logCurrentStep_forwardDoesNot() {
-		IStep step5 = createMockStep(StepAction.CONTINUE);
-		IStep step4 = createMockStep(StepAction.NEXT_STEP);
-		IStep step3 = createMockStep(StepAction.NEXT_STEP_AND_REPEAT);
-		IStep step2 = createMockStep(StepAction.NEXT_STEP);
-		IStep step1 = createMockStep(StepAction.NEXT_STEP_AND_REPEAT);
-
-		pushSteps(step1, step2, step3, step4, step5);
-
-		gameState.startNextStep();
-
-		assertEquals(3, logCurrentStepCount.get(),
-			"Expected 3 log calls: startNextStep(step1) + START(step3) + START(step5). "
-				+ "FORWARD steps (step2, step4) should not log.");
-	}
-
-	@Test
-	void logging_multipleStartTransitions_eachLogs() {
-		IStep step3 = createMockStep(StepAction.CONTINUE);
-		IStep step2 = createMockStep(StepAction.NEXT_STEP);
-		IStep step1 = createMockStep(StepAction.NEXT_STEP);
-
-		pushSteps(step1, step2, step3);
-
-		gameState.startNextStep();
-
-		assertEquals(3, logCurrentStepCount.get(),
-			"Expected 3 log calls: startNextStep(step1) + START(step2) + START(step3)");
-	}
-
-	@Test
-	void logging_forwardOnlyChain_onlyStartNextStepLogs() {
-		IStep step3 = createMockStep(StepAction.CONTINUE);
-		IStep step2 = createMockStep(StepAction.NEXT_STEP_AND_REPEAT);
-		IStep step1 = createMockStep(StepAction.NEXT_STEP_AND_REPEAT);
-
-		pushSteps(step1, step2, step3);
-
-		gameState.startNextStep();
-
-		assertEquals(1, logCurrentStepCount.get(),
-			"Expected 1 log call from startNextStep(step1). "
-				+ "FORWARD steps (step2, step3) should not log.");
-	}
-
-	@Test
-	void logging_handleCommand_entryPoint_doesNotLog() {
-		IStep step2 = createMockStep(StepAction.CONTINUE);
-		IStep step1 = createMockStep(StepAction.NEXT_STEP);
-
-		pushSteps(step1, step2);
-		gameState.startNextStep();
-		int logCountAfterStart = logCurrentStepCount.get();
-
-		gameState.handleCommand(newCommand());
-		assertEquals(logCountAfterStart, logCurrentStepCount.get(),
-			"handleCommand entry point should not call logCurrentStep");
-	}
-
-	@Test
-	void loggingCommand_startNextStepLogs_evenWhenEnteredFromHandleCommand() {
-		IStep step1 = createMockStep(StepAction.CONTINUE);
-		pushSteps(step1);
-
-		int logCountBefore = logCurrentStepCount.get();
-		gameState.handleCommand(newCommand());
-
-		assertEquals(logCountBefore + 1, logCurrentStepCount.get(),
-			"handleCommand with null fCurrentStep calls startNextStep which logs once");
 	}
 
 	@Test

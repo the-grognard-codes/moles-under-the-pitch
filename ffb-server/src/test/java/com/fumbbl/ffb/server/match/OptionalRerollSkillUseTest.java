@@ -276,7 +276,7 @@ class OptionalRerollSkillUseTest {
     }
 
     private static final class Fixture {
-        final SetupSessionMovementTest.Fixture base;
+        final MatchTurnFixture base;
         final GameState state;
         final Game game;
         final Player<?> player;
@@ -287,7 +287,7 @@ class OptionalRerollSkillUseTest {
 
         Fixture(UseCase useCase, Mode mode) throws Exception {
             this.useCase = useCase;
-            base = new SetupSessionMovementTest.Fixture();
+            base = new MatchTurnFixture();
             Field field = SetupSession.class.getDeclaredField("state"); field.setAccessible(true);
             state = (GameState) field.get(base.session.engine());
             state.getDiceRoller().setRecoveryRoll(sides -> 1);

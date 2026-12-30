@@ -17,7 +17,6 @@ import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.net.commands.ClientCommandPushback;
 import com.fumbbl.ffb.net.commands.ClientCommandUseSkill;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.SetupSessionMovementTest.Fixture;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
 import com.fumbbl.ffb.server.skillbehaviour.bb2025.DodgeBehaviour;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences.Mode;
@@ -45,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class OptionalBlockSkillUseTest {
 	@Test
 	void oldNativeDodgePromptKeepsItsManualAnswerAfterPreferencesAreEnabled() throws Exception {
-		Fixture fixture = turnFixture();
+		MatchTurnFixture fixture = turnFixture();
 		GameState state = state(fixture.session);
 		Game game = state.getGame();
 		game.setHomePlaying(true);
@@ -70,7 +69,7 @@ class OptionalBlockSkillUseTest {
 
 	@Test
 	void stripBallAskWaitsBeforeReportingOrDroppingBallAndDeclineKeepsBallInPlace() throws Exception {
-		Fixture fixture = turnFixture();
+		MatchTurnFixture fixture = turnFixture();
 		GameState state = state(fixture.session);
 		Game game = state.getGame();
 		game.setHomePlaying(true);
@@ -107,7 +106,7 @@ class OptionalBlockSkillUseTest {
 
 	@Test
 	void tackleBlockAskIsOwnedByAttackerAndADeclineLeavesDodgeAvailable() throws Exception {
-		Fixture fixture = turnFixture();
+		MatchTurnFixture fixture = turnFixture();
 		GameState state = state(fixture.session);
 		Game game = state.getGame();
 		game.setHomePlaying(true);
@@ -140,7 +139,7 @@ class OptionalBlockSkillUseTest {
 
 	@Test
 	void dodgeBlockAskIsOwnedByDefenderAndDecliningCausesTheBlockFall() throws Exception {
-		Fixture fixture = turnFixture();
+		MatchTurnFixture fixture = turnFixture();
 		GameState state = state(fixture.session);
 		Game game = state.getGame();
 		game.setHomePlaying(true);
@@ -170,7 +169,7 @@ class OptionalBlockSkillUseTest {
 
 	@Test
 	void dodgeBlockAlwaysUseSkipsThePromptAndKeepsDefenderStanding() throws Exception {
-		Fixture fixture = turnFixture();
+		MatchTurnFixture fixture = turnFixture();
 		GameState state = state(fixture.session);
 		Game game = state.getGame();
 		game.setHomePlaying(true);
@@ -194,7 +193,7 @@ class OptionalBlockSkillUseTest {
 
 	@Test
 	void grabAskIsOwnedByAttackerAndDeclineLeavesRegularPushbackAvailable() throws Exception {
-		Fixture fixture = turnFixture();
+		MatchTurnFixture fixture = turnFixture();
 		GameState state = state(fixture.session);
 		Game game = state.getGame();
 		game.setHomePlaying(true);
@@ -227,7 +226,7 @@ class OptionalBlockSkillUseTest {
 
 	@Test
 	void grabAlwaysUseKeepsManualPushbackSquareSelection() throws Exception {
-		Fixture fixture = turnFixture();
+		MatchTurnFixture fixture = turnFixture();
 		GameState state = state(fixture.session);
 		Game game = state.getGame();
 		game.setHomePlaying(true);
@@ -270,8 +269,8 @@ class OptionalBlockSkillUseTest {
 		assertEquals(grabOnlyCoordinate, game.getFieldModel().getPlayerCoordinate(defender));
 	}
 
-	private Fixture turnFixture() throws Exception {
-		Fixture fixture = new Fixture();
+	private MatchTurnFixture turnFixture() throws Exception {
+		MatchTurnFixture fixture = new MatchTurnFixture();
 		state(fixture.session).getDiceRoller().setRecoveryRoll(sides -> 1);
 		fixture.advanceToTurn();
 		return fixture;
