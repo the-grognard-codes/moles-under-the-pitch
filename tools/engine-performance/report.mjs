@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { approvedPlan } from './baseline.mjs';
+import { stockFingerprints } from './storage.mjs';
 
 export function verdictOf({ plan, results, error }) {
   if (!plan) return 'INCONCLUSIVE';
@@ -40,8 +41,8 @@ export function markdown({ plan, host, results, verdict, started, error, harness
     const result = results[name];
     lines.push('## ' + name + ' · ' + (result?.verdict ?? 'not measured'), '');
     const reference = harnesses?.[name]?.reference;
-    if (reference) lines.push('Reviewed harness ' + (reference === 'cee783ca1' ? 'Stage 0' : '#877') +
-      ' (`' + reference + '`).', '');
+    const harness = stockFingerprints.find(entry => entry.revision === reference);
+    if (harness) lines.push('Reviewed harness ' + harness.label + ' (`' + reference + '`).', '');
     if (name === 'worker' && harnesses?.worker?.changed.length) {
       lines.push('**Review changed worker assertions before relying on these results.**', '',
         ...harnesses.worker.changed.map(path => '- `' + path + '`'), '');

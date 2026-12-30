@@ -55,10 +55,11 @@ test('session one timings and clean worker evidence pass every workload and the 
   assert.equal(verdictOf(report), 'PASS');
   assert.equal(codes[verdictOf(report)], 0);
   assert.equal(verdictOf({ ...report, error: 'revision changed' }), 'INCONCLUSIVE');
-  for (const { revision } of stockFingerprints) {
+  for (const { revision, label } of stockFingerprints) {
+    assert.ok(label);
     const harnesses = { storage: { reference: revision }, restore: { reference: revision } };
     const text = markdown({ ...report, plan: { workloads: plan.workloads }, harnesses });
-    assert.equal(text.split(revision).length, 3);
+    assert.equal(text.split('Reviewed harness ' + label + ' (`' + revision + '`).').length, 3);
     assert.doesNotMatch(text, /No approved native limits/);
   }
 });
