@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { approvedPlan, fingerprints, limits } from './baseline.mjs';
+import { approvedPlan, fingerprints, isShort, limits } from './baseline.mjs';
 import { targets } from './delay.mjs';
 import { runOrder, validatePlan } from './plan.mjs';
 
@@ -55,7 +55,7 @@ export function assess(metrics, samples, settings, name) {
   const matches = !Object.hasOwn(fingerprints, name) || fingerprints[name] === samples[0].fingerprint;
   if (!matches) warnings.push('Workload fingerprint differs from #878. Native limits do not apply');
   const approved = approvedPlan(settings);
-  if (!approved) warnings.push('The recorded plan differs from #878 and cannot pass');
+  if (!approved) warnings.push('The recorded plan is unapproved and cannot pass');
   let outside = false;
   for (const row of rows) {
     if (matches && Object.hasOwn(limits[name] ?? {}, row.key)) {
@@ -89,10 +89,10 @@ export function assess(metrics, samples, settings, name) {
   const covered = name === 'worker' ? !rows.length :
     rows.length === Object.keys(limits[name] ?? {}).length && rows.every(row => row.limit !== undefined);
   const eligible = approved && matches && covered && !repeat;
-  return { verdict: failures.length ? 'FAIL' : 'INCONCLUSIVE', eligible, rows, warnings, failures, budgetMisses };
+  return { verdict: failures.length ? 'FAIL' : 'INCONCLUSIVE', eligible, repeat, rows, warnings, failures, budgetMisses };
 }
 
-export async function compareWorkload(name, metrics, collect, settings) {
+export async function compareWorkload(name, metrics, collect, settings, followUp) {
   const result = { verdict: 'INCONCLUSIVE', samples: [], controls: [] };
   try {
     validatePlan(settings);
@@ -103,7 +103,7 @@ export async function compareWorkload(name, metrics, collect, settings) {
     // Keep the verdict inconclusive until all required controls have finished.
     const { eligible, ...assessment } = assess(metrics, result.samples, settings, name);
     Object.assign(result, assessment);
-    if (name === 'worker') {
+    if (name === 'worker' || isShort(settings) || followUp === name) {
       if (eligible) result.verdict = 'PASS';
       return result;
     }

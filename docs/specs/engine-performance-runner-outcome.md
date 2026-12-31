@@ -9,6 +9,30 @@ The trusted runner applies those limits to every base and candidate run.
 Training rates must meet or exceed their minimums. All other values must be
 at or below their maximums. Neither measured revision nor the plan sets these limits.
 
+## Choose a comparison
+
+- **Each engine PR** uses the short comparison across worker, replay, storage,
+  cold restore, teams and training. Allow about 25 minutes. A signal requires
+  a slowdown over 10% in all three pairs for the same operation. Expect a
+  false signal somewhere in roughly one comparison in five. The estimate
+  comes from 5 of 24 overlapping groups in [#889](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/889).
+  Three pairs also miss intermittent budget breaches more often than ten.
+- **Follow up each short finding** in a new session using the command in
+  the terminal or report. It measures just that workload with fresh base
+  runs and the full rule of over 10% in at least nine of ten pairs.
+  Neither short runs nor follow-ups inject slowdowns. Compare reports by
+  hand. Check that the revisions still match, since PR mode resolves the
+  open PR again. If they changed, start a new short comparison. A clean
+  follow-up means that finding did not repeat. It cannot clear another
+  workload. Apply [ADR 0015](../adr/0015-engine-separation.md#measuring-a-slice)
+  to repeated findings and budget misses.
+- **Run the full comparison** with all six workloads and injected slowdowns
+  after about every five engine separation merges. Compare current `main`
+  against the `main` measured at the previous milestone to catch accumulated
+  drift. Also run it for the final check in #850 and after changes to comparison
+  or measurement code, the baseline or the reference desktop. Allow about
+  2 hours 40 minutes. Keep the previous milestone commit and both reports.
+
 ## Prepare the desktop
 
 1. Check the [reviewed host record](../../tools/engine-performance/host.mjs).
@@ -41,11 +65,34 @@ at or below their maximums. Neither measured revision nor the plan sets these li
    at startup and for each run. An unqualified host gives INCONCLUSIVE with
    the differing fields.
 
-## Record the plan first
+## Short comparisons and follow-ups
+
+Use the built-in settings from the trusted checkout. The runner records
+them before building. Use one mode per invocation, without `--profile`
+or `--plan`. Substitute the open PR number or full commits on main.
+
+```sh
+runner=tools/engine-performance/launch.sh
+bash "$runner" --pr 874 --short --plan-only
+bash "$runner" --pr 874 --short
+
+# Example for a cold restore finding
+bash "$runner" --pr 874 --follow-up restore
+
+# Time a short self-comparison and record the duration and verdict
+tip=$(git rev-parse origin/main)
+time bash "$runner" --base "$tip" --candidate "$tip" --short
+```
+
+The follow-up names are `worker`, `replay`, `storage`, `restore`, `teams`
+and `training`. In particular, `--follow-up storage` excludes cold restore.
+Use `--deadlines` for named comparisons requiring worker deadline cases.
+
+## Record the full plan first
 
 Save this approved #878 plan outside the checkout before measuring.
-The runner requires an explicit plan. Other valid settings can run for
-diagnosis but cannot yield PASS.
+Use `--plan FILE` for the full comparison. Only exact matches for the two
+plans in the trusted runner can pass. Other valid settings are diagnostic.
 
 ```json
 {
@@ -67,7 +114,7 @@ in any run is warning-only. Absolute budgets retain their own sampling rules.
 
 The runner copies the exact bytes to `plan.json` before building and includes
 the settings, SHA-256 and run order in the evidence. It checks the original
-file and copy before each capture and after the final revision check.
+file (when supplied) and copy before each capture and after the final revision check.
 A missing, invalid or changed plan invalidates the comparison. Never edit
 a plan in place during a run.
 
@@ -99,7 +146,7 @@ bash "$runner" --plan "$PLAN" --base "$baseline" --candidate "$baseline" --profi
 bash "$runner" --plan "$PLAN" --base "$baseline" --candidate "$worker" --profile worker --deadlines
 bash "$runner" --plan "$PLAN" --base "$beforeTeams" --candidate "$teams" --profile teams
 
-# For a subsequent open PR, substitute its number.
+# For a PR requiring full verification, substitute its number.
 bash "$runner" --plan "$PLAN" --pr 874 --profile full
 ```
 
@@ -113,7 +160,7 @@ diagnostic cannot clear a broader change.
 
 ## Controls and evidence
 
-- Each relative workload follows its real pairs with the same number of
+- In the full comparison each relative workload follows its real pairs with the same number of
   unchanged-base control and delayed-base pairs. These never enter the
   candidate comparison, native limit checks or absolute budget totals. Identical outcomes and
   the same decision rule are required. Check every missed target. A missing
@@ -149,16 +196,16 @@ diagnostic cannot clear a broader change.
 
 ## Reading the result
 
-- **PASS (exit 0)** requires the approved plan, all ten pairs with matching
+- **PASS (exit 0)** requires an approved plan, all scheduled pairs with matching
   behavior, no paired signal, no blocking limit breach, no budget miss and
-  detection of every targeted slowdown. Replay, teams and training must also
+  detection of every targeted slowdown in full mode. Replay, teams and training must also
   match their #878 fingerprints. The report identifies the reviewed storage
   and restore harnesses. Worker runs need all required assertions, including
   applicable deadline cases, and have no timing controls. **Review changed
   worker assertions even after PASS.** Every planned workload must pass and
   host, plan, revision and harness checks must succeed. In plan-only mode
   exit 0 means the inspection completed.
-- **INCONCLUSIVE (exit 2)** covers gaps in evidence, a different plan or
+- **INCONCLUSIVE (exit 2)** covers gaps in evidence, an unapproved plan or
   fingerprint, and missed controls. Correct those issues before rerunning.
   For a paired signal, a single budget miss or any run outside a blocking
   limit, repeat the workload in a separate session with a fresh base.

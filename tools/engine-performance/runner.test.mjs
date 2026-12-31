@@ -9,7 +9,7 @@ import { delayedCapture } from './delay.mjs';
 import { checkHarnesses, reviewedStock } from './harness.mjs';
 import { commandRunner, databaseDrive, desktop, inspectHost, validateHost } from './host.mjs';
 import { checkRevision, checkout, fetchRevisions, remeasurements, resolveNamed, resolvePlan } from './revisions.mjs';
-import { verdictOf } from './report.mjs';
+import { followUpCommands, verdictOf } from './report.mjs';
 import { stockFingerprints } from './storage.mjs';
 
 const repo = { full_name: 'the-grognard-codes/moles-under-the-pitch' };
@@ -294,6 +294,24 @@ test('changed PR invalidates otherwise passing results and retains both reports'
   await assert.rejects(comparison(root, resolve, async () => {}), /EEXIST/);
 });
 
+test('changed PR head requires a new short comparison even with a replay finding', async t => {
+  const root = await temporary(t);
+  const revisions = await resolvePlan(862, 'full', request);
+  let current = revisions;
+  const report = await compare({ root, short: true, resolve: async () => current, inspect: async () => host,
+    measurePlan: async (plan, dir, report) => {
+      for (const name of plan.workloads) report.results[name] = { verdict: 'PASS' };
+      report.results.replay = { verdict: 'INCONCLUSIVE', repeat: true };
+      current = { ...revisions, head: 'd'.repeat(40) };
+    } });
+  assert.equal(report.verdict, 'INCONCLUSIVE');
+  assert.match(report.error, /PR head or target changed/);
+  assert.deepEqual(followUpCommands(report), []);
+  const text = await readFile(join(root, 'report.md'), 'utf8');
+  assert.match(text, /Start a new short comparison/);
+  assert.doesNotMatch(text, /--follow-up/);
+});
+
 test('incomplete evidence cannot pass and a confirmed failure is retained', () => {
   const report = { plan: { workloads: ['worker', 'restore'] }, results: { worker: { verdict: 'PASS' } } };
   assert.equal(verdictOf(report), 'INCONCLUSIVE');
@@ -334,5 +352,28 @@ test('positive controls load the agent on both sides and reject a missing hook',
     { cwd, dir: await temporary(t), run: async () => {} }), /No verified delay/);
   for (const delayed of [false, true]) {
     assert.equal(await delayedCapture('teams', delayed, settings, async options => options.slowdown, {}), delayed);
+  }
+});
+
+test('built-in sessions record the schedule, preserve worker deadlines and recheck the evidence', async t => {
+  const resolve = () => resolvePlan(863, 'full', request);
+  for (const options of [{ short: true }, { followUp: 'worker' }, { followUp: 'restore' }]) {
+    const root = await temporary(t);
+    const report = await compare({ root, resolve, ...options, inspect: async () => host,
+      measurePlan: async (plan, dir, report) => {
+        for (const name of plan.workloads) report.results[name] = { verdict: 'PASS' };
+        if (options.followUp === 'restore') await writeFile(join(dir, 'plan.json'), '{}');
+      } });
+    assert.equal(report.plan.deadlineCasesRequired, options.followUp !== 'restore');
+    assert.deepEqual(report.plan.workloads, options.short ? (await resolve()).workloads : [options.followUp]);
+    assert.deepEqual(report.plan.controlOrder, []);
+    assert.equal(report.plan.order.length, options.short ? 6 : 20);
+    if (options.followUp === 'restore') {
+      assert.match(report.error, /plan changed/);
+      assert.equal(report.verdict, 'INCONCLUSIVE');
+    } else {
+      assert.equal(report.verdict, 'PASS');
+      assert.deepEqual(JSON.parse(await readFile(join(root, 'plan.json'), 'utf8')), report.plan.settings);
+    }
   }
 });

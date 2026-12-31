@@ -5,7 +5,9 @@ import { fingerprints, limits } from './baseline.mjs';
 import { preview } from './cli.mjs';
 import { codes, compareWorkload } from './compare.mjs';
 import { replayMetrics, trainingMetrics } from './engine.mjs';
-import { markdown, verdictOf } from './report.mjs';
+import { recordedPlan } from './plan.mjs';
+import { allWorkloads, scopeComparison } from './revisions.mjs';
+import { followUpCommands, markdown, verdictOf } from './report.mjs';
 import { restoreMetrics, storageMetrics, stockFingerprints } from './storage.mjs';
 import { teamMetrics } from './teams.mjs';
 
@@ -64,7 +66,7 @@ test('session one timings and clean worker evidence pass every workload and the 
   }
 });
 
-test('only the approved plan can pass and preview flags alternatives', async () => {
+test('changes to the full plan cannot pass and preview flags alternatives', async () => {
   const plan = { workloads: ['teams'], settings };
   const read = async () => new Map();
   assert.deepEqual((await preview(plan, read)).gaps, []);
@@ -140,4 +142,99 @@ test('a single worker budget miss requires a repeat and a repeated miss fails', 
     assert.equal(result.verdict, count === 1 ? 'INCONCLUSIVE' : 'FAIL');
     if (count === 1) assert.match(render('worker', result), /separate session with a fresh base/);
   }
+});
+
+async function session(options, edit = () => {}) {
+  const { check, ...record } = await recordedPlan(undefined, undefined, options);
+  const plan = scopeComparison({ pr: 123, profile: 'full', workloads: allWorkloads }, record);
+  const results = {};
+  for (const name of plan.workloads) {
+    results[name] = await compareWorkload(name, metrics[name], (side, label, control) => {
+      assert.equal(control, undefined);
+      const sample = { fingerprint: fingerprints[name] ?? name, values: {}, counts: {} };
+      for (const [key, limit] of Object.entries(limits[name] ?? {})) {
+        sample.values[key] = limit;
+        sample.counts[key] = 300;
+      }
+      edit(name, sample, label);
+      return sample;
+    }, plan.settings, plan.followUp);
+  }
+  await check();
+  return { plan, results, verdict: verdictOf({ plan, results }) };
+}
+
+test('short PASS needs all six workloads, three pairs each and no controls', async () => {
+  const report = await session({ short: true });
+  assert.equal(report.verdict, 'PASS');
+  assert.equal(codes[report.verdict], 0);
+  assert.deepEqual(Object.keys(report.results), ['worker', 'replay', 'storage', 'restore', 'teams', 'training']);
+  for (const result of Object.values(report.results)) {
+    assert.equal(result.samples.length, 6);
+    assert.deepEqual(result.controls, []);
+  }
+  const { plan } = report;
+  assert.deepEqual(plan.controlOrder, []);
+  assert.equal(plan.settings.falseAlarmRate, .2);
+  assert.match(markdown(report), /Short comparison.*1 in 5.*Injected slowdowns were not run/);
+  assert.match((await preview(plan, async () => new Map())).comparison, /Short comparison.*will not run/);
+  assert.equal(verdictOf({ ...report, plan: { ...plan, workloads: ['teams'] } }), 'INCONCLUSIVE');
+  const other = { ...plan.settings, rule: { percent: 10, requiredPairs: 2 } };
+  assert.equal(verdictOf({ ...report, plan: { ...plan, settings: other } }), 'INCONCLUSIVE');
+  assert.equal((await run('worker', undefined, other)).verdict, 'INCONCLUSIVE');
+});
+
+test('short findings each print their own runnable command and two slow pairs do not signal', async () => {
+  const slow = hits => (name, sample, label) => {
+    if (name === 'replay' && label.startsWith('base-') && Number(label.slice(5)) <= hits) sample.values.elapsed = 10;
+  };
+  assert.equal((await session({ short: true }, slow(2))).verdict, 'PASS');
+  const report = await session({ short: true }, (name, sample, label) => {
+    slow(3)(name, sample, label);
+    if (name === 'teams' && label === 'base-2') sample.values['teams.list.p50'] = 1;
+    if (name === 'worker' && label === 'candidate-3') sample.breaches = ['deadline'];
+  });
+  assert.equal(report.verdict, 'INCONCLUSIVE');
+  const affected = ['worker', 'replay', 'teams'];
+  const commands = affected.map(name => 'bash tools/engine-performance/launch.sh --pr 123 --follow-up ' + name);
+  assert.deepEqual(followUpCommands(report), commands);
+  for (const name of affected) assert.equal(report.results[name].verdict, 'INCONCLUSIVE');
+  assert.ok(markdown(report).includes(commands.join('\n')));
+  const named = { ...report.plan, pr: undefined, base: 'a'.repeat(40), head: 'b'.repeat(40), deadlineCasesRequired: true };
+  assert.deepEqual(followUpCommands({ ...report, plan: named }), affected.map(name =>
+    `bash tools/engine-performance/launch.sh --base ${named.base} --candidate ${named.head} --follow-up ${name}` +
+    (name === 'worker' ? ' --deadlines' : '')));
+});
+
+test('short checks retain fingerprints, completion and repeated budget failures', async () => {
+  for (const edit of [
+    (name, sample) => { if (name === 'teams') sample.fingerprint = 'unreviewed'; },
+    (name, sample, label) => { if (name === 'teams' && label === 'candidate-3') throw Error('interrupted'); },
+  ]) assert.equal((await session({ short: true }, edit)).verdict, 'INCONCLUSIVE');
+  const failed = await session({ short: true }, (name, sample) => {
+    if (name === 'worker') sample.breaches = ['deadline'];
+  });
+  assert.equal(failed.verdict, 'FAIL');
+});
+
+test('follow-up uses ten fresh pairs for only the named workload and signals at nine hits', async () => {
+  for (const followUp of allWorkloads) {
+    const report = await session({ followUp });
+    assert.deepEqual(Object.keys(report.results), [followUp]);
+    assert.equal(report.verdict, 'PASS');
+    assert.equal(report.results[followUp].samples.length, 20);
+    assert.deepEqual(report.plan.controlOrder, []);
+    const scope = 'Follow-up covers ' + followUp + ' only and cannot clear other workloads.';
+    assert.ok(markdown(report).includes(scope));
+    assert.match(markdown(report), /Injected slowdowns were not run.*\s+The finding did not repeat/);
+    assert.ok((await preview(report.plan, async () => new Map())).comparison.includes(scope));
+  }
+  for (const hits of [8, 9]) {
+    const report = await session({ followUp: 'replay' }, (name, sample, label) => {
+      if (label.startsWith('base-') && Number(label.slice(5)) <= hits) sample.values.elapsed = 10;
+    });
+    assert.equal(report.verdict, hits === 9 ? 'INCONCLUSIVE' : 'PASS');
+  }
+  await assert.rejects(session({ followUp: 'full' }), /Unknown follow-up/);
+  await assert.rejects(session({ short: true, followUp: 'worker' }), /Choose one/);
 });
