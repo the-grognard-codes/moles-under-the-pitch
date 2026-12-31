@@ -28,8 +28,14 @@ team workload inconclusive without spending time on calibration.
 
 Each invocation starts a fresh JVM with synchronous JIT compilation (`-Xbatch`),
 runs 800 warmup iterations, then records
-240 timings per operation. The comparison uses each operation's nearest-rank
-median. In the slowdown controls the probe times each call, then busy-waits
+240 timings per operation in repeating scenario order (0, 1, 2, 3).
+The runner groups every fourth timing before sorting. For each scenario it
+averages the 30th and 31st of 60 sorted samples. The mean of those four
+medians in milliseconds is `teams.<operation>.meanOfScenarioMedians`.
+This gives Human and Orc catalogs equal weight even when their timings
+are far apart.
+
+In the slowdown controls the probe times each call, then busy-waits
 inside its timed window for another call duration. This targets a twofold
 slowdown even for microsecond operations. Scheduling can extend the wait.
 The controls use the same fixture schedule and assertions. The evidence

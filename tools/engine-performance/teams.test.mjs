@@ -22,13 +22,34 @@ const measurement = (slowdown = false) => ({
 
 const stdout = result => `JVM diagnostics\r\nTEAM_PROBE ${JSON.stringify(result)}\r\n`;
 
-test('reports the nearest-rank median in milliseconds and fingerprints only behavior', () => {
+test('reports the mean of four even-count scenario medians in milliseconds and fingerprints only behavior', () => {
   const base = readTeamMeasurement(stdout(measurement()));
   const perturbed = readTeamMeasurement(stdout(measurement(true)), true);
   assert.deepEqual(Object.keys(base.values), Object.keys(teamMetrics));
-  assert.ok(Object.values(base.values).every(value => value === 0.12));
-  assert.ok(Object.values(perturbed.values).every(value => value === 0.24));
+  assert.ok(Object.values(base.values).every(value => value === 0.1205));
+  assert.ok(Object.values(perturbed.values).every(value => value === 0.241));
   assert.equal(base.fingerprint, perturbed.fingerprint);
+});
+
+function catalogTiming(samples) {
+  const input = measurement();
+  input.nanos.catalog = samples;
+  return readTeamMeasurement(stdout(input)).values['teams.catalog.meanOfScenarioMedians'];
+}
+
+test('one fast-scenario outlier leaves the catalog stable while slower Orc calls raise it', () => {
+  const samples = Array.from({ length: 240 }, (_, i) => i % 2 ? 950000 : 12000);
+  assert.equal(catalogTiming(samples), 0.481);
+  samples[0] = 2000000;
+  assert.equal(catalogTiming(samples), 0.481);
+  assert.equal(catalogTiming(samples.map((n, i) => i % 2 ? n * 2 : n)), 0.956);
+});
+
+test('scenario order distinguishes identical sets of raw timings', () => {
+  // All 60 slow calls in one scenario, then 15 slow calls in each.
+  const samples = Array.from({ length: 240 }, (_, i) => i % 4 === 0 ? 900000 : 100000);
+  assert.equal(catalogTiming(samples), 0.3);
+  assert.equal(catalogTiming(samples.sort((a, b) => a - b)), 0.1);
 });
 
 test('team fingerprints ignore object field order at every depth without changing the evidence', () => {
@@ -65,6 +86,9 @@ test('rejects absent output, incomplete samples and a mismatched slowdown', () =
   const missing = measurement();
   missing.nanos.edit.pop();
   assert.throws(() => readTeamMeasurement(stdout(missing)), /Invalid samples for team edit/u);
+  const extra = measurement();
+  extra.nanos.edit.push(1);
+  assert.throws(() => readTeamMeasurement(stdout(extra)), /Invalid samples for team edit/u);
   const missingBehavior = measurement();
   delete missingBehavior.observations[2].preparationBytes;
   assert.throws(() => readTeamMeasurement(stdout(missingBehavior)), /Missing preparationBytes/u);

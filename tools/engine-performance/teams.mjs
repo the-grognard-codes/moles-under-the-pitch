@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 
 const fixtures = fileURLToPath(new URL('./fixtures/teams/', import.meta.url));
 const operations = ['list', 'load', 'edit', 'validate', 'catalog', 'prepare', 'join'];
-const sampleCount = 240;
-const metric = operation => `teams.${operation}.p50`;
+const scenarios = [0, 1, 2, 3];
+const sampleCount = scenarios.length * 60;
+const metric = operation => `teams.${operation}.meanOfScenarioMedians`;
 
 export const teamMetrics = Object.fromEntries(operations.map(operation =>
   [metric(operation), { unit: 'ms', count: sampleCount }]));
@@ -25,7 +26,7 @@ export function readTeamMeasurement(stdout, slowdown = false) {
   const result = JSON.parse(rows[0].slice(prefix.length));
   assert.equal(result.warmup, 800, 'Unexpected team probe warmup count');
   assert.equal(result.slowdown, slowdown, 'Unexpected team probe delay');
-  assert.deepEqual(result.observations.map(row => row.scenario), [0, 1, 2, 3], 'Missing team probe scenarios');
+  assert.deepEqual(result.observations.map(row => row.scenario), scenarios, 'Missing team probe scenarios');
   for (const row of result.observations) {
     for (const field of ['list', 'load', 'edit', 'savedBytes', 'validation', 'catalog', 'preparation',
       'preparationBytes', 'join', 'joinedBytes']) {
@@ -38,8 +39,13 @@ export function readTeamMeasurement(stdout, slowdown = false) {
     const samples = result.nanos[operation];
     assert.ok(Array.isArray(samples) && samples.length === sampleCount &&
       samples.every(value => Number.isSafeInteger(value) && value > 0), `Invalid samples for team ${operation}`);
-    const sorted = [...samples].sort((a, b) => a - b);
-    values[metric(operation)] = sorted[Math.ceil(samples.length / 2) - 1] / 1e6;
+    // The probe cycles through scenarios in order after 800 warmup iterations.
+    const medians = scenarios.map(scenario => {
+      const sorted = samples.filter((_, index) => index % scenarios.length === scenario).sort((a, b) => a - b);
+      const middle = sorted.length / 2;
+      return (sorted[middle - 1] + sorted[middle]) / 2;
+    });
+    values[metric(operation)] = medians.reduce((sum, value) => sum + value, 0) / medians.length / 1e6;
   }
   const fingerprint = createHash('sha256').update(JSON.stringify(result.observations, sortObjectFields)).digest('hex');
   return { values, fingerprint, result };

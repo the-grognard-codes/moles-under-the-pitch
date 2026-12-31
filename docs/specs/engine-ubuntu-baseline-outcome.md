@@ -120,6 +120,33 @@ including all 20 for the team catalog, which WSL2 missed.
 
 ### Team operations
 
+[#891](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/891)
+recalculates the same 30 runs from the saved samples. The pooled 120th
+sample sat at the boundary between Human and Orc catalogs. One unusually
+slow Human call could push it into the Orc group, while a sustained Orc
+slowdown could go unnoticed. Each operation now averages the four scenario
+medians, giving both catalogs equal weight.
+
+The [results](engine-ubuntu-baseline-results.json) record both sides of
+session 1 and the base of session 3 under `teamCalibration`. The same
+worst plus range rule applies, rounded up to 0.001 ms. Merging the #891
+change approves these limits.
+
+| Operation | Unit | Median | Worst | Limit | WSL2 limit |
+| --- | --- | ---: | ---: | ---: | ---: |
+| teams.list.meanOfScenarioMedians | ms | 0.160968 | 0.169548 | **0.181** | none |
+| teams.load.meanOfScenarioMedians | ms | 0.065342 | 0.068865 | **0.074** | none |
+| teams.edit.meanOfScenarioMedians | ms | 0.164291 | 0.171985 | **0.182** | none |
+| teams.validate.meanOfScenarioMedians | ms | 0.039367 | 0.042247 | **0.046** | none |
+| teams.catalog.meanOfScenarioMedians | ms | 0.485902 | 0.510534 | **0.551** | none |
+| teams.prepare.meanOfScenarioMedians | ms | 0.697149 | 0.731347 | **0.772** | none |
+| teams.join.meanOfScenarioMedians | ms | 1.571126 | 1.665085 | **1.772** | none |
+
+#### Original team limits (historical)
+
+The session tables below retain the original pooled timings. Compare them
+only with these superseded limits.
+
 | Operation | Unit | Median | Worst | Limit | WSL2 limit |
 | --- | --- | ---: | ---: | ---: | ---: |
 | teams.list.p50 | ms | 0.1609 | 0.1695 | **0.181** | none |

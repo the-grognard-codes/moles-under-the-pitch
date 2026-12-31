@@ -322,6 +322,109 @@
    "runs": 38,
    "warningOnly": false
   },
+  "teams.list.meanOfScenarioMedians": {
+   "workload": "teams",
+   "unit": "ms",
+   "direction": "maximum",
+   "median": 0.160968,
+   "worst": 0.169548,
+   "limit": 0.181,
+   "runs": 30,
+   "warningOnly": false
+  },
+  "teams.load.meanOfScenarioMedians": {
+   "workload": "teams",
+   "unit": "ms",
+   "direction": "maximum",
+   "median": 0.065342,
+   "worst": 0.068865,
+   "limit": 0.074,
+   "runs": 30,
+   "warningOnly": false
+  },
+  "teams.edit.meanOfScenarioMedians": {
+   "workload": "teams",
+   "unit": "ms",
+   "direction": "maximum",
+   "median": 0.164291,
+   "worst": 0.171985,
+   "limit": 0.182,
+   "runs": 30,
+   "warningOnly": false
+  },
+  "teams.validate.meanOfScenarioMedians": {
+   "workload": "teams",
+   "unit": "ms",
+   "direction": "maximum",
+   "median": 0.039367,
+   "worst": 0.042247,
+   "limit": 0.046,
+   "runs": 30,
+   "warningOnly": false
+  },
+  "teams.catalog.meanOfScenarioMedians": {
+   "workload": "teams",
+   "unit": "ms",
+   "direction": "maximum",
+   "median": 0.485902,
+   "worst": 0.510534,
+   "limit": 0.551,
+   "runs": 30,
+   "warningOnly": false
+  },
+  "teams.prepare.meanOfScenarioMedians": {
+   "workload": "teams",
+   "unit": "ms",
+   "direction": "maximum",
+   "median": 0.697149,
+   "worst": 0.731347,
+   "limit": 0.772,
+   "runs": 30,
+   "warningOnly": false
+  },
+  "teams.join.meanOfScenarioMedians": {
+   "workload": "teams",
+   "unit": "ms",
+   "direction": "maximum",
+   "median": 1.571126,
+   "worst": 1.665085,
+   "limit": 1.772,
+   "runs": 30,
+   "warningOnly": false
+  },
+  "1/1/1": {
+   "workload": "training",
+   "unit": "matches/min",
+   "direction": "minimum",
+   "median": 7.776554,
+   "worst": 7.616146,
+   "limit": 7.3,
+   "runs": 30,
+   "warningOnly": false
+  },
+  "1/2/50": {
+   "workload": "training",
+   "unit": "matches/min",
+   "direction": "minimum",
+   "median": 9.840906,
+   "worst": 9.586962,
+   "limit": 9.1,
+   "runs": 30,
+   "warningOnly": false
+  },
+  "2/1/50": {
+   "workload": "training",
+   "unit": "matches/min",
+   "direction": "minimum",
+   "median": 13.071212,
+   "worst": 12.723995,
+   "limit": 12.0,
+   "runs": 30,
+   "warningOnly": false
+  }
+ },
+ "teamRevision": "#891 replaces pooled p50 with the mean of four scenario medians because the pooled measure could miss an Orc slowdown or flag a single slow Human call. Original sessions retain their p50 measurements.",
+ "originalTeamLimits": {
   "teams.list.p50": {
    "workload": "teams",
    "unit": "ms",
@@ -391,36 +494,43 @@
    "limit": 1.794,
    "runs": 30,
    "warningOnly": false
+  }
+ },
+ "teamCalibration": {
+  "teams.list.meanOfScenarioMedians": {
+   "session1Base": [0.160266, 0.160366, 0.158825, 0.160219, 0.159598, 0.161049, 0.16142, 0.15885, 0.159169, 0.161284],
+   "session1Candidate": [0.159305, 0.161578, 0.159014, 0.159616, 0.158348, 0.159438, 0.160886, 0.158615, 0.161111, 0.160174],
+   "session3Base": [0.168625, 0.169548, 0.168868, 0.166904, 0.167394, 0.167469, 0.167194, 0.16843, 0.167372, 0.166715]
   },
-  "1/1/1": {
-   "workload": "training",
-   "unit": "matches/min",
-   "direction": "minimum",
-   "median": 7.776554,
-   "worst": 7.616146,
-   "limit": 7.3,
-   "runs": 30,
-   "warningOnly": false
+  "teams.load.meanOfScenarioMedians": {
+   "session1Base": [0.065221, 0.06523, 0.064553, 0.065172, 0.064839, 0.065007, 0.065655, 0.064522, 0.064763, 0.065698],
+   "session1Candidate": [0.064821, 0.065584, 0.064769, 0.065138, 0.064414, 0.064989, 0.065641, 0.064379, 0.065394, 0.065291],
+   "session3Base": [0.068595, 0.068865, 0.068836, 0.068057, 0.068203, 0.067789, 0.067748, 0.068277, 0.068049, 0.067733]
   },
-  "1/2/50": {
-   "workload": "training",
-   "unit": "matches/min",
-   "direction": "minimum",
-   "median": 9.840906,
-   "worst": 9.586962,
-   "limit": 9.1,
-   "runs": 30,
-   "warningOnly": false
+  "teams.edit.meanOfScenarioMedians": {
+   "session1Base": [0.164508, 0.163207, 0.163023, 0.163797, 0.163123, 0.164158, 0.164674, 0.162933, 0.163048, 0.164424],
+   "session1Candidate": [0.163168, 0.165493, 0.163394, 0.163685, 0.162265, 0.163679, 0.163672, 0.163345, 0.164524, 0.163387],
+   "session3Base": [0.171985, 0.171237, 0.171002, 0.17083, 0.169995, 0.170049, 0.169837, 0.17127, 0.16929, 0.168905]
   },
-  "2/1/50": {
-   "workload": "training",
-   "unit": "matches/min",
-   "direction": "minimum",
-   "median": 13.071212,
-   "worst": 12.723995,
-   "limit": 12.0,
-   "runs": 30,
-   "warningOnly": false
+  "teams.validate.meanOfScenarioMedians": {
+   "session1Base": [0.039298, 0.039339, 0.038787, 0.038971, 0.039042, 0.039369, 0.039365, 0.038987, 0.040984, 0.039464],
+   "session1Candidate": [0.038856, 0.040219, 0.038893, 0.03921, 0.038633, 0.03872, 0.039654, 0.038812, 0.039199, 0.039091],
+   "session3Base": [0.04204, 0.042247, 0.041859, 0.041582, 0.04171, 0.041507, 0.041389, 0.041745, 0.041597, 0.041448]
+  },
+  "teams.catalog.meanOfScenarioMedians": {
+   "session1Base": [0.48061, 0.487607, 0.497057, 0.485916, 0.497389, 0.49295, 0.485889, 0.482681, 0.486146, 0.496455],
+   "session1Candidate": [0.487622, 0.483552, 0.510534, 0.477769, 0.479342, 0.492127, 0.477043, 0.471764, 0.500538, 0.470885],
+   "session3Base": [0.487413, 0.485971, 0.479785, 0.479079, 0.47806, 0.483938, 0.490306, 0.492099, 0.475706, 0.479585]
+  },
+  "teams.prepare.meanOfScenarioMedians": {
+   "session1Base": [0.697867, 0.69621, 0.693541, 0.697991, 0.693862, 0.693182, 0.700746, 0.693795, 0.693416, 0.695435],
+   "session1Candidate": [0.696431, 0.698231, 0.694066, 0.695082, 0.690726, 0.694181, 0.692434, 0.698494, 0.696281, 0.693371],
+   "session3Base": [0.731307, 0.731339, 0.731347, 0.724437, 0.724147, 0.723824, 0.723728, 0.729538, 0.719983, 0.723987]
+  },
+  "teams.join.meanOfScenarioMedians": {
+   "session1Base": [1.567702, 1.561176, 1.565618, 1.573143, 1.559013, 1.56314, 1.581997, 1.558593, 1.5672, 1.572425],
+   "session1Candidate": [1.570779, 1.569557, 1.568518, 1.568999, 1.562556, 1.571473, 1.563118, 1.5775, 1.569927, 1.564675],
+   "session3Base": [1.662229, 1.665085, 1.652931, 1.649649, 1.643935, 1.643513, 1.649078, 1.663874, 1.633837, 1.649068]
   }
  },
  "sessions": [
