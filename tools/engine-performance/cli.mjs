@@ -8,7 +8,7 @@ import { codes, compareWorkload } from './compare.mjs';
 import { delayedCapture, targets } from './delay.mjs';
 import { recordedPlan } from './plan.mjs';
 import { captureReplay, captureTraining, replayMetrics, trainingMetrics } from './engine.mjs';
-import { checkHarnesses, readHarness } from './harness.mjs';
+import { checkHarnesses, checkedStockSample, readHarness } from './harness.mjs';
 import { commandRunner, inspectHost, prepare, validateHost } from './host.mjs';
 import { comparisonDescription, followUpCommands, saveReport } from './report.mjs';
 import { checkRevision, checkout, fetchRevisions, remeasurements, resolveNamed, resolvePlan, scopeComparison } from './revisions.mjs';
@@ -40,7 +40,8 @@ async function measure(root, plan, checkouts, name, harness, check) {
     if (sample.evidence) sample.evidence = join(name, label, 'stock');
     if (side === 'base' && sample.hasDeadlines) deadlines = true;
     await checkRevision(cwd, plan[side], run);
-    return { ...sample, loadAverage };
+    const checked = name === 'storage' || name === 'restore' ? checkedStockSample(harness, side, sample) : sample;
+    return { ...checked, loadAverage };
   };
   return compareWorkload(name, metrics, collect, plan.settings, plan.followUp);
 }
@@ -131,7 +132,7 @@ export async function preview(plan, read = readHarness) {
   }
   return { ...plan, comparison: comparisonDescription(plan, true), baseline: 'Native Ubuntu #878', gaps,
     harnesses: Object.fromEntries(Object.entries(report.harnesses ?? {}).map(([name, h]) =>
-      [name, { changed: h.changed, reference: h.reference, trustedReplay: !!h.trusted }])) };
+      [name, { changed: h.changed, reference: h.reference, startupTransition: h.startupTransition, trustedReplay: !!h.trusted }])) };
 }
 
 async function main(args) {

@@ -73,6 +73,10 @@ export function markdown({ plan, host, results, verdict, started, error, harness
     const reference = harnesses?.[name]?.reference;
     const harness = stockFingerprints.find(entry => entry.revision === reference);
     if (harness) lines.push('Reviewed harness ' + harness.label + ' (`' + reference + '`).', '');
+    if (harnesses?.[name]?.startupTransition) {
+      lines.push('Each revision used its own pinned server setup across the #828 startup change.', '',
+        ...harnesses[name].changed.map(path => '- `' + path + '`'), '');
+    }
     if (name === 'worker' && harnesses?.worker?.changed.length) {
       lines.push('**Review changed worker assertions before relying on these results.**', '',
         ...harnesses.worker.changed.map(path => '- `' + path + '`'), '');

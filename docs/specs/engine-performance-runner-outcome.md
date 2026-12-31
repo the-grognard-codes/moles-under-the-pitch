@@ -184,15 +184,24 @@ diagnostic cannot clear a broader change.
   synthetic fixtures, selected toolchains and trial mounts. The trusted
   parent manages Git and Compose. Network access remains for downloads
   and loopback tests. Disposable build directories are removed at the end.
-- Storage and restore must each match the same reviewed fingerprint on
-  both sides. The controller may use either reviewed set. Their scripts
-  and analyzers agree. The measured checkout supplies its own Java envelope
-  and seed fixture. Stage 0 used the nested fixture and #877 extracted
-  MatchTurnFixture. Missing, mixed or unreviewed inputs block that workload.
-  Replay can replace a changed launcher, driver and probe with the trusted
-  sources on both sides when those match one complete side and all other
-  inputs agree. This covers the #863 driver change. Review changed worker
-  tests and check the candidate retains deadline cases present on the base.
+- Storage and restore require reviewed fingerprints for both measured
+  revisions and the controller. Stage 0's nested fixture can only be
+  measured against itself. The #877 and #828 sets can also be compared
+  with each other. They differ only in how the mock server starts after
+  `MatchTurnFixture` builds the same seed documents. Each sample retains
+  its own `sourceFingerprint`, checked against its revision before using
+  the base workload identity for comparison. This includes delay controls.
+- For [#828](engine-registration-outcome.md), the runner pins both versions
+  of the affected replay and training fixtures and the new `StartupFixture`.
+  All other harness files must agree across that change. The preview flags
+  `startupTransition` and the report lists the changed paths. Each build
+  runs its own server setup. Replay outcomes and training decisions still
+  have to match the native baseline.
+- For a separate replay driver change such as #863, the controller can
+  supply the same launcher, driver and probe to both builds. The trusted
+  sources must match one complete side apart from the pinned #828 setup.
+  Review changed worker tests and check the candidate retains deadline
+  cases present on the base.
 
 ## Reading the result
 

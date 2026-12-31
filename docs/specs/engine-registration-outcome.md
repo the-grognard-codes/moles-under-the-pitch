@@ -79,12 +79,41 @@ result fixture supplies the registered server services and catalog identity.
 The focused regressions and all three candidate shard reruns passed with
 the production checks in place.
 
+### Performance fixture compatibility
+
+At `b8271b058` two runner tests rejected the new storage and restore
+fingerprints. Both passed on `0b16e82ac`. A comparison of those Git blobs
+also rejected replay and training. The mock servers in `MatchTurnFixture`
+and `BogrukEngineFixture` now install the production services through
+`StartupFixture`. The transcript in `CompactSessionFixture` uses the
+registered splash provider. The seeds, rosters, inputs and timer boundaries
+are unchanged. Replay still times the setup work in activation.
+
+The [runner](engine-performance-runner-outcome.md#controls-and-evidence)
+recognizes those exact changes. Local planning found no harness gaps for
+the short and full plans, all six follow-ups or the three historical #878
+comparisons. The regression test exercises both directions, incomplete
+transitions, changed helpers, unrelated edits and a sample from the wrong
+side. With the two sets of source fingerprints, recorded #878 storage
+and restore samples passed, their delay controls signalled and simulated
+repeated candidate budget breaches failed. These checks provide no new
+desktop timings.
+
+`mutp-ci local-review-tools` passed, including all 52 runner tests.
+The job skipped the Windows-only Docker Desktop mount test on Linux.
+All 75 tests in the [native runner verification](engine-performance-runner-outcome.md#native-runner-verification)
+passed.
+
 ## Desktop evidence required before merge
 
-**Pending on the reference desktop.** Run the
+**Pending on the reference desktop.** Use a clean, independently reviewed
+controller containing the #828 fixture checks. The controller at
+`0b16e82ac` cannot compare these fixtures. Run the
 [short comparison](engine-performance-runner-outcome.md#choose-a-comparison)
-for worker, replay, storage, cold restore, teams and training. Compare the
-candidate with its clean merge base under matched conditions and both with
+for worker, replay, storage, cold restore, teams and training. The runner
+change also requires a [full comparison with injected slowdowns](engine-performance-runner-outcome.md#record-the-full-plan-first)
+under [ADR 0015](../adr/0015-engine-separation.md#baselines-and-run-conditions).
+Compare the candidate with its clean merge base under matched conditions and both with
 the [native Ubuntu baseline](engine-ubuntu-baseline-outcome.md). Check
 the ADR 0006 and ADR 0014 absolute limits separately in each half and keep
 ordinary and keyframe work separate. Repeat signals with fresh controls.
