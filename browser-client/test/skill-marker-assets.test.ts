@@ -6,7 +6,7 @@ import { skillMarkerCatalog } from '../src/generated-skill-markers.ts';
 
 test('delivery contains both approved packs for exactly the 108 core BB2025 identities', () => {
   const root = new URL('../../', import.meta.url);
-  const source = readFileSync(new URL('ffb-server/src/main/java/com/fumbbl/ffb/server/team/bb2025/SkillDefinitions.java', root), 'utf8');
+  const source = readFileSync(new URL('ffb-teams-bb2025/src/main/java/com/fumbbl/ffb/server/team/bb2025/SkillDefinitions.java', root), 'utf8');
   const nativeIds = [...source.matchAll(/add\(data, "([a-z-]+)",/g)].map(match => match[1]).sort();
   assert.equal(nativeIds.length, 108);
   assert.deepEqual(skillMarkerCatalog.map(marker => marker.id).sort(), nativeIds);

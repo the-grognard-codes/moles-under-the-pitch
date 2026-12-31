@@ -9,6 +9,14 @@
 !ffb-match-worker/pom.xml
 !ffb-match-worker/src/
 !ffb-match-worker/src/**
+!ffb-teams/
+!ffb-teams/pom.xml
+!ffb-teams/src/
+!ffb-teams/src/**
+!ffb-teams-bb2025/
+!ffb-teams-bb2025/pom.xml
+!ffb-teams-bb2025/src/
+!ffb-teams-bb2025/src/**
 !ffb-server/
 !ffb-server/pom.xml
 !ffb-server/server.ini

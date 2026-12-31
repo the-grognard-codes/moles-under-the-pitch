@@ -10,6 +10,7 @@ import com.fumbbl.ffb.server.match.MatchRulesResolver.Definition;
 import com.fumbbl.ffb.server.match.MatchRulesResolver.FrozenSelection;
 import com.fumbbl.ffb.server.team.TeamCatalogs;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
+import com.fumbbl.ffb.server.team.bb2025.TeamDraftJson;
 
 import java.util.HashMap;
 import java.util.List;
@@ -45,7 +46,7 @@ final class StartupRegistry {
     void sessions(RulesSelection key, RulesSession.Factory factory) { add(sessions, key, factory); }
     void presenters(RulesSelection key, MatchPresentation.Providers providers) { add(presenters, key, providers); }
     void catalog(TeamCatalogs.Key key, RosterCatalog catalog) {
-        if (!RosterCatalog.RULESET.equals(key.ruleset()) || !RosterCatalog.VERSION.equals(key.version()))
+        if (!key.equals(catalog.key()))
             throw new IllegalArgumentException("Wrong catalog identity " + key);
         add(catalogs, key, catalog);
     }
@@ -90,7 +91,7 @@ final class StartupRegistry {
         }
         var resolver = new MatchRulesResolver(new RulesLookup(Map.copyOf(resolved), Map.copyOf(sessions)));
         var presentation = new MatchPresentation(Map.copyOf(presenters)::get);
-        var teams = new TeamCatalogs<>(Map.copyOf(catalogs)::get, current);
+        var teams = new TeamCatalogs<>(Map.copyOf(catalogs)::get, current, new TeamDraftJson());
         var manager = sessions.get(standard).open(standard, definitions.get(standard).settings()).factories();
         var application = manager.applicationFactories();
         application.values().forEach(factory -> factory.initialize(null));

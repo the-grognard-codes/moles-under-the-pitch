@@ -68,7 +68,7 @@ class V2PreparationServiceTest {
 		when(stored.executeUpdate()).thenReturn(1);
 		RosterCatalog catalog = new RosterCatalog();
 		String account = "00000000-0000-0000-0000-000000000001";
-		SavedTeamService teams = teamService(catalog, account);
+		SavedTeamService<TeamDraft> teams = teamService(catalog, account);
 		String teamId = teams.list(account).get(0).teamId;
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.systemUTC());
 		JsonObject request = new JsonObject().add("version", 2).add("type", "preparedMatch")
@@ -101,7 +101,7 @@ class V2PreparationServiceTest {
 		when(connection.prepareStatement(startsWith("INSERT INTO ffb_prepared_matches"))).thenReturn(stored);
 		when(stored.executeUpdate()).thenReturn(1);
 		String account = "00000000-0000-0000-0000-000000000001";
-		SavedTeamService teams = teamService(catalog, account);
+		SavedTeamService<TeamDraft> teams = teamService(catalog, account);
 		String teamId = teams.list(account).get(0).teamId;
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.systemUTC());
 		JsonObject request = new JsonObject().add("version", 2).add("type", "preparedMatch")
@@ -139,7 +139,7 @@ class V2PreparationServiceTest {
 	void computerCanCloneDifferentOwnedRoster() throws Exception {
 		Connection connection = connection(false); RosterCatalog catalog = new RosterCatalog();
 		String account = "00000000-0000-0000-0000-000000000001";
-		SavedTeamService teams = new SavedTeamService(new MemoryTeams(), catalog);
+		SavedTeamService<TeamDraft> teams = new SavedTeamService<>(new MemoryTeams(), catalog);
 		String humanTeamId = teams.create(account, "human-seed", namedDraft(catalog)).document.teamId;
 		String orcTeamId = teams.create(account, "orc-seed", namedOrcDraft(catalog)).document.teamId;
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.systemUTC());
@@ -165,7 +165,7 @@ class V2PreparationServiceTest {
 			.getBytes(StandardCharsets.UTF_8)).toString();
 		String cloneId = new ComputerOpponentService(null).cloneTeamId(matchId);
 		MemoryTeams repository = new MemoryTeams();
-		SavedTeamService teams = new SavedTeamService(repository, catalog);
+		SavedTeamService<TeamDraft> teams = new SavedTeamService<>(repository, catalog);
 		String seed = teams.create(account, "seed", namedDraft(catalog)).document.teamId;
 		SavedTeamRepository.Record source = repository.find(account, seed);
 		JsonObject imported = JsonObject.readFrom(source.json).set("teamId", cloneId);
@@ -265,7 +265,7 @@ class V2PreparationServiceTest {
 	@Test
 	void createsDocumentMembershipInviteAndRetryMetadataInOneTransaction() throws Exception {
 		Connection connection = connection(false); RosterCatalog catalog = new RosterCatalog(); String account = "00000000-0000-0000-0000-000000000001";
-		SavedTeamService teams = teamService(catalog, account);
+		SavedTeamService<TeamDraft> teams = teamService(catalog, account);
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.fixed(Instant.ofEpochMilli(1000), ZoneOffset.UTC));
 		String teamId = teams.list(account).get(0).teamId;
 		JsonObject response = exchange.send(service, account, create("create_1", teamId));
@@ -282,8 +282,8 @@ class V2PreparationServiceTest {
 	void accountOwnedOrcTeamFreezesWithItsRosterAndTrollParameter() throws Exception {
 		Connection connection = connection(false); RosterCatalog catalog = new RosterCatalog();
 		String account = "00000000-0000-0000-0000-000000000001";
-		SavedTeamService teams = new SavedTeamService(new MemoryTeams(), catalog);
-		SavedTeamService.Loaded saved = teams.create(account, "orc-seed", namedOrcDraft(catalog));
+		SavedTeamService<TeamDraft> teams = new SavedTeamService<>(new MemoryTeams(), catalog);
+		SavedTeamService.Loaded<TeamDraft> saved = teams.create(account, "orc-seed", namedOrcDraft(catalog));
 		assertEquals("CURRENT", teams.load(account, saved.document.teamId).versionStatus);
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.fixed(Instant.ofEpochMilli(1000), ZoneOffset.UTC));
 		JsonObject response = exchange.send(service, account, create("orc-create", saved.document.teamId));
@@ -297,7 +297,7 @@ class V2PreparationServiceTest {
 	@Test
 	void rollsBackAllCreateWritesWhenAnInviteWriteFails() throws Exception {
 		Connection connection = connection(true); RosterCatalog catalog = new RosterCatalog(); String account = "00000000-0000-0000-0000-000000000001";
-		SavedTeamService teams = teamService(catalog, account);
+		SavedTeamService<TeamDraft> teams = teamService(catalog, account);
 		V2PreparationService service = new V2PreparationService(() -> connection, teams, catalog, Clock.fixed(Instant.ofEpochMilli(1000), ZoneOffset.UTC));
 		JsonObject response = exchange.send(service, account, create("create_2", teams.list(account).get(0).teamId));
 		assertEquals("MATCH_OUTCOME_UNKNOWN", response.getString("code", null));
@@ -334,7 +334,7 @@ class V2PreparationServiceTest {
 		rows.insert(current);
 		rows.insert(legacy);
 		var catalog = new RosterCatalog();
-		var teams = new SavedTeamService(rows, catalog);
+		var teams = new SavedTeamService<>(rows, catalog);
 		Connection db = connection(false);
 		var service = new V2PreparationService(() -> db, teams, catalog, Clock.systemUTC());
 		var request = create("select", current.teamId).set("expectedDocumentVersion", 7);
@@ -353,7 +353,7 @@ class V2PreparationServiceTest {
 		var rows = new SavedTeamCompatibilityTest.Rows();
 		rows.insert(original);
 		var catalog = new RosterCatalog();
-		var teams = new SavedTeamService(rows, catalog);
+		var teams = new SavedTeamService<>(rows, catalog);
 		Connection db = connection(false);
 		PreparedStatement stored = mock(PreparedStatement.class);
 		when(db.prepareStatement(startsWith("INSERT INTO ffb_prepared_matches"))).thenReturn(stored);
@@ -413,8 +413,8 @@ class V2PreparationServiceTest {
 		return connection;
 	}
 
-	private SavedTeamService teamService(RosterCatalog catalog, String account) throws SQLException {
-		MemoryTeams repository = new MemoryTeams(); SavedTeamService service = new SavedTeamService(repository, catalog);
+	private SavedTeamService<TeamDraft> teamService(RosterCatalog catalog, String account) throws SQLException {
+		MemoryTeams repository = new MemoryTeams(); SavedTeamService<TeamDraft> service = new SavedTeamService<>(repository, catalog);
 		service.create(account, "seed", namedDraft(catalog)); return service;
 	}
 

@@ -83,6 +83,8 @@
                                 <includes>
                                     <include>com.fumbbl.ffb:ffb-common</include>
                                     <include>com.fumbbl.ffb:ffb-match-worker</include>
+                                    <include>com.fumbbl.ffb:ffb-teams</include>
+                                    <include>com.fumbbl.ffb:ffb-teams-bb2025</include>
                                 </includes>
                             </artifactSet>
                             <finalName>FantasyFootballServer</finalName>
@@ -123,6 +125,16 @@
         <dependency>
             <groupId>com.fumbbl.ffb</groupId>
             <artifactId>ffb-match-worker</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fumbbl.ffb</groupId>
+            <artifactId>ffb-teams</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fumbbl.ffb</groupId>
+            <artifactId>ffb-teams-bb2025</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

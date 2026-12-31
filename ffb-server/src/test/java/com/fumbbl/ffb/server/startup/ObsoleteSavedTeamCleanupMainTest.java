@@ -1,4 +1,7 @@
-package com.fumbbl.ffb.server.team;
+package com.fumbbl.ffb.server.startup;
+
+import com.fumbbl.ffb.server.team.ObsoleteSavedTeamCleanup;
+import com.fumbbl.ffb.server.team.bb2025.TeamDraftJson;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -21,7 +24,7 @@ class ObsoleteSavedTeamCleanupMainTest {
 		when(store.databaseName()).thenReturn("ffb_local");
 		when(store.scan()).thenThrow(new SQLException("private connection detail"));
 		ByteArrayOutputStream output = new ByteArrayOutputStream(), errors = new ByteArrayOutputStream();
-		int status = ObsoleteSavedTeamCleanupMain.reportCommitted(new ObsoleteSavedTeamCleanup(), store, "local", URL,
+		int status = ObsoleteSavedTeamCleanupMain.reportCommitted(new ObsoleteSavedTeamCleanup(new TeamDraftJson()), store, "local", URL,
 			new ObsoleteSavedTeamCleanup.Result(2, 1), new PrintStream(output, true, "UTF-8"),
 			new PrintStream(errors, true, "UTF-8"));
 		assertEquals(3, status);
@@ -37,7 +40,7 @@ class ObsoleteSavedTeamCleanupMainTest {
 		when(store.databaseName()).thenReturn("ffb_local");
 		when(store.scan()).thenReturn(Collections.emptyList());
 		ByteArrayOutputStream output = new ByteArrayOutputStream(), errors = new ByteArrayOutputStream();
-		int status = ObsoleteSavedTeamCleanupMain.reportCommitted(new ObsoleteSavedTeamCleanup(), store, "local", URL,
+		int status = ObsoleteSavedTeamCleanupMain.reportCommitted(new ObsoleteSavedTeamCleanup(new TeamDraftJson()), store, "local", URL,
 			new ObsoleteSavedTeamCleanup.Result(1, 0), new PrintStream(output, true, "UTF-8"),
 			new PrintStream(errors, true, "UTF-8"));
 		assertEquals(0, status);

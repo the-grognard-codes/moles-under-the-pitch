@@ -19,6 +19,7 @@ import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
 import com.fumbbl.ffb.server.match.bb2025.SkillMarkerProjection;
 import com.fumbbl.ffb.server.team.TeamCatalogs;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
+import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -38,7 +39,7 @@ public final class EngineStartup {
 
     public record Services(FactoryManager factories, Map<Factory, INamedObjectFactory<?>> application,
                            MatchRulesResolver resolver, MatchPresentation presentation,
-                           TeamCatalogs<RosterCatalog> catalogs) { }
+                           TeamCatalogs<TeamDraft, RosterCatalog> catalogs) { }
 
     public Services production(FantasyFootballServer server) {
         return seal(server, inventory.entries(), List.of(definition));

@@ -43,7 +43,7 @@
       "com.fumbbl.ffb.server.match.SetupSessionPlacementTest",
       "com.fumbbl.ffb.server.match.SpecialTurnActionsTest",
       "com.fumbbl.ffb.server.step.bb2025.mutliblock.StepApothecaryMultipleTest",
-      "com.fumbbl.ffb.server.team.ObsoleteSavedTeamCleanupMainTest",
+      "com.fumbbl.ffb.server.startup.ObsoleteSavedTeamCleanupMainTest",
       "com.fumbbl.ffb.server.team.bb2025.SkillDefinitionsTest",
       "com.fumbbl.ffb.server.util.ReRollApiEquivalenceTest",
       "com.fumbbl.ffb.test.ApothecaryStunRecoveryTest",

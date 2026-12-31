@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The team builder and saved teams now check the ruleset and catalog version on each draft. Owners can still view teams whose catalog is unavailable, without having their roster repriced under newer rules.
+
 - The server now checks BB2025 rules, team catalogs and match presenters before accepting games. A missing or conflicting registration stops startup and identifies the problem.
 
 - The [desktop performance runner](docs/specs/engine-performance-runner-outcome.md#controls-and-evidence) can compare matches across the BB2025 startup change and lists the affected test fixtures in its report.

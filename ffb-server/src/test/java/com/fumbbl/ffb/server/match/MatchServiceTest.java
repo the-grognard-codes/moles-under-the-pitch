@@ -4,6 +4,7 @@ import com.fumbbl.ffb.server.team.SavedTeamDocument;
 import com.fumbbl.ffb.server.team.SavedTeamJson;
 import com.fumbbl.ffb.server.team.SavedTeamRepository;
 import com.fumbbl.ffb.server.team.SavedTeamService;
+import com.fumbbl.ffb.server.team.bb2025.CatalogFixture;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 
@@ -35,7 +36,7 @@ class MatchServiceTest {
 	private RosterCatalog catalog;
 	private Teams sources;
 	private Matches matches;
-	private SavedTeamService teams;
+	private SavedTeamService<TeamDraft> teams;
 	private MatchService service;
 	private final MatchJson json = new MatchJson();
 	private final MatchServiceFixture fixture = new MatchServiceFixture();
@@ -44,7 +45,7 @@ class MatchServiceTest {
 	@BeforeEach
 	void setup() throws Exception {
 		catalog = new RosterCatalog(); sources = new Teams(); matches = new Matches();
-		teams = new SavedTeamService(sources, catalog); service = new MatchService(matches, teams, catalog);
+		teams = new SavedTeamService<>(sources, catalog); service = new MatchService(matches, teams, catalog);
 		homeTeam = teams.create("home", draft(0)).document.teamId; awayTeam = teams.create("away", draft(0)).document.teamId;
 	}
 
@@ -90,8 +91,8 @@ class MatchServiceTest {
 		String id = matchId(accepted("home", create(homeTeam, "away")));
 		accepted("away", join(id, awayTeam)); String before = matches.rows.get(id).json;
 		teams.update("home", homeTeam, 1, draft(2));
-		SavedTeamDocument imported = teams.load("away", awayTeam).document;
-		teams.importDocument("away", new SavedTeamJson(catalog).encode(imported).toString());
+		SavedTeamDocument<TeamDraft> imported = teams.load("away", awayTeam).document;
+		teams.importDocument("away", new SavedTeamJson<>(catalog).encode(imported).toString());
 		assertEquals(before, matches.rows.get(id).json);
 		assertEquals(1, accepted("home", load(id)).get("document").asObject().get("home").asObject().getInt("sourceDocumentVersion", 0));
 	}
@@ -336,7 +337,8 @@ class MatchServiceTest {
 		teams.update("away", awayTeam, 1, draft(1));
 		assertEquals("STALE_TEAM_REVISION", invoke("away", join(id, awayTeam)).getString("code", null));
 		assertEquals("STALE_REVISION", invoke("away", join(id, awayTeam).set("expectedRevision", 2)).getString("code", null));
-		service = new MatchService(matches, new SavedTeamService(sources, catalog, "retired"), catalog);
+		var fixture = new CatalogFixture();
+		service = new MatchService(matches, new SavedTeamService<>(sources, fixture.selecting(fixture.revised)), fixture.revised);
 		assertEquals("MIGRATION_REQUIRED", invoke("away", join(id, awayTeam).set("expectedDocumentVersion", 2)).getString("code", null));
 		assertEquals(original, matches.rows.get(id).json);
 	}

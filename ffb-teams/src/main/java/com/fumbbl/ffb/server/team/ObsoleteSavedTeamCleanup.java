@@ -1,7 +1,5 @@
 package com.fumbbl.ffb.server.team;
 
-import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
-
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
@@ -102,7 +100,11 @@ public final class ObsoleteSavedTeamCleanup {
 		public Result(int deleted, int alreadyAbsent) { this.deleted = deleted; this.alreadyAbsent = alreadyAbsent; }
 	}
 
-	private final SavedTeamJson json = new SavedTeamJson(new RosterCatalog());
+	private final SavedTeamJson<?> json;
+
+	public ObsoleteSavedTeamCleanup(TeamData.Codec<?> drafts) {
+		json = new SavedTeamJson<>(drafts);
+	}
 
 	public Plan inventory(Store store, String environment, String endpoint) throws SQLException {
 		if (!safeLabel(environment) || endpoint == null || !endpoint.startsWith("jdbc:mariadb:")) throw new IllegalArgumentException("ENVIRONMENT");
@@ -132,10 +134,10 @@ public final class ObsoleteSavedTeamCleanup {
 		try {
 			JsonObject envelope = JsonObject.readFrom(row.record.json);
 			if (envelope.getInt("formatVersion", -1) != row.table.format) return false;
-			SavedTeamDocument document = json.decode(row.record.json);
-			return document.draft.draftVersion == 1 && document.teamId.equals(row.record.teamId)
+			SavedTeamDocument<?> document = json.decode(row.record.json);
+			return document.draft.draftVersion() == 1 && document.teamId.equals(row.record.teamId)
 				&& document.owner.equals(row.record.owner) && document.documentVersion == row.record.documentVersion
-				&& document.draft.catalogVersion.equals(row.record.catalogVersion)
+				&& document.draft.catalogKey().version().equals(row.record.catalogVersion)
 				&& safeOwner(row.table, row.record.owner);
 		} catch (RuntimeException malformed) { return false; }
 	}

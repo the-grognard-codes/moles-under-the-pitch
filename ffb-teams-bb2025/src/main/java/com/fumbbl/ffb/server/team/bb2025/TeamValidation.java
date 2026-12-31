@@ -1,8 +1,9 @@
 package com.fumbbl.ffb.server.team.bb2025;
 
+import com.fumbbl.ffb.server.team.TeamValidator;
+
 import java.text.Normalizer;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -10,11 +11,11 @@ import java.util.Map;
 import java.util.Set;
 
 /** Pure evaluation. Neither accepted nor rejected evaluations mutate/save a draft or match. */
-public final class TeamValidation {
+public final class TeamValidation implements TeamValidator<TeamDraft> {
 	private final RosterCatalog catalog;
 	public TeamValidation(RosterCatalog catalog) { this.catalog = catalog; }
 
-	public Evaluation evaluateForSave(TeamDraft draft) {
+	@Override public Evaluation evaluateForSave(TeamDraft draft) {
 		Evaluation result = evaluate(draft);
 		if (draft.formations == null) return result;
 		List<Message> messages = new ArrayList<>(result.messages);
@@ -24,22 +25,22 @@ public final class TeamValidation {
 					formation.name() + " needs at least three players on the central line of scrimmage. Wide-zone players do not count.");
 			}
 		}
-		return new Evaluation(result.total, result.skillPoints, messages);
+		return new Evaluation(result.total, result.budget, result.skillPoints, messages);
 	}
 
-	public Evaluation evaluate(TeamDraft draft) {
+	@Override public Evaluation evaluate(TeamDraft draft) {
 		List<Message> messages = new ArrayList<>();
 		if (draft.draftVersion != 1 && draft.draftVersion != TeamDraft.FORMAT_VERSION) add(messages, "DRAFT_VERSION", "draftVersion", "Unsupported draft version.");
 		if (draft.draftVersion == TeamDraft.FORMAT_VERSION && !validName(draft.teamName, 50)) add(messages, "TEAM_NAME", "teamName", "Team name must be 1 to 50 plain-text characters.");
-		if (!RosterCatalog.VERSION.equals(draft.catalogVersion)) add(messages, "CATALOG_VERSION", "catalogVersion", "Unsupported catalog version.");
-		if (!RosterCatalog.RULESET.equals(draft.ruleset)) add(messages, "RULESET", "ruleset", "Only BB2025 is supported.");
+		if (!catalog.key().version().equals(draft.catalogVersion)) add(messages, "CATALOG_VERSION", "catalogVersion", "Unsupported catalog version.");
+		if (!catalog.key().ruleset().equals(draft.ruleset)) add(messages, "RULESET", "ruleset", "Only BB2025 is supported.");
 		if (!RosterCatalog.supports(draft.rosterId)) add(messages, "ROSTER", "rosterId", "Unsupported roster.");
 		if (!RosterCatalog.PRESET.equals(draft.presetId)) add(messages, "PRESET", "presetId", "Unsupported preset.");
-		if (!messages.isEmpty()) return new Evaluation(null, 0, messages);
+		if (!messages.isEmpty()) return new Evaluation(null, RosterCatalog.BUDGET, 0, messages);
 		RosterCatalog roster = catalog.forRoster(draft.rosterId);
 		if (draft.players.size() > 16) {
 			add(messages, "PLAYER_COUNT", "players", "A draft must contain 11 to 16 players.");
-			return new Evaluation(null, 0, messages);
+			return new Evaluation(null, RosterCatalog.BUDGET, 0, messages);
 		}
 		if (draft.players.size() < 11) add(messages, "PLAYER_COUNT", "players", "A draft must contain 11 to 16 players.");
 		Set<String> ids = new HashSet<>();
@@ -110,7 +111,7 @@ public final class TeamValidation {
 			} else total += quantity * entry.getValue().cost;
 		}
 		if (priced && total > RosterCatalog.BUDGET) add(messages, "OVER_BUDGET", "resources", "Total exceeds the preset budget.");
-		return new Evaluation(priced ? total : null, points, messages);
+		return new Evaluation(priced ? total : null, RosterCatalog.BUDGET, points, messages);
 	}
 
 	private void add(List<Message> messages, String code, String path, String text) { messages.add(new Message(code, path, text)); }
@@ -137,21 +138,5 @@ public final class TeamValidation {
 			i += Character.charCount(point);
 		}
 		return true;
-	}
-
-	public static final class Message {
-		public final String code, path, text;
-		private Message(String code, String path, String text) { this.code = code; this.path = path; this.text = text; }
-	}
-
-	public static final class Evaluation {
-		public final Integer total;
-		public final int skillPoints;
-		public final List<Message> messages;
-		private Evaluation(Integer total, int skillPoints, List<Message> messages) {
-			this.total = total; this.skillPoints = skillPoints;
-			this.messages = Collections.unmodifiableList(new ArrayList<>(messages));
-		}
-		public boolean isValid() { return messages.isEmpty(); }
 	}
 }

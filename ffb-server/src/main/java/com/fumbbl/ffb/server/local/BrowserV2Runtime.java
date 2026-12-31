@@ -44,7 +44,7 @@ public final class BrowserV2Runtime {
 		Clock clock = Clock.systemUTC();
 		var catalogs = server.teamCatalogs();
 		RosterCatalog catalog = catalogs.current();
-		SavedTeamService teams = new SavedTeamService(new JdbcSavedTeamRepository(connections::open, true), catalogs);
+		var teams = new SavedTeamService<>(new JdbcSavedTeamRepository(connections::open, true), catalogs);
 		MatchMemoryBudget memoryBudget = new MatchMemoryBudget();
 		MatchService matches = new MatchService(new JdbcMatchRepository(connections::open), teams, catalog);
 		SetupApplication setup = SetupApplication.forLiveMatches(server, matches, connections, clock, memoryBudget, server.getMatchSafety());
@@ -65,7 +65,7 @@ public final class BrowserV2Runtime {
 		ComputerOpponentService computers = new ComputerOpponentService(computerTokenHash);
 		BrowserV2Adapter adapter = new BrowserV2Adapter(verifier, access,
 			setup, matches, new V2PreparationService(connections::open, teams, catalog, clock, computers),
-			new BrowserSavedTeamJson(teams, true), computers);
+			new BrowserSavedTeamJson<>(teams, true), computers);
 		adapter.configureSkillUsePreferences(skillUsePreferences);
 		adapter.configureDiagnostics(policy.diagnosticsAllowed());
 		return mountRoutes(context, server, adapter);

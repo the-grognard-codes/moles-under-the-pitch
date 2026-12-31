@@ -20,6 +20,8 @@
         <module>ffb-common</module>
         <module>ffb-tools</module>
         <module>ffb-match-worker</module>
+        <module>ffb-teams</module>
+        <module>ffb-teams-bb2025</module>
         <module>ffb-server</module>
         <module>ffb-statetest</module>
     </modules>

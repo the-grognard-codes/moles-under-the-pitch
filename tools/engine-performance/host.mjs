@@ -110,6 +110,8 @@ export async function prepare(cwd, revision, dir, storage, run) {
   const modules = ['ffb-server/target/test-classes', 'ffb-server/target/classes', 'ffb-common/target/classes'];
   const pom = await readFile(join(cwd, 'pom.xml'), 'utf8');
   if (pom.includes('<module>ffb-match-worker</module>')) modules.push('ffb-match-worker/target/classes');
+  if (pom.includes('<module>ffb-teams</module>')) modules.push('ffb-teams/target/classes');
+  if (pom.includes('<module>ffb-teams-bb2025</module>')) modules.push('ffb-teams-bb2025/target/classes');
   await writeFile(join(cwd, '.tools/training-classpath.txt'),
     [...modules.map(path => join(cwd, path)), dependencies].join(delimiter) + '\n');
   if (storage) {

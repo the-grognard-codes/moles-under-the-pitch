@@ -109,6 +109,31 @@ class EngineDependencyBoundaryTest {
     }
 
     @Test
+    void sharedTeamsCannotUseEditionValidationOrTheMatchApplication(@TempDir Path root) throws IOException {
+        Path service = write(root.resolve("TeamService.java"), """
+            package com.fumbbl.ffb.server.team;
+            import com.fumbbl.ffb.server.team.bb2025.Validator;
+            import com.fumbbl.ffb.server.match.Application;
+            public class TeamService { Validator validator; Application application; }
+            """);
+        Path validator = write(root.resolve("Validator.java"), """
+            package com.fumbbl.ffb.server.team.bb2025;
+            public class Validator {}
+            """);
+        Path application = write(root.resolve("Application.java"), """
+            package com.fumbbl.ffb.server.match;
+            public class Application {}
+            """);
+        var uses = scanner.scan(root, List.of(service, validator, application), scanner.rules(scanner.repositoryRoot()));
+        assertEquals(Map.of(
+            "TeamService.java\t<imports>\timport\tcom.fumbbl.ffb.server.team.bb2025.Validator", 1,
+            "TeamService.java\tTeamService/validator\ttype\tcom.fumbbl.ffb.server.team.bb2025.Validator", 1,
+            "TeamService.java\t<imports>\timport\tcom.fumbbl.ffb.server.match.Application", 1,
+            "TeamService.java\tTeamService/application\ttype\tcom.fumbbl.ffb.server.match.Application", 1
+        ), counts(uses));
+    }
+
+    @Test
     void editionPresentersCanReadReportsButCannotInspectSteps(@TempDir Path root) throws IOException {
         Path report = write(root.resolve("ReportDodgeRoll.java"), """
             package com.fumbbl.ffb.report.bb2025;

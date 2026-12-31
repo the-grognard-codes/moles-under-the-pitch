@@ -1,4 +1,8 @@
-package com.fumbbl.ffb.server.team;
+package com.fumbbl.ffb.server.startup;
+
+import com.fumbbl.ffb.server.team.JdbcObsoleteSavedTeamStore;
+import com.fumbbl.ffb.server.team.ObsoleteSavedTeamCleanup;
+import com.fumbbl.ffb.server.team.bb2025.TeamDraftJson;
 
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -48,7 +52,7 @@ public final class ObsoleteSavedTeamCleanupMain {
 			|| passwordPath == null || passwordPath.isEmpty()) throw new IllegalArgumentException("CONFIGURATION");
 		String password = new String(Files.readAllBytes(Paths.get(passwordPath)), StandardCharsets.UTF_8).trim();
 		JdbcObsoleteSavedTeamStore store = new JdbcObsoleteSavedTeamStore(() -> DriverManager.getConnection(url, user, password));
-		ObsoleteSavedTeamCleanup cleanup = new ObsoleteSavedTeamCleanup();
+		ObsoleteSavedTeamCleanup cleanup = new ObsoleteSavedTeamCleanup(new TeamDraftJson());
 		if ("apply".equals(mode)) {
 			byte[] bytes = Files.readAllBytes(Paths.get(arguments[2]));
 			String text = new String(bytes, StandardCharsets.UTF_8);

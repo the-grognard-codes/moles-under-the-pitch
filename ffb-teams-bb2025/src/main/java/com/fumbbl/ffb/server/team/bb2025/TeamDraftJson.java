@@ -2,6 +2,7 @@ package com.fumbbl.ffb.server.team.bb2025;
 
 import com.fumbbl.ffb.server.team.TeamColorPalette;
 import com.fumbbl.ffb.server.team.TeamColors;
+import com.fumbbl.ffb.server.team.TeamData;
 import com.fumbbl.ffb.server.team.TeamJsonInput;
 
 import java.util.ArrayList;
@@ -14,7 +15,7 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
 /** Saved formats 1 and 2 have unversioned choices. Formats 3 and 4 carry draft version 2. */
-final class TeamDraftJson {
+public final class TeamDraftJson implements TeamData.Codec<TeamDraft> {
 	private final TeamJsonInput input = new TeamJsonInput();
 
 	private String identifier(JsonValue value) {
@@ -23,7 +24,7 @@ final class TeamDraftJson {
 		return id;
 	}
 
-	TeamDraft decode(JsonObject draft) {
+	@Override public TeamDraft decode(JsonObject draft) {
 		// Copy before removing the optional versioned extension; retain caller-owned JSON.
 		draft = JsonObject.readFrom(draft.toString());
 		TeamColors colors = draft.get("colors") == null ? null : new TeamColorPalette().decode(draft.get("colors").asObject());
@@ -63,7 +64,7 @@ final class TeamDraftJson {
 			: new TeamDraft(TeamDraft.FORMAT_VERSION, draft.get("teamName").asString(), catalogVersion, ruleset, roster, preset, captain, choices, quantities, colors, formations);
 	}
 
-	JsonObject encode(TeamDraft draft) {
+	@Override public JsonObject encode(TeamDraft draft) {
 		JsonArray players = new JsonArray();
 		for (TeamDraft.Player player : draft.players) {
 			JsonArray skills = new JsonArray();
