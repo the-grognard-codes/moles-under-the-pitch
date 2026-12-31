@@ -351,7 +351,15 @@ try {
   assert.deepEqual(await mutations(blitz.page), []);
   if (evidence) await blitz.page.screenshot({ path: resolve(evidence, 'blitz-plan.png') });
   await blitz.page.evaluate(() => {
-    window.handoffCube = document.querySelector('.block-die-cube'); window.handoffFrames = []; window.observeHandoff = true;
+    // Keep observing actual paints even while Playwright's clock is paused.
+    window.nativeFrame = requestAnimationFrame.bind(window);
+  });
+  await blitz.page.clock.install();
+  await pauseBrowserClock(blitz.page);
+  await blitz.page.evaluate(() => {
+    const preview = document.querySelector('.block-die-cube');
+    window.handoffFrames = [];
+    window.observeHandoff = true;
     window.blitzResultDurations = [];
     const animate = Element.prototype.animate;
     Element.prototype.animate = function(...args) {
@@ -360,16 +368,23 @@ try {
         window.blitzResultDurations.push(animation.effect.getTiming().duration);
       return animation;
     };
-    const frame = () => {
-      const cube = document.querySelector('.block-die-cube'), panel = cube?.closest('.live-dice-overlay');
-      window.handoffFrames.push(!!cube && cube === window.handoffCube && getComputedStyle(panel).visibility === 'visible');
-      if (window.observeHandoff) requestAnimationFrame(frame);
+    window.sampleCube = () => {
+      const cube = document.querySelector('.block-die-cube');
+      window.handoffFrames.push(!cube ? 'missing' : cube !== preview ? 'replaced'
+        : !cube.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ? 'hidden' : 'visible');
     };
-    requestAnimationFrame(frame);
+    const observe = schedule => {
+      const frame = () => {
+        if (!window.observeHandoff) return;
+        window.sampleCube();
+        schedule(frame);
+      };
+      schedule(frame);
+    };
+    observe(window.nativeFrame);
+    // Register on the controlled clock too, so runFor samples the pending request even on slow machines.
+    observe(requestAnimationFrame.bind(window));
   });
-  // Hold the short native response window independently of browser-command latency.
-  await blitz.page.clock.install();
-  await pauseBrowserClock(blitz.page);
   await blitz.confirmed.click();
   await blitz.page.locator('.block-die.awaiting').first().waitFor();
   assert.equal(await blitz.page.locator('.block-die.awaiting').count(), 3, 'Pending confirmation keeps the proposed dice visible');
@@ -385,9 +400,14 @@ try {
   await blitz.page.waitForFunction(() => document.querySelectorAll('.block-die.rolling').length === 0);
   assert.deepEqual(await blitz.page.evaluate(() => window.blitzResultDurations), [PITCH_DICE_ROLL_MS],
     'Blitz and ordinary block use the same short result duration');
-  assert.ok(await blitz.page.evaluate(() => {
-    window.observeHandoff = false; return window.handoffFrames.length > 10 && window.handoffFrames.every(Boolean);
-  }), 'Every rendered frame preserves the first preview cube through the pending request and native roll');
+  const frames = await blitz.page.evaluate(() => {
+    window.observeHandoff = false;
+    window.sampleCube();
+    return window.handoffFrames;
+  });
+  const defect = frames.findIndex(state => state !== 'visible');
+  assert.equal(defect, -1, `First preview cube was ${frames[defect]} at handoff sample ${defect + 1} of ${frames.length}`);
+  assert.ok(frames.length > 10, `Too few block dice handoff samples (${frames.length}) during the controlled 450 ms delay`);
   assert.equal(await blitz.page.locator('.block-die.potential').count(), 0, 'Confirmed blitz replaces potential dice with native choices');
   assert.deepEqual(blitz.errors, []); await blitz.page.close();
 
