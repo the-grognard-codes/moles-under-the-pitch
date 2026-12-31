@@ -35,7 +35,7 @@
 6. Use blank lines to separate import groups
 
 ## Dependencies
-Shared versions managed via root `pom.xml` include `classgraph`, JUnit 5, and Mockito. Module-specific dependencies may declare versions in their own `pom.xml`. Browser dependencies and scripts live in `browser-client/package.json`.
+Shared versions managed via root `pom.xml` include JUnit 5 and Mockito. Module-specific dependencies may declare versions in their own `pom.xml`. Browser dependencies and scripts live in `browser-client/package.json`.
 
 ## Build Order
 1. ffb-common

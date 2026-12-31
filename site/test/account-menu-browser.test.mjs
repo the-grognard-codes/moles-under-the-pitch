@@ -31,6 +31,7 @@ test('shared navigation and account disclosure stay consistent on site pages, wi
     const page = await browser.newPage({ viewport: { width: 1224, height: 800 } });
     page.setDefaultTimeout(5000);
     page.setDefaultNavigationTimeout(30000);
+    await page.route('https://fonts.googleapis.com/**', route => route.abort());
     await page.route('https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js', route => route.fulfill({ contentType: 'text/javascript', body:
       'export function initializeApp(config){window.__initializations=(window.__initializations||0)+1;return {config};}' }));
     await page.route('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js', route => route.fulfill({ contentType: 'text/javascript', body: `
@@ -179,12 +180,17 @@ test('shared navigation and account disclosure stay consistent on site pages, wi
       await page.goto(`http://127.0.0.1:${server.address().port}/`);
       await page.locator('.account-menu summary').click();
       await page.evaluate(() => document.fonts.ready);
-      const options = await page.locator('.account-options').boundingBox();
-      assert.ok(options.y >= 0 && options.y + options.height <= 330, `account options fit a short ${width}px viewport: ${JSON.stringify(options)}`);
+      // The toggle handler sizes the disclosure after the click opens it.
+      await page.locator('.account-menu summary[aria-expanded="true"]').waitFor();
       const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
       await signOut.scrollIntoViewIfNeeded();
-      const action = await signOut.boundingBox();
-      assert.ok(action.y >= options.y && action.y + action.height <= options.y + options.height, 'Sign out scrolls into view inside the disclosure');
+      const { options, action } = await signOut.evaluate(button => ({
+        options: button.closest('.account-options').getBoundingClientRect().toJSON(),
+        action: button.getBoundingClientRect().toJSON(),
+      }));
+      assert.ok(options.top >= 0 && options.bottom <= 330, `account options fit a short ${width}px viewport: ${JSON.stringify(options)}`);
+      assert.ok(action.top >= options.top && action.bottom <= options.bottom,
+        `Sign out scrolls into view inside the disclosure at ${width}px: ${JSON.stringify({ options, action })}`);
       assert.equal(await page.evaluate(() => scrollY), 0, 'reaching Sign out leaves the page and top bar in place');
       if (process.env.ACCOUNT_MENU_SCREENSHOT_DIR)
         await page.screenshot({ path: resolve(process.env.ACCOUNT_MENU_SCREENSHOT_DIR, `account-short-${width}.png`) });

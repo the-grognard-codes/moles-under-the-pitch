@@ -47,7 +47,8 @@ would introduce reverse dependencies.
 | --- | --- |
 | Resolve and instantiate | [Bb2025RegistrationTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/Bb2025RegistrationTest.java) checks the original inventory and the actual application and game factories in both registration orders. |
 | Reject invalid registrations and isolate games | [ScannerTest](../../ffb-common/src/test/java/com/fumbbl/ffb/ScannerTest.java) and [StartupRegistryTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/startup/StartupRegistryTest.java) cover missing and duplicate keys, invalid defaults, override permissions, ambiguous versions, provider mismatches and a test hand-over implementation alongside a standard game. Both orders push init, spectators, weather, petty cash and inducements in that order. |
-| Restrict lookups | [EngineDependencyBoundaryTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/architecture/EngineDependencyBoundaryTest.java) checks startup and lookup ownership, including uses from the same package. |
+| Detect omitted rules | [Bb2025RegistrationCoverage](../../ffb-server/src/test/java/com/fumbbl/ffb/server/startup/Bb2025RegistrationCoverage.java) compares concrete `@RulesCollection` types and server injury handlers from the compiler with the startup inventory. It names the two generic Steps and eight injury handlers left out of registration and explains why. |
+| Restrict lookups | [EngineDependencyBoundaryTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/architecture/EngineDependencyBoundaryTest.java) checks startup and lookup ownership, including uses from the same package. Outside startup and the binding implementation, only `FactoryManager`, `Scanner` and `InjuryTypeServerFactory` may access native bindings. |
 | Read and update saved teams | [Saved team controls](engine-team-data-outcome.md#fixed-inputs-and-results) cover all four formats, rejected writes, preparation and retry. |
 | Preview a block, pass or hand-off | Detached previews inherit the active game's factory manager. [PreviewCopyTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/PreviewCopyTest.java) compares against full-log copies and checks that skill behaviour and the live log survive. [TransferPlanningTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/TransferPlanningTest.java) covers both coaches, spectators, replay and recovery after a dodge. |
 | Present a completed game | [BrowserV2AdapterTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/local/BrowserV2AdapterTest.java) loads the participant result with the registered catalog and presenters and denies spectator and unrelated accounts. [CompactCoachTranscriptTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/CompactCoachTranscriptTest.java) checks coach and replay wording against the same announcements. |
@@ -103,6 +104,18 @@ desktop timings.
 The job skipped the Windows-only Docker Desktop mount test on Linux.
 All 75 tests in the [native runner verification](engine-performance-runner-outcome.md#native-runner-verification)
 passed.
+
+### Review fixes on PR #892
+
+With base `dac7507e9` merged into `7430623d3`, 39 focused tests passed across
+the scanner, registration, startup, dependency and compact snapshot suites.
+The rejection tests check the missing and unexpected presenter versions and
+both implementation names when a generic Step replaces the BB2025 default.
+The dependency tests also check nested rules and method references to
+`FactoryManager.bindings()`. The reviewed exception list did not change.
+
+`mutp-ci baseline`, `mutp-ci target-shards 1` (55 suites) and
+`mutp-ci local-review-tools` (including all 56 runner tests) passed.
 
 ## Desktop evidence required before merge
 

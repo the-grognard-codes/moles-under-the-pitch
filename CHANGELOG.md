@@ -6,6 +6,8 @@
 
 - The [desktop performance runner](docs/specs/engine-performance-runner-outcome.md#controls-and-evidence) can compare matches across the BB2025 startup change and lists the affected test fixtures in its report.
 
+- The [desktop performance runner](docs/specs/engine-performance-runner-outcome.md) now averages team timings across four scenario medians so a single slow Human catalog call has less effect and sustained Orc catalog slowdowns are easier to spot.
+
 - The [desktop performance runner](docs/specs/engine-performance-runner-outcome.md) now offers a three-pair comparison for engine PRs and prints a command to recheck each affected workload on its own.
 
 - Computer opponents now take priority over checks on matches waiting for absent coaches. Unchanged checks release their slot immediately, and the daemon stops retrying unrecoverable matches until they leave the inventory. Daemon and worker logs now include UTC timestamps.

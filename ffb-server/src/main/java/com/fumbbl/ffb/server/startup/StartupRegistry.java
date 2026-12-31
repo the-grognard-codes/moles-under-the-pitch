@@ -56,14 +56,26 @@ final class StartupRegistry {
             throw new IllegalArgumentException("Duplicate registration " + key);
     }
 
+    static <T> void checkRegistrations(String family, Set<T> required, Set<T> registered) {
+        if (required.equals(registered)) return;
+        var missing = required.stream().filter(key -> !registered.contains(key)).toList();
+        var unexpected = registered.stream().filter(key -> !required.contains(key)).toList();
+        throw new IllegalArgumentException("Invalid " + family + " registrations. Missing " + missing
+            + ", unexpected " + unexpected);
+    }
+
     EngineStartup.Services seal(FantasyFootballServer server, RulesSelection standard, TeamCatalogs.Key current) {
         if (sealed) throw new IllegalStateException("Registry already sealed");
         var keys = definitions.keySet();
-        if (!keys.contains(standard) || !Set.copyOf(definitions.values()).equals(supported)
-            || !keys.equals(sessions.keySet()) || !keys.equals(presenters.keySet())
-            || !keys.equals(Set.copyOf(selections.values())) || !catalogs.keySet().equals(requiredCatalogs)
-            || !catalogs.containsKey(current) || !standard.ruleset().equals(current.ruleset()))
-            throw new IllegalArgumentException("Incomplete or conflicting startup registrations");
+        checkRegistrations("definition", supported, Set.copyOf(definitions.values()));
+        if (!keys.contains(standard)) throw new IllegalArgumentException("Missing standard definition " + standard);
+        checkRegistrations("session factory", keys, sessions.keySet());
+        checkRegistrations("presenter", keys, presenters.keySet());
+        checkRegistrations("frozen selection", keys, Set.copyOf(selections.values()));
+        checkRegistrations("catalog", requiredCatalogs, catalogs.keySet());
+        if (!catalogs.containsKey(current)) throw new IllegalArgumentException("Missing current catalog " + current);
+        if (!standard.ruleset().equals(current.ruleset()))
+            throw new IllegalArgumentException("Ruleset mismatch between " + standard + " and catalog " + current);
 
         Map<FrozenSelection, Definition> resolved = new HashMap<>();
         selections.forEach((frozen, selection) -> {

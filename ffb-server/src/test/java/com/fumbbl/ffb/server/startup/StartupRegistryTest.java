@@ -112,19 +112,48 @@ class StartupRegistryTest {
     @Test
     void rejectsMissingProviderWrongVersionAndAmbiguousFrozenIdentity() {
         var registry = new StartupRegistry(Set.of(definition), Set.of(current), List.of(new StartupRegistry.Supported(frozen, standard)));
+        var missingDefinition = assertThrows(IllegalArgumentException.class, () -> registry.seal(server, standard, current));
+        assertTrue(missingDefinition.getMessage().contains("definition"));
+        assertTrue(missingDefinition.getMessage().contains(standard.toString()));
         registry.define(definition);
         registry.catalog(current, new RosterCatalog());
+        var missingFactory = assertThrows(IllegalArgumentException.class, () -> registry.seal(server, standard, current));
+        assertTrue(missingFactory.getMessage().contains("session factory"));
+        assertTrue(missingFactory.getMessage().contains(standard.toString()));
         registry.sessions(standard, (key, settings) -> new RulesSession(key, settings, new StartupFixture().factories()));
-        assertThrows(IllegalArgumentException.class, () -> registry.seal(server, standard, current));
+        var missing = assertThrows(IllegalArgumentException.class, () -> registry.seal(server, standard, current));
+        assertTrue(missing.getMessage().contains("presenter"));
+        assertTrue(missing.getMessage().contains("Missing [" + standard + "]"));
         var other = new RulesSelection(standard.ruleset(), 2, standard.mode(), 1);
         assertThrows(IllegalArgumentException.class, () -> new StartupRegistry(Set.of(definition), Set.of(current),
             List.of(new StartupRegistry.Supported(frozen, standard), new StartupRegistry.Supported(frozen, other))));
         registry.presenters(other, providers);
-        assertThrows(IllegalArgumentException.class, () -> registry.seal(server, standard, current));
+        var mismatch = assertThrows(IllegalArgumentException.class, () -> registry.seal(server, standard, current));
+        assertTrue(mismatch.getMessage().contains("Missing [" + standard + "]"));
+        assertTrue(mismatch.getMessage().contains("unexpected [" + other + "]"));
         assertThrows(IllegalArgumentException.class, () -> registry.presenters(other, providers));
         assertThrows(IllegalArgumentException.class, () -> registry.catalog(current, new RosterCatalog()));
         assertThrows(IllegalArgumentException.class,
             () -> startup.seal(server, inventory.entries(), List.of(new Definition(other, definition.settings()))));
+    }
+
+    @Test
+    void identifiesMissingFrozenSelectionAndCatalogBeforeOpeningASession() {
+        var unsupported = new StartupRegistry(Set.of(definition), Set.of(current), List.of());
+        var noCatalog = new StartupRegistry(Set.of(definition), Set.of(current),
+            List.of(new StartupRegistry.Supported(frozen, standard)));
+        for (var registry : List.of(unsupported, noCatalog)) {
+            registry.define(definition);
+            registry.sessions(standard, mock(RulesSession.Factory.class));
+            registry.presenters(standard, providers);
+        }
+        unsupported.catalog(current, new RosterCatalog());
+        var selection = assertThrows(IllegalArgumentException.class, () -> unsupported.seal(server, standard, current));
+        assertTrue(selection.getMessage().contains("frozen selection"));
+        assertTrue(selection.getMessage().contains(standard.toString()));
+        var catalog = assertThrows(IllegalArgumentException.class, () -> noCatalog.seal(server, standard, current));
+        assertTrue(catalog.getMessage().contains("catalog"));
+        assertTrue(catalog.getMessage().contains(current.toString()));
     }
 
     @Test
@@ -150,7 +179,10 @@ class StartupRegistryTest {
         var handOver = new Key(IStep.class, "handOver");
         entries.removeIf(item -> item.key().equals(handOver));
         entries.add(new Entry(handOver, com.fumbbl.ffb.server.step.action.pass.StepHandOver.class, Kind.DEFAULT));
-        assertThrows(IllegalArgumentException.class, () -> startup.seal(server, entries, List.of(definition)));
+        var rejected = assertThrows(IllegalArgumentException.class, () -> startup.seal(server, entries, List.of(definition)));
+        assertTrue(rejected.getMessage().contains(handOver.toString()));
+        assertTrue(rejected.getMessage().contains(com.fumbbl.ffb.server.step.action.pass.StepHandOver.class.getName()));
+        assertTrue(rejected.getMessage().contains(com.fumbbl.ffb.server.step.bb2025.pass.StepHandOver.class.getName()));
         var test = new RulesSession(new RulesSelection("BB2025", 1, "test", 1), definition.settings(),
             new FactoryManager(new NativeBindings(inventory.contract(), entries)));
         var alternate = initialize(test);

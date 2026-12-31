@@ -30,14 +30,44 @@ test('all native limits, units and directions match the reviewed data', () => {
     .map(([key, m]) => [key, [m.workload, m.limit, m.unit, m.direction]])));
 });
 
+test('all seven team limits use the worst plus range of the 30 recalculated runs', () => {
+  assert.equal(Object.keys(teamMetrics).length, 7);
+  for (const key of Object.keys(teamMetrics)) {
+    const runs = Object.values(baseline.teamCalibration[key]).flat();
+    assert.equal(runs.length, 30);
+    const worst = Math.max(...runs);
+    assert.equal(worst, baseline.limits[key].worst);
+    assert.equal(Math.ceil((worst + (worst - Math.min(...runs))) * 1000) / 1000, limits.teams[key], key);
+  }
+});
+
+test('a full comparison requires a slowdown signal for every team operation', async () => {
+  for (const key of Object.keys(teamMetrics)) {
+    const result = await run('teams', (sample, label, control) => {
+      if (control === 'delayed') sample.values[key] /= 2;
+    });
+    assert.deepEqual(result.slowdown.missed, [key]);
+    assert.equal(result.verdict, 'INCONCLUSIVE');
+  }
+});
+
 // Use the recorded timings with representative counts for the same tail classifications.
 function run(name, edit = () => {}, plan = settings) {
   return compareWorkload(name, metrics[name], (side, label, control) => {
     const [group, pair] = label.split('-');
     const sample = { values: {}, counts: {}, fingerprint: fingerprints[name] ?? stockFingerprints[0][name] ?? name };
-    for (const [key, series] of Object.entries(baseline.sessions[0].workloads[name] ?? {})) {
-      sample.values[key] = series[group][pair - 1];
-      sample.counts[key] = baseline.limits[key].warningOnly ? 10 : 300;
+    // The recalculated runs cover both sides of session one. Simulate the probe's
+    // extra call duration for controls, keeping the historical p50 series separate.
+    if (name === 'teams') {
+      for (const [key, series] of Object.entries(baseline.teamCalibration)) {
+        const runs = group === 'candidate' ? series.session1Candidate : series.session1Base;
+        sample.values[key] = runs[pair - 1] * (control === 'delayed' ? 2 : 1);
+      }
+    } else {
+      for (const [key, series] of Object.entries(baseline.sessions[0].workloads[name] ?? {})) {
+        sample.values[key] = series[group][pair - 1];
+        sample.counts[key] = baseline.limits[key].warningOnly ? 10 : 300;
+      }
     }
     edit(sample, label, control);
     return sample;
@@ -191,7 +221,7 @@ test('short findings each print their own runnable command and two slow pairs do
   assert.equal((await session({ short: true }, slow(2))).verdict, 'PASS');
   const report = await session({ short: true }, (name, sample, label) => {
     slow(3)(name, sample, label);
-    if (name === 'teams' && label === 'base-2') sample.values['teams.list.p50'] = 1;
+    if (name === 'teams' && label === 'base-2') sample.values['teams.list.meanOfScenarioMedians'] = 1;
     if (name === 'worker' && label === 'candidate-3') sample.breaches = ['deadline'];
   });
   assert.equal(report.verdict, 'INCONCLUSIVE');

@@ -50,8 +50,7 @@ public final class EngineStartup {
 
     Services seal(FantasyFootballServer server, List<NativeBindings.Entry> entries, List<Definition> definitions) {
         var bindings = new NativeBindings(inventory.contract(), entries);
-        if (!Set.copyOf(entries).equals(Set.copyOf(inventory.entries())))
-            throw new IllegalArgumentException("Unsupported production implementations");
+        StartupRegistry.checkRegistrations("production implementation", Set.copyOf(inventory.entries()), Set.copyOf(entries));
         var supported = new ArrayList<StartupRegistry.Supported>();
         supported.add(new StartupRegistry.Supported(frozen(RosterCatalog.VERSION, RosterCatalog.PRESET), standard));
         // Historical frozen teams already contain the catalog facts. No new draft may use these versions.
