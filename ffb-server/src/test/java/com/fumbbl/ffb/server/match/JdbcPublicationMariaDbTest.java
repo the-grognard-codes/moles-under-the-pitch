@@ -1,13 +1,14 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.DebugLog;
+import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.db.JdbcRequestConnections;
-import com.fumbbl.ffb.server.local.CaptureRequestProbe;
 import com.fumbbl.ffb.server.local.BrowserMatchServlet;
 import com.fumbbl.ffb.server.local.BrowserSavedTeamJson;
 import com.fumbbl.ffb.server.local.BrowserV2Adapter;
-import com.fumbbl.ffb.server.FantasyFootballServer;
-import com.fumbbl.ffb.server.DebugLog;
+import com.fumbbl.ffb.server.local.CaptureRequestProbe;
+import com.fumbbl.ffb.server.match.command.PreparationCommand;
 import com.fumbbl.ffb.server.net.ServerCommunication;
 
 import com.eclipsesource.json.JsonArray;
@@ -199,7 +200,9 @@ class JdbcPublicationMariaDbTest {
 		when(setup.sendChat(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(new MatchChat.Outcome(new JsonObject().add("index", 0), false));
 		when(setup.chatPage(anyString(), anyInt(), anyInt())).thenReturn(new JsonObject().add("messages", new JsonArray()));
 		V2PreparationService preparation = mock(V2PreparationService.class);
-		when(preparation.handle(anyString(), any(JsonObject.class))).thenReturn(new JsonObject().add("type", "preparedMatch").add("code", "ACCEPTED").add("document", new JsonObject().add("matchId", MATCH)));
+		when(preparation.handle(anyString(), any(PreparationCommand.ForAccount.class))).thenAnswer(call ->
+			new PreparationResult(call.<PreparationCommand.ForAccount>getArgument(1).requestId(), "ACCEPTED", false, "home",
+				new JsonObject().add("matchId", MATCH), null, null));
 		V2MatchAccess access = new V2MatchAccess(new JdbcMatchMembershipRepository(connections), authority, clock);
 		BrowserV2Adapter adapter = new BrowserV2Adapter(bearer -> socketPrincipal(Integer.parseInt(bearer)), access, setup, mock(MatchService.class), preparation, mock(BrowserSavedTeamJson.class));
 		FantasyFootballServer host = mock(FantasyFootballServer.class); when(host.getDebugLog()).thenReturn(mock(DebugLog.class));
@@ -219,7 +222,7 @@ class JdbcPublicationMariaDbTest {
 				socket.send(new JsonObject().add("version", 2).add("type", "authenticate").add("requestId", "auth-" + index).add("bearer", Integer.toString(identity)).add("liveTranscript", true).add("coachChanges", index < 2).add("purpose", index >= 14 ? "preparation" : "play")); socket.read("authentication");
 				if (index < 2) { socket.send(socketRequest("setup", "load-" + index).add("operation", "load")); socket.read("setupState"); }
 				else if (index < 14) { socket.send(socketRequest("watch", "watch-" + index).add("spectatorChanges", true)); socket.read("setupState"); }
-				else { socket.send(socketRequest("preparedMatch", "prepare-" + index).add("operation", "create")); socket.read("preparedMatch"); }
+				else { socket.send(createRequest("prepare-" + index)); socket.read("preparedMatch"); }
 			}
 			sockets.get(14).read("preparationChanged");
 			assertEquals(16, servlet.getTransportMetrics().getLong("activeConnections", -1));
@@ -241,7 +244,7 @@ class JdbcPublicationMariaDbTest {
 			for (int index = 1; index < 14; index++) sockets.get(index).read("matchChat");
 			assertEquals(1, queries.get()); assertEquals(1, incomingChecks.get());
 			queries.set(0); incomingChecks.set(0);
-			sockets.get(15).send(socketRequest("preparedMatch", "prep-origin").add("operation", "create")); sockets.get(15).read("preparedMatch"); sockets.get(14).read("preparationChanged");
+			sockets.get(15).send(createRequest("prep-origin")); sockets.get(15).read("preparedMatch"); sockets.get(14).read("preparationChanged");
 			assertEquals(1, queries.get()); assertEquals(1, incomingChecks.get());
 			assertTrue(servlet.getTransportMetrics().get("workerTasks").asArray().get(0).asObject().getLong("maxExecutionNanos", Long.MAX_VALUE) < 2_000_000_000L);
 			System.out.println("PUBLICATION_SOCKETS total=16 stateTargets=13 chatTargets=13 preparationTargets=1 stateAuthorizationQueries=2 chatAndPreparationQueries=1 providerFanoutCalls=0");
@@ -253,6 +256,11 @@ class JdbcPublicationMariaDbTest {
 			finally { jetty.stop(); worker.shutdown(); engine.join(5_000); client.close(); assertFalse(engine.isAlive()); }
 		}
 	}
+	private JsonObject createRequest(String requestId) {
+		return new JsonObject().add("version", 2).add("type", "preparedMatch").add("requestId", requestId)
+			.add("operation", "create").add("teamId", MATCH).add("expectedDocumentVersion", 1);
+	}
+
 	private JsonObject socketRequest(String type, String requestId) { return new JsonObject().add("version", 2).add("type", type).add("requestId", requestId).add("matchId", MATCH); }
 	private AuthenticatedPrincipal socketPrincipal(int index) { return new AuthenticatedPrincipal(account(index), EnumSet.of(ApplicationScope.PLAYER, ApplicationScope.SPECTATOR), System.currentTimeMillis() + 3_600_000, ISSUER, "subject-" + index, 100); }
 	private JsonObject socketState(String role) {

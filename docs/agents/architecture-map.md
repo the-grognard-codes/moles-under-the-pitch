@@ -25,12 +25,13 @@ browser-client/src/play-entry.tsx            product entry (React, DOM/SVG pitch
       │  WebSocket /browser/v2
 ffb-server/.../server/local/
   BrowserMatchServlet, BrowserMatchSocket     transport, connection lifecycle
-  BrowserV2Adapter                            the one authenticated V2 protocol:
-                                              preparation, play, observation
+  BrowserV2Adapter                            V2 sessions, enrollment and live delivery
+  BrowserMatchCommands                        V2 request decoding and reply envelopes
 ffb-server/.../server/team/
   SavedTeamJson, TeamData                    saved formats 1–4 and catalog-owned draft and frozen facts
 ffb-server/.../server/match/
-  MatchJson                                  private preparation envelope and public projection
+  MatchRequests, V2MatchAccess                application dispatch, local authorization and membership
+  MatchJson, PreparationData                 private preparation envelope and shared document fields
   MatchService, V2PreparationService          durable preparation (no engine)
   SetupSession                                setup and engine hand-off
   *Actions (CoreTurnActions, KickoffActions…) browser decisions → native commands
@@ -38,7 +39,7 @@ ffb-server/.../server/match/
   CompactMatchWrite, CompactMatchStore        format-4 snapshot, record, receipt and keyframe writes
   MatchCatchupTail, CompactMatchHistory       recent live changes and paged durable history
   Jdbc*Repository                             persistence
-ffb-match-worker/                             application deadline and optional task timing contracts
+ffb-match-worker/                             application deadline, timing, preparation commands and history queries
 ffb-server/.../server/
   GameState, StepExecutor                     native engine state and step stack
   step/ (+ step/bb2025/…)                     Step classes: one rules unit each
@@ -85,6 +86,11 @@ canonical art synced into the browser by `npm run assets:sync`.
   ([ADR 0006](../adr/0006-single-engine-worker.md)). `ServerCommunication`
   enters `WorkerTask` after dequeue. Browser handlers attach diagnostics and
   reuse its deadline through cleanup. [Worker deadline evidence](../specs/engine-worker-deadline-outcome.md)
+- **Authorize every inbound decision.** The application refreshes local
+  permissions and resolves membership before executing or replaying a
+  request, including staged placements. The connection supplies the
+  authenticated identity. The player role and private receipt account
+  stay separate. [V2 request evidence](../specs/engine-v2-requests-outcome.md)
 - **One durable boundary per action.** One transaction commits an action, its
   outcomes and the new match state together, and the action is accepted and
   published only after it. Exact retries return the recorded outcome and append

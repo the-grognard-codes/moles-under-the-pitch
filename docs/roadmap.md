@@ -63,6 +63,9 @@ each slice. Preserve accounts, saved teams and same-build continuity.
 
 Stage 2 evidence for [#825, one worker deadline through nested match work](specs/engine-worker-deadline-outcome.md)
 includes the timing dependency inventory and the prior checkpoint comparison.
+[The V2 request boundary in #826](specs/engine-v2-requests-outcome.md) records
+the authorization, paused choice, retry and recovery checks and the remaining
+desktop measurements.
 
 **Exit when all three conditions hold.**
 
