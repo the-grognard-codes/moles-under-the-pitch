@@ -339,7 +339,7 @@ class CompactMatchStoreTest {
                 update.setString(1, original.snapshot());
                 assertEquals(1, update.executeUpdate());
             }
-            execute("UPDATE compact_state SET checksum=SHA2(CONCAT(match_id,CHAR(10),generation,CHAR(10),revision,CHAR(10),digest,CHAR(10),snapshot),256)");
+            refreshSnapshotChecksum();
             String before = store.load(id, null, null).snapshot();
             assertEquals("RECOVERY_UNSUPPORTED", worker().handle("home", request("load", "load")).getString("code", null), change);
             var after = store.load(id, null, null);
@@ -349,9 +349,30 @@ class CompactMatchStoreTest {
         }
     }
 
+    private void refreshSnapshotChecksum() throws SQLException {
+        execute("UPDATE compact_state SET checksum=SHA2(CONCAT(match_id,CHAR(10),generation,CHAR(10),revision,CHAR(10),digest,CHAR(10),snapshot),256)");
+    }
+
+    @Test void checkpointThreeCannotResumeOrConcedeAndRemainsIntact() throws Exception {
+        execute("""
+            UPDATE compact_state SET snapshot=JSON_REMOVE(JSON_SET(snapshot,'$.snapshotVersion',3),
+                '$.recordVersion','$.writerBuild','$.rulesetId','$.rulesetVersion','$.mode','$.modeVersion',
+                '$.configurationId','$.defaultSetupEnabled')
+            """);
+        refreshSnapshotChecksum();
+        var before = store.load(id, "home", "concede");
+        var app = worker();
+        for (String operation : List.of("load", "concessionStatus", "concede")) {
+            var reply = app.handle("home", request(operation, operation));
+            assertEquals("RECOVERY_UNSUPPORTED", reply.getString("code", null), operation);
+            assertEquals(before, store.load(id, "home", "concede"), operation);
+        }
+        assertEquals(1, store.openHistory(id).recordPage(0, 1).getInt("total", -1));
+    }
+
     @Test void incompatibleNativeSessionConcedesFromItsRecordedView() throws Exception {
         execute("UPDATE compact_state SET snapshot=JSON_SET(snapshot,'$.snapshotVersion',1,'$.native','unsupported')");
-        execute("UPDATE compact_state SET checksum=SHA2(CONCAT(match_id,CHAR(10),generation,CHAR(10),revision,CHAR(10),digest,CHAR(10),snapshot),256)");
+        refreshSnapshotChecksum();
         var req = request("retained", "concede");
         var app = worker();
         assertEquals("ACCEPTED", app.handle("home", request("status", "concessionStatus")).getString("code", null));
@@ -1335,14 +1356,18 @@ class CompactMatchStoreTest {
         assertTrue(app.matchRecordPage(id, 2, 8).get("records").asArray().isEmpty());
         assertThrows(IllegalArgumentException.class, () -> app.seekMatchRecords(id, 2, 1));
         assertThrows(IllegalArgumentException.class, () -> app.matchRecordPage(id, 3, 1));
+        execute("UPDATE compact_record SET keyframe=JSON_SET(keyframe,'$.formatVersion',99) WHERE revision=0");
+        assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
+            () -> app.seekMatchRecords(id, 1, 1)).code);
+        execute("UPDATE compact_record SET keyframe=NULL WHERE revision=0");
+        assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
+            () -> app.seekMatchRecords(id, 1, 1)).code);
         execute("UPDATE compact_record SET record_json=JSON_SET(record_json,'$.formatVersion',99) WHERE revision=1");
         assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
             () -> app.matchRecordPage(id, 1, 1)).code);
         execute("UPDATE compact_record SET record_json=JSON_SET(record_json,'$.formatVersion',4,'$.offer','private') WHERE revision=1");
         assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
             () -> app.matchRecordPage(id, 1, 1)).code);
-        execute("UPDATE compact_record SET keyframe=NULL WHERE revision=0");
-        assertThrows(MatchService.Failure.class, () -> app.seekMatchRecords(id, 1, 1));
     }
 
     @Test void completedPreparationAgreesWithTheFinalRecordAndRejectsAChangedSeal() throws Exception {

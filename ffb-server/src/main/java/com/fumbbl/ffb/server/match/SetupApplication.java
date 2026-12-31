@@ -826,7 +826,8 @@ public final class SetupApplication {
 
 	/** Reads the keyframe at or before the target and the first page after that keyframe.
 	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, RECOVERY_UNSUPPORTED for
-	 * an unknown storage version or missing history, or RECOVERY_CORRUPT for invalid records
+	 * missing history or an unsupported storage, keyframe or record version, or RECOVERY_CORRUPT
+	 * for a missing or invalid keyframe or record in that history
 	 */
 	public JsonObject seekMatchRecords(String matchId, int target, int limit) throws SQLException {
 		MatchRecordHistory history = openRecordHistory(matchId);
@@ -837,7 +838,8 @@ public final class SetupApplication {
 
 	/** Reads the next page starting at the supplied revision.
 	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, RECOVERY_UNSUPPORTED for
-	 * an unknown storage version or missing history, or RECOVERY_CORRUPT for invalid records
+	 * missing history or an unsupported storage or record version, or RECOVERY_CORRUPT
+	 * for a missing or invalid record in that history
 	 */
 	public JsonObject matchRecordPage(String matchId, int from, int limit) throws SQLException {
 		return openRecordHistory(matchId).recordPage(from, limit);

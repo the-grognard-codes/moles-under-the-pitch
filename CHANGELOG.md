@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Suspended matches now save temporary stat changes by stable IDs. Recovery checks the saved rules, mode and settings before resuming. **Earlier development checkpoints and result seals are incompatible.** Accounts and saved teams keep their existing formats.
+- Suspended matches now save temporary stat changes by stable IDs. Recovery checks the saved rules, mode and settings before resuming. **You can no longer resume or concede matches saved with checkpoint 3.** Earlier development result seals are also incompatible. Accounts and saved teams keep their existing formats.
 
 - The server now checks BB2025 rules, team catalogs and match presenters before accepting games. A missing or conflicting registration stops startup and identifies the problem.
 

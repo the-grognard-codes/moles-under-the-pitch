@@ -9,9 +9,15 @@
 
 **Private checkpoint 3 and private terminal seal 4 are incompatible.**
 Checkpoint 4 and seal 5 require the writing build, engine identity, ruleset
-and mode versions, and configuration ID. A previous development build cannot
-resume these checkpoints. No conversion, deployment, deletion or support
-window is part of this change. A failed read leaves the stored match intact.
+and mode versions, and configuration ID. **This build can neither resume nor
+concede a match saved with checkpoint 3.** The lobby can still list the match
+and offer Concede, but checkpoint 3 lacks the record version and provenance
+needed to verify the recorded view. Both `concessionStatus` and `concede`
+return `RECOVERY_UNSUPPORTED` without changing the match.
+
+The match stays stored through [expiry](../adr/0014-match-state-records-and-live-sync.md#full-time-concession-expiry-and-abandonment).
+Removing it requires a [separately approved reset](../adr/0015-engine-separation.md#a-reset-requires-its-own-approval).
+No conversion, deployment, deletion or support window is part of this change.
 
 | Boundary | Decision and control |
 | --- | --- |
@@ -88,9 +94,11 @@ covers Dodgy Snack in either stored order.
 covers names, aliases, parameter contexts and ordering.
 
 [CompactMatchStoreTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/CompactMatchStoreTest.java)
-changes stored versions with valid checksums, checks rejection without
-rewriting the row and exercises retained closure, exact retries, repair,
-replay and result access with an unreadable native snapshot.
+checks that load, concession status and concession leave a checksum-valid
+checkpoint 3 unchanged. It also exercises retained closure when only the
+native state is incompatible, exact retries, repair, replay and result access
+with an unreadable native snapshot. History reads distinguish unsupported
+record and keyframe versions from corrupt or missing data.
 [MatchServiceTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/MatchServiceTest.java)
 checks membership before exposing incompatibilities and rejects malformed
 seals. [BrowserV2AdapterTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/local/BrowserV2AdapterTest.java)
@@ -98,7 +106,8 @@ checks the authorized result envelope and denied access.
 
 ### Worker evidence
 
-Base `f7457833e8299de992c2410335724a718f22421e` and the candidate used the
+Base `f7457833e8299de992c2410335724a718f22421e` and the initial candidate
+(`c06d5fd36fe9578ad0e995d97c8a941a7e0f9448`) used the
 [same replay corpus](engine-recorded-replay.md#run-from-the-repository-root),
 SHA-256 `e925b72230a5d144eda98817eed6c041b4c4a2086e3e96f1f1a1b0a01d5a7453`.
 On each build the first process exported its own checkpoint and a second
@@ -155,6 +164,25 @@ server and state suites respectively. Their reports total 1,247 passes
 and 13 skips. Ten skips cover MariaDB tests exercised separately above.
 The other three are opt-in viewer expiry, preview workload and recovery
 artifact inspection. Each shard also passed 19 Common tests.
+
+### Review revision
+
+The history Javadoc changes the source fingerprint even though the Java
+logic is unchanged. Recomputing both fingerprints over the 1,706 inputs
+reproduced the initial candidate ID above and matched the revised writer ID
+in both the ordinary and shaded server JARs,
+`3c2f7600ceed75cd5221d1e9f955f204e56be6af25cbcded290a5528604799c4`.
+
+Four focused `CompactMatchStoreTest` cases passed. The new checkpoint 3
+case removes the fields absent from that layout, recomputes the checksum
+and checks the stored state after each rejected request. The history test
+now also checks that an unknown keyframe version returns
+`RECOVERY_UNSUPPORTED` and a missing keyframe returns `RECOVERY_CORRUPT`.
+`mutp-ci persistence-contracts` passed all 77 tests across ten suites,
+including 57 store tests, with no skips.
+`mutp-ci target-shards 1` passed 307 server and state tests and 19 Common
+tests. The persistence job covered the three skipped database cases and
+the two suites that require a dedicated database.
 
 ## Reference desktop before merge
 
