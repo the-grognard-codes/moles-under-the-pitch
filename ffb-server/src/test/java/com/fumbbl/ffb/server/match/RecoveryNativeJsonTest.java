@@ -1,13 +1,52 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.factory.StepActionFactory;
+import com.fumbbl.ffb.server.factory.StepIdFactory;
+import com.fumbbl.ffb.server.factory.StoredNames;
+import com.fumbbl.ffb.server.factory.bb2025.DeferredCommandIdFactory;
+import com.fumbbl.ffb.server.step.DeferredCommandId;
+import com.fumbbl.ffb.server.step.StepAction;
+import com.fumbbl.ffb.server.step.StepId;
+import com.fumbbl.ffb.server.step.StepParameterKey;
+import com.fumbbl.ffb.server.step.StoredStepParameters;
+
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class RecoveryNativeJsonTest {
+	@Test void continuationNamesAreUniqueAndCaseSensitive() {
+		var steps = new StepIdFactory();
+		var actions = new StepActionFactory();
+		var commands = new DeferredCommandIdFactory();
+		for (StepId id : StepId.values()) assertEquals(id, steps.forName(id.getName()));
+		for (StepAction action : StepAction.values()) assertEquals(action, actions.forName(action.getName()));
+		for (DeferredCommandId id : DeferredCommandId.values()) assertEquals(id, commands.forName(id.getName()));
+		assertThrows(IllegalArgumentException.class, () -> steps.forName("COINCHOICE"));
+		assertThrows(IllegalArgumentException.class, () -> actions.forName("nextstep"));
+		assertThrows(IllegalArgumentException.class, () -> commands.forName("drop_player"));
+		assertThrows(IllegalStateException.class, () -> new StoredNames<>(new StepId[]{StepId.COIN_CHOICE, StepId.COIN_CHOICE}));
+	}
+
+	@Test void onlyRegisteredParameterIdsRoundTripInTheirOwnContext() {
+		var consumed = StoredStepParameters.CONSUMED;
+		for (String id : List.of("BLOCK_ROLL", "BLOCK_RESULT", "DICE_INDEX", "NR_OF_DICE", "STARTING_PUSHBACK_SQUARE",
+			"DEFENDER_PUSHED", "FOLLOWUP_CHOICE", "OLD_DEFENDER_STATE", "INJURY_RESULT"))
+			assertEquals(id, consumed.encode(consumed.decode(id)));
+		var victim = StoredStepParameters.VICTIM_STATE;
+		assertEquals(StepParameterKey.THROWN_PLAYER_STATE, victim.decode("THROWN_PLAYER_STATE"));
+		assertEquals("OLD_DEFENDER_STATE", victim.encode(StepParameterKey.OLD_DEFENDER_STATE));
+		assertThrows(IllegalArgumentException.class, () -> victim.decode("INJURY_RESULT"));
+		assertThrows(IllegalArgumentException.class, () -> consumed.encode(StepParameterKey.THROWN_PLAYER_STATE));
+		assertThrows(IllegalArgumentException.class, () -> consumed.decode("unknown"));
+	}
+
 	@Test void onlyParameterKeySetsNormalizeWhileDropKeysAndHitTargetsKeepTheirOrder() {
 		JsonObject first = fixture(false), permuted = fixture(true);
 		for (JsonObject snapshot : new JsonObject[] {first, permuted}) {
@@ -39,8 +78,8 @@ class RecoveryNativeJsonTest {
 	private JsonObject fixture(boolean reverse) {
 		JsonArray categories = reverse ? new JsonArray().add("strength").add("agility") : new JsonArray().add("agility").add("strength");
 		JsonObject position = new JsonObject().add("skillCategoriesNormal", categories).add("skillCategoriesDouble", categories);
-		JsonArray modifiers = reverse ? new JsonArray().add("MA-decrement").add("AV-decrement")
-			: new JsonArray().add("AV-decrement").add("MA-decrement");
+		JsonArray modifiers = reverse ? new JsonArray().add("decrease:ma").add("decrease:av")
+			: new JsonArray().add("decrease:av").add("decrease:ma");
 		JsonObject player = new JsonObject().add("temporaryModifiersMap", new JsonObject().add("Dodgy Snack", modifiers));
 		JsonObject team = new JsonObject().add("roster", new JsonObject().add("positionArray", new JsonArray().add(position)))
 			.add("playerArray", new JsonArray().add(player));

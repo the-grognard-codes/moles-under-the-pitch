@@ -72,7 +72,7 @@ class DefaultSetupSessionTest {
 		MatchDocument document = document(12);
 		TestServer server = new TestServer();
 		CompactSessionFixture session = new CompactSessionFixture(server.getServer(), document, -3, true, false);
-		assertEquals(3, payload(session).getInt("snapshotVersion", -1));
+		assertEquals(4, payload(session).getInt("snapshotVersion", -1));
 		choices(session);
 		for (int side = 0; side < 2; side++) {
 			assertLayout(session);
@@ -119,7 +119,7 @@ class DefaultSetupSessionTest {
 		CompactSessionFixture restored = original.restore(before);
 		assertEquals(before, restored.snapshot());
 		choices(restored);
-		assertEquals(3, payload(restored).getInt("snapshotVersion", -1));
+		assertEquals(4, payload(restored).getInt("snapshotVersion", -1));
 		for (JsonValue player : view(restored).get("players").asArray()) assertTrue(player.asObject().get("x").isNull());
 	}
 

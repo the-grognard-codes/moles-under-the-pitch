@@ -10,14 +10,23 @@ import java.util.List;
 /** Administrative closure from the independently versioned public projection and frozen identities. */
 final class CompactRetainedConcession {
     private final JsonObject snapshot;
+    private final MatchProvenance provenance;
     private final Format4Records format = new Format4Records();
     private final Format4Records.Baseline before;
     private final MatchDocument document;
     private final JsonObject board;
 
-    CompactRetainedConcession(CompactMatchStore.State state, MatchDocument document) {
+    CompactRetainedConcession(CompactMatchStore.State state, MatchDocument document, MatchRulesResolver resolver) {
         this.document = document;
         snapshot = new MatchJson().parse(state.snapshot(), CompactMatchWrite.SNAPSHOT_LIMIT, 96);
+        if (snapshot.getInt("recordVersion", -1) != MatchRecordHistory.VERSION)
+            throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+        try {
+            provenance = new MatchProvenance(snapshot).writtenHere();
+        } catch (RuntimeException invalid) {
+            throw new MatchService.Failure("RECOVERY_CORRUPT");
+        }
+        provenance.requireBinding(resolver.resolve(document), document.home.team);
         var canonical = new CanonicalJson();
         if (!canonical.encode(new MatchJson().frozenIdentity(document), CompactMatchWrite.SNAPSHOT_LIMIT)
             .equals(canonical.encode(snapshot.get("frozen"), CompactMatchWrite.SNAPSHOT_LIMIT)))
@@ -65,8 +74,10 @@ final class CompactRetainedConcession {
         return new CompactMatchWrite.Capture(revision, 0, "[]", captured.encoded(), null);
     }
 
+    MatchProvenance provenance() { return provenance; }
+
     String snapshot(CompactMatchWrite.History history) {
-        snapshot.set("historyBoundary", history.json());
+        snapshot.set("writerBuild", provenance.writerBuild()).set("historyBoundary", history.json());
         return new CanonicalJson().encode(snapshot, CompactMatchWrite.SNAPSHOT_LIMIT, 96,
             () -> new MatchService.Failure("RECOVERY_LIMIT"));
     }

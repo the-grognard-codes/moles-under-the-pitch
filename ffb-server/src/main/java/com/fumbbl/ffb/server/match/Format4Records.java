@@ -75,12 +75,12 @@ final class Format4Records {
             normalizeOutcomes(outcome, current, sides, logText);
             outcomes.add(outcome);
         }
-        JsonObject record = new JsonObject().add("formatVersion", 4).add("matchId", matchId)
+        JsonObject record = new JsonObject().add("formatVersion", MatchRecordHistory.VERSION).add("matchId", matchId)
             .add("revision", revision).add("kind", kind).add("actor", actor).add("at", at)
             .add("decision", accepted).add("outcomes", outcomes).add("presentation", presentation)
             .add("patch", patches.between(previous == null ? null : previous.view(), current));
         String keyframe = revision % Format4Json.KEYFRAME_INTERVAL == 0
-            ? codec.encode(codec.validateKeyframe(new JsonObject().add("formatVersion", 4).add("view", current))) : null;
+            ? codec.encode(codec.validateKeyframe(new JsonObject().add("formatVersion", MatchRecordHistory.VERSION).add("view", current))) : null;
         Encoded encoded = new Encoded(codec.encode(codec.validateRecord(record)), keyframe);
         return new Captured(new Baseline(current, at), encoded);
     }

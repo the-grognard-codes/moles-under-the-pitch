@@ -330,9 +330,49 @@ class CompactMatchStoreTest {
         try (var db = direct()) { new CompactHistoryAudit().verify(db, id); }
     }
 
+    @Test void unsupportedContractsNeverExecuteOrRewriteTheSavedMatch() throws Exception {
+        var original = store.load(id, null, null);
+        for (String change : List.of("'$.engineVersion','future'", "'$.snapshotVersion',99",
+                "'$.snapshotVersion',99,'$.engineVersion','future'", "'$.mode','unknown'",
+                "'$.configurationId',REPEAT('a',64)", "'$.recordVersion',99")) {
+            try (var db = direct(); var update = db.prepareStatement("UPDATE compact_state SET snapshot=JSON_SET(?," + change + ")")) {
+                update.setString(1, original.snapshot());
+                assertEquals(1, update.executeUpdate());
+            }
+            refreshSnapshotChecksum();
+            String before = store.load(id, null, null).snapshot();
+            assertEquals("RECOVERY_UNSUPPORTED", worker().handle("home", request("load", "load")).getString("code", null), change);
+            var after = store.load(id, null, null);
+            assertEquals(original.generation(), after.generation());
+            assertEquals(before, after.snapshot());
+            assertEquals(1, store.openHistory(id).recordPage(0, 1).getInt("total", -1));
+        }
+    }
+
+    private void refreshSnapshotChecksum() throws SQLException {
+        execute("UPDATE compact_state SET checksum=SHA2(CONCAT(match_id,CHAR(10),generation,CHAR(10),revision,CHAR(10),digest,CHAR(10),snapshot),256)");
+    }
+
+    @Test void checkpointThreeCannotResumeOrConcedeAndRemainsIntact() throws Exception {
+        execute("""
+            UPDATE compact_state SET snapshot=JSON_REMOVE(JSON_SET(snapshot,'$.snapshotVersion',3),
+                '$.recordVersion','$.writerBuild','$.rulesetId','$.rulesetVersion','$.mode','$.modeVersion',
+                '$.configurationId','$.defaultSetupEnabled')
+            """);
+        refreshSnapshotChecksum();
+        var before = store.load(id, "home", "concede");
+        var app = worker();
+        for (String operation : List.of("load", "concessionStatus", "concede")) {
+            var reply = app.handle("home", request(operation, operation));
+            assertEquals("RECOVERY_UNSUPPORTED", reply.getString("code", null), operation);
+            assertEquals(before, store.load(id, "home", "concede"), operation);
+        }
+        assertEquals(1, store.openHistory(id).recordPage(0, 1).getInt("total", -1));
+    }
+
     @Test void incompatibleNativeSessionConcedesFromItsRecordedView() throws Exception {
         execute("UPDATE compact_state SET snapshot=JSON_SET(snapshot,'$.snapshotVersion',1,'$.native','unsupported')");
-        execute("UPDATE compact_state SET checksum=SHA2(CONCAT(match_id,CHAR(10),generation,CHAR(10),revision,CHAR(10),digest,CHAR(10),snapshot),256)");
+        refreshSnapshotChecksum();
         var req = request("retained", "concede");
         var app = worker();
         assertEquals("ACCEPTED", app.handle("home", request("status", "concessionStatus")).getString("code", null));
@@ -818,7 +858,9 @@ class CompactMatchStoreTest {
             }
         }
 
-        var result = cold.result("home", id);
+        var service = new MatchService(new JdbcMatchRepository(CompactMatchStoreTest::direct), null, null);
+        var reader = SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
+        var result = reader.result("home", id);
         var history = result.get("history");
         int total = result.get("result").asObject().getInt("eventCount", -1);
         var records = new JsonArray();
@@ -1314,11 +1356,18 @@ class CompactMatchStoreTest {
         assertTrue(app.matchRecordPage(id, 2, 8).get("records").asArray().isEmpty());
         assertThrows(IllegalArgumentException.class, () -> app.seekMatchRecords(id, 2, 1));
         assertThrows(IllegalArgumentException.class, () -> app.matchRecordPage(id, 3, 1));
-        execute("UPDATE compact_record SET record_json=JSON_SET(record_json,'$.offer','private') WHERE revision=1");
+        execute("UPDATE compact_record SET keyframe=JSON_SET(keyframe,'$.formatVersion',99) WHERE revision=0");
+        assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
+            () -> app.seekMatchRecords(id, 1, 1)).code);
+        execute("UPDATE compact_record SET keyframe=NULL WHERE revision=0");
+        assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
+            () -> app.seekMatchRecords(id, 1, 1)).code);
+        execute("UPDATE compact_record SET record_json=JSON_SET(record_json,'$.formatVersion',99) WHERE revision=1");
+        assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
+            () -> app.matchRecordPage(id, 1, 1)).code);
+        execute("UPDATE compact_record SET record_json=JSON_SET(record_json,'$.formatVersion',4,'$.offer','private') WHERE revision=1");
         assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
             () -> app.matchRecordPage(id, 1, 1)).code);
-        execute("UPDATE compact_record SET keyframe=NULL WHERE revision=0");
-        assertThrows(MatchService.Failure.class, () -> app.seekMatchRecords(id, 1, 1));
     }
 
     @Test void completedPreparationAgreesWithTheFinalRecordAndRejectsAChangedSeal() throws Exception {
@@ -1377,13 +1426,15 @@ class CompactMatchStoreTest {
             assertEquals(0, row.getLong(2));
         }
         execute("UPDATE compact_state SET snapshot='unreadable private snapshot'");
-        var result = endpoint.read(worker(), "away", request);
+        var service = new MatchService(new JdbcMatchRepository(CompactMatchStoreTest::direct), null, null);
+        var reader = SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
+        var result = endpoint.read(reader, "away", request);
         assertEquals("ACCEPTED", result.code());
         assertEquals(4, result.metadata().asObject().getInt("formatVersion", -1));
         assertEquals(26, result.metadata().asObject().getInt("eventCount", -1));
         assertEquals(expected, result.history().asObject().get("turns"));
         execute("UPDATE compact_state SET summary=JSON_REMOVE(summary, '$.turns')");
-        assertEquals("RECOVERY_CORRUPT", endpoint.read(worker(), "away", request).code());
+        assertEquals("RECOVERY_CORRUPT", endpoint.read(reader, "away", request).code());
         assertEquals("AUTHENTICATION_REQUIRED", endpoint.read(worker(), null, request).code());
     }
 

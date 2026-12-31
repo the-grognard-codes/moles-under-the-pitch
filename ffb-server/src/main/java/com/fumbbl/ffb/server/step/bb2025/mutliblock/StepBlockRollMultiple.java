@@ -52,6 +52,7 @@ import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
 import com.fumbbl.ffb.server.step.StepParameterSet;
+import com.fumbbl.ffb.server.step.StoredStepParameters;
 import com.fumbbl.ffb.server.step.bb2025.multiblock.AbstractStepMultiple;
 import com.fumbbl.ffb.server.step.generator.Sequence;
 import com.fumbbl.ffb.server.step.bb2025.SingleReRollUseState;
@@ -522,7 +523,7 @@ public class StepBlockRollMultiple extends AbstractStepMultiple {
 		JsonObject jsonObject = super.toJsonValue();
 		IJsonOption.STEP_STATE.addTo(jsonObject, state.toJsonValue());
 		String[] keys =
-			parameterToConsume.stream().map(StepParameterKey::name).collect(Collectors.toList()).toArray(new String[]{});
+			parameterToConsume.stream().map(StoredStepParameters.CONSUMED::encode).collect(Collectors.toList()).toArray(new String[]{});
 		IJsonOption.STEP_PARAMETER_KEYS.addTo(jsonObject, keys);
 		return jsonObject;
 	}
@@ -534,7 +535,7 @@ public class StepBlockRollMultiple extends AbstractStepMultiple {
 		state = new State().initFrom(source, IJsonOption.STEP_STATE.getFrom(source, jsonObject));
 		parameterToConsume.addAll(
 			Arrays.stream(IJsonOption.STEP_PARAMETER_KEYS.getFrom(source, UtilJson.toJsonObject(jsonValue)))
-				.map(StepParameterKey::valueOf).collect(Collectors.toSet()));
+				.map(StoredStepParameters.CONSUMED::decode).collect(Collectors.toSet()));
 		return this;
 	}
 

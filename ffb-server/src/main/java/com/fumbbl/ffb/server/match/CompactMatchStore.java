@@ -85,7 +85,7 @@ final class CompactMatchStore {
             result = session.writeCompactSnapshot(boundary, candidate -> {
                 admit.accept(new Utf8Size().bytes(candidate.snapshot()));
                 return write(db, id, expected, candidate, boundary, receipt, session.rowSummary(), session.compactTurnSummary(),
-                    session.computerWorkUntil(), session.isComplete(), admission);
+                    session.computerWorkUntil(), session.isComplete(), admission, session.provenance());
             }, release);
             if (WorkerTask.timing().measuringSoak() && result == CompactMatchWrite.Result.DURABLE && capture != null)
                 WorkerTask.timing().soakCommitted(capture.revision(), capture.keyframe() != null);
@@ -108,7 +108,7 @@ final class CompactMatchStore {
         CompactMatchWrite.Result result = null;
         try (Connection db = openConnection()) {
             result = write(db, id, prior.generation(), candidate, boundary, receipt, concession.summary(), turns.json(),
-                0, true, null);
+                0, true, null, concession.provenance());
             return result;
         } catch (SQLException failure) {
             if (result != null) return result;
@@ -117,7 +117,8 @@ final class CompactMatchStore {
     }
 
     private CompactMatchWrite.Result write(Connection db, String id, long expected, CompactMatchWrite candidate,
-        CompactMatchWrite.History history, Receipt receipt, MatchRowSummary summary, JsonArray turns, long workUntil, boolean terminal, CompactMatchAdmission admission) {
+        CompactMatchWrite.History history, Receipt receipt, MatchRowSummary summary, JsonArray turns, long workUntil, boolean terminal, CompactMatchAdmission admission,
+        MatchProvenance provenance) {
         boolean committing = false;
         try {
             db.setAutoCommit(false);
@@ -157,7 +158,7 @@ final class CompactMatchStore {
                 if (terminal) {
                     boolean sealed;
                     try (Scope write = WorkerTask.timing().span(Phase.DB_WRITE)) {
-                        sealed = sealPreparation(db, id, summary, history, candidate.capture());
+                        sealed = sealPreparation(db, id, summary, history, candidate.capture(), provenance);
                     }
                     if (!sealed) {
                         rollback(db);
@@ -179,8 +180,8 @@ final class CompactMatchStore {
         }
     }
 
-    private boolean sealPreparation(Connection db, String id, MatchRowSummary summary, CompactMatchWrite.History history, CompactMatchWrite.Capture capture)
-        throws SQLException {
+    private boolean sealPreparation(Connection db, String id, MatchRowSummary summary, CompactMatchWrite.History history, CompactMatchWrite.Capture capture,
+        MatchProvenance provenance) throws SQLException {
         var codec = new BoundedJsonStorageCodec(BoundedJsonStorageCodec.PREPARED_ENCODED_LIMIT,
             BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT);
         var json = new MatchJson();
@@ -190,7 +191,7 @@ final class CompactMatchStore {
             try (var row = query.executeQuery()) {
                 if (!row.next()) return false;
                 MatchDocument active = json.decode(codec.decode(row.getString(1)), 3);
-                var seal = new JsonObject().add("formatVersion", 4).add("matchId", id)
+                var seal = provenance.write(new JsonObject().add("formatVersion", CompletedMatch.SEAL_VERSION)).add("matchId", id)
                     .add("finalRevision", summary.revision()).add("recordCount", history.recordCount())
                     .add("digest", history.digest()).add("completedAt", JsonObject.readFrom(capture.record()).get("at"))
                     .add("homeScore", summary.board().get("homeScore"))
