@@ -66,10 +66,12 @@ with two adjustments:
    is outside too, investigate the drift before blaming the change.
 4. The absolute budgets always apply separately.
 
-**Check:** none of the 732 candidate results from sessions 2 and 3 fall outside
-these limits. Those runs share sessions with the calibration runs, so a later
-session is a stronger test. Every targeted slowdown run falls outside its limit,
-including all 20 for the team catalog, which WSL2 missed.
+**Original baseline check.** All 732 candidate results from sessions 2 and 3
+stayed within the original limits. Those runs shared sessions with the
+calibration runs, so a later session is a stronger test. Every targeted
+slowdown run fell outside its original limit, including all 20 for the team
+catalog, which WSL2 missed. The team checks used pooled timings and the
+original 0.028 ms catalog limit.
 
 ### Replay
 
@@ -131,6 +133,11 @@ The [results](engine-ubuntu-baseline-results.json) record both sides of
 session 1 and the base of session 3 under `teamCalibration`. The same
 worst plus range rule applies, rounded up to 0.001 ms. Merging the #891
 change approves these limits.
+
+In the 119 desktop runs without an injected slowdown reported in #891,
+all seven operations stayed within their revised limits. Across three
+sessions of 10 pairs each, the paired rule detected the injected slowdowns
+for all seven operations.
 
 | Operation | Unit | Median | Worst | Limit | WSL2 limit |
 | --- | --- | ---: | ---: | ---: | ---: |

@@ -11,7 +11,7 @@ const sampleCount = scenarios.length * 60;
 const metric = operation => `teams.${operation}.meanOfScenarioMedians`;
 
 export const teamMetrics = Object.fromEntries(operations.map(operation =>
-  [metric(operation), { unit: 'ms', count: sampleCount }]));
+  [metric(operation), { unit: 'ms' }]));
 
 // JSON.stringify visits nested objects too. Keep arrays and stored document strings exact.
 function sortObjectFields(_key, value) {
