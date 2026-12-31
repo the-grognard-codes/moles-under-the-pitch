@@ -10,6 +10,7 @@ import com.fumbbl.ffb.server.local.BrowserConnection;
 import com.fumbbl.ffb.server.local.BrowserV2Adapter;
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
 import com.fumbbl.ffb.server.local.StateSyncWorker;
+import com.fumbbl.ffb.server.match.command.PreparationCommand;
 import com.fumbbl.ffb.server.step.IStepLabel;
 import com.fumbbl.ffb.server.step.generator.EndGame;
 import com.fumbbl.ffb.server.step.generator.SequenceGenerator;
@@ -187,11 +188,10 @@ class CompactMatchStoreTest {
         assertEquals("RECOVERY_UNSUPPORTED", app.handle("home", request("load", "load").set("matchId", legacy)).getString("code", null));
         assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class, () -> app.matchRecordPage(legacy, 0, 1)).code);
         assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class, () -> app.chatPage(legacy, 0, 1)).code);
-        var oldResult = new JsonObject().add("version", 1).add("type", "matchResult").add("requestId", "result")
-            .add("operation", "load").add("matchId", legacy);
-        assertEquals("RECOVERY_UNSUPPORTED", new MatchResultJson().handle(matches, app, "home", oldResult).getString("code", null));
-        oldResult.set("operation", "replay").add("index", 0);
-        assertEquals("REPLAY_UNSUPPORTED", new MatchResultJson().handle(matches, app, "home", oldResult).getString("code", null));
+        var oldResult = new MatchResultJson.Query("result", legacy, MatchResultJson.Kind.METADATA);
+        assertEquals("RECOVERY_UNSUPPORTED", new MatchResultJson().read(app, "home", oldResult).code());
+        oldResult = new MatchResultJson.Query("result", legacy, MatchResultJson.Kind.RETIRED_REPLAY);
+        assertEquals("REPLAY_UNSUPPORTED", new MatchResultJson().read(app, "home", oldResult).code());
         assertFalse(store.contains(legacy));
         execute("UPDATE compact_state SET storage_version=3");
         assertEquals("RECOVERY_UNSUPPORTED", app.handle("home", request("load", "load")).getString("code", null));
@@ -203,9 +203,8 @@ class CompactMatchStoreTest {
         var published = new MatchDocument(legacy, 3, "away", MatchDocument.Lifecycle.ACTIVATED, base.home, base.away);
         when(matches.load("home", legacy)).thenReturn(new MatchService.Result(published, false));
         var app = liveWorker();
-        var activate = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
-            .add("requestId", "activate").add("matchId", legacy).add("expectedRevision", 2);
-        assertEquals("RECOVERY_UNSUPPORTED", app.activate("home", activate.toString()).getString("code", null));
+        var activate = new PreparationCommand.Activate("activate", legacy, 2);
+        assertEquals("RECOVERY_UNSUPPORTED", app.activate("home", activate).code());
         assertFalse(store.contains(legacy));
     }
 
@@ -218,9 +217,8 @@ class CompactMatchStoreTest {
             assertEquals(1, store.load(fresh, null, null).generation());
             return new MatchService.Result(pending.activated("home\nactivate", "activate|" + fresh + "|2"), false);
         });
-        var activate = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
-            .add("requestId", "activate").add("matchId", fresh).add("expectedRevision", 2);
-        assertEquals("ACCEPTED", liveWorker().activate("home", activate.toString()).getString("code", null));
+        var activate = new PreparationCommand.Activate("activate", fresh, 2);
+        assertEquals("ACCEPTED", liveWorker().activate("home", activate).code());
         try (var db = direct(); var q = db.prepareStatement("SELECT storage_version,revision,keyframe IS NOT NULL "
             + "FROM compact_state JOIN compact_record USING(match_id,revision) WHERE match_id=?")) {
             q.setString(1, fresh);
@@ -240,9 +238,8 @@ class CompactMatchStoreTest {
         when(matches.load("home", fresh)).thenReturn(new MatchService.Result(pending, false));
         when(matches.activate("home", "activate", fresh, 2)).thenReturn(
             new MatchService.Result(pending.activated("home\nactivate", "activate|" + fresh + "|2"), false));
-        var activate = new JsonObject().add("version", 1).add("type", "preparedMatch").add("operation", "activate")
-            .add("requestId", "activate").add("matchId", fresh).add("expectedRevision", 2);
-        return app.activate("home", activate.toString()).getString("code", null);
+        var activate = new PreparationCommand.Activate("activate", fresh, 2);
+        return app.activate("home", activate).code();
     }
 
     private void fillAdmission() throws SQLException {
@@ -1330,12 +1327,11 @@ class CompactMatchStoreTest {
         assertEquals("ACCEPTED", app.handle("home", request("finish", "concede")).getString("code", null));
         MatchDocument completed = service.load("away", id).document;
         assertEquals(MatchDocument.Lifecycle.COMPLETED, completed.lifecycle);
-        var request = new JsonObject().add("version", 1).add("type", "matchResult")
-            .add("operation", "load").add("matchId", id).add("requestId", "result");
+        var request = new MatchResultJson.Query("result", id, MatchResultJson.Kind.METADATA);
         var endpoint = new MatchResultJson();
-        var reply = endpoint.handle(service, app, "away", request);
-        assertEquals("ACCEPTED", reply.getString("code", null));
-        assertEquals(1, reply.get("result").asObject().getInt("finalRevision", -1));
+        var reply = endpoint.read(app, "away", request);
+        assertEquals("ACCEPTED", reply.code());
+        assertEquals(1, reply.metadata().asObject().getInt("finalRevision", -1));
         var record = app.matchRecordPage(id, 1, 1).get("records").asArray().get(0).asObject();
         assertEquals("FULL_TIME", record.getString("kind", null));
         assertEquals(record.get("at").asLong(), app.completedAt(completed));
@@ -1348,15 +1344,14 @@ class CompactMatchStoreTest {
             update.setString(2, id);
             assertEquals(1, update.executeUpdate());
         }
-        assertEquals("RECOVERY_CORRUPT", endpoint.handle(service, app, "away", request).getString("code", null));
+        assertEquals("RECOVERY_CORRUPT", endpoint.read(app, "away", request).code());
     }
 
     @Test void participantResultReadsTheBoundedTurnIndexWithoutOpeningTheSnapshot() throws Exception {
-        JsonObject request = new JsonObject().add("version", 1).add("type", "matchResult")
-            .add("operation", "load").add("matchId", id).add("requestId", "result").add("includeHistory", true);
+        var request = new MatchResultJson.Query("result", id, MatchResultJson.Kind.WITH_HISTORY);
         var app = worker();
         var endpoint = new MatchResultJson();
-        assertEquals("NOT_COMPLETED", endpoint.handle(matches, app, "home", request).getString("code", null));
+        assertEquals("NOT_COMPLETED", endpoint.read(app, "home", request).code());
         JsonArray expected = new JsonArray();
         Set<String> seen = new HashSet<>();
         for (int index = 0; index < 24; index++) {
@@ -1382,14 +1377,14 @@ class CompactMatchStoreTest {
             assertEquals(0, row.getLong(2));
         }
         execute("UPDATE compact_state SET snapshot='unreadable private snapshot'");
-        JsonObject result = endpoint.handle(matches, worker(), "away", request);
-        assertEquals("ACCEPTED", result.getString("code", null));
-        assertEquals(4, result.get("result").asObject().getInt("formatVersion", -1));
-        assertEquals(26, result.get("result").asObject().getInt("eventCount", -1));
-        assertEquals(expected, result.get("history").asObject().get("turns"));
+        var result = endpoint.read(worker(), "away", request);
+        assertEquals("ACCEPTED", result.code());
+        assertEquals(4, result.metadata().asObject().getInt("formatVersion", -1));
+        assertEquals(26, result.metadata().asObject().getInt("eventCount", -1));
+        assertEquals(expected, result.history().asObject().get("turns"));
         execute("UPDATE compact_state SET summary=JSON_REMOVE(summary, '$.turns')");
-        assertEquals("RECOVERY_CORRUPT", endpoint.handle(matches, worker(), "away", request).getString("code", null));
-        assertEquals("AUTHENTICATION_REQUIRED", endpoint.handle(matches, worker(), null, request).getString("code", null));
+        assertEquals("RECOVERY_CORRUPT", endpoint.read(worker(), "away", request).code());
+        assertEquals("AUTHENTICATION_REQUIRED", endpoint.read(worker(), null, request).code());
     }
 
     @Test void aLargeStoredRecordTravelsAloneAndTheCursorStillAdvances() throws Exception {

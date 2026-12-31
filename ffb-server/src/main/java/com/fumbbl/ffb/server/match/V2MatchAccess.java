@@ -82,7 +82,8 @@ public final class V2MatchAccess {
 	public String playerRole(AuthenticatedPrincipal principal, String matchId) throws SQLException {
 		principal = require(principal, ApplicationScope.PLAYER);
 		MatchMembership membership = memberships.find(matchId, principal.accountId());
-		if (membership == null) throw new MatchService.Failure("NOT_FOUND");
+		if (membership == null || !matchId.equals(membership.matchId) || !principal.accountId().equals(membership.accountId))
+			throw new MatchService.Failure("NOT_FOUND");
 		return membership.role;
 	}
 
@@ -139,10 +140,12 @@ public final class V2MatchAccess {
 	public AuthenticatedPrincipal require(AuthenticatedPrincipal principal, ApplicationScope scope) throws SQLException {
 		try (WorkerTiming.Scope ignored = WorkerTask.timing().span(WorkerTiming.Phase.AUTHORIZATION)) {
 			if (principal == null || principal.expiresAtMillis() <= clock.millis()) throw new MatchService.Failure("AUTHENTICATION_REQUIRED");
-			try { principal = directory.reauthorize(principal); }
+			AuthenticatedPrincipal refreshed;
+			try { refreshed = principal.refreshedBy(directory.reauthorize(principal)); }
 			catch (V2PrincipalAuthenticator.Rejected rejected) { throw new MatchService.Failure("AUTHENTICATION_REQUIRED"); }
-			if (!principal.hasScope(scope)) throw new MatchService.Failure("AUTHORIZATION");
-			return principal;
+			if (refreshed.expiresAtMillis() <= clock.millis()) throw new MatchService.Failure("AUTHENTICATION_REQUIRED");
+			if (!refreshed.hasScope(scope)) throw new MatchService.Failure("AUTHORIZATION");
+			return refreshed;
 		}
 	}
 }
