@@ -2,13 +2,11 @@ package com.fumbbl.ffb.server.match;
 
 import com.eclipsesource.json.Json;
 import com.fumbbl.ffb.DiceCategory;
-import com.fumbbl.ffb.FactoryManager;
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.TurnMode;
 import com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter;
-import com.fumbbl.ffb.factory.INamedObjectFactory;
 import com.fumbbl.ffb.factory.InducementTypeFactory;
 import com.fumbbl.ffb.inducement.Inducement;
 import com.fumbbl.ffb.inducement.InducementType;
@@ -21,6 +19,7 @@ import com.fumbbl.ffb.server.DebugLog;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.net.ServerCommunication;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
 import com.fumbbl.ffb.server.step.bb2025.kickoff.StepApplyKickoffResult;
@@ -44,7 +43,6 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 class SetupSessionPlacementTest {
@@ -594,12 +592,7 @@ class SetupSessionPlacementTest {
                 match = json.readFrozenMatch(match.matchId, frozen);
             }
             document = match;
-            FactoryManager manager = new FactoryManager();
-            when(server.getFactoryManager()).thenReturn(manager);
-            when(server.getFactorySource()).thenReturn(server);
-            when(server.forContext(any())).thenReturn(server);
-            Map<FactoryType.Factory, INamedObjectFactory> factories = manager.getFactoriesForContext(FactoryType.FactoryContext.APPLICATION, server);
-            when(server.getFactory(any())).thenAnswer(invocation -> factories.get(invocation.getArgument(0)));
+            new StartupFixture().install(server);
             when(server.getDebugLog()).thenReturn(mock(DebugLog.class));
             when(server.getCommunication()).thenReturn(mock(ServerCommunication.class));
             session = new CompactSessionFixture(server, document, -2, true, true);

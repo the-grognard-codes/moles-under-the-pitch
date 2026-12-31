@@ -1,65 +1,52 @@
 package com.fumbbl.ffb;
 
-import java.lang.annotation.Annotation;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
-import java.util.HashMap;
-import java.util.Map;
-
 import com.fumbbl.ffb.FactoryType.Factory;
 import com.fumbbl.ffb.FactoryType.FactoryContext;
-import com.fumbbl.ffb.factory.ILoggingFacade;
+import com.fumbbl.ffb.engine.NativeBindings;
 import com.fumbbl.ffb.factory.INamedObjectFactory;
 import com.fumbbl.ffb.model.GameOptions;
-import com.fumbbl.ffb.util.Scanner;
 
-@SuppressWarnings("rawtypes")
-public class FactoryManager {
-	public FactoryManager() {
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Map;
 
-	}
+public final class FactoryManager {
+    private final NativeBindings bindings;
 
-	public Map<Factory, INamedObjectFactory> getFactoriesForContext(FactoryContext context, ILoggingFacade logger) {
-		Map<Factory, INamedObjectFactory> factories = new HashMap<>();
-		Scanner<INamedObjectFactory> scanner = new Scanner<>(INamedObjectFactory.class);
+    public FactoryManager(NativeBindings bindings) {
+        this.bindings = bindings;
+    }
 
-		for (Class<INamedObjectFactory> factoryClass : scanner.getClassesImplementing()) {
-			for (Annotation a : factoryClass.getAnnotations()) {
-				if (a instanceof FactoryType) {
-					Factory factoryType = ((FactoryType) a).value();
-					try {
-						Constructor<INamedObjectFactory> constructor = factoryClass.getConstructor();
-						INamedObjectFactory factory = constructor.newInstance();
-						if (factoryType.context == context) {
-							factories.put(factoryType, factory);
-						}
-					} catch (NoSuchMethodException | SecurityException | InstantiationException | IllegalAccessException |
-									 IllegalArgumentException
-									 | InvocationTargetException e) {
-						logger.logWithOutGameId(e);
-					}
-				}
-			}
-		}
+    public NativeBindings bindings() {
+        return bindings;
+    }
 
-		return factories;
-	}
+    public Map<Factory, INamedObjectFactory<?>> applicationFactories() {
+        return create(FactoryContext.APPLICATION);
+    }
 
-	public Map<Factory, INamedObjectFactory<?>> getFactoriesForContext(FactoryContext context, GameOptions gameOptions) {
-		Map<Factory, INamedObjectFactory<?>> factories = new HashMap<>();
-		Scanner<INamedObjectFactory> scanner = new Scanner<>(INamedObjectFactory.class);
+    public Map<Factory, INamedObjectFactory<?>> gameFactories(GameOptions options) {
+        options.getRulesVersion();
+        return create(FactoryContext.GAME);
+    }
 
-		for (INamedObjectFactory factory : scanner.getInstancesImplementing(gameOptions)) {
-			for (Annotation a : factory.getClass().getAnnotations()) {
-				if (a instanceof FactoryType) {
-					Factory factoryType = ((FactoryType) a).value();
-					if (factoryType.context == context) {
-						factories.put(factoryType, factory);
-					}
-				}
-			}
-		}
-
-		return factories;
-	}
+    private Map<Factory, INamedObjectFactory<?>> create(FactoryContext context) {
+        Map<Factory, INamedObjectFactory<?>> factories = new EnumMap<>(Factory.class);
+        bindings.family(INamedObjectFactory.class).forEach((name, type) -> {
+            Factory key = Factory.valueOf(name);
+            if (key.context != context) return;
+            var rules = type.getAnnotation(RulesCollection.class);
+            var annotation = type.getAnnotation(FactoryType.class);
+            if (annotation == null || annotation.value() != key || rules == null
+                || (context == FactoryContext.APPLICATION && rules.value() != RulesCollection.Rules.COMMON)) {
+                throw new FantasyFootballException("Invalid factory for " + key + ": " + type);
+            }
+            try {
+                factories.put(key, (INamedObjectFactory<?>) type.getConstructor().newInstance());
+            } catch (ReflectiveOperationException failure) {
+                throw new FantasyFootballException("Cannot construct factory " + name, failure);
+            }
+        });
+        return Collections.unmodifiableMap(factories);
+    }
 }

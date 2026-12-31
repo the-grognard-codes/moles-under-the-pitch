@@ -23,7 +23,7 @@ public class GameRules implements IFactorySource {
 	}
 
 	public void initialize(Game game) {
-		factories = manager.getFactoriesForContext(getContext(), game.getOptions());
+		factories = manager.gameFactories(game.getOptions());
 		for (INamedObjectFactory<?> factory : factories.values()) {
 			factory.initialize(game);
 		}

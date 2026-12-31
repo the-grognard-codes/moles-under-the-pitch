@@ -2,11 +2,8 @@ package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.BlockDiceCategory;
 import com.fumbbl.ffb.DiceCategory;
-import com.fumbbl.ffb.FactoryManager;
-import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerState;
-import com.fumbbl.ffb.factory.INamedObjectFactory;
 import com.fumbbl.ffb.kickoff.bb2025.KickoffResult;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
@@ -14,6 +11,7 @@ import com.fumbbl.ffb.server.DebugLog;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.net.ServerCommunication;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 
@@ -30,7 +28,6 @@ import java.util.Map;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -85,12 +82,7 @@ final class MatchTurnFixture {
         MatchDocument prepared = new MatchDocument(matchId, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
             new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away));
         document = computerRole != null ? prepared.withComputer(opponents.identity(matchId, ComputerOpponentService.BUGMAN_ID)) : prepared;
-        FactoryManager manager = new FactoryManager();
-        when(server.getFactoryManager()).thenReturn(manager);
-        when(server.getFactorySource()).thenReturn(server);
-        when(server.forContext(any())).thenReturn(server);
-        Map<FactoryType.Factory, INamedObjectFactory> factories = manager.getFactoriesForContext(FactoryType.FactoryContext.APPLICATION, server);
-        when(server.getFactory(any())).thenAnswer(invocation -> factories.get(invocation.getArgument(0)));
+        new StartupFixture().install(server);
         when(server.getDebugLog()).thenReturn(mock(DebugLog.class));
         ServerCommunication communication = captureNative ? new ServerCommunication(server) : mock(ServerCommunication.class);
         when(server.getCommunication()).thenReturn(communication);

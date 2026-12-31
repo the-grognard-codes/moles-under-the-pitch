@@ -104,7 +104,8 @@ public class StepFactory {
 			.forEach(step -> {
 
 				try {
-					stepRegistry.put(step.getId(), step.getClass().getConstructor(GameState.class));
+					if (stepRegistry.putIfAbsent(step.getId(), step.getClass().getConstructor(GameState.class)) != null)
+						throw new StepException("Duplicate Step " + step.getId());
 
 					StepHook hook = step.getClass().getAnnotation(StepHook.class);
 					if (hook != null) {
@@ -120,7 +121,7 @@ public class StepFactory {
 	}
 
 	public List<StepId> getSteps(HookPoint hookPoint) {
-		return hooks.get(hookPoint);
+		return List.copyOf(hooks.get(hookPoint));
 	}
 
 }

@@ -1,11 +1,9 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.FactoryManager;
-import com.fumbbl.ffb.FactoryType;
-import com.fumbbl.ffb.factory.INamedObjectFactory;
 import com.fumbbl.ffb.server.DebugLog;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.net.ServerCommunication;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 
@@ -23,7 +21,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 class SetupSessionConcessionTest {
@@ -83,12 +80,7 @@ class SetupSessionConcessionTest {
         MatchDocument document = new MatchDocument("00000000-0000-0000-0000-000000000021", 3, "away", MatchDocument.Lifecycle.ACTIVATED,
             new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away));
         FantasyFootballServer server = mock(FantasyFootballServer.class);
-        FactoryManager manager = new FactoryManager();
-        when(server.getFactoryManager()).thenReturn(manager);
-        when(server.getFactorySource()).thenReturn(server);
-        when(server.forContext(any())).thenReturn(server);
-        Map<FactoryType.Factory, INamedObjectFactory> factories = manager.getFactoriesForContext(FactoryType.FactoryContext.APPLICATION, server);
-        when(server.getFactory(any())).thenAnswer(invocation -> factories.get(invocation.getArgument(0)));
+        new StartupFixture().install(server);
         when(server.getDebugLog()).thenReturn(mock(DebugLog.class));
         when(server.getCommunication()).thenReturn(mock(ServerCommunication.class));
         CompactSessionFixture session = new CompactSessionFixture(server, document, -2, true, true);

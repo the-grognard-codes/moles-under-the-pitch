@@ -2,7 +2,6 @@ package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.db.JdbcConnections;
-import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
 import com.fumbbl.ffb.server.match.command.PreparationCommand;
 import com.fumbbl.ffb.server.match.worker.WorkerTask;
 import com.fumbbl.ffb.server.match.worker.WorkerTiming;
@@ -777,6 +776,10 @@ public final class SetupApplication {
 		return authorizedTranscriptPage(matchId, from, limit, () -> { });
 	}
 
+	private MatchPresentation.Splash splash(MatchDocument document) {
+		return server.presentation().bind(server.rulesResolver().selection(document)).splash();
+	}
+
 	/** Timestamp from the terminal record for an already authorized preparation liveness check.
 	 * @throws MatchService.Failure with RECOVERY_UNSUPPORTED if the recorded match is missing or its storage version is unsupported
 	 */
@@ -811,7 +814,7 @@ public final class SetupApplication {
 			players.add(team.sourceTeamId + ":" + player.id, player.playerName.isEmpty() ? player.id : player.playerName);
 		return new JsonObject().add("result", metadata).add("history", new JsonObject().add("turns", summary.turns())
 			.add("homeName", home.teamName).add("awayName", away.teamName).add("players", players)
-			.add("announcements", new MatchSplashRules().replayCatalogue()));
+			.add("announcements", splash(document).replayCatalogue()));
 	}
 
 	/** Reads the keyframe at or before the target and the first page after that keyframe.
@@ -860,7 +863,7 @@ public final class SetupApplication {
 		var history = openRecordHistory(matchId);
 		access.check();
 		var document = matches.load("home", matchId).document;
-		return new CompactCoachTranscript(document).page(history, from, limit, access);
+		return new CompactCoachTranscript(document, splash(document)).page(history, from, limit, access);
 	}
 
 	/** Read a bounded publication range once for all recipients, without restoring the engine. */

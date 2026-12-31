@@ -1,6 +1,5 @@
 package com.fumbbl.ffb.server.team.bb2025;
 
-import com.fumbbl.ffb.FactoryManager;
 import com.fumbbl.ffb.FactoryType.Factory;
 import com.fumbbl.ffb.SkillCategory;
 import com.fumbbl.ffb.factory.SkillFactory;
@@ -9,6 +8,7 @@ import com.fumbbl.ffb.model.SpecialRule;
 import com.fumbbl.ffb.model.skill.Skill;
 import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.option.GameOptionString;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 public class OrcContentMappingTest {
 	@Test
 	public void orcBaseSkillsResolveInTheBb2025FactoryWithTheirRuleCategories() {
-		Game game = new Game(null, new FactoryManager());
+		Game game = new Game(null, new StartupFixture().factories());
 		game.getOptions().addOption(new GameOptionString(GameOptionId.RULESVERSION).setValue("BB2025"));
 		game.initializeRules();
 		SkillFactory factory = game.getRules().getFactory(Factory.SKILL);

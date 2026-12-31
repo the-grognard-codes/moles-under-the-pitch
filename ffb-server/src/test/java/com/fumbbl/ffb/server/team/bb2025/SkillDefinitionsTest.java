@@ -1,12 +1,12 @@
 package com.fumbbl.ffb.server.team.bb2025;
 
-import com.fumbbl.ffb.FactoryManager;
 import com.fumbbl.ffb.FactoryType.Factory;
 import com.fumbbl.ffb.SkillCategory;
 import com.fumbbl.ffb.factory.SkillFactory;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.option.GameOptionString;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 
 import org.junit.jupiter.api.Test;
 
@@ -42,7 +42,7 @@ public class SkillDefinitionsTest {
 	}
 
 	private SkillFactory factory() {
-		Game game = new Game(null, new FactoryManager());
+		Game game = new Game(null, new StartupFixture().factories());
 		game.getOptions().addOption(new GameOptionString(GameOptionId.RULESVERSION).setValue("BB2025"));
 		game.initializeRules();
 		return game.getRules().getFactory(Factory.SKILL);

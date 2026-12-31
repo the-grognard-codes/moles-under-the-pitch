@@ -1,0 +1,112 @@
+package com.fumbbl.ffb.server.startup;
+
+import com.fumbbl.ffb.engine.RulesSelection;
+import com.fumbbl.ffb.server.FantasyFootballServer;
+import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.RulesSession;
+import com.fumbbl.ffb.server.match.MatchPresentation;
+import com.fumbbl.ffb.server.match.MatchRulesResolver;
+import com.fumbbl.ffb.server.match.MatchRulesResolver.Definition;
+import com.fumbbl.ffb.server.match.MatchRulesResolver.FrozenSelection;
+import com.fumbbl.ffb.server.team.TeamCatalogs;
+import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/** Startup only. Validate the whole selection before publishing any of its read-only views. */
+final class StartupRegistry {
+    private final Set<Definition> supported;
+    private final Set<TeamCatalogs.Key> requiredCatalogs;
+    private final Map<RulesSelection, Definition> definitions = new HashMap<>();
+    private final Map<RulesSelection, RulesSession.Factory> sessions = new HashMap<>();
+    private final Map<RulesSelection, MatchPresentation.Providers> presenters = new HashMap<>();
+    private final Map<FrozenSelection, RulesSelection> selections = new HashMap<>();
+    private final Map<TeamCatalogs.Key, RosterCatalog> catalogs = new HashMap<>();
+    private boolean sealed;
+
+    record Supported(FrozenSelection frozen, RulesSelection selection) { }
+
+    StartupRegistry(Set<Definition> supported, Set<TeamCatalogs.Key> requiredCatalogs,
+                    List<Supported> combinations) {
+        for (var combination : combinations) add(selections, combination.frozen(), combination.selection());
+        this.supported = Set.copyOf(supported);
+        this.requiredCatalogs = Set.copyOf(requiredCatalogs);
+    }
+
+    void define(Definition definition) {
+        if (!supported.contains(definition)) throw new IllegalArgumentException("Unsupported definition " + definition);
+        add(definitions, definition.selection(), definition);
+    }
+
+    void sessions(RulesSelection key, RulesSession.Factory factory) { add(sessions, key, factory); }
+    void presenters(RulesSelection key, MatchPresentation.Providers providers) { add(presenters, key, providers); }
+    void catalog(TeamCatalogs.Key key, RosterCatalog catalog) {
+        if (!RosterCatalog.RULESET.equals(key.ruleset()) || !RosterCatalog.VERSION.equals(key.version()))
+            throw new IllegalArgumentException("Wrong catalog identity " + key);
+        add(catalogs, key, catalog);
+    }
+
+    private <K, V> void add(Map<K, V> map, K key, V value) {
+        if (sealed) throw new IllegalStateException("Registry already sealed");
+        if (map.putIfAbsent(Objects.requireNonNull(key), Objects.requireNonNull(value)) != null)
+            throw new IllegalArgumentException("Duplicate registration " + key);
+    }
+
+    EngineStartup.Services seal(FantasyFootballServer server, RulesSelection standard, TeamCatalogs.Key current) {
+        if (sealed) throw new IllegalStateException("Registry already sealed");
+        var keys = definitions.keySet();
+        if (!keys.contains(standard) || !Set.copyOf(definitions.values()).equals(supported)
+            || !keys.equals(sessions.keySet()) || !keys.equals(presenters.keySet())
+            || !keys.equals(Set.copyOf(selections.values())) || !catalogs.keySet().equals(requiredCatalogs)
+            || !catalogs.containsKey(current) || !standard.ruleset().equals(current.ruleset()))
+            throw new IllegalArgumentException("Incomplete or conflicting startup registrations");
+
+        Map<FrozenSelection, Definition> resolved = new HashMap<>();
+        selections.forEach((frozen, selection) -> {
+            if (!selection.ruleset().equals(frozen.ruleset()) || !frozen.catalogVersion().equals(frozen.presetVersion()))
+                throw new IllegalArgumentException("Unsupported frozen registration " + frozen);
+            resolved.put(frozen, definitions.get(selection));
+        });
+        for (var key : requiredCatalogs) {
+            if (selections.keySet().stream().noneMatch(frozen -> frozen.ruleset().equals(key.ruleset())
+                && frozen.catalogVersion().equals(key.version()) && RosterCatalog.PRESET.equals(frozen.preset())))
+                throw new IllegalArgumentException("Unbound catalog " + key);
+        }
+        var resolver = new MatchRulesResolver(new RulesLookup(Map.copyOf(resolved), Map.copyOf(sessions)));
+        var presentation = new MatchPresentation(Map.copyOf(presenters)::get);
+        var teams = new TeamCatalogs<>(Map.copyOf(catalogs)::get, current);
+        var manager = sessions.get(standard).open(standard, definitions.get(standard).settings()).factories();
+        var application = manager.applicationFactories();
+        application.values().forEach(factory -> factory.initialize(null));
+
+        // Instantiate each family (including Step constructors) without advancing the executor or drawing dice.
+        for (var definition : supported) {
+            var selection = definition.selection();
+            var session = sessions.get(selection).open(selection, definition.settings());
+            if (!selection.equals(session.selection()) || !definition.settings().equals(session.settings()))
+                throw new IllegalArgumentException("Wrong session factory " + selection);
+            var state = new GameState(server, session.factories());
+            session.initialize(state, null);
+            var skills = state.getGame().getRules().getSkillFactory();
+            catalogs.forEach((key, catalog) -> {
+                if (selection.ruleset().equals(key.ruleset())) catalog.verifySkills(skills);
+            });
+            var providers = presentation.bind(selection);
+            Objects.requireNonNull(providers.markers().apply(skills));
+            Objects.requireNonNull(providers.rolls().apply(state));
+            Objects.requireNonNull(providers.splash().replayCatalogue());
+        }
+        sealed = true;
+        return new EngineStartup.Services(manager, application, resolver, presentation, teams);
+    }
+
+    private record RulesLookup(Map<FrozenSelection, Definition> definitions,
+                               Map<RulesSelection, RulesSession.Factory> factories) implements MatchRulesResolver.Lookup {
+        @Override public Definition definition(FrozenSelection frozen) { return definitions.get(frozen); }
+        @Override public RulesSession.Factory factory(RulesSelection selection) { return factories.get(selection); }
+    }
+}

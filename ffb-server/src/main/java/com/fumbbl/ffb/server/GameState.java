@@ -1,5 +1,6 @@
 package com.fumbbl.ffb.server;
 
+import com.fumbbl.ffb.FactoryManager;
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.GameStatus;
@@ -106,8 +107,15 @@ public class GameState implements IModelChangeObserver, IJsonSerializable {
 		Start, HandleCommand
 	}
 
-	public GameState(FantasyFootballServer pServer) {
-		fServer = pServer;
+	private final FactoryManager factories;
+
+	public GameState(FantasyFootballServer server) {
+		this(server, server.getFactoryManager());
+	}
+
+	public GameState(FantasyFootballServer server, FactoryManager factories) {
+		this.factories = factories;
+		fServer = server;
 		fGameLog = new GameLog(this);
 		fDiceRoller = new DiceRoller(this);
 		reRollService = new ReRollService();
@@ -115,7 +123,7 @@ public class GameState implements IModelChangeObserver, IJsonSerializable {
 		initCommandNrGenerator(0);
 		fStepStack = new StepStack(this);
 		fChangeList = new ModelChangeList();
-		setGame(new Game(fServer.getFactorySource(), fServer.getFactoryManager()));
+		setGame(new Game(fServer.getFactorySource(), factories));
 		setPassState(new PassState());
 	}
 
@@ -454,7 +462,7 @@ public class GameState implements IModelChangeObserver, IJsonSerializable {
 		stepExecutor.setCurrentStep(null);
 		IFactorySource source = null;
 		if (gameObject != null) {
-			Game newGame = new Game(getServer().getFactorySource(), getServer().getFactoryManager());
+			Game newGame = new Game(getServer().getFactorySource(), factories);
 			newGame.initFrom(emptySource, gameObject);
 			source = newGame.getRules();
 			setGame(newGame);

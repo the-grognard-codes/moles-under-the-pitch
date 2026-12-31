@@ -19,8 +19,6 @@ final class SetupSessionFixtureState extends GameState {
         super(new TestServer().getServer());
     }
 
-
-
     static JsonObject actingView(CompactSessionFixture session) {
         String actor = session.spectatorView().getString("actor", null);
         return session.reply("inspect", "ACCEPTED", false, actor).get("state").asObject();
@@ -32,9 +30,16 @@ final class SetupSessionFixtureState extends GameState {
         blockPresentation = presentation.get(session.engine());
         observeBlockSync = blockPresentation.getClass().getDeclaredMethod("observe", GameState.class, ServerCommandModelSync.class);
         observeBlockSync.setAccessible(true);
+        replaceState(session, this);
+    }
+
+    static void replaceState(CompactSessionFixture session, GameState replacement) throws ReflectiveOperationException {
         Field engine = SetupSession.class.getDeclaredField("state");
         engine.setAccessible(true);
-        engine.set(session.engine(), this);
+        // GameStateBuilder supplies the synthetic board. Retain the session's frozen play options for restart.
+        GameState original = (GameState) engine.get(session.engine());
+        replacement.getGame().getOptions().init(original.getGame().getOptions());
+        engine.set(session.engine(), replacement);
     }
 
     @Override public void observeModelSync(ServerCommandModelSync sync) {

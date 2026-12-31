@@ -25,6 +25,7 @@ import com.fumbbl.ffb.report.ReportSecretWeaponBan;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.model.SteadyFootingContext;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
@@ -65,9 +66,16 @@ import static org.junit.jupiter.api.Assertions.fail;
 class CompactMatchSnapshotTest {
     @Test
     void previousTeamCheckpointKeepsTheOpeningOfferDrawAndOrderedOutcomes() throws Exception {
+        compareOpening(false);
+        compareOpening(true);
+    }
+
+    private void compareOpening(boolean reversed) throws Exception {
         try (var fixture = fixture("Human", "Orc", 103);
              var input = new GZIPInputStream(getClass().getResourceAsStream("/team-827/opening.json.gz"))) {
+            if (reversed) new StartupFixture().install(fixture.server, true);
             var uninterrupted = seededOpening(fixture);
+            assertEquals(StepId.COIN_CHOICE, nativeState(uninterrupted).getCurrentStep().getId());
             String previous = new String(input.readAllBytes(), StandardCharsets.UTF_8);
             var restored = restoreAndCompare(fixture, uninterrupted, previous);
             for (int step = 0; step < 2; step++) {
@@ -89,6 +97,32 @@ class CompactMatchSnapshotTest {
                 assertViews(uninterrupted, restored);
                 assertEquals(JsonObject.readFrom(commit(uninterrupted, 0)).get("dice"),
                     JsonObject.readFrom(commit(restored, 0)).get("dice"));
+            }
+        }
+    }
+
+    @Test
+    void rejectsMissingDuplicateAndConflictingNativeSettingsBeforeResuming() throws Exception {
+        try (var fixture = fixture("Human", "Orc", 103);
+             var input = new GZIPInputStream(getClass().getResourceAsStream("/team-827/opening.json.gz"))) {
+            String original = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            for (String change : List.of("missing", "duplicate", "conflicting")) {
+                var payload = JsonObject.readFrom(original);
+                var options = payload.get("native").asObject().get("game").asObject()
+                    .get("gameOptions").asObject().get("gameOptionArray").asArray();
+                int index = 0;
+                while (!"rulesVersion".equals(options.get(index).asObject().getString("gameOptionId", null))) index++;
+                switch (change) {
+                    case "missing" -> options.remove(index);
+                    case "duplicate" -> options.add(options.get(index));
+                    case "conflicting" -> {
+                        for (JsonValue option : options)
+                            if (option.asObject().getString("gameOptionId", "").equals("overtime"))
+                                option.asObject().set("gameOptionValue", "true");
+                    }
+                }
+                assertThrows(IllegalArgumentException.class,
+                    () -> SetupSession.restoreCompactSnapshot(fixture.server, payload.toString()), change);
             }
         }
     }

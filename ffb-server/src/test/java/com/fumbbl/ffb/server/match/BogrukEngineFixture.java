@@ -1,9 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.FactoryManager;
-import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinateBounds;
-import com.fumbbl.ffb.factory.INamedObjectFactory;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.property.NamedProperties;
@@ -11,6 +8,7 @@ import com.fumbbl.ffb.server.DebugLog;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.net.ServerCommunication;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 import com.fumbbl.ffb.server.team.bb2025.TeamValidation;
@@ -29,7 +27,6 @@ import java.util.Map;
 import java.util.Random;
 
 import static org.mockito.AdditionalAnswers.delegatesTo;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.framework;
@@ -117,12 +114,7 @@ final class BogrukEngineFixture implements AutoCloseable {
 		document = new MatchDocument(id, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
 			new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away), history)
 			.withComputer(new ComputerCoach(opponentId, computers.identity(id, opponentId).policyVersion, seed));
-		FactoryManager manager = new FactoryManager();
-		when(server.getFactoryManager()).thenReturn(manager);
-		when(server.getFactorySource()).thenReturn(server);
-		when(server.forContext(any())).thenReturn(server);
-		Map<FactoryType.Factory, INamedObjectFactory> factories = manager.getFactoriesForContext(FactoryType.FactoryContext.APPLICATION, server);
-		when(server.getFactory(any())).thenAnswer(invocation -> factories.get(invocation.getArgument(0)));
+		new StartupFixture().install(server);
 		when(server.getDebugLog()).thenReturn(debugLog);
 		when(server.getCommunication()).thenReturn(communication);
 		dice = new Random(seed);

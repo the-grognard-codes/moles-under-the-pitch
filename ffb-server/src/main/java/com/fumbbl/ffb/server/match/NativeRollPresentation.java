@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Public roll facts frozen from the resident native game, without executing it again. */
-final class NativeRollPresentation {
+public final class NativeRollPresentation implements MatchPresentation.Rolls {
     private final NativeBlockPresentation blocks;
     private final NumericDicePresentation numericDice;
     private final Map<String, Integer> agility = new HashMap<>();
@@ -49,7 +49,7 @@ final class NativeRollPresentation {
     private final String movingPlayerId;
     private final Map<String, JsonValue> squares = new HashMap<>();
 
-    NativeRollPresentation(GameState state) {
+    public NativeRollPresentation(GameState state) {
         blocks = new NativeBlockPresentation(state);
         Game game = state.getGame();
         proTestRetry = state.getCurrentStep() instanceof AbstractStepWithReRoll
@@ -72,7 +72,7 @@ final class NativeRollPresentation {
         }
     }
 
-    void decorate(ServerCommandModelSync command, JsonObject publicSync) {
+    @Override public void decorate(ServerCommandModelSync command, JsonObject publicSync) {
         blocks.decorate(publicSync);
         JsonArray changes = publicSync.get("modelChangeList").asObject().get("modelChangeArray").asArray();
         for (JsonValue value : changes) {
@@ -174,7 +174,7 @@ final class NativeRollPresentation {
             .add("modifier", modifier).add("square", squares.getOrDefault(playerId, JsonValue.NULL)));
     }
 
-    void finish(List<JsonObject> syncs) { blocks.finish(syncs); }
+    @Override public void finish(List<JsonObject> syncs) { blocks.finish(syncs); }
 
     private JsonValue square(FieldCoordinate coordinate) {
         return FieldCoordinateBounds.FIELD.isInBounds(coordinate)

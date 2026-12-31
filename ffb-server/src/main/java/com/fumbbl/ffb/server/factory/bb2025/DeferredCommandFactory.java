@@ -51,7 +51,8 @@ public class DeferredCommandFactory implements INamedObjectFactory<DeferredComma
 		new Scanner<>(DeferredCommand.class).getSubclassInstances(game.getOptions())
 			.forEach(command -> {
 				try {
-					registry.put(command.getId(), command.getClass().getConstructor());
+					if (registry.putIfAbsent(command.getId(), command.getClass().getConstructor()) != null)
+						throw new FantasyFootballException("Duplicate command " + command.getId());
 
 				} catch (NoSuchMethodException e) {
 					throw new FantasyFootballException("Error constructing DeferredCommand for class " + command.getClass().getCanonicalName(), e);

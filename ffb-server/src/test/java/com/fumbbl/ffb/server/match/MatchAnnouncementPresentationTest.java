@@ -25,6 +25,7 @@ import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.report.ReportKickoffResult;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.factory.SequenceGeneratorFactory;
+import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
@@ -662,10 +663,10 @@ class MatchAnnouncementPresentationTest {
         MatchTurnFixture fixture = fixture();
         fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
-        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
+        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation(new MatchSplashRules());
         presentation.reason(game, "Team-mate Test was hit by thrown player Flyer.");
         presentation.cause(game, StepId.HANDLE_DROP_PLAYER_CONTEXT, true);
-        MatchAnnouncementPresentation restored = new MatchAnnouncementPresentation();
+        MatchAnnouncementPresentation restored = new MatchAnnouncementPresentation(new MatchSplashRules());
         restored.restore(JsonObject.readFrom(presentation.checkpoint().toString()));
         restored.end(game, null, false);
         game.setHomePlaying(!game.isHomePlaying());
@@ -757,7 +758,7 @@ class MatchAnnouncementPresentationTest {
     @Test void revertedEndTurnClearsCauseAndConfirmedFinalTurnStillAnnounces() throws Exception {
         MatchTurnFixture fixture = fixture(); fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
-        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
+        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation(new MatchSplashRules());
         presentation.cause(game, StepId.MOVE_DODGE, true);
         presentation.cause(game, StepId.STEADY_FOOTING, false);
         presentation.end(game, null, false);
@@ -782,7 +783,7 @@ class MatchAnnouncementPresentationTest {
         KickoffResultMapping table = new KickoffResultMapping();
         for (int total = 2; total <= 12; total++) {
             KickoffResult result = table.getResult(total);
-            MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
+            MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation(new MatchSplashRules());
             game.setTurnMode(TurnMode.KICKOFF);
             presentation.kickoff(game, result);
             ServerCommandModelSync command = new ServerCommandModelSync();
@@ -810,7 +811,7 @@ class MatchAnnouncementPresentationTest {
                 presentation.decorate(List.of(quiet));
                 assertTrue(events(new JsonArray().add(quiet)).isEmpty());
             }
-            MatchAnnouncementPresentation recovered = new MatchAnnouncementPresentation();
+            MatchAnnouncementPresentation recovered = new MatchAnnouncementPresentation(new MatchSplashRules());
             recovered.restore(JsonObject.readFrom(presentation.checkpoint().toString()));
             game.setTurnMode(TurnMode.REGULAR);
             recovered.playable(game);
@@ -820,7 +821,7 @@ class MatchAnnouncementPresentationTest {
             List<JsonObject> actual = events(new JsonArray().add(sync));
             assertEquals(List.of("turnStart"), actual.stream().map(e -> e.getString("kind", null)).toList());
         }
-        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
+        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation(new MatchSplashRules());
         for (Weather weather : Weather.values()) {
             game.getFieldModel().setWeather(weather);
             presentation.weather(game, false);
@@ -932,7 +933,7 @@ class MatchAnnouncementPresentationTest {
         Game game = new Game(null, null);
         game.setHomePlaying(false);
         game.getTurnDataAway().setTurnNr(1);
-        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
+        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation(new MatchSplashRules());
         game.getFieldModel().setWeather(Weather.NICE);
         presentation.weather(game, false);
         presentation.recorded();
@@ -948,9 +949,9 @@ class MatchAnnouncementPresentationTest {
         assertNull(facts.getFirst().get("weather"));
         assertEquals(Weather.NICE.getName(), facts.get(1).getString("headline", null));
 
-        JsonObject legacy = new MatchAnnouncementPresentation().checkpoint()
+        JsonObject legacy = new MatchAnnouncementPresentation(new MatchSplashRules()).checkpoint()
             .set("pendingKickoff", facts.getFirst()).set("deferredWeather", facts.get(1));
-        MatchAnnouncementPresentation restored = new MatchAnnouncementPresentation();
+        MatchAnnouncementPresentation restored = new MatchAnnouncementPresentation(new MatchSplashRules());
         restored.restore(legacy);
         restored.playable(game);
         JsonObject resumed = new JsonObject().add("commandNr", 2);
@@ -979,7 +980,7 @@ class MatchAnnouncementPresentationTest {
     }
 
     @Test void rejectsCheckpointsMissingRequiredFields() {
-        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
+        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation(new MatchSplashRules());
         JsonObject incomplete = presentation.checkpoint().remove("lastWeather");
         assertThrows(IllegalArgumentException.class, () -> presentation.restore(incomplete));
         JsonObject malformed = presentation.checkpoint().remove("lastWeather").add("wrongField", JsonValue.NULL);
@@ -990,7 +991,7 @@ class MatchAnnouncementPresentationTest {
         MatchTurnFixture fixture = fixture();
         fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
-        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation();
+        MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation(new MatchSplashRules());
         game.setHalf(1);
         presentation.end(game, game.getTeamHome().getPlayers()[0], true);
         JsonObject sync = new JsonObject().add("commandNr", 4);

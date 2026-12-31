@@ -36,6 +36,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaFileObject;
@@ -97,7 +98,7 @@ final class EngineDependencyInventory {
         List<Rule> rules = new ArrayList<>();
         // The specific edition and startup boundaries refine the existing engine-review area map.
         rules.add(new Rule(Area.STARTUP, Pattern.compile(
-            "^com\\.fumbbl\\.ffb\\.server\\.(?:FantasyFootballServer|local\\.LocalAcceptanceBootstrap)$")));
+            "^com\\.fumbbl\\.ffb\\.server\\.(?:FantasyFootballServer|startup\\..+|local\\.LocalAcceptanceBootstrap)$")));
         rules.add(new Rule(Area.TEAM_RULES, Pattern.compile("\\.server\\.team\\.bb2025\\.")));
         for (var row : Json.parse(Files.readString(root.resolve("tools/diagnostics/engine-review/areas.json"))).asArray()) {
             var rule = row.asObject();
@@ -160,6 +161,7 @@ final class EngineDependencyInventory {
         private final CompilationUnitTree unit;
         private final String path;
         private final Area source;
+        private final String owner;
         private final Map<String, Area> types;
         private final Map<String, Occurrences> result;
 
@@ -170,7 +172,8 @@ final class EngineDependencyInventory {
             this.types = types;
             this.result = result;
             String primary = path.substring(path.lastIndexOf('/') + 1, path.length() - ".java".length());
-            this.source = types.get(unit.getPackageName() + "." + primary);
+            owner = unit.getPackageName() + "." + primary;
+            this.source = types.get(owner);
             if (source == null) throw new IllegalStateException("No primary type in " + path);
         }
 
@@ -193,6 +196,7 @@ final class EngineDependencyInventory {
         @Override public Void visitImport(ImportTree node, String member) {
             String name = node.getQualifiedIdentifier().toString();
             if (!name.startsWith(PROJECT_PACKAGE)) return null;
+            checkLookup(node, member, name);
             Area owner = area(name);
             if (owner == null && name.endsWith(".*")) {
                 String prefix = name.substring(0, name.length() - 1);
@@ -290,6 +294,14 @@ final class EngineDependencyInventory {
             if (trees.getElement(getCurrentPath()) instanceof ExecutableElement method
                 && method.getEnclosingElement() instanceof TypeElement owner) {
                 dependency(node, member, operation, owner.getQualifiedName() + "#" + method);
+                // A lambda or method reference can inject a lookup without naming its interface.
+                if (method.getKind() == ElementKind.CONSTRUCTOR && source != Area.STARTUP) {
+                    for (var parameter : method.getParameters()) {
+                        if (parameter.asType() instanceof DeclaredType declared
+                            && declared.asElement() instanceof TypeElement type && type.getSimpleName().contentEquals("Lookup"))
+                            checkLookup(node, member, type.getQualifiedName().toString());
+                    }
+                }
             }
         }
 
@@ -304,8 +316,23 @@ final class EngineDependencyInventory {
         }
 
         private void dependency(Tree node, String member, String operation, String target) {
+            checkLookup(node, member, target);
             Area owner = area(target);
             if (owner != null && !source.allows(owner, target)) record(node, member, operation, target);
+        }
+
+        private void checkLookup(Tree node, String member, String target) {
+            if (source == Area.STARTUP || !target.startsWith(PROJECT_PACKAGE + "server.")) return;
+            String type = target.split("#", 2)[0];
+            if (type.startsWith(PROJECT_PACKAGE + "server.startup.")) {
+                record(node, member, "startup access", target);
+                return;
+            }
+            for (String service : List.of("match.MatchRulesResolver", "match.MatchPresentation", "team.TeamCatalogs")) {
+                String permitted = PROJECT_PACKAGE + "server." + service;
+                if (type.equals(permitted + ".Lookup") && !owner.equals(permitted))
+                    record(node, member, "lookup access", target);
+            }
         }
 
         private void record(Tree node, String member, String operation, String target) {

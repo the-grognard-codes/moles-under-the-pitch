@@ -1,13 +1,8 @@
 package com.fumbbl.ffb.server.team.bb2025;
 
-import com.fumbbl.ffb.FactoryType.Factory;
-import com.fumbbl.ffb.FactoryManager;
 import com.fumbbl.ffb.SkillCategory;
 import com.fumbbl.ffb.factory.SkillFactory;
-import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.skill.Skill;
-import com.fumbbl.ffb.option.GameOptionId;
-import com.fumbbl.ffb.option.GameOptionString;
 import com.fumbbl.ffb.server.team.TeamData;
 
 import java.util.Arrays;
@@ -46,13 +41,10 @@ public final class RosterCatalog implements TeamData<TeamDraft> {
 		name = "orc".equals(rosterId) ? "Orc" : "Human";
 		league = "orc".equals(rosterId) ? "Badlands Brawl" : "Old World Classic";
 		specialRule = "orc".equals(rosterId) ? "Brawlin' Brutes, Team Captain" : "Team Captain";
-		Game game = new Game(null, new FactoryManager());
-		game.getOptions().addOption(new GameOptionString(GameOptionId.RULESVERSION).setValue(RULESET));
-		game.initializeRules();
-		SkillFactory factory = game.getRules().getFactory(Factory.SKILL);
 		Map<String, SkillOption> skillData = new LinkedHashMap<>();
 		for (SkillDefinitions.Definition definition : SkillDefinitions.all().values()) {
-			addSkill(skillData, factory, definition);
+			skillData.put(definition.id, new SkillOption(definition.id, definition.name, definition.category,
+				definition.category != SkillCategory.TRAIT, definition.elite));
 		}
 		skills = Collections.unmodifiableMap(skillData);
 		Map<String, Position> data = new LinkedHashMap<>();
@@ -82,13 +74,13 @@ public final class RosterCatalog implements TeamData<TeamDraft> {
 		resources = Collections.unmodifiableMap(resourceData);
 	}
 
-	private void addSkill(Map<String, SkillOption> data, SkillFactory factory, SkillDefinitions.Definition definition) {
-		Skill skill = factory.forName(definition.name);
-		if (skill == null || skill.getCategory() != definition.category) {
-			throw new IllegalStateException("BB2025 catalog skill mapping is unavailable: " + definition.id);
+	/** Check against the sealed skill factory once, before accepting requests. */
+	public void verifySkills(SkillFactory factory) {
+		for (SkillDefinitions.Definition definition : SkillDefinitions.all().values()) {
+			Skill skill = factory.forName(definition.name);
+			if (skill == null || !skill.getName().equals(definition.name) || skill.getCategory() != definition.category)
+				throw new IllegalStateException("BB2025 catalog skill mapping is unavailable: " + definition.id);
 		}
-		data.put(definition.id, new SkillOption(definition.id, skill.getName(), definition.category,
-			definition.category != SkillCategory.TRAIT, definition.elite));
 	}
 
 	private void addPosition(Map<String, Position> data, Position position) {

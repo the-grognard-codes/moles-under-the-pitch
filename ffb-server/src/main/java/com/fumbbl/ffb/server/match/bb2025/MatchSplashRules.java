@@ -2,14 +2,12 @@ package com.fumbbl.ffb.server.match.bb2025;
 
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.kickoff.KickoffResult;
+import com.fumbbl.ffb.server.match.MatchPresentation;
 
 import com.eclipsesource.json.JsonObject;
 
 /** BB2025 rule labels and team attribution for committed splash events. */
-public final class MatchSplashRules {
-    public enum KickoffSide { KICKING, RECEIVING, NEUTRAL }
-    public record KickoffPresentation(String code, KickoffSide side) { }
-
+public final class MatchSplashRules implements MatchPresentation.Splash {
     public KickoffPresentation kickoffPresentation(KickoffResult result) {
         if (!(result instanceof com.fumbbl.ffb.kickoff.bb2025.KickoffResult kickoff))
             throw new IllegalArgumentException("Unsupported kickoff ruleset");

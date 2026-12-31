@@ -25,7 +25,7 @@ import com.fumbbl.ffb.server.match.command.HistoryQuery;
 import com.fumbbl.ffb.server.match.command.PreparationCommand;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferenceService;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
-import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
+import com.fumbbl.ffb.server.team.TeamJsonInput;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -62,7 +62,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 	private SkillUsePreferenceService skillUsePreferences;
 	private final DispatcherSubscription dispatcher = new DispatcherSubscription(this::send);
 	private final Set<BrowserConnection> computerConnections = new HashSet<>();
-	private final BrowserTeamJson catalog = new BrowserTeamJson(new RosterCatalog());
+	private final TeamJsonInput input = new TeamJsonInput();
 	private final Map<BrowserConnection, AuthenticatedPrincipal> principals = new LinkedHashMap<>();
 	private final Map<BrowserConnection, String> connectionPurposes = new LinkedHashMap<>();
 	private final Set<BrowserConnection> diagnostics = new HashSet<>();
@@ -125,7 +125,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 		String historyMatchId = null;
 		boolean lobbyRead = false;
 		try {
-			catalog.checkEnvelope(text);
+			input.checkEnvelope(text);
 			JsonObject request = JsonObject.readFrom(text);
 			requestId = request.getString("requestId", null);
 			if (requestId == null || !requestId.matches("[A-Za-z0-9_-]{1,100}")) throw new IllegalArgumentException();
@@ -570,11 +570,11 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				else if (type == BrowserV2RequestType.CATALOG) {
 					if (request.get("rosterId") == null) fields(request, "version", "type", "requestId");
 					else fields(request, "version", "type", "requestId", "rosterId");
-					response = catalog.catalog(requestId, request.get("rosterId") == null ? "human" : request.get("rosterId").asString());
+					response = teams.browserCatalog().catalog(requestId, request.get("rosterId") == null ? "human" : request.get("rosterId").asString());
 				}
 				else if (type == BrowserV2RequestType.VALIDATE_TEAM) { fields(request, "version", "type", "requestId", "draft");
 					if (request.get("draft").asObject().getInt("draftVersion", -1) != 2) throw new IllegalArgumentException("Unsupported draft version");
-					response = catalog.evaluate(requestId, request.get("draft").asObject()); }
+					response = teams.browserCatalog().evaluate(requestId, request.get("draft").asObject()); }
 				else { fail(connection, requestId, "UNSUPPORTED_MESSAGE"); return; }
 			}
 			send(connection, response);

@@ -30,6 +30,9 @@ public class MechanicsFactory implements INamedObjectFactory<Mechanic> {
 		Scanner<Mechanic> scanner = new Scanner<>(Mechanic.class);
 
 		scanner.getInstancesImplementing(game.getOptions())
-				.forEach(mechanic -> mechanics.put(mechanic.getType(), mechanic));
+				.forEach(mechanic -> {
+					if (mechanics.putIfAbsent(mechanic.getType(), mechanic) != null)
+						throw new IllegalStateException("Duplicate mechanic " + mechanic.getType());
+				});
 	}
 }

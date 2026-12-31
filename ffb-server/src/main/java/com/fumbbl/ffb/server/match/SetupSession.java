@@ -11,7 +11,6 @@ import com.fumbbl.ffb.TurnMode;
 import com.fumbbl.ffb.dialog.DialogKickSkillParameter;
 import com.fumbbl.ffb.dialog.DialogSetupErrorParameter;
 import com.fumbbl.ffb.factory.MechanicsFactory;
-import com.fumbbl.ffb.factory.SkillFactory;
 import com.fumbbl.ffb.inducement.Inducement;
 import com.fumbbl.ffb.inducement.Usage;
 import com.fumbbl.ffb.kickoff.KickoffResult;
@@ -32,15 +31,12 @@ import com.fumbbl.ffb.net.commands.ClientCommandReceiveChoice;
 import com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer;
 import com.fumbbl.ffb.net.commands.ClientCommandUseSkill;
 import com.fumbbl.ffb.net.commands.ServerCommandModelSync;
-import com.fumbbl.ffb.option.GameOptionBoolean;
-import com.fumbbl.ffb.option.GameOptionId;
-import com.fumbbl.ffb.option.GameOptionString;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.RulesSession;
 import com.fumbbl.ffb.server.factory.SequenceGeneratorFactory;
 import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
 import com.fumbbl.ffb.server.match.bb2025.DecisionPeriodEnd;
-import com.fumbbl.ffb.server.match.bb2025.SkillMarkerProjection;
 import com.fumbbl.ffb.server.match.worker.WorkerTask;
 import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 import com.fumbbl.ffb.server.mechanic.SetupMechanic;
@@ -51,9 +47,7 @@ import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.bb2025.StepEndTurn;
 import com.fumbbl.ffb.server.step.generator.EndGame;
 import com.fumbbl.ffb.server.step.generator.SequenceGenerator;
-import com.fumbbl.ffb.server.step.generator.StartGame;
 import com.fumbbl.ffb.server.team.bb2025.TeamFormations;
-import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
 import com.fumbbl.ffb.util.UtilBox;
 
 import java.nio.charset.StandardCharsets;
@@ -120,7 +114,9 @@ public final class SetupSession {
 	private long awayReserveUsedMs;
 	private final ReactiveDecision reactiveDecision = new ReactiveDecision();
 	private final CommittedBlockPresentation blockPresentation = new CommittedBlockPresentation();
-	private final MatchAnnouncementPresentation announcements = new MatchAnnouncementPresentation();
+	private final MatchAnnouncementPresentation announcements;
+	private final MatchPresentation.Providers presenters;
+	private final RulesSession rules;
 	private final DriveTrackerPresentation driveTracker = new DriveTrackerPresentation();
 	private boolean expiringReaction;
 	private boolean reactiveSequencing = true;
@@ -144,21 +140,16 @@ public final class SetupSession {
 			if (computerMember == null) throw new IllegalArgumentException("Missing computer member");
 			computerPolicy = new ComputerPolicyState(computerMember.role);
 		}
+		rules = server.rulesResolver().open(document);
+		presenters = server.presentation().bind(rules.selection());
+		announcements = new MatchAnnouncementPresentation(presenters.splash());
 		state = newGameState(server);
 		staging = new SetupStaging(state, document, this::mechanic);
 		recoveryDice = initialDice;
 		state.getDiceRoller().setRecoveryRoll(recoveryDice::roll);
 		Game game = state.getGame();
 		game.setId(engineId);
-		game.getOptions().addOption(new GameOptionString(GameOptionId.RULESVERSION).setValue("BB2025"));
-		// The frozen exhibition preset excludes all inducement/prayer purchases.
-		game.getOptions().addOption(new GameOptionBoolean(GameOptionId.USE_PREDEFINED_INDUCEMENTS).setValue(true));
-		game.getOptions().addOption(new GameOptionBoolean(GameOptionId.INDUCEMENT_PRAYERS_AVAILABLE_FOR_UNDERDOG).setValue(false));
-		game.getOptions().addOption(new GameOptionBoolean(GameOptionId.OVERTIME).setValue(false));
-		game.getOptions().addOption(new GameOptionBoolean(GameOptionId.ASK_FOR_KICK_AFTER_ROLL).setValue(true));
-		game.initializeRules();
-		state.initRulesDependentMembers();
-		UtilSkillBehaviours.registerBehaviours(game, server.getDebugLog());
+		rules.initialize(state, server.getDebugLog());
 		FrozenTeamEngineConverter converter = new FrozenTeamEngineConverter();
 		game.setTeamHome(converter.convert(document.home.team, game.getRules()));
 		game.setTeamAway(converter.convert(document.away.team, game.getRules()));
@@ -169,9 +160,7 @@ public final class SetupSession {
 		game.setTurnMode(TurnMode.START_GAME);
 		// Persisted preparation and explicit activation replace the legacy lobby's start acknowledgement.
 		game.setStarted(new Date());
-		SequenceGeneratorFactory factory = game.getFactory(FactoryType.Factory.SEQUENCE_GENERATOR);
-		((StartGame) factory.forName(SequenceGenerator.Type.StartGame.name()))
-			.pushSequence(new SequenceGenerator.SequenceParams(state));
+		rules.pushOpening(state);
 		state.startNextStep();
 		refreshReaction(System.currentTimeMillis());
 		assertSupported();
@@ -179,7 +168,7 @@ public final class SetupSession {
 	}
 
 	private GameState newGameState(FantasyFootballServer server) {
-		return new GameState(server) {
+		return new GameState(server, rules.factories()) {
 			@Override public boolean consumesDeclaredActions() { return true; }
 			@Override public boolean usesCompactSnapshot() { return true; }
 			@Override public void observeModelSync(ServerCommandModelSync sync) {
@@ -259,6 +248,9 @@ public final class SetupSession {
 		this.document = document;
 		computerMember = new ComputerOpponentService(null).member(document);
 		matchId = document.matchId;
+		rules = server.rulesResolver().open(document);
+		presenters = server.presentation().bind(rules.selection());
+		announcements = new MatchAnnouncementPresentation(presenters.splash());
 		state = newGameState(server);
 		JsonValue savedAnnouncements = payload.get("matchAnnouncements");
 		if (savedAnnouncements != null) payload.remove("matchAnnouncements");
@@ -335,7 +327,7 @@ public final class SetupSession {
 		if (savedReaction != null && !savedReaction.isNull()) {
 			reactiveDecision.restoreSnapshot(savedReaction.asObject(), state);
 		}
-		UtilSkillBehaviours.registerBehaviours(state.getGame(), server.getDebugLog());
+		rules.bind(state, server.getDebugLog());
 		state.setTurnTimeStarted(payload.get("turnTimeStarted").asLong());
 		if (payload.get("clock") != null) {
 			JsonObject clock = payload.get("clock").asObject();
@@ -883,7 +875,7 @@ public final class SetupSession {
 		Action reactionAction = null;
 		SetupPlayerPlacement setupPlacement = null;
 		Game game = state.getGame();
-        NativeRollPresentation rollPresentation = new NativeRollPresentation(state);
+        MatchPresentation.Rolls rollPresentation = presenters.rolls().apply(state);
         AcceptedActionPresentation narrative = new AcceptedActionPresentation();
         JsonObject logPresentation = new JsonObject().add("version", 1).add("action", JsonValue.NULL).add("movement", JsonValue.NULL);
         JsonObject acceptedDecision = JsonObject.readFrom(request.toString()).add("logPresentation", logPresentation);
@@ -1203,7 +1195,7 @@ public final class SetupSession {
 	}
 
 	private CompactCoachTranscript compactTranscript() {
-		if (compactTranscript == null) compactTranscript = new CompactCoachTranscript(document);
+		if (compactTranscript == null) compactTranscript = new CompactCoachTranscript(document, presenters.splash());
 		return compactTranscript;
 	}
 
@@ -1301,7 +1293,7 @@ public final class SetupSession {
 		JsonArray players = new JsonArray();
 		LimitedActionProjection limitedActions = new LimitedActionProjection();
 		NegativeConditionProjection conditions = new NegativeConditionProjection();
-		SkillMarkerProjection markers = new SkillMarkerProjection((SkillFactory) game.getFactory(FactoryType.Factory.SKILL));
+		var markers = presenters.markers().apply(game.getRules().getSkillFactory());
 		for (Team team : new Team[] { game.getTeamHome(), game.getTeamAway() }) {
 			for (Player<?> player : team.getPlayers()) {
 				FrozenTeam frozen = team == game.getTeamHome() ? document.home.team : document.away.team;
@@ -1623,11 +1615,11 @@ public final class SetupSession {
 
     private void captureMatchRecord(String kind, String role, JsonValue decision) { captureMatchRecord(kind, role, decision, null); }
 
-    private NativeOutcomeCapture.Capture captureNativeOutcomes(NativeRollPresentation rollPresentation) {
+    private NativeOutcomeCapture.Capture captureNativeOutcomes(MatchPresentation.Rolls rollPresentation) {
         return new NativeOutcomeCapture().since(state.getGameLog(), lastCapturedCommand, rollPresentation);
     }
 
-    private void captureMatchRecord(String kind, String role, JsonValue decision, NativeRollPresentation rollPresentation) {
+    private void captureMatchRecord(String kind, String role, JsonValue decision, MatchPresentation.Rolls rollPresentation) {
         NativeOutcomeCapture.Capture capture = captureNativeOutcomes(rollPresentation);
         JsonObject snapshot = view("home", false, () -> capture.modelSyncs, false);
         if (computerPolicy != null) computerPolicy.observe(snapshot,

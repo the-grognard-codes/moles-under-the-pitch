@@ -25,6 +25,9 @@ class EngineDependencyBoundaryTest {
     void engineDependenciesAndSelectorsMatchTheReviewedInventory() throws IOException {
         Path root = scanner.repositoryRoot();
         var inventory = scanner.reactor(root);
+        var leaks = inventory.keySet().stream().filter(key -> key.contains("\tlookup access\t")
+            || key.contains("\tstartup access\t")).toList();
+        assertTrue(leaks.isEmpty(), leaks::toString);
         Path baseline = root.resolve("ffb-server/src/test/resources/" + INVENTORY);
         List<String> changes = differences(readBaseline(baseline), inventory);
         if (changes.isEmpty()) {
@@ -55,6 +58,23 @@ class EngineDependencyBoundaryTest {
             assertTrue(expected.put(source + "\t" + fields[1], Integer.parseInt(fields[0])) == null, line);
         }
         return expected;
+    }
+
+    @Test
+    void lookupOwnershipAlsoAppliesInsideTheSameAreaAndToQualifiedNames(@TempDir Path root) throws IOException {
+        Path consumer = write(root.resolve("Consumer.java"), """
+            package com.fumbbl.ffb.server.match;
+            public class Consumer {
+                MatchRulesResolver.Lookup sessions;
+                MatchPresentation.Lookup presenters;
+                MatchPresentation bypass = new MatchPresentation(selection -> null);
+                com.fumbbl.ffb.server.team.TeamCatalogs.Lookup<?> catalogs;
+                com.fumbbl.ffb.server.startup.EngineStartup startup;
+            }
+            """);
+        var uses = scanner.scan(root, List.of(consumer), scanner.rules(scanner.repositoryRoot()));
+        assertEquals(4, uses.keySet().stream().filter(key -> key.contains("\tlookup access\t")).count());
+        assertEquals(1, uses.keySet().stream().filter(key -> key.contains("\tstartup access\t")).count());
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.FactoryManager;
 import com.fumbbl.ffb.FactoryType.Factory;
 import com.fumbbl.ffb.SkillCategory;
 import com.fumbbl.ffb.factory.SkillFactory;
@@ -9,6 +8,7 @@ import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.Team;
 import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.option.GameOptionString;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 import com.fumbbl.ffb.server.team.bb2025.TeamValidation;
@@ -37,7 +37,7 @@ class FrozenTeamEngineConverterTest {
 
 	@BeforeEach
 	void setup() {
-		catalog = new RosterCatalog(); game = new Game(null, new FactoryManager());
+		catalog = new RosterCatalog(); game = new Game(null, new StartupFixture().factories());
 		game.getOptions().addOption(new GameOptionString(GameOptionId.RULESVERSION).setValue("BB2025")); game.initializeRules();
 		skills = game.getRules().getFactory(Factory.SKILL);
 	}

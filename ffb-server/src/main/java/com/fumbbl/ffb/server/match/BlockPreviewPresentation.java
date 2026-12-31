@@ -115,7 +115,7 @@ final class BlockPreviewPresentation {
     }
 
     private GameState copy() {
-        GameState preview = new GameState(state.getServer());
+        GameState preview = new GameState(state.getServer(), state.getGame().getRules().getFactoryManager());
         preview.initFrom(state.getServer().getFactorySource(), state.toJsonValue(false, 0));
         UtilSkillBehaviours.registerBehaviours(preview.getGame(), state.getServer().getDebugLog());
         return preview;

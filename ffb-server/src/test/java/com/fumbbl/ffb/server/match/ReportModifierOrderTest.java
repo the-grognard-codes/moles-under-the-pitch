@@ -1,6 +1,5 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.FactoryManager;
 import com.fumbbl.ffb.injury.context.InjuryContext;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.modifiers.StaticArmourModifier;
@@ -11,6 +10,7 @@ import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.option.GameOptionString;
 import com.fumbbl.ffb.report.bb2025.ReportInjury;
 import com.fumbbl.ffb.report.logcontrol.SkipInjuryParts;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 
 import com.eclipsesource.json.JsonArray;
 import org.junit.jupiter.api.Test;
@@ -48,7 +48,7 @@ class ReportModifierOrderTest {
 
     @Test
     void historicalReportsKeepEitherInjuryOrderThroughDecodeAndTransform() {
-        var game = new Game(null, new FactoryManager());
+        var game = new Game(null, new StartupFixture().factories());
         game.getOptions().addOption(new GameOptionString(GameOptionId.RULESVERSION).setValue("BB2025"));
         game.initializeRules();
         var context = new InjuryContext();

@@ -11,6 +11,7 @@ import com.fumbbl.ffb.server.match.V2MatchAccess;
 import com.fumbbl.ffb.server.match.V2PreparationService;
 import com.fumbbl.ffb.server.match.V2PrincipalAuthenticator;
 import com.fumbbl.ffb.server.match.V2PrincipalDirectory;
+import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 
 import java.time.Clock;
 import java.util.Arrays;
@@ -54,6 +55,7 @@ class BrowserV2ProjectionTest {
 	}
 
 	@Test void catalogAndValidationExposeOnlyPublicCatalogFields() throws Exception {
+		when(teams.browserCatalog()).thenReturn(new BrowserTeamJson(new RosterCatalog()));
 		authenticate(); send(request("catalog"));
 		keys(peer.last, "version", "type", "requestId", "catalogVersion", "ruleset", "draftVersion", "rosterId", "name", "presetId", "budget",
 			"minPlayers", "maxPlayers", "skillPoints", "maxSecondary", "maxElite", "league", "specialRule", "positions", "skills", "resources", "unsupported");

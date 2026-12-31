@@ -90,7 +90,8 @@ public final class CompactSessionFixture {
     public JsonObject transcriptPage(int from, int limit) {
         if (engine.compactCapture() != null) snapshot();
         try {
-            return new CompactCoachTranscript(document).page(history(), from, limit, () -> {});
+            var presenters = server.presentation().bind(server.rulesResolver().selection(document));
+            return new CompactCoachTranscript(document, presenters.splash()).page(history(), from, limit, () -> {});
         } catch (java.sql.SQLException impossible) {
             throw new AssertionError(impossible);
         }
