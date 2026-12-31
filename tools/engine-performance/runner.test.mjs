@@ -6,11 +6,11 @@ import test from 'node:test';
 
 import { compare, preview } from './cli.mjs';
 import { delayedCapture } from './delay.mjs';
-import { checkHarnesses, reviewedStock } from './harness.mjs';
+import { checkHarnesses, checkedStockSample, reviewedStock } from './harness.mjs';
 import { commandRunner, databaseDrive, desktop, inspectHost, validateHost } from './host.mjs';
 import { checkRevision, checkout, fetchRevisions, remeasurements, resolveNamed, resolvePlan } from './revisions.mjs';
-import { followUpCommands, verdictOf } from './report.mjs';
-import { stockFingerprints } from './storage.mjs';
+import { followUpCommands, markdown, verdictOf } from './report.mjs';
+import { stockFingerprints, storageFingerprint } from './storage.mjs';
 
 const repo = { full_name: 'the-grognard-codes/moles-under-the-pitch' };
 const base = { sha: 'b'.repeat(40), repo, ref: 'release' };
@@ -129,12 +129,107 @@ test('changed measurements block only affected workloads and changed worker suit
   assert.match(missing.results.worker.error, /Missing harness files .*BrowserEngineQueueTest.java/);
 });
 
-test('Stage 0 measurements accept the #877 controller but neither mixed nor unknown harnesses', async () => {
-  const [stage0, extracted] = stockFingerprints;
+// Recreate the three pre-#828 sources in shallow CI checkouts. Only the mock
+// setup and transcript constructor changed, including their imports.
+function previousSetup(source, indent, afterPlayer, matcher) {
+  const setup = [
+    'FactoryManager manager = new FactoryManager();',
+    'when(server.getFactoryManager()).thenReturn(manager);',
+    'when(server.getFactorySource()).thenReturn(server);',
+    'when(server.forContext(any())).thenReturn(server);',
+    'Map<FactoryType.Factory, INamedObjectFactory> factories = manager.getFactoriesForContext(FactoryType.FactoryContext.APPLICATION, server);',
+    'when(server.getFactory(any())).thenAnswer(invocation -> factories.get(invocation.getArgument(0)));',
+  ];
+  return source.replace('import com.fumbbl.ffb.FieldCoordinate',
+    'import com.fumbbl.ffb.FactoryManager;\nimport com.fumbbl.ffb.FactoryType;\n$&')
+    .replace(afterPlayer, 'import com.fumbbl.ffb.factory.INamedObjectFactory;\n$&')
+    .replace('import com.fumbbl.ffb.server.startup.StartupFixture;\n', '')
+    .replace(matcher, 'import static org.mockito.ArgumentMatchers.any;\n$&')
+    .replace('new StartupFixture().install(server);', setup.join('\n' + indent));
+}
+
+test('only the complete #828 startup adaptation compares with the previous fixtures', async () => {
+  const repo = join(import.meta.dirname, '../..');
+  const plan = await resolvePlan(892, 'full', request);
+  const inspect = async (base, head) => {
+    const report = { plan, results: {} };
+    await checkHarnesses(report, base, head);
+    return report;
+  };
+  const clean = await inspect(repo, repo);
+  const paths = new Set(Object.values(clean.harnesses).flatMap(h => Object.keys(h.hashes)));
+  const current = new Map(await Promise.all([...paths].map(async path =>
+    [path, (await readFile(join(repo, path), 'utf8')).replaceAll('\r\n', '\n')])));
+  const match = 'ffb-server/src/test/java/com/fumbbl/ffb/server/match/';
+  const startup = 'ffb-server/src/test/java/com/fumbbl/ffb/server/startup/StartupFixture.java';
+  const turn = match + 'MatchTurnFixture.java', bogruk = match + 'BogrukEngineFixture.java';
+  const compact = match + 'CompactSessionFixture.java';
+  const previous = new Map(current);
+  previous.delete(startup);
+  previous.set(turn, previousSetup(current.get(turn), '        ', 'import com.fumbbl.ffb.kickoff.',
+    'import static org.mockito.Mockito.mock;'));
+  previous.set(bogruk, previousSetup(current.get(bogruk), '\t\t', 'import com.fumbbl.ffb.model.Game;',
+    'import static org.mockito.ArgumentMatchers.anyInt;'));
+  previous.set(compact, current.get(compact)
+    .replace('            var presenters = server.presentation().bind(server.rulesResolver().selection(document));\n', '')
+    .replace('CompactCoachTranscript(document, presenters.splash())', 'CompactCoachTranscript(document)'));
+  for (const name of ['storage', 'restore']) {
+    assert.equal(await storageFingerprint(previous, name), stockFingerprints[1][name]);
+  }
+  // The #863 pair predates StartupFixture on both sides. The controller
+  // supplies only the reviewed replay driver, never the new mock setup.
+  const earlier = new Map(previous).set(match + 'RecordedMatch.java', 'earlier driver');
+  const historical = await inspect(earlier, previous);
+  assert.deepEqual(historical.results, {});
+  assert.ok(historical.harnesses.replay.trusted);
+  const missing = new Map(current);
+  missing.delete(startup);
+  for (const broken of [missing, new Map(current).set(startup, 'edited')]) {
+    assert.deepEqual(Object.keys((await inspect(broken, broken)).results), ['replay', 'storage', 'restore', 'training']);
+  }
+  for (const [base, head] of [[previous, repo], [current, previous]]) {
+    const report = await inspect(base, head);
+    assert.deepEqual(report.results, {});
+    for (const name of ['replay', 'training', 'storage', 'restore']) {
+      assert.ok(report.harnesses[name].changed.includes(startup));
+      assert.ok(report.harnesses[name].startupTransition);
+    }
+    for (const name of ['storage', 'restore']) {
+      const harness = report.harnesses[name];
+      const fingerprint = await storageFingerprint(head, name);
+      const sample = checkedStockSample(harness, 'head', { fingerprint });
+      assert.equal(sample.sourceFingerprint, fingerprint);
+      assert.equal(sample.fingerprint, await storageFingerprint(base, name));
+      assert.throws(() => checkedStockSample(harness, 'base', { fingerprint }), /changed after inspection/);
+    }
+    assert.match(markdown(report), /#828/);
+  }
+  for (const [path, affected] of [[startup, ['replay', 'storage', 'restore', 'training']],
+    [bogruk, ['replay', 'training']], [compact, ['replay']], [turn, ['storage', 'restore']],
+    [match + 'RecordedMatch.java', ['replay']], [match + 'TrainingEngineHost.java', ['training']],
+    ['tools/diagnostics/storage-gate/run.sh', ['storage', 'restore']]]) {
+    const replacements = new Set(['edited', undefined]);
+    if (current.get(path) !== previous.get(path)) replacements.add(previous.get(path));
+    for (const replacement of replacements) {
+      const altered = new Map(current);
+      if (replacement === undefined) altered.delete(path);
+      else altered.set(path, replacement);
+      const report = await inspect(previous, altered);
+      assert.deepEqual(Object.keys(report.results), affected, path);
+      for (const name of affected) assert.equal(report.results[name].verdict, 'INCONCLUSIVE');
+    }
+  }
+});
+
+test('Stage 0 measurements accept newer controllers but neither mixed nor unknown harnesses', async () => {
+  const [stage0, extracted, sealed] = stockFingerprints;
   for (const name of ['storage', 'restore']) {
     assert.equal(reviewedStock(name, stage0[name], stage0[name], extracted[name]), stage0.revision);
     assert.equal(reviewedStock(name, extracted[name], extracted[name], stage0[name]), extracted.revision);
     assert.equal(reviewedStock(name, stage0[name], extracted[name], extracted[name]), undefined);
+    assert.equal(reviewedStock(name, stage0[name], stage0[name], sealed[name]), stage0.revision);
+    assert.equal(reviewedStock(name, stage0[name], sealed[name], sealed[name]), undefined);
+    assert.equal(reviewedStock(name, extracted[name], sealed[name], 'changed analyzer'), undefined);
     assert.equal(reviewedStock(name, 'unknown', 'unknown', extracted[name]), undefined);
     assert.equal(reviewedStock(name, stage0[name], stage0[name], 'changed analyzer'), undefined);
   }

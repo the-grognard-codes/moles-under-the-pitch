@@ -39,7 +39,7 @@ final class PlannedBallTransfer {
         }
         if (!possession) throw new MatchService.Failure("INVALID_TARGET");
 
-        GameState preview = new GameState(state.getServer());
+        GameState preview = new GameState(state.getServer(), state.getGame().getRules().getFactoryManager());
         preview.initFrom(state.getServer().getFactorySource(), state.toJsonValue(false, 0));
         UtilSkillBehaviours.registerBehaviours(preview.getGame(), state.getServer().getDebugLog());
         Game game = preview.getGame();

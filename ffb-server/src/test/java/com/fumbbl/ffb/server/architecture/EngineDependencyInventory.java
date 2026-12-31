@@ -1,5 +1,8 @@
 package com.fumbbl.ffb.server.architecture;
 
+import com.fumbbl.ffb.RulesCollection;
+import com.fumbbl.ffb.server.injury.injuryType.InjuryTypeServer;
+
 import com.eclipsesource.json.Json;
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ClassTree;
@@ -30,12 +33,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaFileObject;
@@ -48,6 +54,9 @@ final class EngineDependencyInventory {
             + "engine_?version|catalog_?version|preset_?(?:id|version)|(?:human-)?exhibition-1150)");
     private static final Set<String> REGISTRATIONS = Set.of("RulesCollection", "FactoryType", "StepHook");
     private static final String PROJECT_PACKAGE = "com.fumbbl.ffb.";
+    private static final String NATIVE_BINDINGS = PROJECT_PACKAGE + "engine.NativeBindings";
+    private static final Set<String> NATIVE_OWNERS = Set.of(NATIVE_BINDINGS, PROJECT_PACKAGE + "FactoryManager",
+        PROJECT_PACKAGE + "util.Scanner", PROJECT_PACKAGE + "server.factory.InjuryTypeServerFactory");
 
     enum Area {
         ENGINE, RULES, TEAMS, TEAM_RULES, APPLICATION, PRESENTATION, EDITION_PRESENTATION, PERSISTENCE, TRANSPORT, STARTUP;
@@ -83,21 +92,23 @@ final class EngineDependencyInventory {
         return directory;
     }
 
-    Map<String, Occurrences> reactor(Path root) throws IOException {
+    record Inventory(Map<String, Occurrences> dependencies, Set<String> nativeCandidates) { }
+
+    Inventory reactor(Path root) throws IOException {
         List<Path> paths = new ArrayList<>();
         for (String module : List.of("ffb-common", "ffb-match-worker", "ffb-server")) {
             try (var files = Files.walk(root.resolve(module).resolve("src/main/java"))) {
                 paths.addAll(files.filter(path -> path.toString().endsWith(".java")).sorted().toList());
             }
         }
-        return scan(root, paths, rules(root));
+        return inventory(root, paths, rules(root));
     }
 
     List<Rule> rules(Path root) throws IOException {
         List<Rule> rules = new ArrayList<>();
         // The specific edition and startup boundaries refine the existing engine-review area map.
         rules.add(new Rule(Area.STARTUP, Pattern.compile(
-            "^com\\.fumbbl\\.ffb\\.server\\.(?:FantasyFootballServer|local\\.LocalAcceptanceBootstrap)$")));
+            "^com\\.fumbbl\\.ffb\\.server\\.(?:FantasyFootballServer|startup\\..+|local\\.LocalAcceptanceBootstrap)$")));
         rules.add(new Rule(Area.TEAM_RULES, Pattern.compile("\\.server\\.team\\.bb2025\\.")));
         for (var row : Json.parse(Files.readString(root.resolve("tools/diagnostics/engine-review/areas.json"))).asArray()) {
             var rule = row.asObject();
@@ -117,6 +128,10 @@ final class EngineDependencyInventory {
     }
 
     Map<String, Occurrences> scan(Path root, List<Path> paths, List<Rule> rules) throws IOException {
+        return inventory(root, paths, rules).dependencies();
+    }
+
+    Inventory inventory(Path root, List<Path> paths, List<Rule> rules) throws IOException {
         var compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IllegalStateException("The inventory needs a JDK");
         var diagnostics = new DiagnosticCollector<JavaFileObject>();
@@ -146,7 +161,7 @@ final class EngineDependencyInventory {
                     }
                 }
             }
-            Map<String, Occurrences> result = new TreeMap<>();
+            var result = new Inventory(new TreeMap<>(), new TreeSet<>());
             for (var unit : units) {
                 var path = root.relativize(Path.of(unit.getSourceFile().toUri())).toString().replace('\\', '/');
                 new Scanner(trees, unit, path, types, result).scan(unit, "<imports>");
@@ -160,23 +175,39 @@ final class EngineDependencyInventory {
         private final CompilationUnitTree unit;
         private final String path;
         private final Area source;
+        private final String owner;
         private final Map<String, Area> types;
-        private final Map<String, Occurrences> result;
+        private final Inventory result;
 
-        Scanner(Trees trees, CompilationUnitTree unit, String path, Map<String, Area> types, Map<String, Occurrences> result) {
+        Scanner(Trees trees, CompilationUnitTree unit, String path, Map<String, Area> types, Inventory result) {
             this.trees = trees;
             this.unit = unit;
             this.path = path;
             this.types = types;
             this.result = result;
             String primary = path.substring(path.lastIndexOf('/') + 1, path.length() - ".java".length());
-            this.source = types.get(unit.getPackageName() + "." + primary);
+            owner = unit.getPackageName() + "." + primary;
+            this.source = types.get(owner);
             if (source == null) throw new IllegalStateException("No primary type in " + path);
         }
 
         @Override public Void visitClass(ClassTree node, String member) {
+            if (trees.getElement(getCurrentPath()) instanceof TypeElement type
+                && !type.getModifiers().contains(Modifier.ABSTRACT)
+                && (type.getAnnotation(RulesCollection.class) != null || isInjuryHandler(type))) {
+                result.nativeCandidates().add(type.getQualifiedName().toString());
+            }
             String name = node.getSimpleName().length() == 0 ? "<anonymous>" : node.getSimpleName().toString();
             return super.visitClass(node, member.equals("<imports>") ? name : member + "/" + name);
+        }
+
+        // Injury handlers have no RulesCollection annotation and can inherit through intermediate classes.
+        private boolean isInjuryHandler(TypeElement type) {
+            while (type.getSuperclass() instanceof DeclaredType parent) {
+                type = (TypeElement) parent.asElement();
+                if (type.getQualifiedName().contentEquals(InjuryTypeServer.class.getCanonicalName())) return true;
+            }
+            return false;
         }
 
         @Override public Void visitMethod(MethodTree node, String member) {
@@ -193,6 +224,7 @@ final class EngineDependencyInventory {
         @Override public Void visitImport(ImportTree node, String member) {
             String name = node.getQualifiedIdentifier().toString();
             if (!name.startsWith(PROJECT_PACKAGE)) return null;
+            checkLookup(node, member, name);
             Area owner = area(name);
             if (owner == null && name.endsWith(".*")) {
                 String prefix = name.substring(0, name.length() - 1);
@@ -290,6 +322,14 @@ final class EngineDependencyInventory {
             if (trees.getElement(getCurrentPath()) instanceof ExecutableElement method
                 && method.getEnclosingElement() instanceof TypeElement owner) {
                 dependency(node, member, operation, owner.getQualifiedName() + "#" + method);
+                // A lambda or method reference can inject a lookup without naming its interface.
+                if (method.getKind() == ElementKind.CONSTRUCTOR && source != Area.STARTUP) {
+                    for (var parameter : method.getParameters()) {
+                        if (parameter.asType() instanceof DeclaredType declared
+                            && declared.asElement() instanceof TypeElement type && type.getSimpleName().contentEquals("Lookup"))
+                            checkLookup(node, member, type.getQualifiedName().toString());
+                    }
+                }
             }
         }
 
@@ -304,15 +344,36 @@ final class EngineDependencyInventory {
         }
 
         private void dependency(Tree node, String member, String operation, String target) {
+            checkLookup(node, member, target);
             Area owner = area(target);
             if (owner != null && !source.allows(owner, target)) record(node, member, operation, target);
+        }
+
+        private void checkLookup(Tree node, String member, String target) {
+            if (source == Area.STARTUP || !target.startsWith(PROJECT_PACKAGE)) return;
+            String type = target.split("#", 2)[0];
+            if (type.equals(NATIVE_BINDINGS) || type.startsWith(NATIVE_BINDINGS + ".")
+                || target.equals(PROJECT_PACKAGE + "FactoryManager#bindings()")) {
+                if (!NATIVE_OWNERS.contains(owner)) record(node, member, "lookup access", target);
+                return;
+            }
+            if (!type.startsWith(PROJECT_PACKAGE + "server.")) return;
+            if (type.startsWith(PROJECT_PACKAGE + "server.startup.")) {
+                record(node, member, "startup access", target);
+                return;
+            }
+            for (String service : List.of("match.MatchRulesResolver", "match.MatchPresentation", "team.TeamCatalogs")) {
+                String permitted = PROJECT_PACKAGE + "server." + service;
+                if (type.equals(permitted + ".Lookup") && !owner.equals(permitted))
+                    record(node, member, "lookup access", target);
+            }
         }
 
         private void record(Tree node, String member, String operation, String target) {
             long offset = trees.getSourcePositions().getStartPosition(unit, node);
             if (offset < 0) return; // The attributed tree also contains compiler-generated members.
             String key = String.join("\t", path, member, operation, target);
-            var occurrences = result.computeIfAbsent(key, ignored -> new Occurrences(new ArrayList<>()));
+            var occurrences = result.dependencies().computeIfAbsent(key, ignored -> new Occurrences(new ArrayList<>()));
             occurrences.lines().add(unit.getLineMap().getLineNumber(offset));
         }
     }

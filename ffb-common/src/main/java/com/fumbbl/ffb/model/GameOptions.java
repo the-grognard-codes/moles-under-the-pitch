@@ -20,6 +20,7 @@ import com.fumbbl.ffb.xml.UtilXml;
 import org.xml.sax.Attributes;
 
 import javax.xml.transform.sax.TransformerHandler;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -167,9 +168,11 @@ public class GameOptions implements IXmlSerializable, IJsonSerializable {
 		JsonObject jsonObject = UtilJson.toJsonObject(jsonValue);
 		JsonArray optionArray = IJsonOption.GAME_OPTION_ARRAY.getFrom(source, jsonObject);
 		int nrOfOptions = optionArray.size();
+		EnumSet<GameOptionId> seen = EnumSet.noneOf(GameOptionId.class);
 		GameOptionFactory optionFactory = new GameOptionFactory();
 		for (int i = 0; i < nrOfOptions; i++) {
 			IGameOption gameOption = optionFactory.fromJsonValue(source, optionArray.get(i));
+			if (gameOption != null && !seen.add(gameOption.getId())) throw new FantasyFootballException("Duplicate game option " + gameOption.getId());
 			addOption(gameOption);
 		}
 		getRulesVersion();

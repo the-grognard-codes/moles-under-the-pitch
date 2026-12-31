@@ -12,8 +12,13 @@ import com.fumbbl.ffb.server.db.JdbcRequestConnections;
 import com.fumbbl.ffb.server.local.BrowserMatchServlet;
 import com.fumbbl.ffb.server.local.BrowserV2Runtime;
 import com.fumbbl.ffb.server.local.BrowserV2TransportPolicy;
+import com.fumbbl.ffb.server.match.MatchPresentation;
+import com.fumbbl.ffb.server.match.MatchRulesResolver;
 import com.fumbbl.ffb.server.match.MatchSafetyJournal;
 import com.fumbbl.ffb.server.net.ServerCommunication;
+import com.fumbbl.ffb.server.startup.EngineStartup;
+import com.fumbbl.ffb.server.team.TeamCatalogs;
+import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.util.rng.Fortuna;
 
 import org.eclipse.jetty.ee8.servlet.ServletContextHandler;
@@ -30,8 +35,11 @@ import java.util.Properties;
 /** Hosts V2 browser matches on a single engine worker. */
 public class FantasyFootballServer implements IFactorySource {
 	private final Properties properties;
-	private final FactoryManager factoryManager = new FactoryManager();
-	private final Map<Factory, INamedObjectFactory> factories;
+	private final FactoryManager factoryManager;
+	private final MatchRulesResolver resolver;
+	private final MatchPresentation presentation;
+	private final TeamCatalogs<RosterCatalog> catalogs;
+	private final Map<Factory, INamedObjectFactory<?>> factories;
 	private DebugLog debugLog;
 	private Fortuna fortuna;
 	private ServerCommunication communication;
@@ -47,10 +55,17 @@ public class FantasyFootballServer implements IFactorySource {
 		String selection = properties.getProperty("local.browser.v2.enabled", "true");
 		if (!"true".equals(selection))
 			throw new IllegalArgumentException("Browser V1 is retired; local.browser.v2.enabled must be omitted or true");
-		factories = factoryManager.getFactoriesForContext(getContext(), this);
-		for (INamedObjectFactory factory : factories.values()) factory.initialize(null);
+		var services = new EngineStartup().production(this);
+		factoryManager = services.factories();
+		factories = services.application();
+		resolver = services.resolver();
+		presentation = services.presentation();
+		catalogs = services.catalogs();
 	}
 
+	public MatchRulesResolver rulesResolver() { return resolver; }
+	public MatchPresentation presentation() { return presentation; }
+	public TeamCatalogs<RosterCatalog> teamCatalogs() { return catalogs; }
 	public FactoryManager getFactoryManager() { return factoryManager; }
 	public DebugLog getDebugLog() { return debugLog; }
 	public void setDebugLog(DebugLog debugLog) { this.debugLog = debugLog; }

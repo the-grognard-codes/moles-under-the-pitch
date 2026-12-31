@@ -1,19 +1,16 @@
 package com.fumbbl.ffb.test;
 
-import com.fumbbl.ffb.server.match.CompactSessionFixture;
-import com.fumbbl.ffb.server.match.SetupSession;
-
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -278,7 +275,7 @@ class MatchLogPresentationTest {
     CompactSessionFixture session(GameState state) throws Exception {
         CompactSessionFixture session = new SetupSessionTest().session(11, true);
         state.initCommandNrGenerator(JsonObject.readFrom(session.snapshot()).getInt("lastCapturedCommand", 0));
-        Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session.engine(), state);
+        SetupSessionFixtureState.replaceState(session, state);
         return session;
     }
     JsonObject view(CompactSessionFixture session, String role) { return session.reply("load", "ACCEPTED", false, role).get("state").asObject(); }

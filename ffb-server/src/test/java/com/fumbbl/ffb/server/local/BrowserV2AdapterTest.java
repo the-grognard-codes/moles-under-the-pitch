@@ -22,6 +22,7 @@ import com.fumbbl.ffb.server.match.V2PrincipalAuthenticator;
 import com.fumbbl.ffb.server.match.V2PrincipalDirectory;
 import com.fumbbl.ffb.server.match.command.PreparationCommand;
 import com.fumbbl.ffb.server.net.ServerCommunication;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 
 import com.eclipsesource.json.JsonArray;
@@ -786,7 +787,9 @@ class BrowserV2AdapterTest {
 		when(row.getString(4)).thenReturn(new JsonObject().add("matchId", MATCH).add("revision", 1)
 			.add("turns", new JsonArray()).add("board", new JsonObject().add("phase", "FULL_TIME")
 				.add("homeScore", 1).add("awayScore", 0)).toString());
-		var setup = SetupApplication.forLiveMatches(null, matches, () -> db, Clock.systemUTC(), new MatchMemoryBudget(),
+		var server = mock(FantasyFootballServer.class);
+		new StartupFixture().install(server);
+		var setup = SetupApplication.forLiveMatches(server, matches, () -> db, Clock.systemUTC(), new MatchMemoryBudget(),
 			new MatchSafetyJournal(MatchSafetyJournal.Tracking.DISABLED));
 		BrowserV2Adapter adapter = new BrowserV2Adapter(bearer -> "player".equals(bearer) ? player : "outsider".equals(bearer) ? outsider : spectator,
 			access, setup, matches, mock(V2PreparationService.class), mock(BrowserSavedTeamJson.class));
@@ -1071,7 +1074,8 @@ class BrowserV2AdapterTest {
 	}
 
 	private FrozenTeam frozenTeam(String name, String roster, int value) {
-		return new FrozenTeam(MATCH, 1, "home", "BB2025", "catalog", roster, "exhibition-1150", "catalog", null,
+		return new FrozenTeam(MATCH, 1, "home", RosterCatalog.RULESET, RosterCatalog.VERSION, roster,
+			RosterCatalog.PRESET, RosterCatalog.VERSION, null,
 			name, value, 1150000, 0, Collections.emptyList(), Collections.emptyMap(),
 			new JsonObject().add("name", "orc".equals(roster) ? "Orc" : "Human").toString());
 	}

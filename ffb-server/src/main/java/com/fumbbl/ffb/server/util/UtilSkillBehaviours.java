@@ -23,21 +23,21 @@ public class UtilSkillBehaviours {
 		SkillFactory skillFactory = game.getRules().getSkillFactory();
 		for (SkillBehaviour<Skill> behaviour : skillBehaviours) {
 			packageNames.add(behaviour.getClass().getPackage().getName());
-			log.log(IServerLogLevel.DEBUG, game.getId(), "Using skillFactory: " + skillFactory);
+			if (log != null) log.log(IServerLogLevel.DEBUG, game.getId(), "Using skillFactory: " + skillFactory);
 			registerBehaviour(behaviour, skillFactory, log, game.getId());
 		}
-		log.log(IServerLogLevel.INFO, game.getId(), "Loaded " + skillBehaviours.size() + " behaviours from these packages: " + String.join(", ", packageNames));
+		if (log != null) log.log(IServerLogLevel.INFO, game.getId(), "Loaded " + skillBehaviours.size() + " behaviours from these packages: " + String.join(", ", packageNames));
 	}
 
 	private static void registerBehaviour(SkillBehaviour<Skill> behaviour, SkillFactory factory, DebugLog log, long gameId) {
 		Skill skill = factory.forClass(behaviour.skillClass);
 		if (skill != null) {
-			log.log(IServerLogLevel.DEBUG, gameId,
+			if (log != null) log.log(IServerLogLevel.DEBUG, gameId,
 				"Registered behaviour class '" + behaviour.getClass().getSimpleName() + " " + behaviour + "' for skill '"
 					+ behaviour.skillClass.getSimpleName() + " " + skill.superString() +"'");
 			behaviour.setSkill(skill);
 			return;
 		}
-		log.log(IServerLogLevel.WARN, gameId, "No skill found for '" + behaviour.getClass().getSimpleName());
+		throw new IllegalStateException("No skill for " + behaviour.getClass().getName());
 	}
 }

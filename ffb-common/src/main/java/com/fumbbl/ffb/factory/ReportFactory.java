@@ -41,7 +41,8 @@ public class ReportFactory implements INamedObjectFactory<IReport> {
 		new Scanner<>(IReport.class).getInstancesImplementing(game.getOptions())
 			.forEach(report -> {
 				try {
-					constructors.put(report.getId(), report.getClass().getConstructor());
+					if (constructors.putIfAbsent(report.getId(), report.getClass().getConstructor()) != null)
+						throw new FantasyFootballException("Duplicate report " + report.getId());
 				} catch (NoSuchMethodException e) {
 					throw new FantasyFootballException("Could not create constructor for reportId" + report.getName());
 				}

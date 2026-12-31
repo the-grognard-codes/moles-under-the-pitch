@@ -13,9 +13,8 @@ import com.fumbbl.ffb.net.commands.ClientCommandEndTurn;
 import com.fumbbl.ffb.net.commands.ServerCommandModelSync;
 import com.fumbbl.ffb.report.ReportList;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
-import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules.KickoffPresentation;
-import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules.KickoffSide;
+import com.fumbbl.ffb.server.match.MatchPresentation.Splash.KickoffPresentation;
+import com.fumbbl.ffb.server.match.MatchPresentation.Splash.KickoffSide;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.util.UtilServerGame;
 
@@ -33,7 +32,11 @@ final class MatchAnnouncementPresentation {
     private static final List<String> LEGACY_CHECKPOINT_FIELDS = List.of("voluntary", "confirmed", "reason", "lastTurn", "pending");
     private static final List<String> KICKOFF_CHECKPOINT_FIELDS = List.of("lastWeather", "pendingKickoff", "deferredWeather");
     private static final String PENDING_HALF_TIME_FIELD = "pendingHalfTime";
-    private final MatchSplashRules rules = new MatchSplashRules();
+    private final MatchPresentation.Splash rules;
+
+    MatchAnnouncementPresentation(MatchPresentation.Splash rules) {
+        this.rules = rules;
+    }
     private final Map<Integer, JsonArray> syncs = new LinkedHashMap<>();
     private JsonArray pending = new JsonArray();
     private boolean voluntary;

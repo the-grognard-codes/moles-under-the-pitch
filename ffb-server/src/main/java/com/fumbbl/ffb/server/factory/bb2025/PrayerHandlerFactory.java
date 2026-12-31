@@ -8,7 +8,7 @@ import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.server.inducements.bb2025.prayers.PrayerHandler;
 import com.fumbbl.ffb.util.Scanner;
 
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.Set;
 
@@ -16,7 +16,7 @@ import java.util.Set;
 @RulesCollection(RulesCollection.Rules.BB2025)
 public class PrayerHandlerFactory implements INamedObjectFactory<PrayerHandler> {
 
-	private final Set<PrayerHandler> handlers = new HashSet<>();
+	private final Set<PrayerHandler> handlers = new LinkedHashSet<>();
 
 	@Override
 	public PrayerHandler forName(String pName) {
@@ -29,6 +29,10 @@ public class PrayerHandlerFactory implements INamedObjectFactory<PrayerHandler> 
 
 	@Override
 	public void initialize(Game game) {
-		handlers.addAll(new Scanner<>(PrayerHandler.class).getSubclassInstances(game.getOptions()));
+		for (var handler : new Scanner<>(PrayerHandler.class).getSubclassInstances(game.getOptions())) {
+			if (handler.handledPrayer() == null || forPrayer(handler.handledPrayer()).isPresent())
+				throw new IllegalStateException("Invalid prayer handler " + handler.getName());
+			handlers.add(handler);
+		}
 	}
 }

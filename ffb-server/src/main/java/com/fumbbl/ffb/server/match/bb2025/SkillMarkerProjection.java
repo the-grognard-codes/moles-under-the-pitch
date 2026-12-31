@@ -4,6 +4,7 @@ import com.fumbbl.ffb.factory.SkillFactory;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.skill.Skill;
 import com.fumbbl.ffb.model.skill.SkillDisplayInfo;
+import com.fumbbl.ffb.server.match.MatchPresentation;
 import com.fumbbl.ffb.server.team.bb2025.SkillDefinitions;
 
 import com.eclipsesource.json.JsonArray;
@@ -17,7 +18,7 @@ import java.util.Map;
 import java.util.TreeSet;
 
 /** Public presentation facts only. Core identity is resolved by the selected native factory. */
-public final class SkillMarkerProjection {
+public final class SkillMarkerProjection implements MatchPresentation.Markers {
     private final Map<Skill, SkillDefinitions.Definition> definitions = new HashMap<>();
 
     public SkillMarkerProjection(SkillFactory factory) {

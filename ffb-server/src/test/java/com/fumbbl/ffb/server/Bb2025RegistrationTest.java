@@ -1,6 +1,5 @@
 package com.fumbbl.ffb.server;
 
-import com.fumbbl.ffb.FactoryManager;
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.IKeyedItem;
 import com.fumbbl.ffb.factory.INamedObjectFactory;
@@ -13,6 +12,7 @@ import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.option.GameOptionString;
 import com.fumbbl.ffb.report.IReport;
 import com.fumbbl.ffb.report.bb2025.ReportKickTeamMateRoll;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 import com.fumbbl.ffb.server.step.IStep;
 import com.fumbbl.ffb.server.step.generator.SequenceGenerator;
 import com.fumbbl.ffb.util.Scanner;
@@ -25,12 +25,22 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 class Bb2025RegistrationTest {
     @Test
     void preservesTheBb2025ImplementationsSelectedBeforePruning() throws Exception {
-        GameOptions options = new GameOptions(null);
+        compareInventory(false);
+        compareInventory(true);
+    }
+
+    private void compareInventory(boolean reversed) throws Exception {
+        var server = mock(FantasyFootballServer.class);
+        new StartupFixture().install(server, reversed);
+        GameState state = new GameState(server);
+        Game game = state.getGame();
+        GameOptions options = game.getOptions();
         options.addOption(new GameOptionString(GameOptionId.RULESVERSION).setValue("BB2025"));
         Set<String> registrations = new TreeSet<>();
         record(registrations, "factory", new Scanner<>(INamedObjectFactory.class).getInstancesImplementing(options));
@@ -38,7 +48,16 @@ class Bb2025RegistrationTest {
         record(registrations, "skill", new Scanner<>(Skill.class).getSubclassInstances(options));
         record(registrations, "report", new Scanner<>(IReport.class).getInstancesImplementing(options));
         record(registrations, "sequence", new Scanner<>(SequenceGenerator.class).getSubclassInstances(options));
-        GameState state = mock(GameState.class);
+        game.initializeRules();
+        state.initRulesDependentMembers();
+        for (var type : FactoryType.Factory.values()) {
+            if (type == FactoryType.Factory.LOGIC_PLUGIN) continue;
+            var actualFactory = type.context == FactoryType.FactoryContext.APPLICATION
+                ? server.getFactory(type) : game.getFactory(type);
+            assertEquals(type.name(), actualFactory.getKey());
+            assertTrue(registrations.contains(
+                "factory|" + type.name() + "|" + actualFactory.getClass().getName()));
+        }
         record(registrations, "step", new Scanner<>(IStep.class).getInstancesImplementing(options, type -> {
             try {
                 return type.getConstructor(GameState.class).newInstance(state);
@@ -70,7 +89,7 @@ class Bb2025RegistrationTest {
 
     @Test
     void retainedKickTeamMateReportCanBeReadByTheBb2025Factory() {
-        Game game = new Game(null, new FactoryManager());
+        Game game = new Game(null, new StartupFixture().factories());
         game.initializeRules();
         ReportKickTeamMateRoll original = new ReportKickTeamMateRoll("kicker", "teammate", true, new int[] {3, 4}, false, 7);
         ReportFactory factory = game.getFactory(FactoryType.Factory.REPORT);

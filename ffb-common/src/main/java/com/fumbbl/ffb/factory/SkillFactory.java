@@ -10,7 +10,9 @@ import com.fumbbl.ffb.modifiers.PlayerStatKey;
 import com.fumbbl.ffb.util.Scanner;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -21,23 +23,26 @@ import java.util.Map;
 public class SkillFactory implements INamedObjectFactory<Skill> {
 	private final Map<String, Skill> skills;
 	private final Map<Class<? extends Skill>, Skill> skillMap;
+	private final Collection<Skill> registered;
 
 	public SkillFactory() {
 		skills = new HashMap<>();
 		skillMap = new HashMap<>();
+		registered = Collections.unmodifiableCollection(skills.values());
 	}
 
 	public Collection<Skill> getSkills() {
-		return skills.values();
+		return registered;
 	}
 
 	private void addSkill(Skill skill) {
-		skills.put(skill.getName().toLowerCase(), skill);
+		if (skills.putIfAbsent(skill.getName().toLowerCase(Locale.ROOT), skill) != null)
+			throw new IllegalStateException("Duplicate skill " + skill.getName());
 		skillMap.put(skill.getClass(), skill);
 	}
 
 	public Skill forName(String name) {
-		name = name.toLowerCase();
+		name = name.toLowerCase(Locale.ROOT);
 		if (skills.containsKey(name)) {
 			return skills.get(name);
 		}

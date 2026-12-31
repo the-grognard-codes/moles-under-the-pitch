@@ -242,8 +242,6 @@ mutation. At minimum it must resolve:
   synchronized `rekeyGenerator` and `addEntropy` methods do not make the
   unsynchronized generation path (`getDieRoll`, `getByte`, `generateRandomData`)
   safe for concurrent use.
-- [ScannerSingleton](../../ffb-common/src/main/java/com/fumbbl/ffb/util/ScannerSingleton.java):
-  unsynchronized lazy initialization, publication, and exposed mutable scan result.
 - [Constant](../../ffb-common/src/main/java/com/fumbbl/ffb/Constant.java) and
   [UtilPassing](../../ffb-common/src/main/java/com/fumbbl/ffb/util/UtilPassing.java):
   `Constant.REPLAY_NAME_MAX_LENGTH` and `Constant.MINIMUM_MOVE_TO_STAND_UP`
@@ -257,6 +255,9 @@ mutation. At minimum it must resolve:
 - Durable generation/CAS, exact retries, transcript ordering, and restoration
   under concurrent requests, with concurrency and failure tests. In-process lanes
   do not establish multi-process match ownership.
+
+[#828](engine-registration-outcome.md) removed `ScannerSingleton` and its shared
+mutable scan result by sealing registrations at startup.
 
 This list is a minimum audit scope, not certification that all shared state has
 been identified. #39 measurements may motivate revisiting the decision but

@@ -15,9 +15,30 @@ public final class SavedTeamService {
 	private final TeamValidation validation;
 	private final SavedTeamJson json;
 	private final String selectableCatalogVersion;
+	private final TeamCatalogs<RosterCatalog> catalogs;
+
+	public SavedTeamService(SavedTeamRepository repository, TeamCatalogs<RosterCatalog> catalogs) {
+		this(repository, catalogs, RosterCatalog.VERSION);
+	}
+
+	public RosterCatalog catalog() { return catalogs.current(); }
+	public SavedTeamJson codec() { return json; }
+
 	public SavedTeamService(SavedTeamRepository repository, RosterCatalog catalog) { this(repository, catalog, RosterCatalog.VERSION); }
 	public SavedTeamService(SavedTeamRepository repository, RosterCatalog catalog, String selectableCatalogVersion) {
-		this.repository = repository; this.validation = new TeamValidation(catalog); this.json = new SavedTeamJson(catalog);
+		this(repository, singleCatalog(catalog), selectableCatalogVersion);
+	}
+
+	private static TeamCatalogs<RosterCatalog> singleCatalog(RosterCatalog catalog) {
+		var current = new TeamCatalogs.Key(RosterCatalog.RULESET, RosterCatalog.VERSION);
+		return new TeamCatalogs<>(current, catalog);
+	}
+
+	private SavedTeamService(SavedTeamRepository repository, TeamCatalogs<RosterCatalog> catalogs, String selectableCatalogVersion) {
+		this.catalogs = catalogs;
+		this.repository = repository;
+		this.validation = new TeamValidation(catalogs.current());
+		this.json = new SavedTeamJson(catalogs.current());
 		this.selectableCatalogVersion = selectableCatalogVersion;
 	}
 	public List<SavedTeamRepository.Record> list(String owner) throws SQLException {
@@ -120,7 +141,7 @@ public final class SavedTeamService {
 		}
 	}
 	private String versionStatus(TeamDraft draft) {
-		if (!RosterCatalog.VERSION.equals(draft.catalogVersion)) return "VERSION_UNAVAILABLE";
+		if (!catalogs.availableVersion(draft.catalogVersion)) return "VERSION_UNAVAILABLE";
 		return selectableCatalogVersion.equals(draft.catalogVersion) ? "CURRENT" : "MIGRATION_REQUIRED";
 	}
 	private Loaded inspect(SavedTeamRepository.Record record) {

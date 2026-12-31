@@ -6,6 +6,7 @@ import { desktop, storageRuntime } from './host.mjs';
 
 const gate = 'tools/diagnostics/storage-gate';
 const matchTests = 'ffb-server/src/test/java/com/fumbbl/ffb/server/match/';
+export const startupFixture = 'ffb-server/src/test/java/com/fumbbl/ffb/server/startup/StartupFixture.java';
 const timingPrefix = 'FFB_BROWSER_TIMING ';
 const halves = ['early', 'late'];
 // Each reviewed set includes the Java fixture that seeds the measured matches.
@@ -21,6 +22,13 @@ export const stockFingerprints = [
     revision: '4bdb18e40', // Extracted MatchTurnFixture with the same constructor and seed documents.
     storage: 'storage:4be4b8625f2e45a104133d9dd62584f563548113c2c85db37290640af520fc8f',
     restore: 'restore:b26c43986e97bdcf719ecd00f23f042f69031fb6da0732b34e80edcc8e4dfdc0',
+  },
+  {
+    label: '#828',
+    revision: 'b8271b058', // Same #877 seed documents, with sealed startup on the mock server.
+    compatibleWith: '4bdb18e40',
+    storage: 'storage:e07d5ca3af551a2815049989d52425a338c0121b7f89ead53de960747c990bfe',
+    restore: 'restore:01c878da5b365773edef374f7b354d2ea099263dd2dda758f458c56798a9f125',
   },
 ];
 const heapBytes = 768 * 1024 ** 2;
@@ -76,6 +84,7 @@ export function storageFiles(mode, cwd = join(import.meta.dirname, '../..')) {
   if (mode === 'storage') paths.push('browser-client/test/storage-gate-playback.mjs');
   const extracted = matchTests + 'MatchTurnFixture.java';
   paths.push((cwd instanceof Map ? cwd.has(extracted) : existsSync(join(cwd, extracted))) ? extracted : matchTests + 'SetupSessionMovementTest.java');
+  if (cwd instanceof Map ? cwd.has(startupFixture) : existsSync(join(cwd, startupFixture))) paths.push(startupFixture);
   return paths;
 }
 

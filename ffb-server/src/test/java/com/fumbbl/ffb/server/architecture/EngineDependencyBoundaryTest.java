@@ -1,11 +1,14 @@
 package com.fumbbl.ffb.server.architecture;
 
+import com.fumbbl.ffb.server.startup.Bb2025RegistrationCoverage;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -24,7 +27,12 @@ class EngineDependencyBoundaryTest {
     @Test
     void engineDependenciesAndSelectorsMatchTheReviewedInventory() throws IOException {
         Path root = scanner.repositoryRoot();
-        var inventory = scanner.reactor(root);
+        var reactor = scanner.reactor(root);
+        new Bb2025RegistrationCoverage().verify(reactor.nativeCandidates());
+        var inventory = reactor.dependencies();
+        var leaks = inventory.keySet().stream().filter(key -> key.contains("\tlookup access\t")
+            || key.contains("\tstartup access\t")).toList();
+        assertTrue(leaks.isEmpty(), leaks::toString);
         Path baseline = root.resolve("ffb-server/src/test/resources/" + INVENTORY);
         List<String> changes = differences(readBaseline(baseline), inventory);
         if (changes.isEmpty()) {
@@ -55,6 +63,49 @@ class EngineDependencyBoundaryTest {
             assertTrue(expected.put(source + "\t" + fields[1], Integer.parseInt(fields[0])) == null, line);
         }
         return expected;
+    }
+
+    @Test
+    void unregisteredConcreteRulesAreDetectedIndependentlyOfTheExceptionList(@TempDir Path root) throws IOException {
+        Path source = write(root.resolve("NewBehaviour.java"), """
+            package com.fumbbl.ffb.server.skillbehaviour.bb2025;
+            import com.fumbbl.ffb.RulesCollection;
+            @RulesCollection abstract class Base {}
+            @RulesCollection public class NewBehaviour extends Base {
+                @com.fumbbl.ffb.RulesCollection static class Nested {}
+            }
+            """);
+        var result = scanner.inventory(root, List.of(source), scanner.rules(scanner.repositoryRoot()));
+        String name = "com.fumbbl.ffb.server.skillbehaviour.bb2025.NewBehaviour";
+        assertEquals(Set.of(name, name + ".Nested"), result.nativeCandidates());
+    }
+
+    @Test
+    void lookupOwnershipAlsoAppliesInsideTheSameAreaAndToQualifiedNames(@TempDir Path root) throws IOException {
+        Path consumer = write(root.resolve("Consumer.java"), """
+            package com.fumbbl.ffb.server.match;
+            public class Consumer {
+                MatchRulesResolver.Lookup sessions;
+                MatchPresentation.Lookup presenters;
+                MatchPresentation bypass = new MatchPresentation(selection -> null);
+                com.fumbbl.ffb.server.team.TeamCatalogs.Lookup<?> catalogs;
+                com.fumbbl.ffb.server.startup.EngineStartup startup;
+                com.fumbbl.ffb.engine.NativeBindings bindings;
+                com.fumbbl.ffb.engine.NativeBindings.Key nativeKey;
+                void inspect(com.fumbbl.ffb.model.Game game) {
+                    var manager = game.getRules().getFactoryManager();
+                    manager.bindings().family(com.fumbbl.ffb.server.step.IStep.class);
+                    java.util.function.Supplier<?> read = manager::bindings;
+                }
+            }
+            """);
+        var uses = scanner.scan(root, List.of(consumer), scanner.rules(scanner.repositoryRoot()));
+        var lookups = uses.keySet().stream().filter(key -> key.contains("\tlookup access\t")).toList();
+        assertEquals(8, lookups.size(), lookups::toString);
+        String inspect = "Consumer.java\tConsumer/inspect(com.fumbbl.ffb.model.Game)\tlookup access\t";
+        assertEquals(2, uses.get(inspect + "com.fumbbl.ffb.FactoryManager#bindings()").count());
+        assertTrue(lookups.contains(inspect + "com.fumbbl.ffb.engine.NativeBindings#family(java.lang.Class<?>)"));
+        assertEquals(1, uses.keySet().stream().filter(key -> key.contains("\tstartup access\t")).count());
     }
 
     @Test

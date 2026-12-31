@@ -7,16 +7,14 @@ import com.fumbbl.ffb.mechanics.Mechanic;
 import com.fumbbl.ffb.mechanics.PassMechanic;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
-import com.fumbbl.ffb.server.match.SetupSession;
+import com.fumbbl.ffb.server.match.MatchService;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -45,9 +43,7 @@ class PassRangeProjectionTest {
 			StepEngine.start(state);
 			CompactSessionFixture session = new SetupSessionTest().session(11, true);
 			state.initCommandNrGenerator(JsonObject.readFrom(session.snapshot()).getInt("lastCapturedCommand", 0));
-			Field engine = SetupSession.class.getDeclaredField("state");
-			engine.setAccessible(true);
-			engine.set(session.engine(), state);
+			SetupSessionFixtureState.replaceState(session, state);
 			String role = home ? "home" : "away";
 			JsonArray frames = new JsonArray();
 			capture(session, frames, role, "ready");

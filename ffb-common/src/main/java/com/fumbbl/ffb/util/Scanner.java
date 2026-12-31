@@ -3,183 +3,66 @@ package com.fumbbl.ffb.util;
 import com.fumbbl.ffb.FantasyFootballException;
 import com.fumbbl.ffb.IKeyedItem;
 import com.fumbbl.ffb.RulesCollection;
-import com.fumbbl.ffb.RulesCollection.Rules;
+import com.fumbbl.ffb.engine.NativeBindings;
 import com.fumbbl.ffb.model.GameOptions;
 
-import java.lang.annotation.Annotation;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 
-public class Scanner<T extends IKeyedItem> {
-	private final RawScanner<T> rawScanner;
+/** Adapter for native factories. The owning game supplies the sealed family, never the classpath. */
+public final class Scanner<T extends IKeyedItem> {
+    private final Class<T> family;
 
-	private final Function<Class<T>, T> defaultGenerator = (clazz) -> {
-		try {
-			Constructor<?> constructor = clazz.getConstructor();
-			//noinspection unchecked
-			return (T) constructor.newInstance();
-		} catch (NoSuchMethodException | SecurityException | InstantiationException | IllegalAccessException |
-						 IllegalArgumentException | InvocationTargetException e) {
-			throw new FantasyFootballException("Error creating instance of class " + clazz, e);
-		}
-	};
+    public Scanner(Class<T> family) {
+        this.family = family;
+    }
 
-	public Scanner(Class<T> cls) {
-		rawScanner = new RawScanner<>(cls);
-	}
+    private NativeBindings bindings(GameOptions options) {
+        options.getRulesVersion();
+        return options.getGame().getRules().getFactoryManager().bindings();
+    }
 
-	/**
-	 * Return class objects of all classes implementing interface T.
-	 */
-	public Set<Class<T>> getClassesImplementing() {
-		Set<Class<T>> result = new HashSet<>();
-		for (Class<T> cls : rawScanner.getClassesImplementing()) {
-			for (Annotation a : cls.getAnnotations()) {
-				if (a instanceof RulesCollection) {
-					result.add(cls);
-				}
-			}
-		}
-		return result;
+    public Set<T> getEnumValues(GameOptions options) {
+        Set<T> result = new LinkedHashSet<>();
+        Set<String> names = new LinkedHashSet<>();
+        for (Class<?> type : bindings(options).family(family).values()) {
+            if (!type.isEnum() || !type.isAnnotationPresent(RulesCollection.class))
+                throw new FantasyFootballException("Invalid enum registration " + type);
+            for (T value : type.asSubclass(family).getEnumConstants()) {
+                if (!names.add(value.getKey())) throw new FantasyFootballException("Duplicate enum key " + value.getKey());
+                result.add(value);
+            }
+        }
+        return Collections.unmodifiableSet(result);
+    }
 
-	}
+    public Collection<T> getSubclassInstances(GameOptions options) {
+        return getInstancesImplementing(options);
+    }
 
-	/**
-	 * Return class objects of all classes extending T.
-	 */
-	public Set<Class<T>> getSubclasses() {
-		return rawScanner.getSubclasses();
-	}
+    public Collection<T> getInstancesImplementing(GameOptions options) {
+        return getInstancesImplementing(options, type -> {
+            try {
+                return type.getConstructor().newInstance();
+            } catch (ReflectiveOperationException failure) {
+                throw new FantasyFootballException("Cannot construct " + type.getName(), failure);
+            }
+        });
+    }
 
-	/**
-	 * Return all values of all enums implementing interface T registered for BB2025.
-	 */
-	public Set<T> getEnumValues(GameOptions options) {
-		Set<Class<T>> classes = validatedClasses(options, rawScanner.getClassesImplementing());
-
-		Set<T> result = new HashSet<>();
-		for (Class<T> cls : classes) {
-			if (cls.isEnum()) {
-				result.addAll(Arrays.asList(cls.getEnumConstants()));
-			}
-		}
-		return result;
-	}
-
-	/**
-	 * Return instances of all classes extending T.
-	 */
-	public Set<T> getSubclassInstances() {
-		Set<Class<T>> classes = rawScanner.getSubclasses();
-		Map<Object, T> result = new HashMap<>();
-		for (Class<T> cls : classes) {
-			addInstance(defaultGenerator.apply(cls), result);
-		}
-		return new HashSet<>(result.values());
-	}
-
-	/**
-	 * Return instances of all classes extending T registered for BB2025.
-	 */
-	public Collection<T> getSubclassInstances(GameOptions options) {
-		return getSubclassInstances(options, defaultGenerator);
-	}
-
-	/**
-	 * Return instances of all classes extending T registered for BB2025.
-	 * @param instanceGenerator generator to invoke constructors with arguments
-	 */
-	public Collection<T> getSubclassInstances(GameOptions options, Function<Class<T>, T> instanceGenerator) {
-		Set<Class<T>> classes = rawScanner.getSubclasses();
-
-		return collectRegisteredInstances(options, classes, instanceGenerator);
-	}
-
-	/**
-	 * Return instances of all classes implementing interface T.
-	 */
-	public Collection<T> getInstancesImplementing() {
-		Set<Class<T>> classes = rawScanner.getClassesImplementing();
-
-		return collectInstances(classes);
-	}
-
-	/**
-	 * Return instances of all classes implementing interface T registered for BB2025.
-	 */
-	public Collection<T> getInstancesImplementing(GameOptions options) {
-		return getInstancesImplementing(options, defaultGenerator);
-	}
-
-	/**
-	 * Return instances of all classes implementing interface T registered for BB2025.
-	 * @param instanceGenerator generator to invoke constructors with arguments
-	 */
-	public Collection<T> getInstancesImplementing(GameOptions options, Function<Class<T>, T> instanceGenerator) {
-		Set<Class<T>> classes = rawScanner.getClassesImplementing();
-		return collectRegisteredInstances(options, classes, instanceGenerator);
-	}
-
-	private Collection<T> collectRegisteredInstances(GameOptions options, Set<Class<T>> classes,
-																											 Function<Class<T>, T> instanceGenerator) {
-		Map<Object, T> result = new HashMap<>();
-		Set<Class<T>> foundClasses = validatedClasses(options, classes);
-
-		selectImplementations(foundClasses, instanceGenerator).forEach(cls -> addInstance(cls, result));
-
-		return result.values();
-	}
-
-	private Set<Class<T>> validatedClasses(GameOptions options, Set<Class<T>> classes) {
-		options.getRulesVersion();
-		for (Class<T> cls : classes) {
-			if (cls.getAnnotation(RulesCollection.class) == null) {
-				throw new FantasyFootballException("Missing annotations on scanned class " + cls.getName() + ".");
-			}
-		}
-		return classes;
-	}
-
-	private Set<T> selectImplementations(Set<Class<T>> unfiltered, Function<Class<T>, T> instanceGenerator) {
-		return unfiltered.stream().map(instanceGenerator).collect(Collectors.groupingBy(IKeyedItem::getKey)).values()
-			.stream().map(classGroup -> {
-				T selected = classGroup.stream().max(Comparator.comparing(this::implementationPriority)).orElseThrow();
-				if (classGroup.stream().filter(item -> implementationPriority(item) == implementationPriority(selected)).count() != 1) {
-					throw new FantasyFootballException("Ambiguous BB2025 implementation for key " + selected.getKey());
-				}
-				return selected;
-			}).collect(Collectors.toSet());
-	}
-
-	private int implementationPriority(T instance) {
-		// BB2025 implementations override generic implementations of the same domain key.
-		return instance.getClass().getAnnotation(RulesCollection.class).value() == Rules.BB2025 ? 1 : 0;
-	}
-
-	private Collection<T> collectInstances(Set<Class<T>> classes) {
-		Map<Object, T> result = new HashMap<>();
-		for (Class<T> cls : classes) {
-			addInstance(defaultGenerator.apply(cls), result);
-		}
-		return result.values();
-	}
-
-	private void addInstance(T instance, Map<Object, T> result) {
-		Object key = instance.getKey();
-		if (result.containsKey(key)) {
-			System.out.println(instance.getClass().getCanonicalName());
-			System.out.println(result.get(key).getClass().getCanonicalName());
-			throw new FantasyFootballException("Duplicate implementation found when scanning: " + key);
-		}
-		result.put(instance.getKey(), instance);
-	}
+    public Collection<T> getInstancesImplementing(GameOptions options, Function<Class<? extends T>, T> create) {
+        Collection<T> result = new ArrayList<>();
+        bindings(options).family(family).forEach((key, type) -> {
+            if (!type.isAnnotationPresent(RulesCollection.class))
+                throw new FantasyFootballException("Missing rules annotation on " + type);
+            T item = create.apply(type.asSubclass(family));
+            if (!key.equals(item.getKey())) throw new FantasyFootballException("Wrong native key for " + type + ", expected " + key);
+            result.add(item);
+        });
+        return result;
+    }
 }

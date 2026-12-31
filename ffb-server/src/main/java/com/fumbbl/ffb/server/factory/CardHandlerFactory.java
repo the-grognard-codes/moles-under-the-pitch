@@ -8,7 +8,7 @@ import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.server.inducements.CardHandler;
 import com.fumbbl.ffb.util.Scanner;
 
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.Set;
 
@@ -16,7 +16,7 @@ import java.util.Set;
 @RulesCollection(RulesCollection.Rules.COMMON)
 public class CardHandlerFactory implements INamedObjectFactory<CardHandler> {
 
-	private final Set<CardHandler> handlers = new HashSet<>();
+	private final Set<CardHandler> handlers = new LinkedHashSet<>();
 
 	@Override
 	public CardHandler forName(String pName) {

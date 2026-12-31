@@ -116,7 +116,6 @@ Reviewers have one owner and one rule for evaluating new blocking work.
 Use measured limits or repeated cross-match stalls to motivate a new proposal, not to authorize parallel mutation. Before any per-match lanes or multiple owners, at minimum resolve:
 
 - [`Fortuna`](../../ffb-server/src/main/java/com/fumbbl/ffb/server/util/rng/Fortuna.java): ownership of mutable random-number, cipher and pool state. Synchronized `rekeyGenerator` and `addEntropy` do not make unsynchronized `getDieRoll`, `getByte` and `generateRandomData` safe for concurrent use.
-- [`ScannerSingleton`](../../ffb-common/src/main/java/com/fumbbl/ffb/util/ScannerSingleton.java): lazy initialization, safe publication, and the exposed mutable `scanResult`.
 - [`Constant`](../../ffb-common/src/main/java/com/fumbbl/ffb/Constant.java): writable static integers `REPLAY_NAME_MAX_LENGTH` and `MINIMUM_MOVE_TO_STAND_UP`, and the mutable sets `CHECK_AFTER_PLAYER_REMOVAL` and `GRANT_ABLE_SKILLS`, including the latter's mutable array elements. [`UtilPassing.RULER_WIDTH`](../../ffb-common/src/main/java/com/fumbbl/ffb/util/UtilPassing.java) is a separate writable static double. Prove immutability or safe access.
 - `SetupApplication`, `BrowserV2Adapter` and publisher maps: match-local and cross-match ownership, reconnect, expiry, publication and shutdown.
 - Durable generation checks, exact retry and record order, plus restoration and failure tests under concurrent requests. In-process lanes do not establish safe multi-process match ownership.
@@ -195,3 +194,9 @@ The order planned on 2026-11-09. All of this work is complete.
 - **Previously:** the policy described local revocation as immediate for publication and allowed one bounded batched query per publication with recipients. [Prior text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/a989d3aec887364056124594ab448b8790ac8a6d/docs/adr/0006-single-engine-worker.md).
 - **Why:** staged broadcasts are transient public updates. Their exception avoids a blocking call per broadcast while retaining the shared worker limits.
 - **Source:** [maintainer acceptance](../specs/game-engine-review-adr.md#maintainer-acceptance)
+
+### 2026-12-31 — Scanner prerequisite retired
+
+[#828](../specs/engine-registration-outcome.md) replaced `ScannerSingleton` and its
+shared mutable scan result with sealed startup registrations. The single-worker
+decision still applies.

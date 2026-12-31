@@ -6,7 +6,6 @@ import com.eclipsesource.json.JsonValue;
 import com.fumbbl.ffb.server.team.SavedTeamJson;
 import com.fumbbl.ffb.server.team.SavedTeamRepository;
 import com.fumbbl.ffb.server.team.SavedTeamService;
-import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 
 import java.sql.SQLException;
 
@@ -14,9 +13,16 @@ import java.sql.SQLException;
 public final class BrowserSavedTeamJson {
 	private final SavedTeamService service;
 	private final boolean accounts;
-	private final SavedTeamJson json = new SavedTeamJson(new RosterCatalog());
+	private final SavedTeamJson json;
+	private final BrowserTeamJson catalog;
 	public BrowserSavedTeamJson(SavedTeamService service) { this(service, false); }
-	public BrowserSavedTeamJson(SavedTeamService service, boolean accounts) { this.service = service; this.accounts = accounts; }
+	public BrowserSavedTeamJson(SavedTeamService service, boolean accounts) {
+		this.service = service;
+		this.accounts = accounts;
+		json = service.codec();
+		catalog = new BrowserTeamJson(service.catalog());
+	}
+	BrowserTeamJson browserCatalog() { return catalog; }
 	public JsonObject handle(String owner, String text) {
 		String attemptedOperation = "";
 		JsonObject response = new JsonObject().add("version", 1).add("type", "savedTeam").add("requestId", JsonValue.NULL)

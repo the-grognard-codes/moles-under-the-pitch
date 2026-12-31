@@ -1,7 +1,5 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
-
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
@@ -16,9 +14,10 @@ final class CompactCoachTranscript {
     private final Map<String, String> names = new HashMap<>();
     private final String home;
     private final String away;
-    private final JsonObject catalogue = new MatchSplashRules().replayCatalogue();
+    private final JsonObject catalogue;
 
-    CompactCoachTranscript(MatchDocument document) {
+    CompactCoachTranscript(MatchDocument document, MatchPresentation.Splash splash) {
+        catalogue = splash.replayCatalogue();
         home = document.home.team.teamName.isEmpty() ? "Home" : document.home.team.teamName;
         away = document.away.team.teamName.isEmpty() ? "Away" : document.away.team.teamName;
         for (var team : List.of(document.home.team, document.away.team)) for (var player : team.players)

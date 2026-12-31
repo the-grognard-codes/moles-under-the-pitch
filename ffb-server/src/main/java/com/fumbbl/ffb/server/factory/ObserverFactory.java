@@ -7,14 +7,16 @@ import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.server.model.change.ConditionalModelChangeObserver;
 import com.fumbbl.ffb.util.Scanner;
 
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 @RulesCollection(RulesCollection.Rules.COMMON)
 @FactoryType(FactoryType.Factory.OBSERVERS)
 public class ObserverFactory implements INamedObjectFactory<ConditionalModelChangeObserver> {
 
-	private final Set<ConditionalModelChangeObserver> observers = new HashSet<>();
+	private final Set<ConditionalModelChangeObserver> observers = new LinkedHashSet<>();
+	private final Set<ConditionalModelChangeObserver> registered = Collections.unmodifiableSet(observers);
 
 	@Override
 	public ConditionalModelChangeObserver forName(String pName) {
@@ -28,6 +30,6 @@ public class ObserverFactory implements INamedObjectFactory<ConditionalModelChan
 	}
 
 	public Set<ConditionalModelChangeObserver> getObservers() {
-		return observers;
+		return registered;
 	}
 }

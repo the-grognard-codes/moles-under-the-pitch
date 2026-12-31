@@ -27,12 +27,16 @@ ffb-server/.../server/local/
   BrowserMatchServlet, BrowserMatchSocket     transport, connection lifecycle
   BrowserV2Adapter                            V2 sessions, enrollment and live delivery
   BrowserMatchCommands                        V2 request decoding and reply envelopes
+ffb-server/.../server/startup/
+  EngineStartup, Bb2025Inventory              validate and seal versioned registrations
 ffb-server/.../server/team/
+  TeamCatalogs                               select the registered draft catalog
   SavedTeamJson, TeamData                    saved formats 1–4 and catalog-owned draft and frozen facts
 ffb-server/.../server/match/
   MatchRequests, V2MatchAccess                application dispatch, local authorization and membership
   MatchJson, PreparationData                 private preparation envelope and shared document fields
   MatchService, V2PreparationService          durable preparation (no engine)
+  MatchRulesResolver, MatchPresentation      bind frozen identities to a session and presenters
   SetupSession                                setup and engine hand-off
   *Actions (CoreTurnActions, KickoffActions…) browser decisions → native commands
   *Presentation / *Projection                 read-only views sent to browsers
@@ -41,6 +45,7 @@ ffb-server/.../server/match/
   Jdbc*Repository                             persistence
 ffb-match-worker/                             application deadline, timing, preparation commands and history queries
 ffb-server/.../server/
+  engine/RulesSession                         initialize or rebind match-local native factories
   GameState, StepExecutor                     native engine state and step stack
   step/ (+ step/bb2025/…)                     Step classes: one rules unit each
   step/generator/bb2025/                      SequenceGenerator builders that

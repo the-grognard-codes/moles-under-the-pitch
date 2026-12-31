@@ -2,7 +2,6 @@ package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.ReRollSources;
 import com.fumbbl.ffb.server.CoachParityVerifier;
-import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -66,10 +65,12 @@ class CompactCoachTranscriptTest {
             var rawPage = new JsonObject().add("total", records.size()).add("records", records).toString();
             when(history.recordPage(0, records.size())).thenAnswer(call -> JsonObject.readFrom(rawPage));
             when(history.keyframeAtOrBefore(0)).thenReturn(new MatchRecordHistory.Keyframe(0, start));
-            var coach = new CompactCoachTranscript(fixture.document).page(history, 0, records.size(), () -> {});
+            var selection = fixture.server.rulesResolver().selection(fixture.document);
+            var splash = fixture.server.presentation().bind(selection).splash();
+            var coach = new CompactCoachTranscript(fixture.document, splash).page(history, 0, records.size(), () -> {});
             var replayNames = new JsonObject().add("homeName", fixture.document.home.team.teamName)
                 .add("awayName", fixture.document.away.team.teamName).add("players", names)
-                .add("announcements", new MatchSplashRules().replayCatalogue()).add("turns", new JsonArray());
+                .add("announcements", splash.replayCatalogue()).add("turns", new JsonArray());
             var replay = new JsonObject().add("label", "Format-4 wording cases").add("history", replayNames)
                 .add("records", records).add("keyframes", new JsonArray().add(keyframe)).add("coachRecords", coach.get("records"));
             new CoachParityVerifier().verify(new JsonObject().add("replay", replay), scratch);
