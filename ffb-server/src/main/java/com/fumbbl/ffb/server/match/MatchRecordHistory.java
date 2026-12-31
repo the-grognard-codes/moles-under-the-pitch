@@ -6,6 +6,8 @@ import java.sql.SQLException;
 
 /** Bounded reads from the recorded public history of a match. */
 public interface MatchRecordHistory {
+    int VERSION = 4;
+
     /**
      * Returns the closest keyframe at or before a valid target revision.
      * @throws MatchService.Failure with RECOVERY_CORRUPT if the expected compact keyframe is missing or invalid

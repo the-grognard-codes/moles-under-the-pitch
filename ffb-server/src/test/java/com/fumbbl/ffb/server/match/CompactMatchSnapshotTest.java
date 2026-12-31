@@ -16,6 +16,9 @@ import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.modifiers.PlayerStatKey;
 import com.fumbbl.ffb.modifiers.TemporaryStatDecrementer;
 import com.fumbbl.ffb.modifiers.TemporaryStatIncrementer;
+import com.fumbbl.ffb.modifiers.TemporaryStatModifier;
+import com.fumbbl.ffb.modifiers.TemporaryStatModifierCodec;
+import com.fumbbl.ffb.modifiers.TemporaryStatModifierCodec.Binding;
 import com.fumbbl.ffb.net.commands.ServerCommand;
 import com.fumbbl.ffb.net.commands.ServerCommandModelSync;
 import com.fumbbl.ffb.option.GameOptionBoolean;
@@ -65,7 +68,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 class CompactMatchSnapshotTest {
     @Test
-    void previousTeamCheckpointKeepsTheOpeningOfferDrawAndOrderedOutcomes() throws Exception {
+    void renamedModifierKeepsTheOpeningOfferDrawAndOrderedOutcomes() throws Exception {
         compareOpening(false);
         compareOpening(true);
     }
@@ -76,8 +79,34 @@ class CompactMatchSnapshotTest {
             if (reversed) new StartupFixture().install(fixture.server, true);
             var uninterrupted = seededOpening(fixture);
             assertEquals(StepId.COIN_CHOICE, nativeState(uninterrupted).getCurrentStep().getId());
-            String previous = new String(input.readAllBytes(), StandardCharsets.UTF_8);
-            var restored = restoreAndCompare(fixture, uninterrupted, previous);
+            String retired = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            assertThrows(IllegalArgumentException.class, () -> SetupSession.restoreCompactSnapshot(fixture.server, retired));
+            Game game = nativeState(uninterrupted).getGame();
+            StatsMechanic stats = (StatsMechanic) game.getFactory(FactoryType.Factory.MECHANIC).forName(Mechanic.Type.STAT.name());
+            var player = game.getTeamHome().getPlayers()[0];
+            player.addTemporaryModifiers("test-effect", Set.of(new TemporaryStatIncrementer(PlayerStatKey.MA, stats),
+                new TemporaryStatDecrementer(PlayerStatKey.ST, stats)));
+            String current = commit(uninterrupted, 0);
+            var payload = JsonObject.readFrom(current);
+            assertEquals(JsonObject.readFrom(retired).get("frozen"), payload.get("frozen"));
+            var priorCodec = new TemporaryStatModifierCodec(new Binding("increase", EarlierIncrease.class, EarlierIncrease::new));
+            var earlier = new EarlierIncrease(PlayerStatKey.MA, stats);
+            String priorId = priorCodec.encode(earlier);
+            assertEquals("increase:ma", priorId);
+            assertTrue(current.contains(priorId));
+            assertTrue(current.contains("decrease:st"));
+            assertFalse(current.contains("com.fumbbl."));
+            // A different implementation and writer build, with the same contract and frozen inputs.
+            var prior = payload.set("writerBuild", "a".repeat(64));
+            var modifiers = prior.get("native").asObject().get("game").asObject().get("teamHome").asObject()
+                .get("playerArray").asArray().get(0).asObject().get("temporaryModifiersMap").asObject();
+            modifiers.set("test-effect", new JsonArray().add(priorId).add("decrease:st"));
+            var restored = SetupSession.restoreCompactSnapshot(fixture.server, prior.toString());
+            assertEquals(current, commit(restored, 0));
+            assertViews(uninterrupted, restored);
+            var recovered = nativeState(restored).getGame().getPlayerById(player.getId());
+            assertEquals(earlier.apply(player.getMovement()), recovered.getMovementWithModifiers());
+            assertEquals(player.getStrength() - 1, recovered.getStrengthWithModifiers());
             for (int step = 0; step < 2; step++) {
                 var view = actorView(uninterrupted);
                 var request = fixture.recordedDecision(view, "step-" + step, step);
@@ -88,6 +117,11 @@ class CompactMatchSnapshotTest {
                     assertEquals("ACCEPTED", session.apply(actor, request, now).getString("code", null));
                 }
                 assertSameCapture(uninterrupted.compactCapture(), restored.compactCapture());
+                var expected = JsonObject.readFrom(uninterrupted.compactCapture().record()).remove("at");
+                var actual = JsonObject.readFrom(restored.compactCapture().record()).remove("at");
+                eraseWallTime(expected);
+                eraseWallTime(actual);
+                assertEquals(expected, actual);
                 if (step == 0) {
                     var draw = JsonArray.readFrom(restored.compactCapture().nativeOutcomes()).get(0).asObject()
                         .get("reportList").asObject().get("reports").asArray().get(0).asObject();
@@ -101,11 +135,79 @@ class CompactMatchSnapshotTest {
         }
     }
 
+    private static final class EarlierIncrease extends TemporaryStatModifier {
+        EarlierIncrease(PlayerStatKey key, StatsMechanic mechanic) { super(key, mechanic); }
+
+        @Override public int apply(int value) { return value + 1; }
+    }
+
+    @Test
+    void modifierBindingsAreExactInBothDirections() throws Exception {
+        try (var fixture = fixture("Human", "Orc", 103)) {
+            Game game = nativeState(seededOpening(fixture)).getGame();
+            var stats = (StatsMechanic) game.getFactory(FactoryType.Factory.MECHANIC).forName(Mechanic.Type.STAT.name());
+            var codec = TemporaryStatModifierCodec.STANDARD;
+            for (var key : PlayerStatKey.values()) {
+                for (var modifier : List.of(new TemporaryStatIncrementer(key, stats), new TemporaryStatDecrementer(key, stats))) {
+                    var decoded = codec.decode(modifier.getName(), stats);
+                    assertEquals(modifier.getClass(), decoded.getClass());
+                    assertTrue(decoded.appliesTo(key));
+                    assertEquals(modifier.apply(4), decoded.apply(4));
+                }
+            }
+            var prior = new Binding("increase", EarlierIncrease.class, EarlierIncrease::new);
+            assertThrows(IllegalArgumentException.class, () -> new TemporaryStatModifierCodec(prior,
+                new Binding("increase", TemporaryStatIncrementer.class, TemporaryStatIncrementer::new)));
+            assertThrows(IllegalArgumentException.class, () -> new TemporaryStatModifierCodec(prior,
+                new Binding("another", EarlierIncrease.class, EarlierIncrease::new)));
+            assertThrows(IllegalArgumentException.class, () -> new EarlierIncrease(PlayerStatKey.MA, stats).getName());
+            for (String id : List.of("increase:MA", "increase:ma:", "increase:other", "unknown:ma", "",
+                "MA-com.fumbbl.ffb.modifiers.TemporaryStatIncrementer"))
+                assertThrows(FantasyFootballException.class, () -> codec.decode(id, stats), id);
+        }
+    }
+
+    @Test
+    void checksVersionsAndBindingBeforeInterpretingNativeState() throws Exception {
+        try (var fixture = fixture("Human", "Orc", 103)) {
+            var saved = JsonObject.readFrom(commit(seededOpening(fixture), 0));
+            assertEquals(4, saved.getInt("snapshotVersion", -1));
+            assertEquals("ffb-3.4.0-bb2025-m3d.1", saved.getString("engineVersion", null));
+            assertEquals("standard", saved.getString("mode", null));
+            assertEquals("BB2025", saved.getString("rulesetId", null));
+            assertTrue(saved.get("writerBuild").asString().matches("[0-9a-f]{64}"));
+            assertTrue(SetupSession.supportsCompactSnapshot(saved));
+            for (String field : List.of("snapshotVersion", "engineVersion", "writerBuild", "configurationId", "rulesetId",
+                    "rulesetVersion", "mode", "modeVersion", "recordVersion", "defaultSetupEnabled", "saveResumeEnabled")) {
+                var missing = new JsonObject(saved).remove(field);
+                assertThrows(IllegalArgumentException.class,
+                    () -> SetupSession.restoreCompactSnapshot(fixture.server, missing.toString()), field);
+            }
+            var badDice = new JsonObject(saved).set("dice", new JsonObject().add("version", 99));
+            for (var invalid : List.of(new JsonObject(saved).set("engineVersion", "next"),
+                    new JsonObject(saved).set("snapshotVersion", 5),
+                    new JsonObject(saved).set("snapshotVersion", 5).set("engineVersion", "next"),
+                    new JsonObject(saved).set("recordVersion", 5), new JsonObject(saved).set("reactionVersion", 2),
+                    new JsonObject(saved).set("activationVersion", 2), badDice,
+                    new JsonObject(saved).set("mode", "unknown"), new JsonObject(saved).set("modeVersion", 2),
+                    new JsonObject(saved).set("rulesetId", "unknown"), new JsonObject(saved).set("rulesetVersion", 2),
+                    new JsonObject(saved).set("configurationId", "0".repeat(64)))) {
+                invalid.set("native", "must not decode");
+                assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
+                    () -> SetupSession.restoreCompactSnapshot(fixture.server, invalid.toString())).code);
+            }
+            for (String id : List.of("unknown", "COINCHOICE")) {
+                var badStep = JsonObject.readFrom(saved.toString());
+                badStep.get("native").asObject().get("currentStep").asObject().set("stepId", id);
+                assertThrows(IllegalArgumentException.class, () -> SetupSession.restoreCompactSnapshot(fixture.server, badStep.toString()));
+            }
+        }
+    }
+
     @Test
     void rejectsMissingDuplicateAndConflictingNativeSettingsBeforeResuming() throws Exception {
-        try (var fixture = fixture("Human", "Orc", 103);
-             var input = new GZIPInputStream(getClass().getResourceAsStream("/team-827/opening.json.gz"))) {
-            String original = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        try (var fixture = fixture("Human", "Orc", 103)) {
+            String original = commit(seededOpening(fixture), 0);
             for (String change : List.of("missing", "duplicate", "conflicting")) {
                 var payload = JsonObject.readFrom(original);
                 var options = payload.get("native").asObject().get("game").asObject()
@@ -1175,6 +1277,11 @@ class CompactMatchSnapshotTest {
             recovered.removeTemporaryModifiers("test-effect");
             assertEquals(player.getMovement(), recovered.getMovementWithModifiers());
             assertEquals(player.getStrength(), recovered.getStrengthWithModifiers());
+
+            var duplicate = snapshot.replace("increase:ma", "decrease:st");
+            assertThrows(IllegalArgumentException.class, () -> SetupSession.restoreCompactSnapshot(fixture.server, duplicate));
+            player.addTemporaryModifiers("test-effect", Set.of(new TemporaryStatIncrementer(PlayerStatKey.MA, stats)));
+            assertThrows(IllegalArgumentException.class, () -> commit(session, 0));
 
             String unknownName = "MA-missing.UnknownModifier";
             String unknown = snapshot.replace(faster.getName(), unknownName);

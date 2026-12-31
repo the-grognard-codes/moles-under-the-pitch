@@ -134,7 +134,7 @@ class RecoverySessionTest {
 		JsonObject request = save(view, "save-request", "saveRequest", null);
 		assertEquals("ACCEPTED", session.saveResume("home", request, 2000L).getString("code", null));
 		JsonObject payload = JsonObject.readFrom(session.snapshot());
-		assertEquals(3, payload.getInt("snapshotVersion", -1));
+		assertEquals(4, payload.getInt("snapshotVersion", -1));
 		String proposal = payload.get("saveResume").asObject().get("proposal").asObject().getString("id", null);
 		JsonObject homeStatus = session.decorateSaveResumeState(view(session, "home")).get("saveResume").asObject();
 		JsonObject awayStatus = session.decorateSaveResumeState(view(session, "away")).get("saveResume").asObject();

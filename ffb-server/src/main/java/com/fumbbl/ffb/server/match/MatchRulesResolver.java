@@ -32,7 +32,7 @@ public final class MatchRulesResolver {
         return new FrozenSelection(team.ruleset, team.catalogVersion, team.presetId, team.presetVersion);
     }
 
-    private Definition resolve(MatchDocument document) {
+    Definition resolve(MatchDocument document) {
         var home = frozen(document.home.team);
         if (!home.equals(frozen(document.away.team))) throw new IllegalArgumentException("Different frozen selections");
         var definition = lookup.definition(home);
@@ -46,7 +46,10 @@ public final class MatchRulesResolver {
     }
 
     RulesSession open(MatchDocument document) {
-        Definition definition = resolve(document);
+        return open(resolve(document));
+    }
+
+    RulesSession open(Definition definition) {
         var session = lookup.factory(definition.selection()).open(definition.selection(), definition.settings());
         if (!definition.selection().equals(session.selection()) || !definition.settings().equals(session.settings()))
             throw new IllegalStateException("Mismatched rules session");

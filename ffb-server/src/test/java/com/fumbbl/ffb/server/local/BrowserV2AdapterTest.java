@@ -4,6 +4,7 @@ import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.db.JdbcConnections;
 import com.fumbbl.ffb.server.match.ApplicationScope;
 import com.fumbbl.ffb.server.match.AuthenticatedPrincipal;
+import com.fumbbl.ffb.server.match.CompactApplicationFixture;
 import com.fumbbl.ffb.server.match.CompletedMatch;
 import com.fumbbl.ffb.server.match.ComputerOpponentService;
 import com.fumbbl.ffb.server.match.FrozenTeam;
@@ -773,7 +774,8 @@ class BrowserV2AdapterTest {
 			new MatchDocument.Member("home", "home", team), new MatchDocument.Member("away", "away", team));
 		var resultConstructor = MatchService.Result.class.getDeclaredConstructor(MatchDocument.class, boolean.class);
 		resultConstructor.setAccessible(true);
-		when(matches.load("home", MATCH)).thenReturn(resultConstructor.newInstance(active, false));
+		var completed = CompactApplicationFixture.completed(active, 1234L);
+		when(matches.load("home", MATCH)).thenReturn(resultConstructor.newInstance(completed, false));
 
 		java.sql.Connection db = mock(java.sql.Connection.class);
 		PreparedStatement query = mock(PreparedStatement.class);
@@ -784,6 +786,7 @@ class BrowserV2AdapterTest {
 		when(row.getInt(1)).thenReturn(4);
 		when(row.getInt(2)).thenReturn(1);
 		when(row.getBoolean(3)).thenReturn(true);
+		when(row.getString(5)).thenReturn("0".repeat(64));
 		when(row.getString(4)).thenReturn(new JsonObject().add("matchId", MATCH).add("revision", 1)
 			.add("turns", new JsonArray()).add("board", new JsonObject().add("phase", "FULL_TIME")
 				.add("homeScore", 1).add("awayScore", 0)).toString());

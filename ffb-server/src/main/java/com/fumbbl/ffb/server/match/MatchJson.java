@@ -124,14 +124,15 @@ public final class MatchJson {
 
 	private MatchDocument decode(JsonObject object, int persistedVersion) {
 		try {
+			int format = object.get("formatVersion").asInt();
+			if (format < 1 || format > 4 || positive(object.get("documentVersion")) != persistedVersion)
+				throw new MatchService.Failure("SNAPSHOT_UNSUPPORTED");
 			// Independently versioned private extension; old preparation/public formats retain their shape.
 			ComputerCoach computer = object.get("computer") == null ? null : new ComputerCoach(object.get("computer").asObject());
 			object.remove("computer");
-			if (object.getInt("formatVersion", -1) == 2 || object.getInt("formatVersion", -1) == 4)
+			if (format == 2 || format == 4)
 				return decodeCompleted(object, persistedVersion, computer);
 			exact(object, "formatVersion", "matchId", "documentVersion", "lifecycle", "invitation", "home", "away", "homeOwner", "requests");
-			int format = object.get("formatVersion").asInt();
-			if ((format != 1 && format != 3) || positive(object.get("documentVersion")) != persistedVersion) throw new IllegalArgumentException();
 			String id = uuid(object.get("matchId")), creator = subject(object.get("homeOwner"));
 			JsonObject invitation = object.get("invitation").asObject(); exact(invitation, "intendedOpponent");
 			String invited = subject(invitation.get("intendedOpponent"));
@@ -191,17 +192,22 @@ public final class MatchJson {
 	}
 
 	/** Verifies the small, stable terminal envelope without interpreting game state. */
-	void validateCompletion(JsonObject artifact, MatchDocument document) {
+	MatchProvenance validateCompletion(JsonObject artifact, MatchDocument document) {
 		try {
 			unique(artifact);
-			if (artifact.getInt("formatVersion", -1) != 4) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
-			exact(artifact, "formatVersion", "matchId", "finalRevision", "recordCount", "digest", "completedAt", "homeScore", "awayScore");
+			if (artifact.getInt("formatVersion", -1) != CompletedMatch.SEAL_VERSION) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+			exact(artifact, "formatVersion", MatchProvenance.ENGINE, "writerBuild", "rulesetId", "rulesetVersion",
+				"mode", "modeVersion", "configurationId", "matchId", "finalRevision", "recordCount", "digest", "completedAt", "homeScore", "awayScore");
 			int revision = artifact.get("finalRevision").asInt();
 			if (!document.matchId.equals(artifact.getString("matchId", null)) || revision < 1
 				|| artifact.get("recordCount").asInt() != Math.incrementExact(revision) || artifact.get("completedAt").asLong() < 0
 				|| !artifact.get("digest").asString().matches("[0-9a-f]{64}")) throw new IllegalArgumentException();
 			bounded(artifact.get("homeScore"), 0, 100);
 			bounded(artifact.get("awayScore"), 0, 100);
+			var provenance = new MatchProvenance(artifact);
+			if (!document.home.team.ruleset.equals(provenance.selection().ruleset()))
+				throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+			return provenance;
 		} catch (MatchService.Failure failure) { throw failure;
 		} catch (RuntimeException failure) { throw new MatchService.Failure("REPLAY_UNSUPPORTED"); }
 	}

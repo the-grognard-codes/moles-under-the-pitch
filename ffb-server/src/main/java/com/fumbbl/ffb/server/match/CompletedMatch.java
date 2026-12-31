@@ -5,6 +5,8 @@ import com.eclipsesource.json.JsonObject;
 /** Terminal metadata sealed by the same transaction as the final record. */
 public final class CompletedMatch {
 	public static final String ENGINE_VERSION = "ffb-3.4.0-bb2025-m3d.1";
+	static final int SEAL_VERSION = 5;
+	private final MatchProvenance provenance;
 	private final String matchId;
 	private final int finalRevision;
 	private final String digest;
@@ -13,7 +15,7 @@ public final class CompletedMatch {
 	private final int awayScore;
 
 	CompletedMatch(JsonObject seal, MatchDocument match) {
-		new MatchJson().validateCompletion(seal, match);
+		provenance = new MatchJson().validateCompletion(seal, match);
 		matchId = match.matchId;
 		finalRevision = seal.get("finalRevision").asInt();
 		digest = seal.get("digest").asString();
@@ -22,6 +24,7 @@ public final class CompletedMatch {
 		awayScore = seal.get("awayScore").asInt();
 	}
 
+	MatchProvenance provenance() { return provenance; }
 	int finalRevision() { return finalRevision; }
 	int recordCount() { return finalRevision + 1; }
 	String digest() { return digest; }
@@ -34,7 +37,7 @@ public final class CompletedMatch {
 	}
 
 	JsonObject seal() {
-		return new JsonObject().add("formatVersion", 4).add("matchId", matchId)
+		return provenance.write(new JsonObject().add("formatVersion", SEAL_VERSION)).add("matchId", matchId)
 			.add("finalRevision", finalRevision).add("recordCount", recordCount()).add("digest", digest)
 			.add("completedAt", completedAt).add("homeScore", homeScore).add("awayScore", awayScore);
 	}

@@ -254,6 +254,9 @@ covers the original documents, owner edits, rejected writes and prior checkpoint
 [Stage 3 startup registration evidence (#828)](engine-registration-outcome.md)
 covers the BB2025 inventory, opening sequence, paused choice and mid-match restore.
 
+[Stage 3 stored identities and compatibility evidence (#830)](engine-stored-identities-outcome.md)
+covers temporary modifiers, continuation keys, writer provenance and independent format checks.
+
 ### Checks for each production slice
 
 1. The author identifies affected operations. Prove equivalent decisions,

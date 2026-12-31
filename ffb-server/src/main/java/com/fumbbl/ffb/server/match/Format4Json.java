@@ -147,7 +147,10 @@ final class Format4Json {
 
     private JsonObject parse(String json) {
         try {
-            return new MatchJson().parse(json, MAX_BYTES, MAX_DEPTH);
+            var value = new MatchJson().parse(json, MAX_BYTES, MAX_DEPTH);
+            if (value.get("formatVersion") != null && value.get("formatVersion").asInt() != MatchRecordHistory.VERSION)
+                throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+            return value;
         } catch (ParseException | UnsupportedOperationException malformed) {
             throw new IllegalArgumentException("Invalid format 4 JSON", malformed);
         }

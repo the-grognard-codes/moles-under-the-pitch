@@ -67,7 +67,7 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 /** One authoritative engine lifetime, initialized once or restored from a versioned private checkpoint. */
 public final class SetupSession {
-	private static final int COMPACT_SNAPSHOT_VERSION = 3;
+	private static final int COMPACT_SNAPSHOT_VERSION = 4;
 	private static final int COMPACT_SNAPSHOT_DEPTH = 96;
 	private final SetupStaging staging;
 
@@ -117,6 +117,7 @@ public final class SetupSession {
 	private final MatchAnnouncementPresentation announcements;
 	private final MatchPresentation.Providers presenters;
 	private final RulesSession rules;
+	private final MatchProvenance provenance;
 	private final DriveTrackerPresentation driveTracker = new DriveTrackerPresentation();
 	private boolean expiringReaction;
 	private boolean reactiveSequencing = true;
@@ -141,6 +142,7 @@ public final class SetupSession {
 			computerPolicy = new ComputerPolicyState(computerMember.role);
 		}
 		rules = server.rulesResolver().open(document);
+		provenance = new MatchProvenance(rules.selection(), rules.settings(), document.home.team);
 		presenters = server.presentation().bind(rules.selection());
 		announcements = new MatchAnnouncementPresentation(presenters.splash());
 		state = newGameState(server);
@@ -221,7 +223,10 @@ public final class SetupSession {
 
 	static boolean supportsCompactSnapshot(JsonObject snapshot) {
 		return snapshot.get("retainedConcession") == null && snapshot.getInt("snapshotVersion", -1) == COMPACT_SNAPSHOT_VERSION
-			&& CompletedMatch.ENGINE_VERSION.equals(snapshot.getString("engineVersion", CompletedMatch.ENGINE_VERSION));
+			&& CompletedMatch.ENGINE_VERSION.equals(snapshot.getString(MatchProvenance.ENGINE, null))
+			&& snapshot.getInt("recordVersion", -1) == MatchRecordHistory.VERSION
+			&& snapshot.getInt("reactionVersion", -1) == 1 && snapshot.getInt("activationVersion", -1) == 1
+			&& snapshot.get("dice") instanceof JsonObject dice && dice.getInt("version", -1) == RecoveryDice.VERSION;
 	}
 
 	/** @throws IllegalArgumentException if the snapshot cannot be decoded or restored. */
@@ -229,9 +234,11 @@ public final class SetupSession {
 		try {
 			JsonObject payload = new MatchJson().parse(snapshot, CompactMatchWrite.SNAPSHOT_LIMIT, COMPACT_SNAPSHOT_DEPTH);
 			if (!supportsCompactSnapshot(payload))
-				throw new IllegalArgumentException("Unsupported compact snapshot version");
+				throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
 			MatchDocument document = new MatchJson().readFrozenMatch(payload.get("matchId").asString(), payload.get("frozen").asObject());
 			return new SetupSession(server, document, payload);
+		} catch (MatchService.Failure failure) {
+			throw failure;
 		} catch (RuntimeException invalid) {
 			throw new IllegalArgumentException("Invalid compact match snapshot", invalid);
 		}
@@ -248,7 +255,13 @@ public final class SetupSession {
 		this.document = document;
 		computerMember = new ComputerOpponentService(null).member(document);
 		matchId = document.matchId;
-		rules = server.rulesResolver().open(document);
+		if (!supportsCompactSnapshot(payload)) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+		var resolver = server.rulesResolver();
+		var definition = resolver.resolve(document);
+		var saved = new MatchProvenance(payload);
+		saved.requireBinding(definition, document.home.team);
+		provenance = saved.writtenHere();
+		rules = resolver.open(definition);
 		presenters = server.presentation().bind(rules.selection());
 		announcements = new MatchAnnouncementPresentation(presenters.splash());
 		state = newGameState(server);
@@ -264,20 +277,12 @@ public final class SetupSession {
 		} else if (document.computer != null) throw new IllegalArgumentException("Missing computer memory");
 		JsonValue savedReaction = payload.get("reactiveDecision");
 		if (savedReaction != null) payload.remove("reactiveDecision");
-		JsonValue reactionVersion = payload.get("reactionVersion");
-		if (reactionVersion != null) {
-			if (reactionVersion.asInt() != 1) throw new IllegalArgumentException("Unsupported reaction version");
-			payload.remove("reactionVersion");
-		}
+		payload.remove("reactionVersion");
 		staging = new SetupStaging(state, document, this::mechanic);
-		defaultSetup = payload.getBoolean("defaultSetupEnabled", true);
+		defaultSetup = payload.get("defaultSetupEnabled").asBoolean();
 		payload.remove("defaultSetupEnabled");
-		saveResume = payload.getBoolean("saveResumeEnabled", false);
-		JsonValue activationVersion = payload.get("activationVersion");
-		if (activationVersion != null) {
-			if (activationVersion.asInt() != 1) throw new IllegalArgumentException("Unsupported activation version");
-			payload.remove("activationVersion");
-		}
+		saveResume = payload.get("saveResumeEnabled").asBoolean();
+		payload.remove("activationVersion");
 		JsonValue savedActivation = payload.get("pendingActivation");
 		if (savedActivation != null) payload.remove("pendingActivation");
             JsonValue savedKickoff = payload.get("confirmedKickoff");
@@ -292,7 +297,8 @@ public final class SetupSession {
                     if (!ids.add(id.asString())) throw new IllegalArgumentException("Duplicate kickoff participant");
                 payload.remove("confirmedKickoff");
             }
-		payload.remove("snapshotVersion").remove("engineVersion");
+		payload.remove("snapshotVersion").remove("recordVersion").remove(MatchProvenance.ENGINE).remove("writerBuild")
+			.remove("rulesetId").remove("rulesetVersion").remove("mode").remove("modeVersion").remove("configurationId");
 		lastCapturedCommand = takeSnapshotField(payload, "lastCapturedCommand").asInt();
 		compactHistory = new CompactMatchWrite.History(takeSnapshotField(payload, "historyBoundary").asObject());
 		committedFormat4 = format4.restoreBaseline(takeSnapshotField(payload, "recordedView").asObject(),
@@ -303,7 +309,7 @@ public final class SetupSession {
 		JsonValue savedDrive = takeSnapshotField(payload, "driveTracker");
 		JsonValue savedDecisionLimit = takeSnapshotField(payload, "decisionLimit");
 		if (payload.get("native").asObject().get("gameLog") != null || savedAnnouncements == null
-			|| savedBlockPresentation == null || reactionVersion == null || activationVersion == null)
+			|| savedBlockPresentation == null)
 			throw new IllegalArgumentException("Invalid compact continuation");
 		exactRecovery(payload, "matchId", "frozen", "revision", "drive", "failed", "native", "dice", "testRolls",
 			"turnTimeStarted", "lastCommandNr", "kickoffSelection", "saveResumeEnabled", "saveResume", "pendingRoute", "clock");
@@ -468,7 +474,8 @@ public final class SetupSession {
 		Format4Records.Baseline baseline = pendingFormat4 == null ? committedFormat4 : pendingFormat4;
 		JsonArray selections = new JsonArray();
 		kickoffSelection.forEach(selections::add);
-		JsonObject payload = new JsonObject().add("snapshotVersion", COMPACT_SNAPSHOT_VERSION).add("engineVersion", CompletedMatch.ENGINE_VERSION)
+		JsonObject payload = provenance.write(new JsonObject().add("snapshotVersion", COMPACT_SNAPSHOT_VERSION))
+			.add("recordVersion", MatchRecordHistory.VERSION)
 			.add("matchId", matchId).add("frozen", frozen()).add("revision", revision).add("drive", drive).add("failed", failed)
 			.add("native", compactNative()).add("dice", recoveryDice.snapshot()).add("testRolls", testRolls())
 			.add("turnTimeStarted", state.getTurnTimeStarted()).add("lastCommandNr", state.getLastCommandNr())
@@ -491,7 +498,7 @@ public final class SetupSession {
 	}
 
 	private void addContinuationFields(JsonObject payload) {
-		if (staging != null && !defaultSetup) payload.add("defaultSetupEnabled", false);
+		payload.add("defaultSetupEnabled", defaultSetup);
 		if (confirmedKickoff != null) payload.add("confirmedKickoff", confirmedKickoff);
 		if (reactiveDecision.pending()) payload.add("reactiveDecision", reactiveDecision.checkpoint());
 		payload.add("reactionVersion", 1);
@@ -505,6 +512,8 @@ public final class SetupSession {
 		payload.add("clock", new JsonObject().add("homeUsedMs", homeReserveUsedMs).add("awayUsedMs", awayReserveUsedMs));
 		if (computerPolicy != null) payload.add("computerMemory", computerPolicy.json());
 	}
+
+	MatchProvenance provenance() { return provenance; }
 
 	private JsonObject frozen() {
 		return new MatchJson().frozenIdentity(document);
