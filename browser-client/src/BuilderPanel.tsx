@@ -12,6 +12,7 @@ import type { SavedDocument, SavedTeamSummary } from './saved-team-protocol';
 import { V2Client } from './v2-client';
 import type { V2Message } from './v2-client';
 
+type LoadedTeam = { document: SavedDocument; current: boolean; total: number | null };
 type Options = { url: string; getToken: () => Promise<string> };
 
 /** The public builder holds only unsaved input in memory; the account document lives on the server. */
@@ -23,12 +24,12 @@ export function BuilderPanel({ options }: { options: Options }) {
   const [draft, setDraft] = useState<TeamDraft | null>(null);
   const [validation, setValidation] = useState<Validation | null>(null);
   const [validatedDraft, setValidatedDraft] = useState<string | null>(null);
-  const [saved, setSaved] = useState<SavedDocument | null>(null);
+  const [loaded, setLoaded] = useState<LoadedTeam | null>(null);
+  const saved = loaded?.document;
   const [formationEditor, setFormationEditor] = useState(false);
   const [formationChanged, setFormationChanged] = useState(false);
   const [copyName, setCopyName] = useState<string | null>(null);
   const [validating, setValidating] = useState(false);
-  const [eligibility, setEligibility] = useState('CURRENT');
   const [teams, setTeams] = useState<SavedTeamSummary[]>([]);
   const client = useRef<V2Client | null>(null);
   const catalogRef = useRef<Catalog | null>(null);
@@ -58,7 +59,7 @@ export function BuilderPanel({ options }: { options: Options }) {
         setStatus(message.code === 'CONNECTING' ? 'Connecting' : 'Disconnected');
         validationRequest.current = null; pendingValidations.current.clear(); setValidating(false);
         loadRequest.current = null; pendingLoads.current.clear();
-        if (catalogSelections.current.size && !draftRef.current) { setSaved(null); setCopyName(null); setEligibility('CURRENT'); }
+        if (catalogSelections.current.size && !draftRef.current) { setLoaded(null); setCopyName(null); }
         catalogSelections.current.clear();
       }
       if (message.type === 'authentication') { setStatus('Connected'); setError(''); }
@@ -102,14 +103,15 @@ export function BuilderPanel({ options }: { options: Options }) {
           if (Array.isArray(message.teams) && (operation === 'list' || (operation === '' && !message.document))) setTeams(message.teams);
           if (message.document) {
             const document = message.document as SavedDocument;
-            setFormationChanged(false); setSaved(document); setEligibility(message.versionStatus ?? 'CURRENT');
+            setFormationChanged(false);
+            setLoaded({ document, current: message.versionStatus === 'CURRENT', total: message.validation?.total ?? null });
             setCopyName(null);
             if (document.formatVersion >= 3 && document.draft.rosterId !== catalogRef.current?.rosterId) {
               const id = connection.request('catalog', { rosterId: document.draft.rosterId });
               replaceDraft(null); catalogSelections.current.set(id, { draft: document.draft, generation: draftGeneration.current });
             } else replaceDraft(document.formatVersion >= 3 ? document.draft : null);
           } else if (operation === 'delete') {
-            setSaved(null); setCopyName(null); replaceDraft(null);
+            setLoaded(null); setCopyName(null); replaceDraft(null);
           }
           if (operation === 'create' || operation === 'update' || operation === 'delete') connection.request('savedTeam', { operation: 'list' });
         } else if (message.code === 'SAVE_OUTCOME_UNKNOWN' || message.code === 'DELETE_OUTCOME_UNKNOWN') {
@@ -125,7 +127,9 @@ export function BuilderPanel({ options }: { options: Options }) {
 
   const connected = status === 'Connected';
   const busy = !connected || !!client.current?.pending;
-  const editable = !!catalog && !!draft && catalog.rosterId === draft.rosterId && eligibility === 'CURRENT';
+  const historical = loaded && (!loaded.current || loaded.document.catalogVersion !== catalog?.catalogVersion
+    || loaded.document.ruleset !== catalog?.ruleset) ? loaded : null;
+  const editable = !!catalog && !!draft && catalog.rosterId === draft.rosterId && !historical;
   const saveable = editable && validation?.valid && validatedDraft === JSON.stringify(draft) && !busy;
   const dirty = draft !== null && JSON.stringify(draft) !== cleanDraft.current;
   useEffect(() => {
@@ -138,7 +142,7 @@ export function BuilderPanel({ options }: { options: Options }) {
   function discardAllowed() { return !dirty || window.confirm('Discard unsaved changes to this team?'); }
   function newTeam() {
     if (!catalog || !discardAllowed()) return;
-    setFormationChanged(false); setSaved(null); setCopyName(null); setEligibility('CURRENT'); replaceDraft(emptyDraft(catalog));
+    setFormationChanged(false); setLoaded(null); setCopyName(null); replaceDraft(emptyDraft(catalog));
     if (teamsMenu.current) teamsMenu.current.open = false;
   }
   function loadTeam(teamId: string) {
@@ -173,7 +177,7 @@ export function BuilderPanel({ options }: { options: Options }) {
     if ((saved || draft?.players.length || draft?.teamName) && !window.confirm('Start a new team with this roster? Unsaved edits will be discarded.')) return;
     run(() => {
       const id = client.current!.request('catalog', { rosterId });
-      setFormationChanged(false); setSaved(null); setCopyName(null); setEligibility('CURRENT'); replaceDraft(null);
+      setFormationChanged(false); setLoaded(null); setCopyName(null); replaceDraft(null);
       catalogSelections.current.set(id, { draft: null, generation: draftGeneration.current });
     });
   }
@@ -218,7 +222,7 @@ export function BuilderPanel({ options }: { options: Options }) {
     <p className="builder-connection" role="status">{status}</p>{error && <p className="builder-error" role="alert">{error}</p>}
     {!connected && <button type="button" onClick={() => client.current?.connect()}>Reconnect</button>}
     {client.current?.pending && <p className="builder-error">A change needs confirmation. Reconnect with the same account and <button type="button" onClick={() => run(() => client.current?.retry())}>repeat the retained request</button>.</p>}
-    {catalog && draft && <BuilderDraftEditor catalog={catalog} draft={draft} update={update} editable={editable && !busy} selectRoster={selectRoster}
+    {catalog && draft && <BuilderDraftEditor catalog={catalog} draft={draft} historical={historical} update={update} editable={editable && !busy} selectRoster={selectRoster}
       tools={<button id="builder-formations" type="button" className="button secondary" disabled={!editable || busy} onClick={() => setFormationEditor(true)}>Manage formations</button>}
       validationContent={validation && <div id="builder-validation" tabIndex={-1} className={`workbench-validation ${validation.valid ? 'is-valid' : 'validation-errors'}`}><TeamValidationView result={validation} onLocate={locateValidation}/></div>}
       completion={<section className="builder-completion" aria-label="Save team"><div className="completion-buttons">
@@ -231,6 +235,6 @@ export function BuilderPanel({ options }: { options: Options }) {
       {formationChanged && <p className="formation-draft-status" role="status">Formation changes are in your draft. Validate and save the team to keep them.</p>}
       </section>}/>}
     {formationEditor && draft && <FormationManager draft={draft} close={() => setFormationEditor(false)} save={formations => { update({ ...draft, formations }); setFormationChanged(true); setFormationEditor(false); }} />}
-    {eligibility !== 'CURRENT' && <p className="builder-error" role="alert">This saved team cannot enter a new match until its catalog is explicitly migrated and validated.</p>}
+    {historical && <p className="builder-error" role="alert">This saved team cannot enter a new match until its catalog is explicitly migrated and validated.</p>}
   </main>;
 }

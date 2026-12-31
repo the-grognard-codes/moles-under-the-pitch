@@ -79,7 +79,7 @@ async function builderFixture(t, pageOptions = {}) {
         } else complete();
       }
       if (request.type === 'savedTeam') {
-        const validation = { valid: true, total: 550000, budget: catalog.budget, skillPoints: 0, messages: [] };
+        const validation = state.validation ?? { valid: true, total: 550000, budget: catalog.budget, skillPoints: 0, messages: [] };
         if (request.operation === 'update' || request.operation === 'create') {
           state.document = { ...state.document, draft: structuredClone(request.draft), documentVersion: state.document.documentVersion + 1 };
         }
@@ -87,7 +87,7 @@ async function builderFixture(t, pageOptions = {}) {
         const response = { type: 'savedTeam', requestId: request.requestId, code: 'OK', document,
           versionStatus: document ? state.versionStatus : null, validation: document ? validation : null,
           teams: request.operation === 'list' ? [{ teamId, documentVersion: state.document.documentVersion,
-            catalogVersion: catalog.catalogVersion, teamName: state.document.draft.teamName, rosterId: state.document.draft.rosterId, eligibility: state.versionStatus }] : [] };
+            catalogVersion: state.document.catalogVersion, teamName: state.document.draft.teamName, rosterId: state.document.draft.rosterId, eligibility: state.versionStatus }] : [] };
         if (request.operation === 'load' && state.holdLoad) { state.pendingLoad = () => send(response); state.loadHeld?.(); }
         else send(response);
       }
@@ -103,6 +103,7 @@ async function captureOpening(page, label) {
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await page.evaluate(() => window.scrollTo(0, 0));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${label} fits at ${width}px`);
     await page.screenshot({ path: resolve(evidenceDirectory, `${label}-top-${width}x${height}.png`) });
     await page.screenshot({ path: resolve(evidenceDirectory, `${label}-full-${width}x${height}.png`), fullPage: true });
   }
@@ -398,6 +399,44 @@ test('workbench preserves draft state, focuses validation errors, and gates savi
   assert.equal(await page.getByRole('button', { name: 'Validate Roster', exact: true }).isDisabled(), true);
   assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).isDisabled(), true);
 });
+
+for (const versionStatus of ['VERSION_UNAVAILABLE', 'MIGRATION_REQUIRED']) {
+  test(`saved team pricing uses the load evaluation for ${versionStatus}`, async t => {
+    const { page, state } = await builderFixture(t);
+    const unavailable = versionStatus === 'VERSION_UNAVAILABLE';
+    state.versionStatus = versionStatus;
+    state.document.catalogVersion = state.document.draft.catalogVersion = 'historical';
+    // The stored snapshot and the current catalog both say 550,000.
+    state.validation = unavailable
+      ? { valid: false, total: null, budget: 0, skillPoints: 0,
+          messages: [{ code: 'CATALOG_VERSION', path: 'catalogVersion', text: 'Unsupported catalog version.' }] }
+      : { ...state.document.validation, total: 605000 };
+    if (!unavailable) {
+      // Loading a different roster requests its current catalog after the saved team arrives.
+      state.document.draft.teamName = 'Saved Orc';
+      state.document.draft.rosterId = 'orc';
+      for (const player of state.document.draft.players) player.positionId = 'orc-lineman';
+    }
+    await openDisclosure(page, '.saved-teams-panel');
+    await page.getByRole('button', { name: 'Load', exact: true }).click();
+    await page.getByLabel('Name for slot 11', { exact: true }).waitFor();
+    const totals = page.locator('.workbench-totals');
+    assert.match(await totals.innerText(), unavailable ? /Total unavailable/ : /Total team value: 605,000 GP/);
+    assert.doesNotMatch(await totals.innerText(), /550,000|Remaining treasury|Purchased skill points/);
+    assert.equal(await page.locator('.value-breakdown, .builder-budget').count(), 0);
+    assert.doesNotMatch(await page.locator('.builder-purchases').innerText(), / GP/);
+    assert.equal(await page.getByLabel('Team name', { exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Save changes' }).isDisabled(), true);
+    await captureOpening(page, versionStatus);
+    await page.getByRole('button', { name: 'Show Team Details' }).click();
+    assert.doesNotMatch(await page.locator('.team-details').innerText(), / GP|Cost/);
+    await page.getByRole('button', { name: 'New team', exact: true }).click();
+    await page.getByText('No players recruited yet.', { exact: true }).waitFor();
+    assert.match(await totals.innerText(), /Total team value: 0 GP/);
+    assert.match(await totals.innerText(), /Remaining treasury: 1,150,000 GP/);
+    assert.equal(await page.locator('.value-breakdown').isVisible(), true);
+  });
+}
 
 test('eleven and sixteen player Human and Orc workbenches fit narrow, desktop, and short viewports', async t => {
   const { page } = await builderFixture(t);
