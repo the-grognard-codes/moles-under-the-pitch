@@ -11,6 +11,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 /** Private per-match HMAC-SHA256 counter stream, format 1. Never sent to clients. */
 public final class RecoveryDice {
+	static final int VERSION = 1;
 	private final byte[] seed;
 	private long counter;
 
@@ -20,7 +21,7 @@ public final class RecoveryDice {
 	}
 
 	public RecoveryDice(JsonObject snapshot) {
-		if (snapshot.size() != 3 || snapshot.getInt("version", -1) != 1) throw new IllegalArgumentException("Unsupported dice state");
+		if (snapshot.size() != 3 || snapshot.getInt("version", -1) != VERSION) throw new IllegalArgumentException("Unsupported dice state");
 		seed = Base64.getDecoder().decode(snapshot.get("seed").asString());
 		counter = snapshot.get("counter").asLong();
 		if (seed.length != 32 || counter < 0) throw new IllegalArgumentException("Invalid dice state");
@@ -41,6 +42,6 @@ public final class RecoveryDice {
 	}
 
 	public JsonObject snapshot() {
-		return new JsonObject().add("version", 1).add("seed", Base64.getEncoder().encodeToString(seed)).add("counter", counter);
+		return new JsonObject().add("version", VERSION).add("seed", Base64.getEncoder().encodeToString(seed)).add("counter", counter);
 	}
 }

@@ -78,15 +78,11 @@ public class StepFactory {
 		if ((pJsonValue == null) || pJsonValue.isNull()) {
 			return null;
 		}
-		IStep step = null;
 		JsonObject jsonObject = UtilJson.toJsonObject(pJsonValue);
 		StepId stepId = (StepId) IServerJsonOption.STEP_ID.getFrom(source, jsonObject);
-		if (stepId != null) {
-			step = forStepId(stepId);
-			if (step != null) {
-				step.initFrom(source, pJsonValue);
-			}
-		}
+		if (stepId == null) throw new StepException("Missing stored step ID");
+		IStep step = forStepId(stepId);
+		step.initFrom(source, pJsonValue);
 		return step;
 	}
 

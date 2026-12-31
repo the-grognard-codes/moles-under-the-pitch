@@ -13,15 +13,11 @@ import com.fumbbl.ffb.server.step.StepId;
 @FactoryType(FactoryType.Factory.STEP_ID)
 @RulesCollection(RulesCollection.Rules.COMMON)
 public class StepIdFactory implements INamedObjectFactory<StepId> {
+	private static final StoredNames<StepId> IDS = new StoredNames<>(StepId.values());
 
-	public StepId forName(String pName) {
-		for (StepId stepId : StepId.values()) {
-			if (stepId.getName().equalsIgnoreCase(pName)) {
-				return stepId;
-			}
-		}
-
-		return null;
+	@Override
+	public StepId forName(String name) {
+		return IDS.require(name);
 	}
 
 	@Override

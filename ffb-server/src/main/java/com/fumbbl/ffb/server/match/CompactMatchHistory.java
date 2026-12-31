@@ -68,7 +68,7 @@ final class CompactMatchHistory implements MatchRecordHistory {
                 }
             }
         }
-        return new JsonObject().add("formatVersion", 4).add("from", from)
+        return new JsonObject().add("formatVersion", MatchRecordHistory.VERSION).add("from", from)
             .add("next", from + records.size()).add("total", total).add("records", records);
     }
 
@@ -109,6 +109,8 @@ final class CompactMatchHistory implements MatchRecordHistory {
         try {
             String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
             return keyframe ? codec.readKeyframe(json) : codec.readRecord(json);
+        } catch (MatchService.Failure failure) {
+            throw failure;
         } catch (CharacterCodingException | IllegalArgumentException invalid) {
             throw corrupt();
         }

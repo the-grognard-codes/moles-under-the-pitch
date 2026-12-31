@@ -257,6 +257,9 @@ covers the BB2025 inventory, opening sequence, paused choice and mid-match resto
 [Stage 3 team catalog evidence (#829)](engine-team-catalogs-outcome.md)
 covers versioned pricing, ownership, editing, entry budgets and saved formats 1–4.
 
+[Stage 3 stored identities and compatibility evidence (#830)](engine-stored-identities-outcome.md)
+covers temporary modifiers, continuation keys, writer provenance and independent format checks.
+
 ### Checks for each production slice
 
 1. The author identifies affected operations. Prove equivalent decisions,

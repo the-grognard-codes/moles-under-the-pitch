@@ -5,8 +5,9 @@
 [Stage 3](game-engine-review-adr.md#implementation-stages) ·
 [ADR 0015](../adr/0015-engine-separation.md#team-validity-and-competition-eligibility)
 
-The candidate is the working tree based on
-`f7457833e8299de992c2410335724a718f22421e`. The dispatcher assigns its revision.
+The original catalog comparison used base
+`f7457833e8299de992c2410335724a718f22421e`. The [merge verification](#merge-verification)
+below covers the subsequent checkpoint and writer changes from #895.
 
 ## Catalog ownership
 
@@ -47,7 +48,7 @@ match freezer's concrete catalog dependency and tracks the moved schema fields.
 | Saved team display | The [builder workbench tests](../../site/test/builder-workbench-browser.test.mjs) supply a stored and current value of 550,000 GP. The builder shows “Total unavailable” for a retired Human catalog and the server’s 605,000 GP for an Orc team awaiting migration, even after fetching the Orc catalog. Neither view shows current prices, treasury, skill points or a spending breakdown. New drafts restore live estimates. |
 | Eligibility | A valid 1,120,000 team fails a 1,000,000 entry budget and remains editable. The exhibition preset still limits saves to 1,150,000. A future competition can check a separate entry budget without changing that preset. |
 | Creation and join | [MatchServiceTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/MatchServiceTest.java) and [V2PreparationServiceTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/V2PreparationServiceTest.java) exercise source versions, frozen facts, retries and invalid selections. Each entry reads and validates the saved choices once. |
-| Recovery | [CompactMatchSnapshotTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/CompactMatchSnapshotTest.java) checks the prior Human–Orc checkpoint, next offers, dice, ordered outcomes and presentation against uninterrupted play. |
+| Recovery | [CompactMatchSnapshotTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/CompactMatchSnapshotTest.java) checks the frozen Human–Orc teams against the original fixture and rejects its retired checkpoint layout. It restores a compatible checkpoint from a different writer and compares offers, dice, ordered outcomes and presentation with uninterrupted play. |
 
 The [team probe](../../tools/engine-performance/fixtures/teams/README.md)
 gave the same behavior SHA-256 on the base and candidate for list, load,
@@ -95,6 +96,29 @@ saved team pricing cases reproduced the wrong 550,000 GP total on
 tests passed. Both pricing states fit at 1440×900 and 390×844. Static checks
 passed for 595 assets, 32 asset tests, 680 browser unit tests, 13 site tests,
 the BB2025 source audit and both Hosting artifacts.
+
+## Merge verification
+
+After [#895](engine-stored-identities-outcome.md#compatibility-decision), the
+server fingerprints the POM and production tree of both Teams modules along
+with the other server inputs. The [boundary test](../../ffb-server/src/test/java/com/fumbbl/ffb/server/architecture/EngineDependencyBoundaryTest.java)
+passed on base `725eb02d7b6837069d0ff311fa09df97a9689c2f`, detected the
+four missing inputs on the initial merge and passed after the fix.
+An independent calculation over 1,710 files matched the writer ID in the
+ordinary and shaded server JARs and in the server ZIP,
+`a570be279f4d90a1187f34ac3a22a4ce305a689571844618f2444bb8e0a35342`.
+
+The base exported a layout 4 checkpoint at revision 465, event 466, draw 155.
+The merged build resumed it using the [recorded replay](engine-recorded-replay.md#run-from-the-repository-root).
+Both reports were identical through full time, with 932 decisions, 284 draws,
+397 faces, 929 records, 2,640 outcomes, 30 keyframes and a 0–1 score.
+**Layout 3 remains unsupported.** Saved team formats 1–4 are unchanged.
+
+Java shards 1, 2 and 4 passed 147 suites, including the dependency inventory,
+catalog compatibility, preparation and match service tests. Of 919 tests,
+908 passed and 11 were skipped. The MariaDB job exercised all eight skipped
+database cases and passed all 77 tests across ten suites. The other three
+skips were opt-in viewer expiry, preview workload and recovery artifact checks.
 
 ## Desktop evidence required before merge
 

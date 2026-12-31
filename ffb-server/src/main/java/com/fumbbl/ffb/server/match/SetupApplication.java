@@ -265,6 +265,7 @@ public final class SetupApplication {
 		var size = memoryBudget.snapshotResident(state.snapshotBytes());
 		SetupSession session;
 		try { session = SetupSession.restoreCompactSnapshot(server, state.snapshot()); }
+		catch (MatchService.Failure failure) { throw failure; }
 		catch (IllegalArgumentException invalid) { throw new MatchService.Failure("RECOVERY_CORRUPT"); }
 		session.restoreCompactTurns(state.turns());
 		sessions.put(id, session);
@@ -371,7 +372,7 @@ public final class SetupApplication {
 	private HandleOutcome compactRetainedRequest(MatchDocument document, CompactMatchStore.State state, String role,
 		String actor, JsonObject request, String fingerprint, long now) throws SQLException {
 		String id = document.matchId, key = request.getString("requestId", null), operation = request.getString("operation", null);
-		var retained = new CompactRetainedConcession(state, document);
+		var retained = new CompactRetainedConcession(state, document, rulesResolver());
 		int watermark = compactStore.chat().watermark(id);
 		if ("concessionStatus".equals(operation) || state.terminal() && "load".equals(operation))
 			return outcome(setupReplies.create(key, "ACCEPTED", false, retained.view(role, watermark)), false);
@@ -470,7 +471,7 @@ public final class SetupApplication {
 				MatchDocument document = state == null ? null : matches.load("home", id).document;
 				if (document != null && document.documentVersion >= 3) {
 					int chatWatermark = compactStore.chat().watermark(id);
-					JsonObject view = state.incompatible() ? new CompactRetainedConcession(state, document).view("home", chatWatermark)
+					JsonObject view = state.incompatible() ? new CompactRetainedConcession(state, document, rulesResolver()).view("home", chatWatermark)
 						: publishedState(installCompact(id, state), "repair", "home", chatWatermark);
 					changed.put(id, new DeadlinePublication(view, true, Optional.empty()));
 				}
@@ -776,8 +777,12 @@ public final class SetupApplication {
 		return authorizedTranscriptPage(matchId, from, limit, () -> { });
 	}
 
+	private MatchRulesResolver rulesResolver() {
+		return server.rulesResolver();
+	}
+
 	private MatchPresentation.Splash splash(MatchDocument document) {
-		return server.presentation().bind(server.rulesResolver().selection(document)).splash();
+		return server.presentation().bind(rulesResolver().selection(document)).splash();
 	}
 
 	/** Timestamp from the terminal record for an already authorized preparation liveness check.
@@ -798,14 +803,16 @@ public final class SetupApplication {
 		if (summary == null) {
 			throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
 		}
-		if (document.lifecycle == MatchDocument.Lifecycle.COMPLETED) {
-			var seal = document.completion;
-			if (!summary.digest().equals(seal.digest()) || summary.revision() != seal.finalRevision()
-				|| summary.home() != seal.homeScore() || summary.away() != seal.awayScore())
-				throw new MatchService.Failure("RECOVERY_CORRUPT");
-		}
+		var seal = document.completion;
+		if (seal == null) throw new MatchService.Failure("NOT_COMPLETED");
+		seal.provenance().requireBinding(rulesResolver().resolve(document), document.home.team);
+		if (!CompletedMatch.ENGINE_VERSION.equals(seal.provenance().engineVersion()))
+			throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+		if (!seal.digest().equals(summary.digest()) || summary.revision() != seal.finalRevision()
+			|| summary.home() != seal.homeScore() || summary.away() != seal.awayScore())
+			throw new MatchService.Failure("RECOVERY_CORRUPT");
 		FrozenTeam home = document.home.team, away = document.away.team;
-		JsonObject metadata = new JsonObject().add("formatVersion", 4).add("engineVersion", CompletedMatch.ENGINE_VERSION)
+		JsonObject metadata = new JsonObject().add("formatVersion", 4).add(MatchProvenance.ENGINE, seal.provenance().engineVersion())
 			.add("ruleset", home.ruleset).add("catalogVersion", home.catalogVersion).add("presetId", home.presetId)
 			.add("presetVersion", home.presetVersion).add("matchId", matchId).add("homeScore", summary.home())
 			.add("awayScore", summary.away()).add("finalRevision", summary.revision()).add("eventCount", summary.revision() + 1);
@@ -819,7 +826,8 @@ public final class SetupApplication {
 
 	/** Reads the keyframe at or before the target and the first page after that keyframe.
 	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, RECOVERY_UNSUPPORTED for
-	 * an unknown storage version or missing history, or RECOVERY_CORRUPT for invalid records
+	 * missing history or an unsupported storage, keyframe or record version, or RECOVERY_CORRUPT
+	 * for a missing or invalid keyframe or record in that history
 	 */
 	public JsonObject seekMatchRecords(String matchId, int target, int limit) throws SQLException {
 		MatchRecordHistory history = openRecordHistory(matchId);
@@ -830,7 +838,8 @@ public final class SetupApplication {
 
 	/** Reads the next page starting at the supplied revision.
 	 * @throws MatchService.Failure with NOT_FOUND for an unpublished match, RECOVERY_UNSUPPORTED for
-	 * an unknown storage version or missing history, or RECOVERY_CORRUPT for invalid records
+	 * missing history or an unsupported storage or record version, or RECOVERY_CORRUPT
+	 * for a missing or invalid record in that history
 	 */
 	public JsonObject matchRecordPage(String matchId, int from, int limit) throws SQLException {
 		return openRecordHistory(matchId).recordPage(from, limit);

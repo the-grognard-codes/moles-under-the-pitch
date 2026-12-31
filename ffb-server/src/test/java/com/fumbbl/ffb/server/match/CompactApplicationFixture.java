@@ -1,6 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.FantasyFootballServer;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 
 import com.eclipsesource.json.JsonObject;
 
@@ -92,8 +93,16 @@ public final class CompactApplicationFixture {
         return rows.get(id);
     }
 
+    static JsonObject sealHeader(MatchDocument active) {
+        var server = mock(FantasyFootballServer.class);
+        new StartupFixture().install(server);
+        var definition = server.rulesResolver().resolve(active);
+        return new MatchProvenance(definition.selection(), definition.settings(), active.home.team)
+            .write(new JsonObject().add("formatVersion", CompletedMatch.SEAL_VERSION));
+    }
+
     public static MatchDocument completed(MatchDocument active, long completedAt) {
-        var seal = new JsonObject().add("formatVersion", 4).add("matchId", active.matchId)
+        var seal = sealHeader(active).add("matchId", active.matchId)
             .add("finalRevision", 1).add("recordCount", 2).add("digest", CompactRecordDigest.SEED)
             .add("completedAt", completedAt).add("homeScore", 1).add("awayScore", 0);
         return active.completed(new CompletedMatch(seal, active));

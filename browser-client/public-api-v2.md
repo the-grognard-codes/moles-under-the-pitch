@@ -111,14 +111,22 @@ confirmation. Confirm reads the authorized retained public revision using
 request ID, without `expectedRevision`), then submits `setup/concede`
 at that revision and refreshes the inventory after its reply. Cancellation sends
 no request. A retained concession stays on setup after reload and uses the
-ordinary explicit exact-request retry; it never automatically launches the pitch
-  or resubmits the mutation. The displayed preparation is reloaded after the native
-  reply so its lifecycle subscription and reconnect selection remain current.
-  Compatible matches use the native concession flow. Incompatible retained runtimes
-  can be conceded without restoring their engine: checksum and frozen identities
-  are validated, a terminal result is persisted with compare-and-set protection,
-  and the original native checkpoint remains intact. Exact retries reconcile
-  uncertain completion; stale revisions, reused request IDs and corrupt data fail closed.
+ordinary explicit exact-request retry. It never automatically launches the pitch
+or resubmits the mutation. The displayed preparation is reloaded after the native
+reply so its lifecycle subscription and reconnect selection remain current.
+
+Compatible matches use the native concession flow. When the native checkpoint
+is incompatible, an authorized coach can still concede at the expected revision
+before expiry. This requires supported storage and record versions. The server
+verifies the checksum, frozen teams, provenance and recorded view before it
+persists the terminal result with compare-and-set protection. It preserves the
+native state. Exact retries reconcile uncertain completion. Stale revisions,
+reused request IDs and corrupt data fail closed.
+
+Checkpoint 3 lacks the record version and required provenance. Even if the
+lobby offers Concede, both `concessionStatus` and `concede` return
+`RECOVERY_UNSUPPORTED` and leave the match unchanged.
+
 This opt-in response family leaves existing clients' messages and durable
 formats unchanged; new clients require a server supporting this read operation.
 

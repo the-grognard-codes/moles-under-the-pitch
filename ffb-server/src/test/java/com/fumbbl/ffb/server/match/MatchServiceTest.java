@@ -268,7 +268,7 @@ class MatchServiceTest {
 		accepted("away", join(id, awayTeam));
 		accepted("home", activate(id));
 		MatchDocument activated = service.load("home", id).document;
-		JsonObject seal = new JsonObject().add("formatVersion", 4).add("matchId", id).add("finalRevision", 50_000)
+		JsonObject seal = CompactApplicationFixture.sealHeader(activated).add("matchId", id).add("finalRevision", 50_000)
 			.add("recordCount", 50_001).add("digest", "a".repeat(64)).add("completedAt", 1234).add("homeScore", 2).add("awayScore", 1);
 		MatchDocument terminal = activated.completed(new CompletedMatch(seal, activated));
 		String text = json.storageText(terminal);
@@ -277,7 +277,14 @@ class MatchServiceTest {
 			assertEquals(seal.toString(), json.decodeAuthorized(role, text, 4).completion.json());
 		assertEquals(null, json.publicDocument(terminal).get("completion"));
 		assertEquals("NOT_FOUND", assertThrows(MatchService.Failure.class, () -> json.decodeAuthorized("foreign", text, 4)).code);
+		assertEquals(5, seal.getInt("formatVersion", -1));
+		assertEquals(2, json.encode(terminal).getInt("formatVersion", -1));
+		assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
+			() -> new CompletedMatch(new JsonObject(seal).set("formatVersion", 4), activated)).code);
 		for (JsonObject invalid : List.of(new JsonObject(seal).set("recordCount", 2),
+			new JsonObject(seal).remove("engineVersion"), new JsonObject(seal).set("writerBuild", ""),
+			new JsonObject(seal).remove("mode"), new JsonObject(seal).set("rulesetId", "unknown"),
+			new JsonObject(seal).set("configurationId", "invalid"),
 			new JsonObject(seal).set("digest", "invalid"), new JsonObject(seal).set("matchId", UUID.randomUUID().toString()),
 			new JsonObject(seal).set("awayScore", -1), new JsonObject(seal).add("events", new JsonArray()))) {
 			assertThrows(MatchService.Failure.class, () -> new CompletedMatch(invalid, activated));

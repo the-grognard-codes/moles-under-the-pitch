@@ -4,8 +4,6 @@ import com.fumbbl.ffb.INamedObject;
 import com.fumbbl.ffb.mechanics.StatsMechanic;
 
 public abstract class TemporaryStatModifier implements INamedObject {
-	public static final String NAME_SEPARATOR = "-";
-
 	protected final PlayerStatKey key;
 	protected final PlayerStatLimit limit;
 
@@ -15,8 +13,8 @@ public abstract class TemporaryStatModifier implements INamedObject {
 	}
 
 	@Override
-	public String getName() {
-		return key.name() + NAME_SEPARATOR + getClass().getCanonicalName();
+	public final String getName() {
+		return TemporaryStatModifierCodec.STANDARD.encode(this);
 	}
 
 	public boolean appliesTo(PlayerStatKey stat) {

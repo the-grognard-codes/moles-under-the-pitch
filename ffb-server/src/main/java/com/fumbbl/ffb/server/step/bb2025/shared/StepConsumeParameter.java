@@ -13,6 +13,7 @@ import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
 import com.fumbbl.ffb.server.step.StepParameterSet;
+import com.fumbbl.ffb.server.step.StoredStepParameters;
 
 import java.util.Arrays;
 import java.util.Collection;
@@ -70,7 +71,7 @@ public class StepConsumeParameter extends AbstractStep {
 	public JsonObject toJsonValue() {
 		JsonObject jsonObject = super.toJsonValue();
 
-		String[] keys = parameterToConsume.stream().map(StepParameterKey::name).collect(Collectors.toList()).toArray(new String[] {});
+		String[] keys = parameterToConsume.stream().map(StoredStepParameters.CONSUMED::encode).collect(Collectors.toList()).toArray(new String[] {});
 		IJsonOption.STEP_PARAMETER_KEYS.addTo(jsonObject, keys);
 
 		return jsonObject;
@@ -80,7 +81,7 @@ public class StepConsumeParameter extends AbstractStep {
 	public AbstractStep initFrom(IFactorySource source, JsonValue jsonValue) {
 		super.initFrom(source, jsonValue);
 		parameterToConsume.addAll(Arrays.stream(IJsonOption.STEP_PARAMETER_KEYS.getFrom(source, UtilJson.toJsonObject(jsonValue)))
-			.map(StepParameterKey::valueOf).collect(Collectors.toSet()));
+			.map(StoredStepParameters.CONSUMED::decode).collect(Collectors.toSet()));
 		return this;
 	}
 }

@@ -10,6 +10,7 @@ import com.fumbbl.ffb.json.UtilJson;
 import com.fumbbl.ffb.server.IServerJsonOption;
 import com.fumbbl.ffb.server.InjuryResult;
 import com.fumbbl.ffb.server.step.StepParameterKey;
+import com.fumbbl.ffb.server.step.StoredStepParameters;
 import com.fumbbl.ffb.util.ArrayTool;
 
 import java.util.Arrays;
@@ -157,7 +158,7 @@ public class DropPlayerContext implements IJsonSerializable {
 		requiresArmourBreak = IServerJsonOption.REQUIRES_ARMOUR_BREAK.getFrom(source, jsonObject);
 		alreadyDropped = IServerJsonOption.ALREADY_DROPPED.getFrom(source, jsonObject);
 		if (IServerJsonOption.STEP_PARAMETER_KEY.isDefinedIn(jsonObject)) {
-			victimStateKey = StepParameterKey.valueOf(IServerJsonOption.STEP_PARAMETER_KEY.getFrom(source, jsonObject));
+			victimStateKey = StoredStepParameters.VICTIM_STATE.decode(IServerJsonOption.STEP_PARAMETER_KEY.getFrom(source, jsonObject));
 		}
 		if (IServerJsonOption.MODIFIED_INJURY_ENDS_TURN.isDefinedIn(jsonObject)) {
 			modifiedInjuryEndsTurn = IServerJsonOption.MODIFIED_INJURY_ENDS_TURN.getFrom(source, jsonObject);
@@ -170,7 +171,7 @@ public class DropPlayerContext implements IJsonSerializable {
 		if (IJsonOption.STEP_PARAMETER_KEYS.isDefinedIn(jsonObject)) {
 			additionalVictimStateKeys =
 				Arrays.stream(IJsonOption.STEP_PARAMETER_KEYS.getFrom(source, UtilJson.toJsonObject(jsonValue)))
-					.map(StepParameterKey::valueOf).toArray(StepParameterKey[]::new);
+					.map(StoredStepParameters.VICTIM_STATE::decode).toArray(StepParameterKey[]::new);
 		}
 		return this;
 	}
@@ -187,12 +188,12 @@ public class DropPlayerContext implements IJsonSerializable {
 		IServerJsonOption.REQUIRES_ARMOUR_BREAK.addTo(jsonObject, requiresArmourBreak);
 		IServerJsonOption.ALREADY_DROPPED.addTo(jsonObject, alreadyDropped);
 		if (victimStateKey != null) {
-			IServerJsonOption.STEP_PARAMETER_KEY.addTo(jsonObject, victimStateKey.name());
+			IServerJsonOption.STEP_PARAMETER_KEY.addTo(jsonObject, StoredStepParameters.VICTIM_STATE.encode(victimStateKey));
 		}
 		IServerJsonOption.MODIFIED_INJURY_ENDS_TURN.addTo(jsonObject, modifiedInjuryEndsTurn);
 		IServerJsonOption.END_TURN_WITHOUT_KNOCKDOWN.addTo(jsonObject, endTurnWithoutKnockdown);
 		if (ArrayTool.isProvided(additionalVictimStateKeys)) {
-			String[] keys = Arrays.stream(additionalVictimStateKeys).map(StepParameterKey::name).collect(Collectors.toList())
+			String[] keys = Arrays.stream(additionalVictimStateKeys).map(StoredStepParameters.VICTIM_STATE::encode).collect(Collectors.toList())
 				.toArray(new String[]{});
 			IJsonOption.STEP_PARAMETER_KEYS.addTo(jsonObject, keys);
 		}

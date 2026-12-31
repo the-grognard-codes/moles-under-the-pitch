@@ -196,10 +196,11 @@ class V2PreparationServiceTest {
 		requests.put("home\nactivate_1", new MatchDocument.Request("activate|" + matchId + "|2"));
 		MatchDocument activated = new MatchDocument(matchId, 3, "away", MatchDocument.Lifecycle.ACTIVATED,
 			new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away), requests, null);
-		JsonObject seal = new JsonObject().add("formatVersion", 4).add("matchId", matchId).add("finalRevision", 1)
+		JsonObject seal = CompactApplicationFixture.sealHeader(activated).add("matchId", matchId).add("finalRevision", 1)
 			.add("recordCount", 2).add("digest", "0".repeat(64)).add("completedAt", 1234).add("homeScore", 1).add("awayScore", 0);
 		MatchDocument completed = activated.completed(new CompletedMatch(seal, activated));
 		String rawDocument = new MatchJson().encode(completed).toString();
+		assertEquals(4, JsonObject.readFrom(rawDocument).getInt("formatVersion", -1));
 		assertEquals("Gobbo “Wot Now?” Snotpick", new MatchJson().decode(rawDocument, 4).away.team.coachName);
 		JsonObject legacy = JsonObject.readFrom(rawDocument);
 		legacy.get("away").asObject().remove("coachName");

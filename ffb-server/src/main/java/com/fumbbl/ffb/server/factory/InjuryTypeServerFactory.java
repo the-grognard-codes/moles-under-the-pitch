@@ -71,7 +71,9 @@ public class InjuryTypeServerFactory implements INamedObjectFactory {
 		if (name == null || name.isNull()) return null;
 		FactoryType.Factory type = FactoryType.Factory.INJURY_TYPE_SERVER;
 		InjuryTypeServerFactory factory = source.forContext(type.context).getFactory(type);
-		return factory.serverType(factory.namedType(name.asString()), IServerJsonOption.INJURY_TYPE_PLAYER_ID.getFrom(source, saved));
+		InjuryType typeId = factory.namedType(name.asString());
+		if (!typeId.getName().equals(name.asString())) throw new IllegalArgumentException("Noncanonical injury ID");
+		return factory.serverType(typeId, IServerJsonOption.INJURY_TYPE_PLAYER_ID.getFrom(source, saved));
 	}
 
 	public static void write(JsonObject target, InjuryTypeServer<?> injury) {

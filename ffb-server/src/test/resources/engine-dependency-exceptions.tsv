@@ -1180,18 +1180,18 @@
 1	CompactHistoryAudit/verify(java.sql.Connection,java.lang.String)	construct	com.fumbbl.ffb.server.match.MatchViewPatch#MatchViewPatch()
 2	CompactHistoryAudit/verify(java.sql.Connection,java.lang.String)	type	com.fumbbl.ffb.server.match.MatchViewPatch
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/CompactRetainedConcession.java
-1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.match.CompactMatchStore.State#revision()
-1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.match.CompactMatchStore.State#snapshot()
-1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.match.CompactMatchStore.State#terminal()
-1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.match.Format4Records#restoreBaseline(com.eclipsesource.json.JsonObject,java.lang.String,int,com.eclipsesource.json.JsonValue)
-2	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.match.Format4Records.Baseline#view()
-1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.match.MatchJson#frozenIdentity(com.fumbbl.ffb.server.match.MatchDocument)
-1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.match.MatchJson#parse(java.lang.String,int,int)
-2	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	construct	com.fumbbl.ffb.server.match.MatchJson#MatchJson()
-3	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	field	com.fumbbl.ffb.server.match.CompactMatchWrite#SNAPSHOT_LIMIT
-1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	type	com.fumbbl.ffb.server.match.CompactMatchStore.State
-3	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	type	com.fumbbl.ffb.server.match.CompactMatchWrite
-2	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument)	type	com.fumbbl.ffb.server.match.MatchJson
+1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	call	com.fumbbl.ffb.server.match.CompactMatchStore.State#revision()
+1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	call	com.fumbbl.ffb.server.match.CompactMatchStore.State#snapshot()
+1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	call	com.fumbbl.ffb.server.match.CompactMatchStore.State#terminal()
+1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	call	com.fumbbl.ffb.server.match.Format4Records#restoreBaseline(com.eclipsesource.json.JsonObject,java.lang.String,int,com.eclipsesource.json.JsonValue)
+2	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	call	com.fumbbl.ffb.server.match.Format4Records.Baseline#view()
+1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	call	com.fumbbl.ffb.server.match.MatchJson#frozenIdentity(com.fumbbl.ffb.server.match.MatchDocument)
+1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	call	com.fumbbl.ffb.server.match.MatchJson#parse(java.lang.String,int,int)
+2	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	construct	com.fumbbl.ffb.server.match.MatchJson#MatchJson()
+3	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	field	com.fumbbl.ffb.server.match.CompactMatchWrite#SNAPSHOT_LIMIT
+1	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	type	com.fumbbl.ffb.server.match.CompactMatchStore.State
+3	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	type	com.fumbbl.ffb.server.match.CompactMatchWrite
+2	CompactRetainedConcession/CompactRetainedConcession(com.fumbbl.ffb.server.match.CompactMatchStore.State,com.fumbbl.ffb.server.match.MatchDocument,com.fumbbl.ffb.server.match.MatchRulesResolver)	type	com.fumbbl.ffb.server.match.MatchJson
 1	CompactRetainedConcession/before	type	com.fumbbl.ffb.server.match.Format4Records.Baseline
 1	CompactRetainedConcession/close(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.Format4Records#capture(com.fumbbl.ffb.server.match.Format4Records.Baseline,com.eclipsesource.json.JsonObject,long,java.lang.String,java.lang.String,com.eclipsesource.json.JsonValue,com.eclipsesource.json.JsonArray,com.fumbbl.ffb.server.match.Format4Records.MatchSides,com.eclipsesource.json.JsonArray)
 1	CompactRetainedConcession/close(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.Format4Records.Baseline#at()
@@ -1380,6 +1380,8 @@
 6	MatchJson/readMember(com.eclipsesource.json.JsonObject,java.lang.String,boolean,boolean)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	MatchJson/readMember(com.eclipsesource.json.JsonObject,java.lang.String,boolean,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations
 1	MatchJson/readMember(com.eclipsesource.json.JsonObject,java.lang.String,boolean,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet
+# ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchProvenance.java
+1	MatchProvenance/ENGINE	literal variable	engineVersion
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchResultJson.java
 1	MatchResultJson/read(com.fumbbl.ffb.server.match.SetupApplication,java.lang.String,com.fumbbl.ffb.server.match.MatchResultJson.Query)	call	com.fumbbl.ffb.server.match.MatchPersistenceLog#rejected(java.lang.String,java.lang.String,java.lang.String,java.sql.SQLException)
 1	MatchResultJson/read(com.fumbbl.ffb.server.match.SetupApplication,java.lang.String,com.fumbbl.ffb.server.match.MatchResultJson.Query)	construct	com.fumbbl.ffb.server.match.MatchPersistenceLog#MatchPersistenceLog()
@@ -1638,10 +1640,10 @@
 1	SetupApplication/result(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.match.CompactMatchStore.ResultSummary#turns()
 1	SetupApplication/result(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchPresentation.Splash#replayCatalogue()
 1	SetupApplication/result(java.lang.String,java.lang.String)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	catalogVersion
-1	SetupApplication/result(java.lang.String,java.lang.String)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	engineVersion
 1	SetupApplication/result(java.lang.String,java.lang.String)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetId
 1	SetupApplication/result(java.lang.String,java.lang.String)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetVersion
 1	SetupApplication/result(java.lang.String,java.lang.String)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
+1	SetupApplication/rulesResolver()	call	com.fumbbl.ffb.server.FantasyFootballServer#rulesResolver()
 1	SetupApplication/safety	type	com.fumbbl.ffb.server.match.MatchSafetyJournal
 1	SetupApplication/sendChat(java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.match.CompactMatchChat#append(java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.time.Clock)
 1	SetupApplication/sendChat(java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.match.CompactMatchStore#chat()
@@ -1652,7 +1654,6 @@
 1	SetupApplication/spectatorView(java.lang.String)	call	com.fumbbl.ffb.server.match.CompactMatchStore#chat()
 1	SetupApplication/spectatorView(java.lang.String)	call	com.fumbbl.ffb.server.match.PublicMatchView#withChatWatermark(com.eclipsesource.json.JsonObject,java.lang.Integer)
 1	SetupApplication/splash(com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.FantasyFootballServer#presentation()
-1	SetupApplication/splash(com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.FantasyFootballServer#rulesResolver()
 1	SetupApplication/splash(com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.match.MatchPresentation#bind(com.fumbbl.ffb.engine.RulesSelection)
 1	SetupApplication/splash(com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.match.MatchPresentation.Providers#splash()
 1	SetupApplication/splash(com.fumbbl.ffb.server.match.MatchDocument)	type	com.fumbbl.ffb.server.match.MatchPresentation.Splash
@@ -1680,7 +1681,6 @@
 1	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,com.eclipsesource.json.JsonObject)	construct	com.fumbbl.ffb.server.match.DriveTrackerPresentation.Summary#Summary(com.eclipsesource.json.JsonObject)
 1	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,com.eclipsesource.json.JsonObject)	construct	com.fumbbl.ffb.server.match.MatchAnnouncementPresentation#MatchAnnouncementPresentation(com.fumbbl.ffb.server.match.MatchPresentation.Splash)
 1	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,com.eclipsesource.json.JsonObject)	construct	com.fumbbl.ffb.server.match.RecoveryNativeJson#RecoveryNativeJson()
-1	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,com.eclipsesource.json.JsonObject)	literal argument 1 to com.eclipsesource.json.JsonObject#remove(java.lang.String)	engineVersion
 1	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.FantasyFootballServer
 1	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.match.CompactMatchWrite.History
 2	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.match.DriveTrackerPresentation.Summary
@@ -1772,7 +1772,6 @@
 1	SetupSession/compactSnapshot(com.fumbbl.ffb.server.match.CompactMatchWrite.History)	call	com.fumbbl.ffb.server.match.Format4Records.Baseline#at()
 1	SetupSession/compactSnapshot(com.fumbbl.ffb.server.match.CompactMatchWrite.History)	call	com.fumbbl.ffb.server.match.Format4Records.Baseline#view()
 1	SetupSession/compactSnapshot(com.fumbbl.ffb.server.match.CompactMatchWrite.History)	field	com.fumbbl.ffb.server.match.CompactMatchWrite#SNAPSHOT_LIMIT
-1	SetupSession/compactSnapshot(com.fumbbl.ffb.server.match.CompactMatchWrite.History)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	engineVersion
 1	SetupSession/compactSnapshot(com.fumbbl.ffb.server.match.CompactMatchWrite.History)	type	com.fumbbl.ffb.server.match.CompactMatchWrite
 1	SetupSession/compactSnapshot(com.fumbbl.ffb.server.match.CompactMatchWrite.History)	type	com.fumbbl.ffb.server.match.CompactMatchWrite.History
 1	SetupSession/compactSnapshot(com.fumbbl.ffb.server.match.CompactMatchWrite.History)	type	com.fumbbl.ffb.server.match.Format4Records.Baseline
@@ -1882,7 +1881,6 @@
 1	SetupSession/rowSummary()	construct	com.fumbbl.ffb.server.match.MatchRowSummary#MatchRowSummary(java.lang.String,int,com.eclipsesource.json.JsonObject,java.lang.String,java.lang.String,java.lang.String,boolean,boolean,com.fumbbl.ffb.server.match.SetupSession.SaveResumeState,long)
 2	SetupSession/rowSummary()	type	com.fumbbl.ffb.server.match.MatchRowSummary
 1	SetupSession/savedFormations()	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
-1	SetupSession/supportsCompactSnapshot(com.eclipsesource.json.JsonObject)	literal argument 1 to com.eclipsesource.json.JsonObject#getString(java.lang.String,java.lang.String)	engineVersion
 1	SetupSession/view(java.lang.String,boolean)	field	com.fumbbl.ffb.server.match.NativeOutcomeCapture.Capture#modelSyncs
 1	SetupSession/view(java.lang.String,boolean,java.util.function.Supplier<java.util.List<com.eclipsesource.json.JsonObject>>,boolean)	call	com.fumbbl.ffb.server.match.MatchPhases#cursor()
 1	SetupSession/view(java.lang.String,boolean,java.util.function.Supplier<java.util.List<com.eclipsesource.json.JsonObject>>,boolean)	call	com.fumbbl.ffb.server.match.PublicMatchDecision#actor()

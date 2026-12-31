@@ -30,6 +30,40 @@
             </plugins>
         </pluginManagement>
         <plugins>
+            <!-- Identify the writer even in source archives without Git metadata. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>match-writer-build</id>
+                        <phase>generate-resources</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <target>
+                                <checksum algorithm="SHA-256" totalproperty="writer.digest"
+                                          todir="${project.build.directory}/writer-checksums" forceOverwrite="true">
+                                    <fileset dir="${project.basedir}/..">
+                                        <include name="pom.xml"/>
+                                        <include name="ffb-common/pom.xml"/>
+                                        <include name="ffb-common/src/main/**"/>
+                                        <include name="ffb-match-worker/pom.xml"/>
+                                        <include name="ffb-match-worker/src/main/**"/>
+                                        <include name="ffb-teams/pom.xml"/>
+                                        <include name="ffb-teams/src/main/**"/>
+                                        <include name="ffb-teams-bb2025/pom.xml"/>
+                                        <include name="ffb-teams-bb2025/src/main/**"/>
+                                        <include name="ffb-server/pom.xml"/>
+                                        <include name="ffb-server/src/main/**"/>
+                                    </fileset>
+                                </checksum>
+                                <echo file="${project.build.outputDirectory}/match/writer-build">${writer.digest}</echo>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
