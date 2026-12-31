@@ -175,7 +175,12 @@ diagnostic cannot clear a broader change.
   With 148 restores per half, native restore p99 has only two tail
   observations and can only warn on relative changes. Its absolute budget
   still applies. The [team probe](../../tools/engine-performance/fixtures/teams/README.md)
-  adds one measured call duration per operation and checks all seven medians.
+  adds one measured call duration per operation. All seven operations must
+  signal in full comparisons. Each `teams.<operation>.meanOfScenarioMedians`
+  averages four medians in milliseconds. Each median averages the middle
+  two of 60 timings grouped by scenario in probe order. The
+  [recalculated limits](engine-ubuntu-baseline-outcome.md#team-operations)
+  apply only to these values. Older `teams.*.p50` reports pooled all 240 samples.
   Worker assertions have only absolute budgets.
 - Read `report.md` and schema 2 `result.json` in the printed evidence
   directory. Keep raw build logs, JUnit XML and trial directories private.
