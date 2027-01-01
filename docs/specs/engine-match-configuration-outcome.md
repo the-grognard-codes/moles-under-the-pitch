@@ -68,7 +68,9 @@ would introduce a reverse dependency.
 
 | Operation | Evidence |
 | --- | --- |
-| Create, join, edit, activate and recover | [MatchServiceTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/MatchServiceTest.java) creates with a 1,150,000 Human team. A new Human-only competition at 1,000,000 rejects that team and the Orc opponent. The invitation accepts the Orc. The two matches run with different configuration IDs. Another edit during the save leaves the original private choice and native snapshot intact. The test checks retries, both source edits, rejected ownership and revision, invalid terms and unchanged waiting rows. |
+| Create, join, edit, activate and recover | [MatchServiceTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/MatchServiceTest.java) creates with a 1,150,000 Human team. A new Human-only competition at 1,000,000 rejects that team and the Orc opponent. The invitation accepts the Orc. After another league edit, both matches cold-restore with their own configuration, byte-identical snapshots and unchanged prompts for each coach. The test checks retries, both source edits, rejected ownership and revision, invalid terms and unchanged waiting rows. |
+| Frozen catalog | [BrowserTeamJsonTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/local/BrowserTeamJsonTest.java) freezes a team using revised prices and a 1,000,000 budget. The stored catalog matches the browser's revised prices and the team's competition budget. |
+| Unavailable roster | Activation and cold restore return `RECOVERY_UNSUPPORTED` when the saved competition includes a roster outside the registered limits. Activation leaves the preparation unchanged and writes no checkpoint. The restore test uses a matching configuration ID and checks rejection before native decoding. |
 | Account preparation | [V2PreparationJdbcTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/V2PreparationJdbcTest.java) changes terms after creation and checks stored configuration, membership, rejection, reissue, join, retry and release in MariaDB. [V2PreparationServiceTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/V2PreparationServiceTest.java) checks computer clones, transaction failures and the historical preparation. |
 | Resume and reconnect | [CompactMatchSnapshotTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/CompactMatchSnapshotTest.java) checks seed 103 against uninterrupted play, the configured checkpoint and a synthetic earlier checkpoint. It compares native state, both views, heads, the coin draw, receive, ordered outcomes, presentation and dice state. Corrupt IDs, settings, competition and missing configuration are rejected. [MatchRequestFlowTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/MatchRequestFlowTest.java) covers live authorization, retry and reconnect. |
 | Replay | The [recorded corpus](engine-recorded-replay.md#run-from-the-repository-root) wrote a checkpoint on the base at revision 465, event 466, draw 155. The candidate loaded it and continued through full time. Both runs matched SHA-256 `e925b72230a5d144eda98817eed6c041b4c4a2086e3e96f1f1a1b0a01d5a7453`, 932 decisions, 284 draws, 397 faces, 929 records, 2,640 outcomes, 30 keyframes and a 0–1 score. |
@@ -118,13 +120,13 @@ The first candidate run exposed a historical fixture that combined a
 current selection with an old Human catalog, and an outdated dependency
 inventory. All 44 tests in the affected suites passed on the base.
 The historical fixture now uses its original format. A separate control
-rejects inconsistent catalog IDs. The final focused run passed 66 tests,
+rejects inconsistent catalog IDs. The pre-review focused run passed 66 tests,
 including registration, the dependency inventory, saved-team compatibility
 and reconnect. The Chromium preparation journey passed activation, opening
 the active match and reloading it.
 All 20 replay checks passed with `FFB_REPLAY_INTEGRATION=1`. The Java adapter
 rejected changes to decisions, draws, offers, records and keyframes. The
-final candidate replay report matched the base report byte for byte.
+pre-review candidate replay report matched the base report byte for byte.
 
 The `mutp-ci` baseline and local review tools jobs passed. The Linux worker
 could not run the Windows Docker Desktop mount test. All four Java 21
@@ -146,6 +148,18 @@ clean reruns on the comparison base reproduced both candidate failures.
   and `ballAndChainRush` on steps 18 and 19. The compact reader resumed
   that checkpoint through full time. All 14 recovery scenarios and seven
   recovery session tests passed.
+
+### Review fixes for PR #897
+
+All four focused tests passed after the fixes to the reviewed revision
+`f3f67e3ac65183862e12073a8ec2594114f568a2`. Java shards 1 and 4 passed
+664 tests across 98 suites. The MariaDB job passed all 77 tests, covering
+seven of the eight opt-in skips. The remaining skip was the artifact
+inspection diagnostic described above.
+
+The paired worker measurement repeated the 534-byte increase. Earlier and
+configured checkpoints took 4.544 and 4.454 ms at the median and 5.764
+and 5.942 ms at p95. The desktop budgets remain unverified.
 
 ## Desktop evidence required before merge
 

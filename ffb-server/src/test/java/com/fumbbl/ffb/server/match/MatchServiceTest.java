@@ -1,6 +1,9 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.engine.RulesSelection;
+import com.fumbbl.ffb.server.FantasyFootballServer;
+import com.fumbbl.ffb.server.match.command.PreparationCommand;
+import com.fumbbl.ffb.server.startup.StartupFixture;
 import com.fumbbl.ffb.server.team.Competition;
 import com.fumbbl.ffb.server.team.SavedTeamDocument;
 import com.fumbbl.ffb.server.team.SavedTeamJson;
@@ -32,8 +35,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 class MatchServiceTest {
 	private RosterCatalog catalog;
@@ -136,25 +141,45 @@ class MatchServiceTest {
 			var first = new SetupSession(fixture.server, active, -2, true, true, EngineComparison.seededDice(103, true));
 			var second = new SetupSession(fixture.server, next, -3, true, true, EngineComparison.seededDice(103, true));
 			assertNotEquals(first.provenance().configurationId(), second.provenance().configurationId());
-			var live = new CompactSessionFixture(fixture.server, active, first);
-			String saved = live.snapshot();
+			String firstSave = new CompactSessionFixture(fixture.server, active, first).snapshot();
+			String secondSave = new CompactSessionFixture(fixture.server, next, second).snapshot();
 			league.set(new MatchConfiguration(definition,
 				new Competition(catalog.key(), RosterCatalog.PRESET, 900_000, 4, List.of("orc"))));
-			var restored = SetupSession.restoreCompactSnapshot(fixture.server, saved);
-			assertEquals(original, configuration(saved));
-			assertEquals(saved, new CompactSessionFixture(fixture.server, active, restored).snapshot());
-			for (String role : List.of("home", "away")) {
-				var before = first.reply("load", "ACCEPTED", false, role).get("state").asObject();
-				var after = restored.reply("load", "ACCEPTED", false, role).get("state").asObject();
-				assertEquals(before.get("prompt"), after.get("prompt"));
-				assertEquals(role.equals(before.getString("actor", null)), !after.get("prompt").isNull());
-			}
-			assertEquals(reduced, configuration(new CompactSessionFixture(fixture.server, next, second).snapshot()));
+			assertRestoredChoice(fixture.server, active, first, firstSave);
+			assertRestoredChoice(fixture.server, next, second, secondSave);
 		}
 	}
 
-	private MatchConfiguration configuration(String snapshot) {
-		return MatchConfiguration.decode(JsonObject.readFrom(snapshot).get("frozen").asObject().get("configuration").asObject());
+	private void assertRestoredChoice(FantasyFootballServer server, MatchDocument document, SetupSession live, String saved) {
+		var restored = SetupSession.restoreCompactSnapshot(server, saved);
+		String snapshot = new CompactSessionFixture(server, document, restored).snapshot();
+		var frozen = JsonObject.readFrom(snapshot).get("frozen").asObject();
+		assertEquals(document.configuration, MatchConfiguration.decode(frozen.get("configuration").asObject()));
+		assertEquals(saved, snapshot);
+		for (String role : List.of("home", "away")) {
+			var before = live.reply("load", "ACCEPTED", false, role).get("state").asObject();
+			var after = restored.reply("load", "ACCEPTED", false, role).get("state").asObject();
+			assertEquals(before.get("prompt"), after.get("prompt"));
+			assertEquals(role.equals(before.getString("actor", null)), !after.get("prompt").isNull());
+		}
+	}
+
+	@Test
+	void activationRejectsUnavailableCompetitionRosterBeforeWritingCheckpoint() throws Exception {
+		String id = matchId(accepted("home", create(homeTeam, "away")));
+		accepted("away", join(id, awayTeam));
+		var stored = JsonObject.readFrom(matches.rows.get(id).json);
+		stored.get("configuration").asObject().get("rosters").asArray().add("retired");
+		matches.rows.put(id, new MatchRepository.Record(id, 2, stored.toString()));
+
+		var server = mock(FantasyFootballServer.class);
+		new StartupFixture().install(server);
+		var checkpoints = new CompactApplicationFixture();
+		var application = checkpoints.application(server, service);
+		var result = application.activate("home", new PreparationCommand.Activate("start", id, 2));
+		assertEquals("RECOVERY_UNSUPPORTED", result.code());
+		assertEquals(stored.toString(), matches.rows.get(id).json);
+		assertNull(checkpoints.row(id));
 	}
 
 	@Test

@@ -28,5 +28,4 @@ public interface TeamData<D extends TeamData.Draft> {
 	String getRosterId();
 	TeamData<D> forRoster(String rosterId);
 	JsonObject catalogFacts();
-	String frozenCatalog();
 }

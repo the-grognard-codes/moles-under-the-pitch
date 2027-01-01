@@ -145,7 +145,6 @@ public final class RosterCatalog implements TeamEntry<TeamDraft, TeamFormations.
 		return draft.draftVersion == TeamDraft.FORMAT_VERSION ? draft.withEffectiveColors() : draft;
 	}
 	@Override public JsonObject catalogFacts() { return new FrozenCatalogJson().facts(this); }
-	@Override public String frozenCatalog() { return new FrozenCatalogJson().encode(this, BUDGET); }
 
 	@Override public String getRosterId() { return rosterId; }
 	public String getName() { return name; }

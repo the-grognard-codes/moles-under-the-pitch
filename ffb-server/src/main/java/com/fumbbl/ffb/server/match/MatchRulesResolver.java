@@ -70,7 +70,11 @@ public final class MatchRulesResolver {
         var limits = lookup.limits(home);
         if (limits == null || !home.equals(document.configuration.identity()) || !definition.equals(document.configuration.definition()))
             throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
-        document.configuration.competition().requireWithin(limits);
+        try {
+            document.configuration.competition().requireWithin(limits);
+        } catch (IllegalArgumentException unsupported) {
+            throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+        }
         return document.configuration.definition();
     }
 

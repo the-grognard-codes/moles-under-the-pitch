@@ -132,7 +132,7 @@ class CompactMatchSnapshotTest {
             assertViews(live, legacy);
             assertEquals(prior.get("native"), JsonObject.readFrom(commit(restored, 0)).get("native"));
             assertNotEquals(earlier.configurationId(), restored.provenance().configurationId());
-            for (String change : List.of("modeVersion", "rulesetVersion", "turnsPerHalf", "flags", "skillPoints", "missing")) {
+            for (String change : List.of("modeVersion", "rulesetVersion", "turnsPerHalf", "flags", "skillPoints", "rosters", "missing")) {
                 var changed = JsonObject.readFrom(snapshot);
                 var frozen = changed.get("frozen").asObject();
                 var config = frozen.get("configuration").asObject();
@@ -140,6 +140,11 @@ class CompactMatchSnapshotTest {
                     case "missing" -> frozen.remove("configuration");
                     case "flags" -> config.get("flags").asArray().get(2).asObject().set("enabled", true);
                     case "skillPoints" -> config.set(change, 7);
+                    case "rosters" -> {
+                        config.get("rosters").asArray().add("retired");
+                        // Keep provenance consistent so only the registered roster limits reject this selection.
+                        changed.set("configurationId", new JsonDigest().sha256(config));
+                    }
                     default -> config.set(change, 99);
                 }
                 changed.set("native", "must not be decoded");
