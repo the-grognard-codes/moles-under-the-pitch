@@ -7,6 +7,7 @@ import com.fumbbl.ffb.server.match.FirebaseV2PrincipalAuthenticator;
 import com.fumbbl.ffb.server.match.JdbcMatchMembershipRepository;
 import com.fumbbl.ffb.server.match.JdbcMatchRepository;
 import com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectory;
+import com.fumbbl.ffb.server.match.MatchAdmission;
 import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.MatchMemoryBudget;
 import com.fumbbl.ffb.server.match.SetupApplication;
@@ -16,7 +17,6 @@ import com.fumbbl.ffb.server.skilluse.JdbcSkillUsePreferenceRepository;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferenceService;
 import com.fumbbl.ffb.server.team.JdbcSavedTeamRepository;
 import com.fumbbl.ffb.server.team.SavedTeamService;
-import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 
 import org.eclipse.jetty.ee8.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee8.servlet.ServletHolder;
@@ -35,7 +35,7 @@ import javax.servlet.ServletContextListener;
 /** The v2 host serves the authenticated game endpoint and a local health probe. */
 public final class BrowserV2Runtime {
 	public static BrowserMatchServlet mount(FantasyFootballServer server, ServletContextHandler context,
-		JdbcConnections connections) throws SQLException {
+		JdbcConnections connections, MatchAdmission admission) throws SQLException {
 		try (Connection connection = connections.open()) { new Marker6Schema().verify(connection); }
 		String project = server.getProperty("local.browser.v2.firebase.project");
 		BrowserV2TransportPolicy policy = new BrowserV2TransportPolicy(server.getProperty("server.base"), server.getProperty("local.browser.v2.proxy.profile"));
@@ -43,10 +43,9 @@ public final class BrowserV2Runtime {
 			throw new IllegalArgumentException("Firebase project must match the fixed transport profile");
 		Clock clock = Clock.systemUTC();
 		var catalogs = server.teamCatalogs();
-		RosterCatalog catalog = catalogs.current();
 		var teams = new SavedTeamService<>(new JdbcSavedTeamRepository(connections::open, true), catalogs);
 		MatchMemoryBudget memoryBudget = new MatchMemoryBudget();
-		MatchService matches = new MatchService(new JdbcMatchRepository(connections::open), teams, catalog);
+		MatchService matches = new MatchService(admission, new JdbcMatchRepository(connections::open), teams);
 		SetupApplication setup = SetupApplication.forLiveMatches(server, matches, connections, clock, memoryBudget, server.getMatchSafety());
 		SkillUsePreferenceService skillUsePreferences = new SkillUsePreferenceService(
 			new JdbcSkillUsePreferenceRepository(connections::open), new JdbcMatchMembershipRepository(connections::open));
@@ -64,7 +63,7 @@ public final class BrowserV2Runtime {
 			computerTokenHash = System.getenv("FFB_COMPUTER_SERVICE_TOKEN_SHA256");
 		ComputerOpponentService computers = new ComputerOpponentService(computerTokenHash);
 		BrowserV2Adapter adapter = new BrowserV2Adapter(verifier, access,
-			setup, matches, new V2PreparationService(connections::open, teams, catalog, clock, computers),
+			setup, matches, new V2PreparationService(admission, connections::open, teams, clock, computers),
 			new BrowserSavedTeamJson<>(teams, true), computers);
 		adapter.configureSkillUsePreferences(skillUsePreferences);
 		adapter.configureDiagnostics(policy.diagnosticsAllowed());

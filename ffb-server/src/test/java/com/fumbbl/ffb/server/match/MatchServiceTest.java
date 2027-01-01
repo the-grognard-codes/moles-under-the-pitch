@@ -1,5 +1,10 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.engine.RulesSelection;
+import com.fumbbl.ffb.server.FantasyFootballServer;
+import com.fumbbl.ffb.server.match.command.PreparationCommand;
+import com.fumbbl.ffb.server.startup.StartupFixture;
+import com.fumbbl.ffb.server.team.Competition;
 import com.fumbbl.ffb.server.team.SavedTeamDocument;
 import com.fumbbl.ffb.server.team.SavedTeamJson;
 import com.fumbbl.ffb.server.team.SavedTeamRepository;
@@ -26,11 +31,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 class MatchServiceTest {
 	private RosterCatalog catalog;
@@ -87,6 +95,127 @@ class MatchServiceTest {
 	}
 
 	@Test
+	void bothSelectionsAndAPausedChoiceKeepTheOriginalTermsWhileNewMatchesEnforceTheEdit() throws Exception {
+		var definition = MatchRulesResolver.Definition.exhibitionV1(RosterCatalog.RULESET);
+		var original = new MatchConfiguration(definition, catalog.exhibition());
+		var reduced = new MatchConfiguration(definition,
+			new Competition(catalog.key(), RosterCatalog.PRESET, 1_000_000, 6, List.of("human")));
+		var league = new AtomicReference<>(original);
+		var admission = new MatchAdmission(catalog, definition, league::get);
+		service = new MatchService(admission, matches, teams);
+		var human = teams.create("home", draft(8, 15)).document.teamId;
+		var orc = teams.create("away", orcDraft()).document.teamId;
+		var request = create(human, "away");
+		String id = matchId(accepted("home", request));
+		assertEquals(original, service.load("home", id).document.configuration);
+		league.set(reduced);
+		service = new MatchService(admission, matches, teams);
+		assertTrue(accepted("home", request).getBoolean("duplicate", false));
+		assertEquals("INCOMPATIBLE_TEAM", invoke("home", create(human, "away")).getString("code", null));
+		assertEquals("INCOMPATIBLE_TEAM", invoke("away", create(orc, "home")).getString("code", null));
+		assertEquals(1, matches.writes);
+		String newer = matchId(accepted("home", create(homeTeam, "away")));
+		String waiting = matches.rows.get(newer).json;
+		assertEquals("NOT_FOUND", invoke("away", join(newer, homeTeam)).getString("code", null));
+		assertEquals("STALE_TEAM_REVISION", invoke("away", join(newer, orc).set("expectedDocumentVersion", 2)).getString("code", null));
+		assertEquals("INCOMPATIBLE_TEAM", invoke("away", join(newer, orc)).getString("code", null));
+		assertEquals(waiting, matches.rows.get(newer).json);
+		accepted("away", join(newer, awayTeam));
+		var next = service.activate("away", "startNew", newer, 2).document;
+		assertEquals(reduced, next.configuration);
+		assertEquals(1_000_000, next.away.team.budget);
+
+		accepted("away", join(id, orc));
+		accepted("home", activate(id));
+		String frozen = matches.rows.get(id).json;
+		assertEquals(2, teams.update("home", human, 1, draft(7, 15)).document.documentVersion);
+		teams.update("away", orc, 1, draft(0));
+		var active = service.load("away", id).document;
+		assertEquals(original, active.configuration);
+		assertEquals(1_150_000, active.home.team.total);
+		assertEquals("orc", active.away.team.rosterId);
+		assertEquals(frozen, matches.rows.get(id).json);
+		assertEquals(null, json.publicDocument(active).get("configuration"));
+
+		try (var fixture = new BogrukEngineFixture("Human", "Orc", 103, true, BogrukEngineFixture.Mode.MEASURED)) {
+			var first = new SetupSession(fixture.server, active, -2, true, true, EngineComparison.seededDice(103, true));
+			var second = new SetupSession(fixture.server, next, -3, true, true, EngineComparison.seededDice(103, true));
+			assertNotEquals(first.provenance().configurationId(), second.provenance().configurationId());
+			String firstSave = new CompactSessionFixture(fixture.server, active, first).snapshot();
+			String secondSave = new CompactSessionFixture(fixture.server, next, second).snapshot();
+			league.set(new MatchConfiguration(definition,
+				new Competition(catalog.key(), RosterCatalog.PRESET, 900_000, 4, List.of("orc"))));
+			assertRestoredChoice(fixture.server, active, first, firstSave);
+			assertRestoredChoice(fixture.server, next, second, secondSave);
+		}
+	}
+
+	private void assertRestoredChoice(FantasyFootballServer server, MatchDocument document, SetupSession live, String saved) {
+		var restored = SetupSession.restoreCompactSnapshot(server, saved);
+		String snapshot = new CompactSessionFixture(server, document, restored).snapshot();
+		var frozen = JsonObject.readFrom(snapshot).get("frozen").asObject();
+		assertEquals(document.configuration, MatchConfiguration.decode(frozen.get("configuration").asObject()));
+		assertEquals(saved, snapshot);
+		for (String role : List.of("home", "away")) {
+			var before = live.reply("load", "ACCEPTED", false, role).get("state").asObject();
+			var after = restored.reply("load", "ACCEPTED", false, role).get("state").asObject();
+			assertEquals(before.get("prompt"), after.get("prompt"));
+			assertEquals(role.equals(before.getString("actor", null)), !after.get("prompt").isNull());
+		}
+	}
+
+	@Test
+	void activationRejectsUnavailableCompetitionRosterBeforeWritingCheckpoint() throws Exception {
+		String id = matchId(accepted("home", create(homeTeam, "away")));
+		accepted("away", join(id, awayTeam));
+		var stored = JsonObject.readFrom(matches.rows.get(id).json);
+		stored.get("configuration").asObject().get("rosters").asArray().add("retired");
+		matches.rows.put(id, new MatchRepository.Record(id, 2, stored.toString()));
+
+		var server = mock(FantasyFootballServer.class);
+		new StartupFixture().install(server);
+		var checkpoints = new CompactApplicationFixture();
+		var application = checkpoints.application(server, service);
+		var result = application.activate("home", new PreparationCommand.Activate("start", id, 2));
+		assertEquals("RECOVERY_UNSUPPORTED", result.code());
+		assertEquals(stored.toString(), matches.rows.get(id).json);
+		assertNull(checkpoints.row(id));
+	}
+
+	@Test
+	void unsupportedSelectionsAndCorruptConfigurationNeverAdvancePreparation() throws Exception {
+		var definition = MatchRulesResolver.Definition.exhibitionV1(RosterCatalog.RULESET);
+		var wrongMode = new MatchRulesResolver.Definition(new RulesSelection(RosterCatalog.RULESET, 1, "other", 1), definition.settings());
+		for (var invalid : List.of(new MatchConfiguration(wrongMode, catalog.exhibition()),
+			new MatchConfiguration(definition, new Competition(catalog.key(), RosterCatalog.PRESET, 1_150_001, 8, List.of("human"))),
+			new MatchConfiguration(definition, new Competition(catalog.key(), "other", 1_000_000, 8, List.of("human"))),
+			new MatchConfiguration(definition, new Competition(catalog.key(), RosterCatalog.PRESET, 1_000_000, 8, List.of("unknown"))))) {
+			service = new MatchService(new MatchAdmission(catalog, definition, () -> invalid), matches, teams);
+			assertEquals("INCOMPATIBLE_TEAM", invoke("home", create(homeTeam, "away")).getString("code", null));
+			assertEquals(0, matches.writes);
+		}
+		service = new MatchService(matches, teams, catalog);
+		String id = matchId(accepted("home", create(homeTeam, "away")));
+		String original = matches.rows.get(id).json;
+		for (String change : List.of("missing", "version", "catalog", "budget", "mode", "flags", "unknown")) {
+			var stored = JsonObject.readFrom(original);
+			var config = stored.get("configuration").asObject();
+			switch (change) {
+				case "missing" -> stored.remove("configuration");
+				case "version" -> config.set("version", 2);
+				case "catalog" -> config.set("catalog", "retired");
+				case "budget" -> config.set("budget", 1_000_000);
+				case "mode" -> config.set("mode", "other");
+				case "flags" -> config.get("flags").asArray().remove(0);
+				default -> config.add("extra", true);
+			}
+			matches.rows.put(id, new MatchRepository.Record(id, 1, stored.toString()));
+			assertNotEquals("ACCEPTED", invoke("away", join(id, awayTeam)).getString("code", null), change);
+			assertEquals(1, matches.writes);
+		}
+	}
+
+	@Test
 	void sourceEditAndImportCannotChangeEitherFrozenRoster() throws Exception {
 		String id = matchId(accepted("home", create(homeTeam, "away")));
 		accepted("away", join(id, awayTeam)); String before = matches.rows.get(id).json;
@@ -138,6 +267,8 @@ class MatchServiceTest {
 			String id = matchId(accepted("home", create(homeTeam, "away")));
 			JsonObject stored = JsonObject.readFrom(matches.rows.get(id).json);
 			JsonObject home = stored.get("home").asObject();
+			// Earlier Human envelopes predate explicit match configurations.
+			stored.set("formatVersion", 1).remove("configuration");
 			home.set("catalogVersion", version);
 			home.set("presetId", "human-exhibition-1150");
 			home.set("presetVersion", version);
@@ -278,7 +409,7 @@ class MatchServiceTest {
 		assertEquals(null, json.publicDocument(terminal).get("completion"));
 		assertEquals("NOT_FOUND", assertThrows(MatchService.Failure.class, () -> json.decodeAuthorized("foreign", text, 4)).code);
 		assertEquals(5, seal.getInt("formatVersion", -1));
-		assertEquals(2, json.encode(terminal).getInt("formatVersion", -1));
+		assertEquals(6, json.encode(terminal).getInt("formatVersion", -1));
 		assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
 			() -> new CompletedMatch(new JsonObject(seal).set("formatVersion", 4), activated)).code);
 		for (JsonObject invalid : List.of(new JsonObject(seal).set("recordCount", 2),
@@ -369,9 +500,10 @@ class MatchServiceTest {
 	private JsonObject activate(String id) { return header("activate").add("matchId", id).add("expectedRevision", 2); }
 	private JsonObject load(String id) { return header("load").add("matchId", id); }
 	private JsonObject header(String operation) { return new JsonObject().add("requestId", UUID.randomUUID().toString()).add("operation", operation); }
-	private TeamDraft draft(int rerolls) {
+	private TeamDraft draft(int rerolls) { return draft(rerolls, 11); }
+	private TeamDraft draft(int rerolls, int size) {
 		List<TeamDraft.Player> players = new ArrayList<>();
-		for (int slot = 1; slot <= 11; slot++) players.add(new TeamDraft.Player("p" + slot, slot, "lineman", Collections.emptyList()));
+		for (int slot = 1; slot <= size; slot++) players.add(new TeamDraft.Player("p" + slot, slot, "lineman", Collections.emptyList()));
 		Map<String, Integer> resources = new LinkedHashMap<>(); for (String key : catalog.getResources().keySet()) resources.put(key, 0); resources.put("rerolls", rerolls);
 		return new TeamDraft(RosterCatalog.VERSION, "BB2025", "human", RosterCatalog.PRESET, "p1", players, resources);
 	}

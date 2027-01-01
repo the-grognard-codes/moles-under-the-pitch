@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Match invitations now keep the original play settings, budget and eligible rosters for both coaches through joining and recovery. Later edits to a saved team leave the match teams unchanged.
+
 - The team builder and saved teams now check the ruleset and catalog version on each draft. Owners can still view teams whose catalog is unavailable, without having their roster repriced under newer rules.
 
 - Suspended matches now save temporary stat changes by stable IDs. Recovery checks the saved rules, mode and settings before resuming. **You can no longer resume or concede matches saved with checkpoint 3.** Earlier development result seals are also incompatible. Accounts and saved teams keep their existing formats.

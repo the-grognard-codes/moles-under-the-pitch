@@ -260,6 +260,9 @@ covers versioned pricing, ownership, editing, entry budgets and saved formats 1â
 [Stage 3 stored identities and compatibility evidence (#830)](engine-stored-identities-outcome.md)
 covers temporary modifiers, continuation keys, writer provenance and independent format checks.
 
+[Stage 3 match configuration evidence (#831)](engine-match-configuration-outcome.md)
+covers invitation terms, eligibility, private preparation versions and cold restore.
+
 ### Checks for each production slice
 
 1. The author identifies affected operations. Prove equivalent decisions,

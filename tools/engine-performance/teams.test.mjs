@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 
-import { captureTeams, prepareTeamProbes, readTeamMeasurement, teamMetrics } from './teams.mjs';
+import { fingerprints } from './baseline.mjs';
+import { captureTeams, checkedTeamSample, prepareTeamProbes, readTeamMeasurement, teamMetrics } from './teams.mjs';
 
 const operations = ['list', 'load', 'edit', 'validate', 'catalog', 'prepare', 'join'];
 const observations = [0, 1, 2, 3].map(scenario => ({
@@ -79,6 +80,16 @@ test('team fingerprints detect changed values, array order and exact stored docu
     rewritten.observations[0][field] = '{ }';
     assert.notEqual(readTeamMeasurement(stdout(rewritten)).fingerprint, fingerprint, field);
   }
+});
+
+test('only the exact configured preparation corpus can compare with the original exhibition workload', () => {
+  const configured = { fingerprint: 'e252f4aa3cc0927eef334774136529f6c99e916a532ad33f7d4fb3f656452002', values: {} };
+  const original = { fingerprint: fingerprints.teams, values: {} };
+  assert.deepEqual(checkedTeamSample(true, configured), { ...original, sourceFingerprint: configured.fingerprint });
+  assert.deepEqual(checkedTeamSample(false, original), original);
+  assert.throws(() => checkedTeamSample(true, original), /Unexpected match configuration/u);
+  assert.throws(() => checkedTeamSample(false, configured), /Unexpected match configuration/u);
+  assert.throws(() => checkedTeamSample(true, { fingerprint: 'changed' }), /Unexpected match configuration/u);
 });
 
 test('rejects absent output, incomplete samples and a mismatched slowdown', () => {

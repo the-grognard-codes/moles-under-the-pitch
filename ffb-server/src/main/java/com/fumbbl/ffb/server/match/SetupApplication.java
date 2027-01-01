@@ -191,8 +191,12 @@ public final class SetupApplication {
 				releaseIdle();
 				var staged = loadCompact(id, null, null);
 				if (staged != null) {
-					installCompact(id, staged);
-					release(id);
+					var restored = installCompact(id, staged);
+					try {
+						restored.provenance().requireBinding(rulesResolver().resolve(document), document);
+					} finally {
+						release(id);
+					}
 				} else try (var reserved = compactStore.reserve()) {
 					requireWorkerTime(true);
 					SetupSession seed = new SetupSession(server, document, engineId--, true, true);
@@ -805,7 +809,7 @@ public final class SetupApplication {
 		}
 		var seal = document.completion;
 		if (seal == null) throw new MatchService.Failure("NOT_COMPLETED");
-		seal.provenance().requireBinding(rulesResolver().resolve(document), document.home.team);
+		seal.provenance().requireBinding(rulesResolver().resolve(document), document);
 		if (!CompletedMatch.ENGINE_VERSION.equals(seal.provenance().engineVersion()))
 			throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
 		if (!seal.digest().equals(summary.digest()) || summary.revision() != seal.finalRevision()

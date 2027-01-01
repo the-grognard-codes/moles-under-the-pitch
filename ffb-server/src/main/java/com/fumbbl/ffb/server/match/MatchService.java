@@ -1,7 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.team.SavedTeamService;
-import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
+import com.fumbbl.ffb.server.team.TeamEntry;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
@@ -14,11 +14,15 @@ import java.util.UUID;
 public final class MatchService {
 	private final MatchRepository matches;
 	private final SavedTeamService<?> teams;
-	private final RosterCatalog catalog;
+	private final MatchAdmission admission;
 	private final MatchJson json = new MatchJson();
 
-	public MatchService(MatchRepository matches, SavedTeamService<?> teams, RosterCatalog catalog) {
-		this.matches = matches; this.teams = teams; this.catalog = catalog;
+	public MatchService(MatchRepository matches, SavedTeamService<?> teams, TeamEntry<?, ?> catalog) {
+		this(new MatchAdmission(catalog), matches, teams);
+	}
+
+	public MatchService(MatchAdmission admission, MatchRepository matches, SavedTeamService<?> teams) {
+		this.matches = matches; this.teams = teams; this.admission = admission;
 	}
 
 	/** Visibility/membership was checked by the adapter before this batch. */
@@ -43,11 +47,12 @@ public final class MatchService {
 		String id = UUID.nameUUIDFromBytes(("prepared-match-v1\n" + owner + "\n" + requestId).getBytes(StandardCharsets.UTF_8)).toString();
 		MatchRepository.Record existing = matches.find(id);
 		if (existing != null) return repeated(required(owner, id), owner, requestId, fingerprint);
-		FrozenTeam frozen = freeze(owner, teamId, expectedTeamVersion);
+		var configuration = admission.create();
+		FrozenTeam frozen = admission.select(teams, owner, teamId, expectedTeamVersion, owner, configuration);
 		Map<String, MatchDocument.Request> requests = new LinkedHashMap<>();
 		requests.put(owner + "\n" + requestId, new MatchDocument.Request(fingerprint));
 		MatchDocument document = new MatchDocument(id, 1, intendedOpponent, MatchDocument.Lifecycle.WAITING_FOR_OPPONENT,
-			new MatchDocument.Member("home", owner, frozen), null, requests);
+			new MatchDocument.Member("home", owner, frozen), null, requests).configured(configuration);
 		try {
 			matches.insert(record(document));
 			return new Result(document, false);
@@ -70,7 +75,7 @@ public final class MatchService {
 		if (document.request(owner, requestId) != null) return repeated(document, owner, requestId, fingerprint);
 		if (document.away != null) throw new Failure("SEAT_OCCUPIED");
 		if (document.documentVersion != expectedMatchVersion) throw new Failure("STALE_REVISION");
-		FrozenTeam frozen = freeze(owner, teamId, expectedTeamVersion);
+		FrozenTeam frozen = admission.select(teams, owner, teamId, expectedTeamVersion, owner, document.configuration);
 		if (!document.home.team.ruleset.equals(frozen.ruleset) || !document.home.team.catalogVersion.equals(frozen.catalogVersion)
 			|| !document.home.team.presetId.equals(frozen.presetId) || !document.home.team.presetVersion.equals(frozen.presetVersion))
 			throw new Failure("INCOMPATIBLE_TEAM");
@@ -94,6 +99,7 @@ public final class MatchService {
 		if (document.lifecycle == MatchDocument.Lifecycle.ACTIVATED) throw new Failure("ALREADY_ACTIVATED");
 		if (document.documentVersion != expectedMatchVersion) throw new Failure("STALE_REVISION");
 		if (document.lifecycle != MatchDocument.Lifecycle.AWAITING_SETUP) throw new Failure("MATCH_NOT_READY");
+		admission.requireSupported(document.configuration);
 		MatchDocument activated = document.activated(owner + "\n" + requestId, fingerprint);
 		try {
 			if (!matches.replace(record(activated), document.documentVersion)) {
@@ -120,18 +126,6 @@ public final class MatchService {
 		MatchDocument.Request prior = document.request(owner, requestId);
 		if (prior == null || !prior.fingerprint.equals(fingerprint)) throw new Failure("REQUEST_ID_REUSED");
 		return new Result(document, true);
-	}
-
-	private FrozenTeam freeze(String owner, String teamId, int expectedVersion) throws SQLException {
-		// One immutable read is the linearization point for source selection. Later edits cannot substitute bytes.
-		SavedTeamService.Loaded<?> loaded = teams.load(owner, teamId);
-		if (!owner.equals(loaded.document.owner)) throw new Failure("NOT_FOUND");
-		if (loaded.document.documentVersion != expectedVersion) throw new Failure("STALE_TEAM_REVISION");
-		if (!"CURRENT".equals(loaded.versionStatus)) throw new Failure(loaded.versionStatus);
-		var result = loaded.validation;
-		if (!result.isValid() || result.total == null) throw new Failure("VALIDATION_FAILED");
-		return new FrozenTeam(loaded.document.teamId, loaded.document.documentVersion, owner, loaded.draftFor(catalog),
-			result.total, result.skillPoints, catalog);
 	}
 
 	private MatchDocument required(String owner, String id) throws SQLException {

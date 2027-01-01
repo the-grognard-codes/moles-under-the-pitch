@@ -196,6 +196,12 @@ diagnostic cannot clear a broader change.
   `MatchTurnFixture` builds the same seed documents. Each sample retains
   its own `sourceFingerprint`, checked against its revision before using
   the base workload identity for comparison. This includes delay controls.
+- For [#831](engine-match-configuration-outcome.md), the Teams probe checks
+  the exact four-scenario fingerprint for the configured writer. The only
+  differences from #878 are the private preparation version and the appended
+  exhibition configuration. The raw observations and their digest stay in
+  `teams.json`. Configured trials retain that digest in `sourceFingerprint`
+  and compare against the original workload and limits.
 - For [#828](engine-registration-outcome.md), the runner pins both versions
   of the affected replay and training fixtures and the new `StartupFixture`.
   All other harness files must agree across that change. The preview flags

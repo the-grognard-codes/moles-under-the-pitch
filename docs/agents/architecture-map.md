@@ -31,6 +31,7 @@ ffb-server/.../server/startup/
   EngineStartup, Bb2025Inventory              validate and seal versioned registrations
 ffb-teams/.../server/team/
   TeamCatalogs, TeamEvaluation               resolve the draft's ruleset and version before pricing
+  Competition, TeamEntry, MatchTeam         validate entry and freeze independent team facts
   SavedTeamService, SavedTeamJson            owner access, revision checks and saved formats 1–4
 ffb-teams-bb2025/.../server/team/bb2025/
   RosterCatalog, TeamValidation              roster facts, costs and legality behind Teams interfaces
@@ -40,6 +41,7 @@ ffb-server/.../server/team/
 ffb-server/.../server/match/
   MatchRequests, V2MatchAccess                application dispatch, local authorization and membership
   MatchJson, PreparationData                 private preparation envelope and shared document fields
+  MatchAdmission, MatchConfiguration         resolve terms once and authorize each team selection
   MatchService, V2PreparationService          durable preparation (no engine)
   MatchRulesResolver, MatchPresentation      bind frozen identities to a session and presenters
   SetupSession                                setup and engine hand-off

@@ -8,6 +8,7 @@ import com.fumbbl.ffb.server.match.MatchPresentation;
 import com.fumbbl.ffb.server.match.MatchRulesResolver;
 import com.fumbbl.ffb.server.match.MatchRulesResolver.Definition;
 import com.fumbbl.ffb.server.match.MatchRulesResolver.FrozenSelection;
+import com.fumbbl.ffb.server.team.Competition;
 import com.fumbbl.ffb.server.team.TeamCatalogs;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraftJson;
@@ -84,12 +85,16 @@ final class StartupRegistry {
                 throw new IllegalArgumentException("Unsupported frozen registration " + frozen);
             resolved.put(frozen, definitions.get(selection));
         });
-        for (var key : requiredCatalogs) {
-            if (selections.keySet().stream().noneMatch(frozen -> frozen.ruleset().equals(key.ruleset())
-                && frozen.catalogVersion().equals(key.version()) && RosterCatalog.PRESET.equals(frozen.preset())))
-                throw new IllegalArgumentException("Unbound catalog " + key);
+        Map<FrozenSelection, Competition> limits = new HashMap<>();
+        for (var catalog : catalogs.values()) {
+            var exhibition = catalog.exhibition();
+            var key = catalog.key();
+            var frozen = new FrozenSelection(key.ruleset(), key.version(), exhibition.preset(), key.version());
+            if (!resolved.containsKey(frozen)) throw new IllegalArgumentException("Unbound catalog " + key);
+            catalog.validate(exhibition, resolved.get(frozen).settings().players());
+            limits.put(frozen, exhibition);
         }
-        var resolver = new MatchRulesResolver(new RulesLookup(Map.copyOf(resolved), Map.copyOf(sessions)));
+        var resolver = new MatchRulesResolver(new RulesLookup(Map.copyOf(resolved), Map.copyOf(sessions), Map.copyOf(limits)));
         var presentation = new MatchPresentation(Map.copyOf(presenters)::get);
         var teams = new TeamCatalogs<>(Map.copyOf(catalogs)::get, current, new TeamDraftJson());
         var manager = sessions.get(standard).open(standard, definitions.get(standard).settings()).factories();
@@ -118,7 +123,9 @@ final class StartupRegistry {
     }
 
     private record RulesLookup(Map<FrozenSelection, Definition> definitions,
-                               Map<RulesSelection, RulesSession.Factory> factories) implements MatchRulesResolver.Lookup {
+                               Map<RulesSelection, RulesSession.Factory> factories,
+                               Map<FrozenSelection, Competition> limits) implements MatchRulesResolver.Lookup {
+        @Override public Competition limits(FrozenSelection frozen) { return limits.get(frozen); }
         @Override public Definition definition(FrozenSelection frozen) { return definitions.get(frozen); }
         @Override public RulesSession.Factory factory(RulesSelection selection) { return factories.get(selection); }
     }

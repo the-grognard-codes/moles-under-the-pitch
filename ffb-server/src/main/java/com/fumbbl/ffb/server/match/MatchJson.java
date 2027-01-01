@@ -57,12 +57,15 @@ public final class MatchJson {
 		JsonObject encoded = envelope(document);
 		JsonObject frozen = new JsonObject().add("home", encoded.get("home")).add("away", encoded.get("away"))
 			.add("homeOwner", document.home.owner).add("awayOwner", document.away.owner);
+		if (document.configuration != null) frozen.add("configuration", encoded.get("configuration"));
 		if (document.computer != null) frozen.add("computer", document.computer.json());
 		return frozen;
 	}
 
 	/** Rebuild the activated match's frozen inputs without preparation receipts. */
 	MatchDocument readFrozenMatch(String matchId, JsonObject frozen) {
+		frozen = new JsonObject(frozen);
+		MatchConfiguration configuration = takeConfiguration(frozen);
 		boolean computerMatch = frozen.get("computer") != null;
 		if (computerMatch) exact(frozen, "home", "away", "homeOwner", "awayOwner", "computer");
 		else exact(frozen, "home", "away", "homeOwner", "awayOwner");
@@ -76,7 +79,7 @@ public final class MatchJson {
 			|| !home.team.catalogVersion.equals(away.team.catalogVersion) || !home.team.presetId.equals(away.team.presetId)
 			|| !home.team.presetVersion.equals(away.team.presetVersion))
 			throw new IllegalArgumentException("Invalid frozen match");
-		MatchDocument document = new MatchDocument(id, 3, awayOwner, MatchDocument.Lifecycle.ACTIVATED, home, away);
+		MatchDocument document = new MatchDocument(id, 3, awayOwner, MatchDocument.Lifecycle.ACTIVATED, home, away).configured(configuration);
 		return computerMatch ? computerIdentity(document, new ComputerCoach(frozen.get("computer").asObject())) : document;
 	}
 
@@ -96,7 +99,19 @@ public final class MatchJson {
 		out.add("requests", requests);
 		if (document.computer != null) out.add("computer", document.computer.json());
 		if (document.completion != null) out.set("formatVersion", document.home.team.teamName.isEmpty() ? 2 : 4);
+		if (document.configuration != null) {
+			// Private formats 5–8 mirror 1–4 but require the selection even while waiting.
+			out.set("formatVersion", out.get("formatVersion").asInt() + 4);
+			out.add("configuration", document.configuration.encode());
+		}
 		return out;
+	}
+
+	private MatchConfiguration takeConfiguration(JsonObject envelope) {
+		if (envelope.get("configuration") == null) return null;
+		var configuration = MatchConfiguration.decode(envelope.get("configuration").asObject());
+		envelope.remove("configuration");
+		return configuration;
 	}
 
 	/** Inspect persisted membership before reporting a format incompatibility to a caller. */
@@ -125,13 +140,13 @@ public final class MatchJson {
 	private MatchDocument decode(JsonObject object, int persistedVersion) {
 		try {
 			int format = object.get("formatVersion").asInt();
-			if (format < 1 || format > 4 || positive(object.get("documentVersion")) != persistedVersion)
+			if (format < 1 || format > 8 || positive(object.get("documentVersion")) != persistedVersion)
 				throw new MatchService.Failure("SNAPSHOT_UNSUPPORTED");
-			// Independently versioned private extension; old preparation/public formats retain their shape.
-			ComputerCoach computer = object.get("computer") == null ? null : new ComputerCoach(object.get("computer").asObject());
-			object.remove("computer");
-			if (format == 2 || format == 4)
-				return decodeCompleted(object, persistedVersion, computer);
+			ComputerCoach computer = takeComputer(object);
+			if (format % 2 == 0) return decodeCompleted(object, persistedVersion, computer);
+			MatchConfiguration configuration = takeConfiguration(object);
+			if ((format > 4) != (configuration != null)) throw new IllegalArgumentException();
+			if (configuration != null) format -= 4;
 			exact(object, "formatVersion", "matchId", "documentVersion", "lifecycle", "invitation", "home", "away", "homeOwner", "requests");
 			String id = uuid(object.get("matchId")), creator = subject(object.get("homeOwner"));
 			JsonObject invitation = object.get("invitation").asObject(); exact(invitation, "intendedOpponent");
@@ -163,9 +178,16 @@ public final class MatchJson {
 				if (!valid || requests.containsKey(key)) throw new IllegalArgumentException();
 				requests.put(key, new MatchDocument.Request(fingerprint));
 			}
-			return computerIdentity(new MatchDocument(id, persistedVersion, invited, lifecycle, home, away, requests), computer);
+			return computerIdentity(new MatchDocument(id, persistedVersion, invited, lifecycle, home, away, requests).configured(configuration), computer);
 		} catch (MatchService.Failure failure) { throw failure;
 		} catch (RuntimeException failure) { throw new MatchService.Failure("SNAPSHOT_UNSUPPORTED"); }
+	}
+
+	private ComputerCoach takeComputer(JsonObject object) {
+		if (object.get("computer") == null) return null;
+		var computer = new ComputerCoach(object.get("computer").asObject());
+		object.remove("computer");
+		return computer;
 	}
 
 	private MatchDocument computerIdentity(MatchDocument document, ComputerCoach computer) {
@@ -183,11 +205,11 @@ public final class MatchJson {
 
 	private MatchDocument completedPreparation(JsonObject object, int persistedVersion, ComputerCoach computer) {
 		if (persistedVersion != 4) throw new IllegalArgumentException();
-		exact(object, "formatVersion", "matchId", "documentVersion", "lifecycle", "invitation", "home", "away", "homeOwner", "requests", "completion");
+		if (object.get("completion") == null) throw new IllegalArgumentException();
 		if (object.getInt("documentVersion", -1) != 4 || !"COMPLETED".equals(object.getString("lifecycle", null))) throw new IllegalArgumentException();
 		JsonObject prior = new JsonObject();
 		for (JsonObject.Member member : object) if (!"completion".equals(member.getName())) prior.add(member.getName(), member.getValue());
-		prior.set("formatVersion", object.getInt("formatVersion", -1) == 4 ? 3 : 1); prior.set("documentVersion", 3); prior.set("lifecycle", "ACTIVATED");
+		prior.set("formatVersion", object.get("formatVersion").asInt() - 1); prior.set("documentVersion", 3); prior.set("lifecycle", "ACTIVATED");
 		return computerIdentity(decode(prior, 3), computer);
 	}
 
@@ -207,6 +229,7 @@ public final class MatchJson {
 			var provenance = new MatchProvenance(artifact);
 			if (!document.home.team.ruleset.equals(provenance.selection().ruleset()))
 				throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+			if (document.configuration != null) provenance.requireBinding(document.configuration.definition(), document);
 			return provenance;
 		} catch (MatchService.Failure failure) { throw failure;
 		} catch (RuntimeException failure) { throw new MatchService.Failure("REPLAY_UNSUPPORTED"); }

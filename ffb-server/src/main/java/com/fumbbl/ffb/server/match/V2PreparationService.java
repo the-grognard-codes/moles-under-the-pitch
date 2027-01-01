@@ -6,7 +6,7 @@ import com.fumbbl.ffb.server.db.JdbcConnections.NotStarted;
 import com.fumbbl.ffb.server.db.JdbcConnections.Unavailable;
 import com.fumbbl.ffb.server.match.command.PreparationCommand;
 import com.fumbbl.ffb.server.team.SavedTeamService;
-import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
+import com.fumbbl.ffb.server.team.TeamEntry;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -29,20 +29,25 @@ public final class V2PreparationService {
 	public interface Connections { Connection open() throws SQLException; }
 	private final Connections connections;
 	private final SavedTeamService<?> teams;
-	private final RosterCatalog catalog;
+	private final MatchAdmission admission;
 	private final Clock clock;
 	private final ComputerOpponentService computers;
 	private final MatchJson json = new MatchJson();
 	private final BoundedJsonStorageCodec storageCodec = new BoundedJsonStorageCodec(
 		BoundedJsonStorageCodec.PREPARED_ENCODED_LIMIT, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT);
 	private final SecureRandom random = new SecureRandom();
-	public V2PreparationService(Connections connections, SavedTeamService<?> teams, RosterCatalog catalog, Clock clock) {
+	public V2PreparationService(Connections connections, SavedTeamService<?> teams, TeamEntry<?, ?> catalog, Clock clock) {
 		this(connections, teams, catalog, clock, new ComputerOpponentService(null));
 	}
 
-	public V2PreparationService(Connections connections, SavedTeamService<?> teams, RosterCatalog catalog, Clock clock,
+	public V2PreparationService(Connections connections, SavedTeamService<?> teams, TeamEntry<?, ?> catalog, Clock clock,
 		ComputerOpponentService computers) {
-		this.connections = connections; this.teams = teams; this.catalog = catalog; this.clock = clock; this.computers = computers;
+		this(new MatchAdmission(catalog), connections, teams, clock, computers);
+	}
+
+	public V2PreparationService(MatchAdmission admission, Connections connections, SavedTeamService<?> teams, Clock clock,
+		ComputerOpponentService computers) {
+		this.connections = connections; this.teams = teams; this.admission = admission; this.clock = clock; this.computers = computers;
 	}
 
 	public PreparationResult handle(String accountId, PreparationCommand.ForAccount command) {
@@ -60,6 +65,7 @@ public final class V2PreparationService {
 		catch (Unavailable failure) { return PreparationResult.rejected(requestId, "PERSISTENCE_FAILED"); }
 		catch (CommitUnknown failure) { return PreparationResult.rejected(requestId, "MATCH_OUTCOME_UNKNOWN"); }
 		catch (Failure failure) { return PreparationResult.rejected(requestId, failure.code); }
+		catch (MatchService.Failure failure) { return PreparationResult.rejected(requestId, failure.code); }
 		catch (SavedTeamService.Failure failure) { return PreparationResult.rejected(requestId, failure.code); }
 		// A JDBC close may fail after COMMIT; preparation callers must reconcile rather than assume rollback.
 		catch (SQLException failure) { return PreparationResult.rejected(requestId, "MATCH_OUTCOME_UNKNOWN"); }
@@ -143,6 +149,7 @@ public final class V2PreparationService {
 		catch (Unavailable failure) { return PreparationResult.rejected(requestId, "PERSISTENCE_FAILED"); }
 		catch (CommitUnknown failure) { return PreparationResult.rejected(requestId, "MATCH_OUTCOME_UNKNOWN"); }
 		catch (Failure failure) { return PreparationResult.rejected(requestId, failure.code); }
+		catch (MatchService.Failure failure) { return PreparationResult.rejected(requestId, failure.code); }
 		catch (SQLException failure) { return PreparationResult.rejected(requestId, "MATCH_OUTCOME_UNKNOWN"); }
 	}
 	private PreparationResult refused(String requestId, NotStarted failure) {
@@ -165,7 +172,7 @@ public final class V2PreparationService {
 				for (Map.Entry<String, MatchDocument.Request> entry : document.requests.entrySet()) if (entry.getKey().startsWith("home\n")) createHistory.put(entry.getKey(), entry.getValue());
 				if (createHistory.size() != 1) throw new Failure("PERSISTENCE_FAILED");
 				// An unjoined R2 WAITING snapshot is structurally revision one; v2 rows retain release audit history.
-				MatchDocument released = new MatchDocument(matchId, 1, "away", MatchDocument.Lifecycle.WAITING_FOR_OPPONENT, document.home, null, createHistory);
+				MatchDocument released = new MatchDocument(matchId, 1, "away", MatchDocument.Lifecycle.WAITING_FOR_OPPONENT, document.home, null, createHistory).configured(document.configuration);
 				writeDocument(connection, released, document.documentVersion);
 				try (PreparedStatement delete = connection.prepareStatement("DELETE FROM ffb_v2_match_members WHERE matchid=? AND role='away'")) {
 					delete.setString(1, matchId); if (delete.executeUpdate() != 1) throw new SQLException("Missing claimed membership");
@@ -191,9 +198,10 @@ public final class V2PreparationService {
 				boolean creatorMembership = member(connection, matchId, accountId, "home");
 				MatchDocument existing = document(connection, matchId, true);
 				if (existing != null) { if (!creatorMembership) throw new Failure("NOT_FOUND"); Retry retry = retry(connection, matchId, accountId, requestId, fingerprint); commit(connection); return accepted(requestId, existing, "home", retry, true); }
-				FrozenTeam frozen = freeze(accountId, teamId, version, "home");
+				var configuration = admission.create();
+				FrozenTeam frozen = admission.select(teams, accountId, teamId, version, "home", configuration);
 				Map<String, MatchDocument.Request> history = new LinkedHashMap<>(); history.put("home\n" + requestId, new MatchDocument.Request(fingerprint));
-				MatchDocument created = new MatchDocument(matchId, 1, "away", MatchDocument.Lifecycle.WAITING_FOR_OPPONENT, new MatchDocument.Member("home", "home", frozen), null, history);
+				MatchDocument created = new MatchDocument(matchId, 1, "away", MatchDocument.Lifecycle.WAITING_FOR_OPPONENT, new MatchDocument.Member("home", "home", frozen), null, history).configured(configuration);
 				String code = token();
 				insertDocument(connection, created); insertMember(connection, matchId, accountId, "home"); insertInvite(connection, matchId, accountId, code);
 				insertRetry(connection, matchId, accountId, requestId, fingerprint); commit(connection);
@@ -226,8 +234,9 @@ public final class V2PreparationService {
 						fingerprint + "|" + computerTeamId + "|" + computerVersion);
 					commit(connection); return accepted(requestId, existing, "home", retry, true);
 				}
-				FrozenTeam home = freeze(accountId, teamId, version, "home");
-				FrozenTeam source = freeze(accountId, computerTeamId, computerVersion, "away");
+				var configuration = admission.create();
+				FrozenTeam home = admission.select(teams, accountId, teamId, version, "home", configuration);
+				FrozenTeam source = admission.select(teams, accountId, computerTeamId, computerVersion, "away", configuration);
 				if (home.teamName.isEmpty()) home = home.copyForMatch(home.sourceTeamId, "home", "Home");
 				if (!home.ruleset.equals(source.ruleset) || !home.catalogVersion.equals(source.catalogVersion)
 					|| !home.presetId.equals(source.presetId) || !home.presetVersion.equals(source.presetVersion))
@@ -239,7 +248,7 @@ public final class V2PreparationService {
 				history.put("away\ncomputer", new MatchDocument.Request("join|" + matchId + "|1|" + cloneId + "|" + computerVersion));
 				MatchDocument created = new MatchDocument(matchId, 2, "away", MatchDocument.Lifecycle.AWAITING_SETUP,
 					new MatchDocument.Member("home", "home", home), new MatchDocument.Member("away", "away", away), history)
-					.withComputer(computers.identity(matchId, computerId));
+					.configured(configuration).withComputer(computers.identity(matchId, computerId));
 				if (computers.member(created) != created.away) throw new Failure("INCOMPATIBLE_TEAM");
 				insertDocument(connection, created);
 				insertMember(connection, matchId, accountId, "home");
@@ -270,7 +279,7 @@ public final class V2PreparationService {
 				if (retry != null) { if (!fingerprint.equals(retry.fingerprint) || !"ACCEPTED".equals(invite.state) || !accountId.equals(invite.acceptedAccountId)) throw new Failure("REQUEST_ID_REUSED"); commit(connection); return accepted(requestId, document, "away", retry, true); }
 				if (!"ACTIVE".equals(invite.state)) throw new Failure("INVITATION_INVALID");
 				if (document.away != null || document.lifecycle != MatchDocument.Lifecycle.WAITING_FOR_OPPONENT) throw new Failure("SEAT_OCCUPIED");
-				FrozenTeam frozen = freeze(accountId, teamId, version, "away");
+				FrozenTeam frozen = admission.select(teams, accountId, teamId, version, "away", document.configuration);
 				if (!compatible(document.home.team, frozen)) throw new Failure("INCOMPATIBLE_TEAM");
 				MatchDocument joined = document.joined(new MatchDocument.Member("away", "away", frozen), "away\n" + requestId, fingerprint);
 				writeDocument(connection, joined, document.documentVersion); insertMember(connection, invite.matchId, accountId, "away");
@@ -301,15 +310,6 @@ public final class V2PreparationService {
 				insertRetry(connection, matchId, accountId, requestId, fingerprint); commit(connection); return accepted(requestId, document, "home", new Retry(code), false);
 			} catch (SQLException | RuntimeException failure) { rollback(connection, failure); throw failure; }
 		}
-	}
-
-	private FrozenTeam freeze(String accountId, String teamId, int version, String role) throws SQLException {
-		SavedTeamService.Loaded<?> loaded = teams.load(accountId, teamId);
-		if (!accountId.equals(loaded.document.owner)) throw new Failure("NOT_FOUND");
-		if (loaded.document.documentVersion != version) throw new Failure("STALE_TEAM_REVISION");
-		if (!"CURRENT".equals(loaded.versionStatus)) throw new Failure(loaded.versionStatus);
-		if (!loaded.validation.isValid() || loaded.validation.total == null) throw new Failure("VALIDATION_FAILED");
-		return new FrozenTeam(loaded.document.teamId, loaded.document.documentVersion, role, loaded.draftFor(catalog), loaded.validation.total, loaded.validation.skillPoints, catalog);
 	}
 
 	private MatchDocument document(Connection connection, String matchId, boolean lock) throws SQLException {

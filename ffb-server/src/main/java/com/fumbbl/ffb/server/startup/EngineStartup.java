@@ -3,11 +3,8 @@ package com.fumbbl.ffb.server.startup;
 import com.fumbbl.ffb.FactoryManager;
 import com.fumbbl.ffb.FactoryType.Factory;
 import com.fumbbl.ffb.engine.NativeBindings;
-import com.fumbbl.ffb.engine.PlaySettings;
-import com.fumbbl.ffb.engine.PlaySettings.Flag;
 import com.fumbbl.ffb.engine.RulesSelection;
 import com.fumbbl.ffb.factory.INamedObjectFactory;
-import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.engine.RulesSession;
 import com.fumbbl.ffb.server.match.MatchPresentation;
@@ -29,13 +26,9 @@ import java.util.Set;
 /** Composition root. The server retains bound services, never a mutable registry. */
 public final class EngineStartup {
     private final Bb2025Inventory inventory = new Bb2025Inventory();
-    private final RulesSelection standard = new RulesSelection(RosterCatalog.RULESET, 1, "standard", 1);
+    private final Definition definition = Definition.exhibitionV1(RosterCatalog.RULESET);
+    private final RulesSelection standard = definition.selection();
     private final TeamCatalogs.Key current = new TeamCatalogs.Key(standard.ruleset(), RosterCatalog.VERSION);
-    private final Definition definition = new Definition(standard, new PlaySettings(26, 15, 11, 3, 2, 8, List.of(
-        new Flag(GameOptionId.USE_PREDEFINED_INDUCEMENTS, true),
-        new Flag(GameOptionId.INDUCEMENT_PRAYERS_AVAILABLE_FOR_UNDERDOG, false),
-        new Flag(GameOptionId.OVERTIME, false),
-        new Flag(GameOptionId.ASK_FOR_KICK_AFTER_ROLL, true))));
 
     public record Services(FactoryManager factories, Map<Factory, INamedObjectFactory<?>> application,
                            MatchRulesResolver resolver, MatchPresentation presentation,

@@ -3,10 +3,14 @@ package com.fumbbl.ffb.server.team.bb2025;
 import com.fumbbl.ffb.SkillCategory;
 import com.fumbbl.ffb.factory.SkillFactory;
 import com.fumbbl.ffb.model.skill.Skill;
+import com.fumbbl.ffb.server.team.Competition;
+import com.fumbbl.ffb.server.team.MatchTeam;
+import com.fumbbl.ffb.server.team.MatchTeam.Player;
 import com.fumbbl.ffb.server.team.TeamCatalogs;
-import com.fumbbl.ffb.server.team.TeamData;
+import com.fumbbl.ffb.server.team.TeamEntry;
 import com.fumbbl.ffb.server.team.TeamValidator;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -16,7 +20,7 @@ import java.util.Map;
 import com.eclipsesource.json.JsonObject;
 
 /** Immutable curated recruitment data; provenance and exclusions: browser-client/catalog.md. */
-public final class RosterCatalog implements TeamData<TeamDraft> {
+public final class RosterCatalog implements TeamEntry<TeamDraft, TeamFormations.FormationSet> {
 
 	public static final String LEGACY_VERSION = "bb2025-human-2026-09-08.1";
 	public static final String PREVIOUS_VERSION = "bb2025-human-2026-09-24.1";
@@ -78,6 +82,38 @@ public final class RosterCatalog implements TeamData<TeamDraft> {
 		resources = Collections.unmodifiableMap(resourceData);
 	}
 
+	@Override public Competition exhibition() {
+		return new Competition(key(), PRESET, BUDGET, SKILL_POINTS, List.of(ROSTER, "orc"));
+	}
+
+	@Override public void validate(Competition competition, int playersOnField) {
+		competition.requireWithin(exhibition());
+		if (playersOnField != MIN_PLAYERS) throw new IllegalArgumentException("Unsupported field limit");
+	}
+
+	@Override public MatchTeam<TeamFormations.FormationSet> freeze(String id, int revision, String owner,
+		TeamDraft draft, int total, int skillPoints, int budget) {
+		RosterCatalog roster = forRoster(draft.rosterId);
+		return new MatchTeam<>(id, revision, owner, draft.ruleset, draft.catalogVersion, draft.rosterId,
+			draft.presetId, draft.catalogVersion, draft.captainId, draft.teamName, total, budget, skillPoints,
+			freezePlayers(draft, roster), draft.resources, new FrozenCatalogJson().encode(roster, budget), null, draft.effectiveColors(),
+			draft.formations != null || draft.draftVersion == TeamDraft.FORMAT_VERSION ? draft.effectiveFormations() : null);
+	}
+
+	private List<Player> freezePlayers(TeamDraft draft, RosterCatalog catalog) {
+		List<Player> players = new ArrayList<>();
+		for (TeamDraft.Player choice : draft.players) {
+			RosterCatalog.Position position = catalog.getPositions().get(choice.positionId);
+			if (position == null) throw new IllegalArgumentException("Unresolved position");
+			Map<String, Integer> parameters = new LinkedHashMap<>();
+			for (String skill : position.baseSkills) parameters.put(skill, position.skillValue(skill));
+			players.add(new Player(choice.id, choice.slot, choice.jerseyNumber, choice.playerName, choice.positionId, choice.skillIds, position.baseSkills,
+				position.name, position.role, position.race, position.primary, position.secondary, position.maximum,
+				position.cost, position.ma, position.st, position.ag, position.pa, position.av, parameters));
+		}
+		return players;
+	}
+
 	/** Check against the sealed skill factory once, before accepting requests. */
 	public void verifySkills(SkillFactory factory) {
 		for (SkillDefinitions.Definition definition : SkillDefinitions.all().values()) {
@@ -109,7 +145,6 @@ public final class RosterCatalog implements TeamData<TeamDraft> {
 		return draft.draftVersion == TeamDraft.FORMAT_VERSION ? draft.withEffectiveColors() : draft;
 	}
 	@Override public JsonObject catalogFacts() { return new FrozenCatalogJson().facts(this); }
-	@Override public String frozenCatalog() { return new FrozenCatalogJson().encode(this); }
 
 	@Override public String getRosterId() { return rosterId; }
 	public String getName() { return name; }

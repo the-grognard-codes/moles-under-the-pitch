@@ -111,7 +111,7 @@ public class FantasyFootballServer implements IFactorySource {
 	}
 
 	protected BrowserMatchServlet mountBrowser(ServletContextHandler context, JdbcRequestConnections connections) throws SQLException {
-		return BrowserV2Runtime.mount(this, context, connections);
+		return BrowserV2Runtime.mount(this, context, connections, resolver.admission(catalogs.current()));
 	}
 
 	public static void main(String[] arguments) throws Exception {

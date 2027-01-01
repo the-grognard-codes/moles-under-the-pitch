@@ -29,11 +29,14 @@ record MatchProvenance(String engineVersion, String writerBuild, RulesSelection 
             throw new IllegalArgumentException("Invalid match provenance");
     }
 
-    MatchProvenance(RulesSelection selection, PlaySettings settings, FrozenTeam team) {
-        this(CompletedMatch.ENGINE_VERSION, CURRENT_BUILD, selection, configuration(settings, team));
+    MatchProvenance(RulesSelection selection, PlaySettings settings, MatchDocument document) {
+        this(CompletedMatch.ENGINE_VERSION, CURRENT_BUILD, selection, configuration(settings, document));
     }
 
-    private static String configuration(PlaySettings settings, FrozenTeam team) {
+    private static String configuration(PlaySettings settings, MatchDocument document) {
+        if (document.configuration != null) return new JsonDigest().sha256(document.configuration.encode());
+        // Checkpoint 4 originally identified the exhibition settings and preset only.
+        var team = document.home.team;
         JsonArray flags = new JsonArray();
         for (var flag : settings.flags())
             flags.add(new JsonObject().add("option", flag.id().getName()).add("enabled", flag.enabled()));
@@ -62,8 +65,8 @@ record MatchProvenance(String engineVersion, String writerBuild, RulesSelection 
         return new MatchProvenance(engineVersion, CURRENT_BUILD, selection, configurationId);
     }
 
-    void requireBinding(MatchRulesResolver.Definition definition, FrozenTeam team) {
-        if (!selection.equals(definition.selection()) || !configurationId.equals(configuration(definition.settings(), team)))
+    void requireBinding(MatchRulesResolver.Definition definition, MatchDocument document) {
+        if (!selection.equals(definition.selection()) || !configurationId.equals(configuration(definition.settings(), document)))
             throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
     }
 }

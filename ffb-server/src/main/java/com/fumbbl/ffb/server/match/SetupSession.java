@@ -142,7 +142,7 @@ public final class SetupSession {
 			computerPolicy = new ComputerPolicyState(computerMember.role);
 		}
 		rules = server.rulesResolver().open(document);
-		provenance = new MatchProvenance(rules.selection(), rules.settings(), document.home.team);
+		provenance = new MatchProvenance(rules.selection(), rules.settings(), document);
 		presenters = server.presentation().bind(rules.selection());
 		announcements = new MatchAnnouncementPresentation(presenters.splash());
 		state = newGameState(server);
@@ -259,7 +259,7 @@ public final class SetupSession {
 		var resolver = server.rulesResolver();
 		var definition = resolver.resolve(document);
 		var saved = new MatchProvenance(payload);
-		saved.requireBinding(definition, document.home.team);
+		saved.requireBinding(definition, document);
 		provenance = saved.writtenHere();
 		rules = resolver.open(definition);
 		presenters = server.presentation().bind(rules.selection());

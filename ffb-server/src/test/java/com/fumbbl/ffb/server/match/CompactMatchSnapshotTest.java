@@ -107,31 +107,108 @@ class CompactMatchSnapshotTest {
             var recovered = nativeState(restored).getGame().getPlayerById(player.getId());
             assertEquals(earlier.apply(player.getMovement()), recovered.getMovementWithModifiers());
             assertEquals(player.getStrength() - 1, recovered.getStrengthWithModifiers());
-            for (int step = 0; step < 2; step++) {
-                var view = actorView(uninterrupted);
-                var request = fixture.recordedDecision(view, "step-" + step, step);
-                assertEquals(step == 0 ? "heads" : "receive", request.getString("optionId", null));
-                String actor = view.getString("actor", null);
-                long now = System.currentTimeMillis();
-                for (var session : List.of(uninterrupted, restored)) {
-                    assertEquals("ACCEPTED", session.apply(actor, request, now).getString("code", null));
+            compareNextChoices(fixture, uninterrupted, restored);
+        }
+    }
+
+    @Test
+    void configuredCheckpointAndEarlierExhibitionResumeTheSameChoiceAndRejectUnavailableBehavior() throws Exception {
+        try (var fixture = fixture("Human", "Orc", 103)) {
+            var catalog = fixture.server.teamCatalogs().current();
+            var configuration = fixture.server.rulesResolver().admission(catalog).create();
+            var active = fixture.document.configured(configuration);
+            var live = new SetupSession(fixture.server, active, -2, true, true, EngineComparison.seededDice(103, true));
+            fixture.session = new CompactSessionFixture(fixture.server, active, live);
+            fixture.seedRecoveryDice(103);
+            String snapshot = commit(live, 0);
+            var prior = JsonObject.readFrom(snapshot);
+            prior.get("frozen").asObject().remove("configuration");
+            var definition = configuration.definition();
+            var earlier = new MatchProvenance(definition.selection(), definition.settings(), fixture.document);
+            prior.set("configurationId", earlier.configurationId()).set("writerBuild", "a".repeat(64));
+            String previous = prior.toString();
+            var legacy = SetupSession.restoreCompactSnapshot(fixture.server, previous);
+            var restored = restoreAndCompare(fixture, live, snapshot);
+            assertViews(live, legacy);
+            assertEquals(prior.get("native"), JsonObject.readFrom(commit(restored, 0)).get("native"));
+            assertNotEquals(earlier.configurationId(), restored.provenance().configurationId());
+            for (String change : List.of("modeVersion", "rulesetVersion", "turnsPerHalf", "flags", "skillPoints", "rosters", "missing")) {
+                var changed = JsonObject.readFrom(snapshot);
+                var frozen = changed.get("frozen").asObject();
+                var config = frozen.get("configuration").asObject();
+                switch (change) {
+                    case "missing" -> frozen.remove("configuration");
+                    case "flags" -> config.get("flags").asArray().get(2).asObject().set("enabled", true);
+                    case "skillPoints" -> config.set(change, 7);
+                    case "rosters" -> {
+                        config.get("rosters").asArray().add("retired");
+                        // Keep provenance consistent so only the registered roster limits reject this selection.
+                        changed.set("configurationId", new JsonDigest().sha256(config));
+                    }
+                    default -> config.set(change, 99);
                 }
-                assertSameCapture(uninterrupted.compactCapture(), restored.compactCapture());
-                var expected = JsonObject.readFrom(uninterrupted.compactCapture().record()).remove("at");
-                var actual = JsonObject.readFrom(restored.compactCapture().record()).remove("at");
-                eraseWallTime(expected);
-                eraseWallTime(actual);
-                assertEquals(expected, actual);
-                if (step == 0) {
-                    var draw = JsonArray.readFrom(restored.compactCapture().nativeOutcomes()).get(0).asObject()
-                        .get("reportList").asObject().get("reports").asArray().get(0).asObject();
-                    assertEquals("coinThrow", draw.getString("reportId", null));
-                    assertTrue(draw.get("coinThrowHeads").asBoolean());
-                }
-                assertViews(uninterrupted, restored);
-                assertEquals(JsonObject.readFrom(commit(uninterrupted, 0)).get("dice"),
-                    JsonObject.readFrom(commit(restored, 0)).get("dice"));
+                changed.set("native", "must not be decoded");
+                assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
+                    () -> SetupSession.restoreCompactSnapshot(fixture.server, changed.toString()), change).code);
             }
+            if (Boolean.getBoolean("measureMatchConfiguration")) measureRestore(fixture, previous, snapshot);
+            compareNextChoices(fixture, live, restored, legacy);
+        }
+    }
+
+    private void measureRestore(BogrukEngineFixture fixture, String prior, String configured) {
+        var inputs = List.of(prior, configured);
+        long[][] times = new long[2][64];
+        for (int pair = -32; pair < 64; pair++) {
+            for (int index = 0; index < 2; index++) {
+                int side = (index + pair) & 1;
+                long start = System.nanoTime();
+                var restored = SetupSession.restoreCompactSnapshot(fixture.server, inputs.get(side));
+                long elapsed = System.nanoTime() - start;
+                assertEquals(0, restored.revision());
+                if (pair >= 0) times[side][pair] = elapsed;
+            }
+        }
+        for (int side = 0; side < 2; side++) {
+            java.util.Arrays.sort(times[side]);
+            System.out.printf("configuration=%s bytes=%d restore median=%.3f ms p95=%.3f ms%n", side == 1,
+                inputs.get(side).getBytes(StandardCharsets.UTF_8).length,
+                (times[side][31] + times[side][32]) / 2e6, times[side][60] / 1e6);
+        }
+    }
+
+    private void compareNextChoices(BogrukEngineFixture fixture, SetupSession uninterrupted, SetupSession restored,
+                                    SetupSession... prior) throws Exception {
+        for (int step = 0; step < 2; step++) {
+            var view = actorView(uninterrupted);
+            var request = fixture.recordedDecision(view, "step-" + step, step);
+            assertEquals(step == 0 ? "heads" : "receive", request.getString("optionId", null));
+            String actor = view.getString("actor", null);
+            long now = System.currentTimeMillis();
+            for (var session : List.of(uninterrupted, restored)) {
+                assertEquals("ACCEPTED", session.apply(actor, request, now).getString("code", null));
+            }
+            for (var legacy : prior) {
+                assertEquals("ACCEPTED", legacy.apply(actor, request, now).getString("code", null));
+                assertSameCapture(uninterrupted.compactCapture(), legacy.compactCapture());
+                assertViews(uninterrupted, legacy);
+            }
+            assertSameCapture(uninterrupted.compactCapture(), restored.compactCapture());
+            var expected = JsonObject.readFrom(uninterrupted.compactCapture().record()).remove("at");
+            var actual = JsonObject.readFrom(restored.compactCapture().record()).remove("at");
+            eraseWallTime(expected);
+            eraseWallTime(actual);
+            assertEquals(expected, actual);
+            if (step == 0) {
+                var draw = JsonArray.readFrom(restored.compactCapture().nativeOutcomes()).get(0).asObject()
+                    .get("reportList").asObject().get("reports").asArray().get(0).asObject();
+                assertEquals("coinThrow", draw.getString("reportId", null));
+                assertTrue(draw.get("coinThrowHeads").asBoolean());
+            }
+            assertViews(uninterrupted, restored);
+            var dice = JsonObject.readFrom(commit(uninterrupted, 0)).get("dice");
+            assertEquals(dice, JsonObject.readFrom(commit(restored, 0)).get("dice"));
+            for (var legacy : prior) assertEquals(dice, JsonObject.readFrom(commit(legacy, 0)).get("dice"));
         }
     }
 

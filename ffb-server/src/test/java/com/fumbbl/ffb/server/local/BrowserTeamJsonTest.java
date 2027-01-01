@@ -32,7 +32,13 @@ public class BrowserTeamJsonTest {
 	void browserAndFrozenCatalogsIdentifyTheSameRevisedPrices() {
 		var revised = new CatalogFixture().revised;
 		var browser = new BrowserTeamJson<>(revised).catalog("revised");
-		var frozen = JsonObject.readFrom(revised.frozenCatalog());
+		var choices = revised.codec().decode(draft().set("catalogVersion", "revised"));
+		var evaluation = revised.validator().evaluate(choices);
+		assertTrue(evaluation.isValid());
+		var team = revised.freeze("team", 1, "home", choices, evaluation.total, evaluation.skillPoints, 1_000_000);
+		var frozen = JsonObject.readFrom(team.resolvedCatalogJson);
+		assertEquals(1_000_000, team.budget);
+		assertEquals(team.budget, frozen.getInt("budget", -1));
 		assertEquals("revised", browser.getString("catalogVersion", null));
 		for (String field : java.util.List.of("ruleset", "catalogVersion", "resources"))
 			assertEquals(browser.get(field), frozen.get(field));
