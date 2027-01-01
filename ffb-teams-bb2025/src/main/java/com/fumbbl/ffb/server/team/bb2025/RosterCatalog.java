@@ -3,7 +3,9 @@ package com.fumbbl.ffb.server.team.bb2025;
 import com.fumbbl.ffb.SkillCategory;
 import com.fumbbl.ffb.factory.SkillFactory;
 import com.fumbbl.ffb.model.skill.Skill;
+import com.fumbbl.ffb.server.team.TeamCatalogs;
 import com.fumbbl.ffb.server.team.TeamData;
+import com.fumbbl.ffb.server.team.TeamValidator;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -29,6 +31,8 @@ public final class RosterCatalog implements TeamData<TeamDraft> {
 	public static final int SKILL_POINTS = 8;
 	public static final int MAX_SECONDARY = 2;
 	public static final int MAX_ELITE = 4;
+	private static final TeamCatalogs.Key KEY = new TeamCatalogs.Key(RULESET, VERSION);
+	private final TeamDraftJson codec = new TeamDraftJson();
 	private final Map<String, Position> positions;
 	private final Map<String, SkillOption> skills;
 	private final Map<String, Resource> resources;
@@ -93,16 +97,30 @@ public final class RosterCatalog implements TeamData<TeamDraft> {
 	public Map<String, Position> getPositions() { return positions; }
 	public Map<String, SkillOption> getSkills() { return skills; }
 	public Map<String, Resource> getResources() { return resources; }
-	@Override public TeamDraft decodeDraft(JsonObject draft) { return new TeamDraftJson().decode(draft); }
-	@Override public JsonObject encodeDraft(TeamDraft draft) { return new TeamDraftJson().encode(draft); }
+	@Override public TeamCatalogs.Key key() { return KEY; }
+	@Override public Class<TeamDraft> draftType() { return TeamDraft.class; }
+	@Override public TeamDraftJson codec() { return codec; }
+	@Override public TeamValidator<TeamDraft> validator() { return new TeamValidation(this); }
+	@Override public TeamDraft retainOmittedChoices(TeamDraft draft, TeamDraft previous) {
+		return draft.draftVersion == TeamDraft.FORMAT_VERSION && draft.formations == null
+			? draft.withFormations(previous.effectiveFormations()) : draft;
+	}
+	@Override public TeamDraft withDefaults(TeamDraft draft) {
+		return draft.draftVersion == TeamDraft.FORMAT_VERSION ? draft.withEffectiveColors() : draft;
+	}
 	@Override public JsonObject catalogFacts() { return new FrozenCatalogJson().facts(this); }
 	@Override public String frozenCatalog() { return new FrozenCatalogJson().encode(this); }
 
-	public String getRosterId() { return rosterId; }
+	@Override public String getRosterId() { return rosterId; }
 	public String getName() { return name; }
 	public String getLeague() { return league; }
 	public String getSpecialRule() { return specialRule; }
-	public RosterCatalog forRoster(String id) { return rosterId.equals(id) ? this : new RosterCatalog(id); }
+	@Override public RosterCatalog forRoster(String id) {
+		if (rosterId.equals(id)) return this;
+		var roster = new RosterCatalog(id);
+		if (!key().equals(roster.key())) throw new IllegalArgumentException("Roster catalog mismatch");
+		return roster;
+	}
 	public static boolean supports(String id) { return "human".equals(id) || "orc".equals(id); }
 
 	public static final class Position {

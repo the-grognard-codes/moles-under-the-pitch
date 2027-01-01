@@ -28,7 +28,7 @@ public final class V2PreparationService {
 	private static final long INVITATION_LIFETIME_MS = 60L * 60L * 1000L;
 	public interface Connections { Connection open() throws SQLException; }
 	private final Connections connections;
-	private final SavedTeamService teams;
+	private final SavedTeamService<?> teams;
 	private final RosterCatalog catalog;
 	private final Clock clock;
 	private final ComputerOpponentService computers;
@@ -36,11 +36,11 @@ public final class V2PreparationService {
 	private final BoundedJsonStorageCodec storageCodec = new BoundedJsonStorageCodec(
 		BoundedJsonStorageCodec.PREPARED_ENCODED_LIMIT, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT);
 	private final SecureRandom random = new SecureRandom();
-	public V2PreparationService(Connections connections, SavedTeamService teams, RosterCatalog catalog, Clock clock) {
+	public V2PreparationService(Connections connections, SavedTeamService<?> teams, RosterCatalog catalog, Clock clock) {
 		this(connections, teams, catalog, clock, new ComputerOpponentService(null));
 	}
 
-	public V2PreparationService(Connections connections, SavedTeamService teams, RosterCatalog catalog, Clock clock,
+	public V2PreparationService(Connections connections, SavedTeamService<?> teams, RosterCatalog catalog, Clock clock,
 		ComputerOpponentService computers) {
 		this.connections = connections; this.teams = teams; this.catalog = catalog; this.clock = clock; this.computers = computers;
 	}
@@ -304,12 +304,12 @@ public final class V2PreparationService {
 	}
 
 	private FrozenTeam freeze(String accountId, String teamId, int version, String role) throws SQLException {
-		SavedTeamService.Loaded loaded = teams.load(accountId, teamId);
+		SavedTeamService.Loaded<?> loaded = teams.load(accountId, teamId);
 		if (!accountId.equals(loaded.document.owner)) throw new Failure("NOT_FOUND");
 		if (loaded.document.documentVersion != version) throw new Failure("STALE_TEAM_REVISION");
 		if (!"CURRENT".equals(loaded.versionStatus)) throw new Failure(loaded.versionStatus);
 		if (!loaded.validation.isValid() || loaded.validation.total == null) throw new Failure("VALIDATION_FAILED");
-		return new FrozenTeam(loaded.document.teamId, loaded.document.documentVersion, role, loaded.document.draft, loaded.validation.total, loaded.validation.skillPoints, catalog);
+		return new FrozenTeam(loaded.document.teamId, loaded.document.documentVersion, role, loaded.draftFor(catalog), loaded.validation.total, loaded.validation.skillPoints, catalog);
 	}
 
 	private MatchDocument document(Connection connection, String matchId, boolean lock) throws SQLException {

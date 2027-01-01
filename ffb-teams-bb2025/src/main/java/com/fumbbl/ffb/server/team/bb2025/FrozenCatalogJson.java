@@ -40,7 +40,7 @@ final class FrozenCatalogJson {
 
 	String encode(RosterCatalog roster) {
 		JsonObject resolved = new JsonObject().add("version", 1).add("type", "catalog").add("requestId", JsonValue.NULL)
-			.add("catalogVersion", RosterCatalog.VERSION).add("ruleset", RosterCatalog.RULESET);
+			.add("catalogVersion", roster.key().version()).add("ruleset", roster.key().ruleset());
 		appendFacts(resolved, roster)
 			.add("unsupported", "Other rosters, traits for purchase, star players, inducements and progression are unsupported. Unspent budget is lost.");
 		return resolved.add("validationPolicy", new JsonObject().add("formatVersion", 1).add("primarySkillPoints", 1)

@@ -6,8 +6,11 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const archive = join(root, 'ffb-server', 'target', 'ffb-server.zip');
-const sources = ['ObsoleteSavedTeamCleanupMain.java', 'ObsoleteSavedTeamCleanup.java', 'JdbcObsoleteSavedTeamStore.java']
-  .map(name => join(root, 'ffb-server', 'src', 'main', 'java', 'com', 'fumbbl', 'ffb', 'server', 'team', name));
+const sources = [
+  'ffb-server/src/main/java/com/fumbbl/ffb/server/startup/ObsoleteSavedTeamCleanupMain.java',
+  'ffb-teams/src/main/java/com/fumbbl/ffb/server/team/ObsoleteSavedTeamCleanup.java',
+  'ffb-server/src/main/java/com/fumbbl/ffb/server/team/JdbcObsoleteSavedTeamStore.java',
+].map(path => join(root, path));
 const [mode, environment, planFile, digest] = process.argv.slice(2);
 if (!['inventory', 'plan', 'apply'].includes(mode) || !/^[A-Za-z0-9_-]{1,80}$/.test(environment ?? '')
   || (mode === 'inventory' ? process.argv.length !== 4 : mode === 'plan' ? process.argv.length !== 5 : process.argv.length !== 6)
@@ -23,7 +26,7 @@ try {
   runtime = mkdtempSync(join(tmpdir(), 'mutp-obsolete-team-'));
   execFileSync('tar', ['-xf', archive, '-C', runtime], { stdio: 'pipe', windowsHide: true });
   const classpath = [join(runtime, 'FantasyFootballServer.jar'), join(runtime, 'lib', '*')].join(delimiter);
-  const args = ['-cp', classpath, 'com.fumbbl.ffb.server.team.ObsoleteSavedTeamCleanupMain', mode, environment];
+  const args = ['-cp', classpath, 'com.fumbbl.ffb.server.startup.ObsoleteSavedTeamCleanupMain', mode, environment];
   if (planFile) args.push(resolve(planFile));
   if (digest) args.push(digest);
   executingJava = true;

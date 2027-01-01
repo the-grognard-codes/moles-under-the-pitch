@@ -28,9 +28,13 @@ No conversion, deployment, deletion or support window is part of this change.
 | Result and V2 | [CompletedMatch](../../ffb-server/src/main/java/com/fumbbl/ffb/server/match/CompletedMatch.java) preserves the private seal. Authorized results check the seal against the summary, registered selection and supported engine before projecting the recorded engine ID. Public result format 4 and the V2 envelope stay unchanged. The private build and configuration digest stay off the wire. |
 
 [MatchProvenance](../../ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchProvenance.java)
-uses the [Maven build](../../ffb-server/pom.xml) SHA-256 aggregate of the
-production inputs in Common, Match Worker and Server and their four POMs,
-including the parent. This identifies the source build even in a Git-free
+records the SHA-256 fingerprint from the [Maven build](../../ffb-server/pom.xml).
+It covers the parent POM plus each packaged module's POM and `src/main`
+tree. The server JAR includes Common, Match Worker, shared Teams, BB2025
+Teams and Server.
+[EngineDependencyBoundaryTest](../../ffb-server/src/test/java/com/fumbbl/ffb/server/architecture/EngineDependencyBoundaryTest.java)
+checks the fingerprint inputs against the reactor and the server's shade
+configuration. The fingerprint identifies the source build even in a Git-free
 archive. It does not attest the final packaged binary. The configuration ID
 covers the catalog, preset and revision, pitch dimensions, player and setup
 limits, turns per half and ordered option IDs and values. A different writer

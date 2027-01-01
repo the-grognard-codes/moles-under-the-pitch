@@ -50,6 +50,10 @@
                                         <include name="ffb-common/src/main/**"/>
                                         <include name="ffb-match-worker/pom.xml"/>
                                         <include name="ffb-match-worker/src/main/**"/>
+                                        <include name="ffb-teams/pom.xml"/>
+                                        <include name="ffb-teams/src/main/**"/>
+                                        <include name="ffb-teams-bb2025/pom.xml"/>
+                                        <include name="ffb-teams-bb2025/src/main/**"/>
                                         <include name="ffb-server/pom.xml"/>
                                         <include name="ffb-server/src/main/**"/>
                                     </fileset>
@@ -113,6 +117,8 @@
                                 <includes>
                                     <include>com.fumbbl.ffb:ffb-common</include>
                                     <include>com.fumbbl.ffb:ffb-match-worker</include>
+                                    <include>com.fumbbl.ffb:ffb-teams</include>
+                                    <include>com.fumbbl.ffb:ffb-teams-bb2025</include>
                                 </includes>
                             </artifactSet>
                             <finalName>FantasyFootballServer</finalName>
@@ -153,6 +159,16 @@
         <dependency>
             <groupId>com.fumbbl.ffb</groupId>
             <artifactId>ffb-match-worker</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fumbbl.ffb</groupId>
+            <artifactId>ffb-teams</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fumbbl.ffb</groupId>
+            <artifactId>ffb-teams-bb2025</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

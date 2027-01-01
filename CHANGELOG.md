@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The team builder and saved teams now check the ruleset and catalog version on each draft. Owners can still view teams whose catalog is unavailable, without having their roster repriced under newer rules.
+
 - Suspended matches now save temporary stat changes by stable IDs. Recovery checks the saved rules, mode and settings before resuming. **You can no longer resume or concede matches saved with checkpoint 3.** Earlier development result seals are also incompatible. Accounts and saved teams keep their existing formats.
 
 - The server now checks BB2025 rules, team catalogs and match presenters before accepting games. A missing or conflicting registration stops startup and identifies the problem.

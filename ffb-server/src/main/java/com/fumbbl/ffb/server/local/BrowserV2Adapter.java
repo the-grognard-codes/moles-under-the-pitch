@@ -55,7 +55,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 	private final MatchRequests requests;
 	private final BrowserMatchCommands commands = new BrowserMatchCommands();
 	private final V2PreparationService preparation;
-	private final BrowserSavedTeamJson teams;
+	private final BrowserSavedTeamJson<?> teams;
 	private final ComputerOpponentService computers;
 	private final Clock clock;
 	private final MatchDriftReports drift = new MatchDriftReports(System::nanoTime);
@@ -76,17 +76,17 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 	private final Set<BrowserConnection> retired = Collections.newSetFromMap(new WeakHashMap<BrowserConnection, Boolean>());
 
 	public BrowserV2Adapter(V2PrincipalAuthenticator authenticator, V2MatchAccess access, SetupApplication setup,
-		MatchService matches, V2PreparationService preparation, BrowserSavedTeamJson teams) {
+		MatchService matches, V2PreparationService preparation, BrowserSavedTeamJson<?> teams) {
 		this(authenticator, access, setup, matches, preparation, teams, new ComputerOpponentService(null));
 	}
 
 	public BrowserV2Adapter(V2PrincipalAuthenticator authenticator, V2MatchAccess access, SetupApplication setup,
-		MatchService matches, V2PreparationService preparation, BrowserSavedTeamJson teams, ComputerOpponentService computers) {
+		MatchService matches, V2PreparationService preparation, BrowserSavedTeamJson<?> teams, ComputerOpponentService computers) {
 		this(authenticator, access, setup, matches, preparation, teams, computers, Clock.systemUTC());
 	}
 
 	BrowserV2Adapter(V2PrincipalAuthenticator authenticator, V2MatchAccess access, SetupApplication setup,
-		MatchService matches, V2PreparationService preparation, BrowserSavedTeamJson teams, ComputerOpponentService computers, Clock clock) {
+		MatchService matches, V2PreparationService preparation, BrowserSavedTeamJson<?> teams, ComputerOpponentService computers, Clock clock) {
 		this.authenticator = authenticator; this.access = access; this.setup = setup;
 		this.requests = new MatchRequests(access, setup, matches, preparation);
 		this.preparation = preparation; this.teams = teams;
@@ -570,7 +570,8 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				else if (type == BrowserV2RequestType.CATALOG) {
 					if (request.get("rosterId") == null) fields(request, "version", "type", "requestId");
 					else fields(request, "version", "type", "requestId", "rosterId");
-					response = teams.browserCatalog().catalog(requestId, request.get("rosterId") == null ? "human" : request.get("rosterId").asString());
+					response = request.get("rosterId") == null ? teams.browserCatalog().catalog(requestId)
+						: teams.browserCatalog().catalog(requestId, request.get("rosterId").asString());
 				}
 				else if (type == BrowserV2RequestType.VALIDATE_TEAM) { fields(request, "version", "type", "requestId", "draft");
 					if (request.get("draft").asObject().getInt("draftVersion", -1) != 2) throw new IllegalArgumentException("Unsupported draft version");

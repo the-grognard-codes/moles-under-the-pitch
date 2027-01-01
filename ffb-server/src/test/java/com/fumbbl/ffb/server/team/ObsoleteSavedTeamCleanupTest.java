@@ -2,6 +2,7 @@ package com.fumbbl.ffb.server.team;
 
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
+import com.fumbbl.ffb.server.team.bb2025.TeamDraftJson;
 
 import org.junit.jupiter.api.Test;
 
@@ -19,8 +20,8 @@ class ObsoleteSavedTeamCleanupTest {
 	private static final String ACCOUNT = "00000000-0000-0000-0000-000000000011";
 	private static final String URL = "jdbc:mariadb://example.invalid:3306/ffb_local";
 	private final RosterCatalog catalog = new RosterCatalog();
-	private final SavedTeamJson json = new SavedTeamJson(catalog);
-	private final ObsoleteSavedTeamCleanup cleanup = new ObsoleteSavedTeamCleanup();
+	private final SavedTeamJson<TeamDraft> json = new SavedTeamJson<>(catalog);
+	private final ObsoleteSavedTeamCleanup cleanup = new ObsoleteSavedTeamCleanup(new TeamDraftJson());
 
 	@Test void selectsOnlyInternallyConsistentNamelessScaffoldDocuments() throws Exception {
 		FakeStore store = fixture();
@@ -81,7 +82,7 @@ class ObsoleteSavedTeamCleanupTest {
 			? new TeamDraft(TeamDraft.FORMAT_VERSION, "Current", catalogVersion, "BB2025", "human", RosterCatalog.PRESET,
 				"player1", players, resources)
 			: new TeamDraft(catalogVersion, "BB2025", "human", RosterCatalog.PRESET, "player1", players, resources);
-		SavedTeamDocument document = new SavedTeamDocument(id(number), owner, 1, draft,
+		SavedTeamDocument<TeamDraft> document = new SavedTeamDocument<>(id(number), owner, 1, draft,
 			"{\"valid\":true,\"total\":550000,\"budget\":1150000,\"skillPoints\":0,\"messages\":[]}");
 		return new ObsoleteSavedTeamCleanup.Row(table, new SavedTeamRepository.Record(document.teamId, owner, 1,
 			catalogVersion, json.encode(document).toString()));

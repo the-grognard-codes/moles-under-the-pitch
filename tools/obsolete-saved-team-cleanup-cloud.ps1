@@ -23,8 +23,12 @@ if (!(Test-Path -LiteralPath $archive -PathType Leaf)) {
     throw "Build first: mvn -pl ffb-server -am '-DskipTests' package"
 }
 $archiveTime = (Get-Item -LiteralPath $archive).LastWriteTimeUtc
-foreach ($name in @('ObsoleteSavedTeamCleanupMain', 'ObsoleteSavedTeamCleanup', 'JdbcObsoleteSavedTeamStore')) {
-    $source = Join-Path $repository "ffb-server/src/main/java/com/fumbbl/ffb/server/team/$name.java"
+foreach ($name in @(
+    'ffb-server/src/main/java/com/fumbbl/ffb/server/startup/ObsoleteSavedTeamCleanupMain.java',
+    'ffb-teams/src/main/java/com/fumbbl/ffb/server/team/ObsoleteSavedTeamCleanup.java',
+    'ffb-server/src/main/java/com/fumbbl/ffb/server/team/JdbcObsoleteSavedTeamStore.java'
+)) {
+    $source = Join-Path $repository $name
     if ((Get-Item -LiteralPath $source).LastWriteTimeUtc -gt $archiveTime) {
         throw "Cleanup package is stale. Rebuild: mvn -pl ffb-server -am '-DskipTests' package"
     }

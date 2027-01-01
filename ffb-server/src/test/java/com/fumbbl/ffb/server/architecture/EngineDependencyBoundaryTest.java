@@ -2,6 +2,9 @@ package com.fumbbl.ffb.server.architecture;
 
 import com.fumbbl.ffb.server.startup.Bb2025RegistrationCoverage;
 
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.xpath.XPathFactory;
+import javax.xml.xpath.XPathNodes;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +26,40 @@ class EngineDependencyBoundaryTest {
     private static final String INVENTORY = "engine-dependency-exceptions.tsv";
     private static final String SOURCE_HEADER = "# ";
     private final EngineDependencyInventory scanner = new EngineDependencyInventory();
+
+    @Test
+    void writerBuildCoversEveryReactorModulePackagedInTheServerJar() throws Exception {
+        Path root = scanner.repositoryRoot();
+        var factory = DocumentBuilderFactory.newInstance();
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        var parser = factory.newDocumentBuilder();
+        var reactor = parser.parse(root.resolve("pom.xml").toFile());
+        var server = parser.parse(root.resolve("ffb-server/pom.xml").toFile());
+        var xpath = XPathFactory.newInstance().newXPath();
+        var shaded = xpath.evaluateExpression(
+            "//plugin[artifactId='maven-shade-plugin']//artifactSet/includes/include", server, XPathNodes.class);
+        assertTrue(shaded.size() > 0, "Expected explicit server JAR includes");
+        var artifacts = new TreeSet<String>();
+        for (var include : shaded) artifacts.add(include.getTextContent().strip());
+
+        var expected = new TreeSet<>(Set.of("pom.xml"));
+        String group = xpath.evaluate("/project/groupId", reactor);
+        for (var module : xpath.evaluateExpression("/project/modules/module", reactor, XPathNodes.class)) {
+            String directory = module.getTextContent().strip();
+            var pom = parser.parse(root.resolve(directory).resolve("pom.xml").toFile());
+            String artifact = xpath.evaluate("/project/artifactId", pom);
+            if (directory.equals("ffb-server") || artifacts.contains(group + ":" + artifact)) {
+                expected.add(directory + "/pom.xml");
+                expected.add(directory + "/src/main/**");
+            }
+        }
+        var inputs = new TreeSet<String>();
+        for (var name : xpath.evaluateExpression(
+            "//execution[id='match-writer-build']//checksum/fileset/include/@name", server, XPathNodes.class)) {
+            inputs.add(name.getNodeValue());
+        }
+        assertEquals(expected, inputs, "Match writer fingerprint inputs");
+    }
 
     @Test
     void engineDependenciesAndSelectorsMatchTheReviewedInventory() throws IOException {
@@ -106,6 +143,31 @@ class EngineDependencyBoundaryTest {
         assertEquals(2, uses.get(inspect + "com.fumbbl.ffb.FactoryManager#bindings()").count());
         assertTrue(lookups.contains(inspect + "com.fumbbl.ffb.engine.NativeBindings#family(java.lang.Class<?>)"));
         assertEquals(1, uses.keySet().stream().filter(key -> key.contains("\tstartup access\t")).count());
+    }
+
+    @Test
+    void sharedTeamsCannotUseEditionValidationOrTheMatchApplication(@TempDir Path root) throws IOException {
+        Path service = write(root.resolve("TeamService.java"), """
+            package com.fumbbl.ffb.server.team;
+            import com.fumbbl.ffb.server.team.bb2025.Validator;
+            import com.fumbbl.ffb.server.match.Application;
+            public class TeamService { Validator validator; Application application; }
+            """);
+        Path validator = write(root.resolve("Validator.java"), """
+            package com.fumbbl.ffb.server.team.bb2025;
+            public class Validator {}
+            """);
+        Path application = write(root.resolve("Application.java"), """
+            package com.fumbbl.ffb.server.match;
+            public class Application {}
+            """);
+        var uses = scanner.scan(root, List.of(service, validator, application), scanner.rules(scanner.repositoryRoot()));
+        assertEquals(Map.of(
+            "TeamService.java\t<imports>\timport\tcom.fumbbl.ffb.server.team.bb2025.Validator", 1,
+            "TeamService.java\tTeamService/validator\ttype\tcom.fumbbl.ffb.server.team.bb2025.Validator", 1,
+            "TeamService.java\t<imports>\timport\tcom.fumbbl.ffb.server.match.Application", 1,
+            "TeamService.java\tTeamService/application\ttype\tcom.fumbbl.ffb.server.match.Application", 1
+        ), counts(uses));
     }
 
     @Test

@@ -87,7 +87,7 @@ class JdbcV2PrincipalDirectoryTest {
 		assertTrue(principal.hasScope(ApplicationScope.SPECTATOR));
 		var rows = new SavedTeamCompatibilityTest.Rows();
 		for (int index = 2; index <= 4; index++) rows.insert(SavedTeamCompatibilityTest.row(index));
-		var teams = new SavedTeamService(rows, new RosterCatalog());
+		var teams = new SavedTeamService<>(rows, new RosterCatalog());
 		assertEquals(List.of("MIGRATION_REQUIRED", "CURRENT", "CURRENT"),
 			teams.summaries(principal.accountId()).stream().map(summary -> summary.eligibility).toList());
 		verify(query, never()).executeUpdate();

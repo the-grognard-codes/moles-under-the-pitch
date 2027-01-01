@@ -24,6 +24,7 @@
                 <exclude>${artifact}</exclude>
                 <exclude>com.fumbbl.ffb:ffb-common*</exclude>
                 <exclude>com.fumbbl.ffb:ffb-match-worker*</exclude>
+                <exclude>com.fumbbl.ffb:ffb-teams*</exclude>
             </excludes>
         </dependencySet>
     </dependencySets>

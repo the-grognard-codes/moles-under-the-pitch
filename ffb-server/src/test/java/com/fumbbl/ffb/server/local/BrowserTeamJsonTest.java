@@ -1,20 +1,21 @@
 package com.fumbbl.ffb.server.local;
 
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
+import com.fumbbl.ffb.server.team.bb2025.CatalogFixture;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 import com.fumbbl.ffb.server.team.bb2025.TeamValidation;
-
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collections;
+
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -23,9 +24,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class BrowserTeamJsonTest {
 	private static RosterCatalog catalog;
-	private static BrowserTeamJson json;
+	private static BrowserTeamJson<TeamDraft> json;
 	@BeforeAll
-	public static void initialize() { catalog = new RosterCatalog(); json = new BrowserTeamJson(catalog); }
+	public static void initialize() { catalog = new RosterCatalog(); json = new BrowserTeamJson<>(catalog); }
+
+	@Test
+	void browserAndFrozenCatalogsIdentifyTheSameRevisedPrices() {
+		var revised = new CatalogFixture().revised;
+		var browser = new BrowserTeamJson<>(revised).catalog("revised");
+		var frozen = JsonObject.readFrom(revised.frozenCatalog());
+		assertEquals("revised", browser.getString("catalogVersion", null));
+		for (String field : java.util.List.of("ruleset", "catalogVersion", "resources"))
+			assertEquals(browser.get(field), frozen.get(field));
+	}
 
 	private JsonObject draft() {
 		JsonArray players = new JsonArray();

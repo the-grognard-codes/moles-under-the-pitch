@@ -6,23 +6,24 @@ import com.eclipsesource.json.JsonValue;
 import com.fumbbl.ffb.server.team.SavedTeamJson;
 import com.fumbbl.ffb.server.team.SavedTeamRepository;
 import com.fumbbl.ffb.server.team.SavedTeamService;
+import com.fumbbl.ffb.server.team.TeamData;
 
 import java.sql.SQLException;
 
 /** Local authenticated adapter. Errors never echo private input or JDBC exception details. */
-public final class BrowserSavedTeamJson {
-	private final SavedTeamService service;
+public final class BrowserSavedTeamJson<D extends TeamData.Draft> {
+	private final SavedTeamService<D> service;
 	private final boolean accounts;
-	private final SavedTeamJson json;
-	private final BrowserTeamJson catalog;
-	public BrowserSavedTeamJson(SavedTeamService service) { this(service, false); }
-	public BrowserSavedTeamJson(SavedTeamService service, boolean accounts) {
+	private final SavedTeamJson<D> json;
+	private final BrowserTeamJson<D> catalog;
+	public BrowserSavedTeamJson(SavedTeamService<D> service) { this(service, false); }
+	public BrowserSavedTeamJson(SavedTeamService<D> service, boolean accounts) {
 		this.service = service;
 		this.accounts = accounts;
 		json = service.codec();
-		catalog = new BrowserTeamJson(service.catalog());
+		catalog = new BrowserTeamJson<>(service.evaluation());
 	}
-	BrowserTeamJson browserCatalog() { return catalog; }
+	BrowserTeamJson<D> browserCatalog() { return catalog; }
 	public JsonObject handle(String owner, String text) {
 		String attemptedOperation = "";
 		JsonObject response = new JsonObject().add("version", 1).add("type", "savedTeam").add("requestId", JsonValue.NULL)
@@ -39,7 +40,7 @@ public final class BrowserSavedTeamJson {
 				: !"home".equals(owner) && !"away".equals(owner)) throw new SavedTeamService.Failure("AUTHENTICATION_REQUIRED");
 			String operation = request.get("operation").asString();
 			attemptedOperation = operation;
-			SavedTeamService.Loaded loaded;
+			SavedTeamService.Loaded<D> loaded;
 			switch (operation) {
 				case "list":
 					json.fields(request, "version", "type", "requestId", "operation");

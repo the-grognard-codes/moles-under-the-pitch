@@ -58,7 +58,7 @@ The [Orc roster](https://bloodbowlbase.ru/bb2025/teams/Orc/) and its
 [readiness record](../.notes/overhaul-analysis/m6-orc-content-readiness.md)
 pin its costs, stats, skill access, starting traits and accepted sprite mapping.
 All listed base skills are mandatory catalog facts, never client
-claims. The [BB2025 definitions](../ffb-server/src/main/java/com/fumbbl/ffb/server/team/bb2025/SkillDefinitions.java)
+claims. The [BB2025 definitions](../ffb-teams-bb2025/src/main/java/com/fumbbl/ffb/server/team/bb2025/SkillDefinitions.java)
 cover all 72 learnable core skills and 36 core traits. The 36 traits are
 cataloged as base-only and cannot be purchased. Human positions can legally
 purchase 59 of the 72 skills under their current categories and prerequisites:

@@ -5,6 +5,8 @@ on:
     paths:
       - 'ffb-common/**'
       - 'ffb-server/**'
+      - 'ffb-teams/**'
+      - 'ffb-teams-bb2025/**'
       - 'tools/validation/fuzz*.mjs'
       - 'tools/test/fuzz*.mjs'
       - 'computer-player/training/**'

@@ -29,9 +29,14 @@ ffb-server/.../server/local/
   BrowserMatchCommands                        V2 request decoding and reply envelopes
 ffb-server/.../server/startup/
   EngineStartup, Bb2025Inventory              validate and seal versioned registrations
+ffb-teams/.../server/team/
+  TeamCatalogs, TeamEvaluation               resolve the draft's ruleset and version before pricing
+  SavedTeamService, SavedTeamJson            owner access, revision checks and saved formats 1–4
+ffb-teams-bb2025/.../server/team/bb2025/
+  RosterCatalog, TeamValidation              roster facts, costs and legality behind Teams interfaces
+  TeamDraftJson, FrozenCatalogJson           draft choices and frozen catalog facts
 ffb-server/.../server/team/
-  TeamCatalogs                               select the registered draft catalog
-  SavedTeamJson, TeamData                    saved formats 1–4 and catalog-owned draft and frozen facts
+  JdbcSavedTeamRepository                    local and account storage
 ffb-server/.../server/match/
   MatchRequests, V2MatchAccess                application dispatch, local authorization and membership
   MatchJson, PreparationData                 private preparation envelope and shared document fields

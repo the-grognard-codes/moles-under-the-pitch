@@ -100,7 +100,7 @@ prepare_bundle() {
 
 run_cleanup() {
   (cd -- "$cleanup_bundle" && "$cleanup_java" -cp 'FantasyFootballServer.jar:lib/*' \
-    com.fumbbl.ffb.server.team.ObsoleteSavedTeamCleanupMain "$@")
+    com.fumbbl.ffb.server.startup.ObsoleteSavedTeamCleanupMain "$@")
 }
 
 backup_saved_teams() {

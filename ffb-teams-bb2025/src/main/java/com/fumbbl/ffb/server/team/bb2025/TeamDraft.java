@@ -1,7 +1,8 @@
 package com.fumbbl.ffb.server.team.bb2025;
 
-import com.fumbbl.ffb.server.team.TeamColorPalette;
+import com.fumbbl.ffb.server.team.TeamCatalogs;
 import com.fumbbl.ffb.server.team.TeamColors;
+import com.fumbbl.ffb.server.team.TeamData;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
@@ -12,8 +13,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Value input only: no costs, stats, base skills or engine objects are accepted. */
-public final class TeamDraft {
-	public static final int FORMAT_VERSION = 2;
+public final class TeamDraft implements TeamData.Draft {
+	public static final int FORMAT_VERSION = NAMED_VERSION;
 	public final int draftVersion;
 	public final TeamColors colors;
 	public final TeamFormations.FormationSet formations;
@@ -56,10 +57,23 @@ public final class TeamDraft {
         return new TeamDraft(draftVersion, teamName, catalogVersion, ruleset, rosterId, presetId, captainId, players, resources, colors, value);
     }
 
-    public TeamColors effectiveColors() { return colors == null ? new TeamColorPalette().defaults(rosterId) : colors; }
+    private TeamColors defaultColors() {
+        return switch (rosterId) {
+            case "human" -> new TeamColors("navy", "ivory");
+            case "orc" -> new TeamColors("black", "orange");
+            default -> throw new IllegalArgumentException("Unsupported team-color roster");
+        };
+    }
+    public TeamColors effectiveColors() { return colors == null ? defaultColors() : colors; }
     public TeamDraft withEffectiveColors() {
         return new TeamDraft(draftVersion, teamName, catalogVersion, ruleset, rosterId, presetId, captainId, players, resources, effectiveColors(), effectiveFormations());
     }
+
+	@Override public TeamCatalogs.Key catalogKey() { return new TeamCatalogs.Key(ruleset, catalogVersion); }
+	@Override public int draftVersion() { return draftVersion; }
+	@Override public String teamName() { return teamName; }
+	@Override public String rosterId() { return rosterId; }
+	@Override public boolean hasColors() { return colors != null; }
 
 	public static final class Player {
 		public final String id, positionId, playerName;

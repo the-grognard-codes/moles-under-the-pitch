@@ -2,7 +2,6 @@ package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.team.SavedTeamService;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
-import com.fumbbl.ffb.server.team.bb2025.TeamValidation;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
@@ -14,13 +13,12 @@ import java.util.UUID;
 /** Durable preparation only. No engine session, setup step or game is initialized here. */
 public final class MatchService {
 	private final MatchRepository matches;
-	private final SavedTeamService teams;
+	private final SavedTeamService<?> teams;
 	private final RosterCatalog catalog;
-	private final TeamValidation validation;
 	private final MatchJson json = new MatchJson();
 
-	public MatchService(MatchRepository matches, SavedTeamService teams, RosterCatalog catalog) {
-		this.matches = matches; this.teams = teams; this.catalog = catalog; validation = new TeamValidation(catalog);
+	public MatchService(MatchRepository matches, SavedTeamService<?> teams, RosterCatalog catalog) {
+		this.matches = matches; this.teams = teams; this.catalog = catalog;
 	}
 
 	/** Visibility/membership was checked by the adapter before this batch. */
@@ -126,13 +124,13 @@ public final class MatchService {
 
 	private FrozenTeam freeze(String owner, String teamId, int expectedVersion) throws SQLException {
 		// One immutable read is the linearization point for source selection. Later edits cannot substitute bytes.
-		SavedTeamService.Loaded loaded = teams.load(owner, teamId);
+		SavedTeamService.Loaded<?> loaded = teams.load(owner, teamId);
 		if (!owner.equals(loaded.document.owner)) throw new Failure("NOT_FOUND");
 		if (loaded.document.documentVersion != expectedVersion) throw new Failure("STALE_TEAM_REVISION");
 		if (!"CURRENT".equals(loaded.versionStatus)) throw new Failure(loaded.versionStatus);
-		TeamValidation.Evaluation result = validation.evaluate(loaded.document.draft);
+		var result = loaded.validation;
 		if (!result.isValid() || result.total == null) throw new Failure("VALIDATION_FAILED");
-		return new FrozenTeam(loaded.document.teamId, loaded.document.documentVersion, owner, loaded.document.draft,
+		return new FrozenTeam(loaded.document.teamId, loaded.document.documentVersion, owner, loaded.draftFor(catalog),
 			result.total, result.skillPoints, catalog);
 	}
 

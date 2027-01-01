@@ -59,7 +59,7 @@ function jdk(name) {
 async function teamClasspath(cwd, classes) {
   const dependencies = (await readFile(join(cwd, 'ffb-server/target/comparison-dependencies.txt'), 'utf8')).trim();
   assert.ok(dependencies, 'Missing dependencies for the compiled server');
-  const moduleClasses = ['ffb-server', 'ffb-common', 'ffb-match-worker']
+  const moduleClasses = ['ffb-server', 'ffb-common', 'ffb-match-worker', 'ffb-teams', 'ffb-teams-bb2025']
     .map(module => join(cwd, module, 'target/classes'));
   return [classes, ...moduleClasses, dependencies].join(delimiter);
 }

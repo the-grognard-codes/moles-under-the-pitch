@@ -24,9 +24,9 @@ $status = git -C $root status --porcelain
 if ($LASTEXITCODE) { throw 'Cannot determine the comparison working tree state' }
 $build = "$root/.tools/comparison/$($commit.Substring(0,9))"
 New-Item -ItemType Directory -Path $build | Out-Null
-$worker = @(git -C $root ls-tree --name-only $commit -- ffb-match-worker)
-if ($LASTEXITCODE) { throw 'Cannot identify worker module' }
-git -C $root archive "--output=$build/source.tar" $commit -- pom.xml .mvn ffb-common @worker ffb-server ffb-tools/pom.xml ffb-statetest/pom.xml tools/validation/measurement-suites.txt
+$modules = @(git -C $root ls-tree --name-only $commit -- ffb-match-worker ffb-teams ffb-teams-bb2025)
+if ($LASTEXITCODE) { throw 'Cannot identify reactor modules' }
+git -C $root archive "--output=$build/source.tar" $commit -- pom.xml .mvn ffb-common @modules ffb-server ffb-tools/pom.xml ffb-statetest/pom.xml tools/validation/measurement-suites.txt
 if ($LASTEXITCODE) { throw 'Could not export engine sources' }
 tar -xf "$build/source.tar" -C $build
 if ($LASTEXITCODE) { throw 'Could not extract engine sources' }
@@ -60,7 +60,7 @@ try {
         if ($jars -notcontains "$artifact-$version.jar") { throw "Expected $artifact $version on the test classpath" }
     }
     $classpath = "$build/ffb-server/target/test-classes","$build/ffb-server/target/classes","$build/ffb-common/target/classes",$dependencies
-    if ($worker) { $classpath += "$build/ffb-match-worker/target/classes" }
+    foreach ($module in $modules) { $classpath += "$build/$module/target/classes" }
     Set-Content classpath.txt ($classpath -join [IO.Path]::PathSeparator)
     Set-Content revision.txt $commit
     [ordered]@{ head = $head; dirty = [bool]$status; overlaySha256 = $overlay; byteBuddy = $version } |

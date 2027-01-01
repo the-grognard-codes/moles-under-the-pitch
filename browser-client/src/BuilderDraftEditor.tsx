@@ -16,21 +16,7 @@ function nextAvailable(values: number[], maximum: number) {
   return Array.from({ length: maximum }, (_, index) => index + 1).find(value => !values.includes(value));
 }
 
-function BuilderDraftEditorContent({ catalog, draft, update, editable, completion, validationContent, tools, selectRoster }: {
-  catalog: Catalog;
-  draft: TeamDraft;
-  update: (draft: TeamDraft) => void;
-  editable: boolean;
-  completion: ReactNode;
-  validationContent: ReactNode;
-  tools: ReactNode;
-  selectRoster: (rosterId: string) => void;
-}) {
-  const [detailsVisible, setDetailsVisible] = useState(false);
-  const order = catalog.rosterId === 'orc' ? orcPositionOrder : positionOrder;
-  const positions = [...catalog.positions].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-  const skillNames = new Map(catalog.skills.map(skill => [skill.id, skill.name]));
-  const counts = new Map(catalog.positions.map(position => [position.id, draft.players.filter(player => player.positionId === position.id).length]));
+function draftSpending(catalog: Catalog, draft: TeamDraft) {
   const playerTotal = draft.players.reduce((sum, player) => sum + (catalog.positions.find(position => position.id === player.positionId)?.cost ?? 0), 0);
   const purchasedSkillPoints = draft.players.reduce((sum, player) => {
     const position = catalog.positions.find(item => item.id === player.positionId);
@@ -44,6 +30,27 @@ function BuilderDraftEditorContent({ catalog, draft, update, editable, completio
   const rerolls = resourceCost('rerolls');
   const fans = resourceCost('dedicatedFans');
   const total = playerTotal + sideline + rerolls + fans;
+  return { playerTotal, sideline, rerolls, fans, purchasedSkillPoints, total };
+}
+
+function BuilderDraftEditorContent({ catalog, draft, historical, update, editable, completion, validationContent, tools, selectRoster }: {
+  catalog: Catalog;
+  draft: TeamDraft;
+  historical: { total: number | null } | null;
+  update: (draft: TeamDraft) => void;
+  editable: boolean;
+  completion: ReactNode;
+  validationContent: ReactNode;
+  tools: ReactNode;
+  selectRoster: (rosterId: string) => void;
+}) {
+  const [detailsVisible, setDetailsVisible] = useState(false);
+  const order = catalog.rosterId === 'orc' ? orcPositionOrder : positionOrder;
+  const positions = [...catalog.positions].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  const skillNames = new Map(catalog.skills.map(skill => [skill.id, skill.name]));
+  const counts = new Map(catalog.positions.map(position => [position.id, draft.players.filter(player => player.positionId === position.id).length]));
+  const spending = historical ? null : draftSpending(catalog, draft);
+  const total = spending ? spending.total : historical?.total ?? null;
   const orderedPlayers = [...draft.players].sort((a, b) => a.slot - b.slot);
 
   function changePlayer(id: string, change: Partial<DraftPlayer>) {
@@ -74,15 +81,15 @@ function BuilderDraftEditorContent({ catalog, draft, update, editable, completio
     <section className="builder-controls" aria-label="Team Options">
       <label>Team Name <input id="builder-team-name" aria-label="Team name" maxLength={50} placeholder="The Moles" autoComplete="off" disabled={!editable} value={draft.teamName} onChange={event => update({ ...draft, teamName: event.target.value.normalize('NFC') })} /></label>
       <label>Team <select id="builder-team-roster" aria-label="Team" value={catalog.rosterId} disabled={!editable} onChange={event => selectRoster(event.target.value)}><option value="human">Human</option><option value="orc">Orc</option></select></label>
-      <p className="builder-budget">Match-ready<br/><strong>{money(catalog.budget)} budget</strong></p>
+      {spending && <p className="builder-budget">Match-ready<br/><strong>{money(catalog.budget)} budget</strong></p>}
     </section>
 
     <section className="workbench-status" aria-label="Budget and saving">
       <div className="workbench-totals" aria-label="Roster value">
-        <span>Players {draft.players.length}/{catalog.maxPlayers}</span>
-        <span>Purchased skill points {purchasedSkillPoints} / {catalog.skillPoints}</span>
-        <span>Total team value: {money(total)}</span>
-        <strong className={total > catalog.budget ? 'treasury over-budget' : 'treasury'}>Remaining treasury: {money(catalog.budget - total)}</strong>
+        <span>Players {draft.players.length}{spending && <>/{catalog.maxPlayers}</>}</span>
+        {spending && <span>Purchased skill points {spending.purchasedSkillPoints} / {catalog.skillPoints}</span>}
+        <span>{total === null ? 'Total unavailable' : `Total team value: ${money(total)}`}</span>
+        {spending && <strong className={spending.total > catalog.budget ? 'treasury over-budget' : 'treasury'}>Remaining treasury: {money(catalog.budget - spending.total)}</strong>}
       </div>
       {completion}
     </section>
@@ -99,9 +106,9 @@ function BuilderDraftEditorContent({ catalog, draft, update, editable, completio
 
     {detailsVisible && <section className="panel team-details" aria-label="Team details">
       <h2>{catalog.name} Team Details</h2>
-      <p><strong>Team Re-rolls:</strong> {money(catalog.resources.find(resource => resource.id === 'rerolls')?.cost ?? 0)} · <strong>Special Rule:</strong> {catalog.specialRule}</p>
-      <table><thead><tr><th>Position</th><th>Max</th><th>Cost</th><th>MA</th><th>ST</th><th>AG</th><th>PA</th><th>AV</th><th className="starting-skills">Starting Skills &amp; Traits</th><th className="skill-access-heading">Skill Access</th></tr></thead>
-        <tbody>{positions.map(position => <tr key={position.id}><th><span className="position-title">{position.name}</span><span className="position-tags">({position.role}, {position.race})</span></th><td>{position.maximum}</td><td className="cost">{money(position.cost)}</td><td>{position.ma}</td><td>{position.st}</td><td>{position.ag}+</td><td>{position.pa}+</td><td>{position.av}+</td><td className="skills-list">{position.baseSkills.map(skill => skillNames.get(skill.id) ?? skill.id).join(', ') || '—'}</td><td className="skill-access"><mark className="primary-access">{position.primary}</mark><mark className="secondary-access">{position.secondary}</mark></td></tr>)}</tbody>
+      <p>{spending && <><strong>Team Re-rolls:</strong> {money(catalog.resources.find(resource => resource.id === 'rerolls')?.cost ?? 0)} · </>}<strong>Special Rule:</strong> {catalog.specialRule}</p>
+      <table><thead><tr><th>Position</th><th>Max</th>{spending && <th>Cost</th>}<th>MA</th><th>ST</th><th>AG</th><th>PA</th><th>AV</th><th className="starting-skills">Starting Skills &amp; Traits</th><th className="skill-access-heading">Skill Access</th></tr></thead>
+        <tbody>{positions.map(position => <tr key={position.id}><th><span className="position-title">{position.name}</span><span className="position-tags">({position.role}, {position.race})</span></th><td>{position.maximum}</td>{spending && <td className="cost">{money(position.cost)}</td>}<td>{position.ma}</td><td>{position.st}</td><td>{position.ag}+</td><td>{position.pa}+</td><td>{position.av}+</td><td className="skills-list">{position.baseSkills.map(skill => skillNames.get(skill.id) ?? skill.id).join(', ') || '—'}</td><td className="skill-access"><mark className="primary-access">{position.primary}</mark><mark className="secondary-access">{position.secondary}</mark></td></tr>)}</tbody>
       </table>
     </section>}
 
@@ -112,17 +119,17 @@ function BuilderDraftEditorContent({ catalog, draft, update, editable, completio
 
         return <article className="position" key={position.id}>
           <BuilderPortrait rosterId={catalog.rosterId} positionId={position.id}/>
-          <div><h3>{position.name}</h3><p>{count} / {position.maximum} · {money(position.cost)}</p></div>
+          <div><h3>{position.name}</h3><p>{count}{spending && <> / {position.maximum} · {money(position.cost)}</>}</p></div>
           <button type="button" className="button secondary" aria-label={`Add ${position.name}`} disabled={!editable || count >= position.maximum || draft.players.length >= catalog.maxPlayers} onClick={() => addPlayer(position)}>Add</button>
         </article>;
       })}</div></section>
       <section id="builder-resources" tabIndex={-1} className="resources" aria-label="Sideline and resources"><h2>Sideline And Resources</h2><div id="resource-list">{catalog.resources.map(resource => {
         const value = draft.resources[resource.id];
-        return <article className="resource" key={resource.id}><div><h3>{resource.name}</h3><p>{money(resource.cost)} each · max {resource.maximum}</p></div><div className="resource-controls"><button type="button" aria-label={`Subtract ${resource.name}`} disabled={!editable || value === 0} onClick={() => update({ ...draft, resources: { ...draft.resources, [resource.id]: value - 1 } })}><span className="resource-sign" aria-hidden="true" /></button><output id={`builder-resource-${resource.id}`} tabIndex={-1} aria-label={resource.name}>{value}</output><button type="button" aria-label={`Add ${resource.name}`} disabled={!editable || value >= resource.maximum} onClick={() => update({ ...draft, resources: { ...draft.resources, [resource.id]: value + 1 } })}><span className="resource-sign resource-sign-plus" aria-hidden="true" /></button></div></article>;
+        return <article className="resource" key={resource.id}><div><h3>{resource.name}</h3>{spending && <p>{money(resource.cost)} each · max {resource.maximum}</p>}</div><div className="resource-controls"><button type="button" aria-label={`Subtract ${resource.name}`} disabled={!editable || value === 0} onClick={() => update({ ...draft, resources: { ...draft.resources, [resource.id]: value - 1 } })}><span className="resource-sign" aria-hidden="true" /></button><output id={`builder-resource-${resource.id}`} tabIndex={-1} aria-label={resource.name}>{value}</output><button type="button" aria-label={`Add ${resource.name}`} disabled={!editable || value >= resource.maximum} onClick={() => update({ ...draft, resources: { ...draft.resources, [resource.id]: value + 1 } })}><span className="resource-sign resource-sign-plus" aria-hidden="true" /></button></div></article>;
       })}</div></section>
-      <details className="value-breakdown"><summary>Spending breakdown</summary><dl>
-        <dt>Players</dt><dd>{money(playerTotal)}</dd><dt>Sideline staff</dt><dd>{money(sideline)}</dd><dt>Team re-rolls</dt><dd>{money(rerolls)}</dd><dt>Dedicated fans</dt><dd>{money(fans)}</dd>
-      </dl></details>
+      {spending && <details className="value-breakdown"><summary>Spending breakdown</summary><dl>
+        <dt>Players</dt><dd>{money(spending.playerTotal)}</dd><dt>Sideline staff</dt><dd>{money(spending.sideline)}</dd><dt>Team re-rolls</dt><dd>{money(spending.rerolls)}</dd><dt>Dedicated fans</dt><dd>{money(spending.fans)}</dd>
+      </dl></details>}
       </aside>
 
     <section id="builder-roster" tabIndex={-1} className="panel roster-panel"><div className="section-heading"><div><h2>Editable Roster</h2><p>Unique numbers 1–99. Open player options for captain and purchased skills.</p></div></div>

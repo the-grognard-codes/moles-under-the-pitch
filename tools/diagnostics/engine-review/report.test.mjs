@@ -119,7 +119,7 @@ test('the review map separates native commands, mixed packages and external adap
     'server.match.worker.WorkerDeadline': 'match application',
     'server.match.FirebaseV2PrincipalAuthenticator': 'transport',
     'server.team.bb2025.TeamValidation': 'teams',
-    'server.team.ObsoleteSavedTeamCleanupMain': 'teams',
+    'server.team.ObsoleteSavedTeamCleanup': 'teams',
     'server.team.JdbcObsoleteSavedTeamStore': 'persistence',
     'server.team.JdbcSavedTeamRepository': 'persistence',
     'server.skilluse.JdbcSkillUsePreferenceRepository': 'persistence',
@@ -142,7 +142,10 @@ test('the review map separates native commands, mixed packages and external adap
   };
   for (const type of Object.keys(expected)) {
     const pkg = type.slice(0, type.lastIndexOf('.'));
-    const module = pkg === 'server.match.worker' ? 'ffb-match-worker' : pkg.startsWith('server.') ? 'ffb-server' : 'ffb-common';
+    const module = pkg === 'server.match.worker' ? 'ffb-match-worker' :
+      pkg === 'server.team.bb2025' ? 'ffb-teams-bb2025' :
+      type === 'server.team.ObsoleteSavedTeamCleanup' ? 'ffb-teams' :
+      pkg.startsWith('server.') ? 'ffb-server' : 'ffb-common';
     write(`${module}/src/main/java/com/fumbbl/ffb/${type.replaceAll('.', '/')}.java`,
       `package com.fumbbl.ffb.${pkg};\n`);
   }

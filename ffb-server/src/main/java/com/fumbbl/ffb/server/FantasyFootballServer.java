@@ -19,6 +19,7 @@ import com.fumbbl.ffb.server.net.ServerCommunication;
 import com.fumbbl.ffb.server.startup.EngineStartup;
 import com.fumbbl.ffb.server.team.TeamCatalogs;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
+import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 import com.fumbbl.ffb.server.util.rng.Fortuna;
 
 import org.eclipse.jetty.ee8.servlet.ServletContextHandler;
@@ -38,7 +39,7 @@ public class FantasyFootballServer implements IFactorySource {
 	private final FactoryManager factoryManager;
 	private final MatchRulesResolver resolver;
 	private final MatchPresentation presentation;
-	private final TeamCatalogs<RosterCatalog> catalogs;
+	private final TeamCatalogs<TeamDraft, RosterCatalog> catalogs;
 	private final Map<Factory, INamedObjectFactory<?>> factories;
 	private DebugLog debugLog;
 	private Fortuna fortuna;
@@ -65,7 +66,7 @@ public class FantasyFootballServer implements IFactorySource {
 
 	public MatchRulesResolver rulesResolver() { return resolver; }
 	public MatchPresentation presentation() { return presentation; }
-	public TeamCatalogs<RosterCatalog> teamCatalogs() { return catalogs; }
+	public TeamCatalogs<TeamDraft, RosterCatalog> teamCatalogs() { return catalogs; }
 	public FactoryManager getFactoryManager() { return factoryManager; }
 	public DebugLog getDebugLog() { return debugLog; }
 	public void setDebugLog(DebugLog debugLog) { this.debugLog = debugLog; }

@@ -19,8 +19,11 @@ function withFixture(run) {
     const script = join(fixture, 'tools/obsolete-saved-team-cleanup-cloud.ps1');
     mkdirSync(dirname(script), { recursive: true });
     copyFileSync(join(root, 'tools/obsolete-saved-team-cleanup-cloud.ps1'), script);
-    const sources = ['ObsoleteSavedTeamCleanupMain', 'ObsoleteSavedTeamCleanup', 'JdbcObsoleteSavedTeamStore'].map(name =>
-      join(fixture, `ffb-server/src/main/java/com/fumbbl/ffb/server/team/${name}.java`));
+    const sources = [
+      'ffb-server/src/main/java/com/fumbbl/ffb/server/startup/ObsoleteSavedTeamCleanupMain.java',
+      'ffb-teams/src/main/java/com/fumbbl/ffb/server/team/ObsoleteSavedTeamCleanup.java',
+      'ffb-server/src/main/java/com/fumbbl/ffb/server/team/JdbcObsoleteSavedTeamStore.java',
+    ].map(path => join(fixture, path));
     for (const source of sources) { mkdirSync(dirname(source), { recursive: true }); writeFileSync(source, '// fixture'); }
     const archive = join(fixture, 'ffb-server/target/ffb-server.zip');
     mkdirSync(dirname(archive), { recursive: true }); writeFileSync(archive, 'fixture archive');

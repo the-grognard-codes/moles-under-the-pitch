@@ -66,15 +66,15 @@ class TeamFormationsTest {
 
 	@Test void draftRoundTripRetainsIntentionalEmptyAndMissingRosterReferences() {
 		TeamDraft original = draft(null);
-		SavedTeamJson json = new SavedTeamJson(new RosterCatalog());
-		TeamDraft initialized = new BrowserTeamJson(new RosterCatalog()).decodeDraft(json.encodeDraft(original));
+		SavedTeamJson<TeamDraft> json = new SavedTeamJson<>(new RosterCatalog());
+		TeamDraft initialized = new BrowserTeamJson<>(new RosterCatalog()).decodeDraft(json.encodeDraft(original));
 		assertEquals(service.defaults(roster()), initialized.formations);
 		TeamDraft empty = draft(new TeamFormations.FormationSet(List.of(), List.of()));
-		assertEquals(empty.formations, new BrowserTeamJson(new RosterCatalog()).decodeDraft(json.encodeDraft(empty)).effectiveFormations());
+		assertEquals(empty.formations, new BrowserTeamJson<>(new RosterCatalog()).decodeDraft(json.encodeDraft(empty)).effectiveFormations());
 		List<TeamDraft.Player> changed = new ArrayList<>(roster()); changed.removeFirst();
 		TeamDraft edited = new TeamDraft(2, "Team", RosterCatalog.VERSION, "BB2025", "human", RosterCatalog.PRESET,
 			null, changed, original.resources, null, initialized.formations);
-		assertEquals(initialized.formations, new BrowserTeamJson(new RosterCatalog()).decodeDraft(json.encodeDraft(edited)).formations);
+		assertEquals(initialized.formations, new BrowserTeamJson<>(new RosterCatalog()).decodeDraft(json.encodeDraft(edited)).formations);
 	}
 
 	private TeamDraft draft(TeamFormations.FormationSet formations) {
