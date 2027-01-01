@@ -26,7 +26,7 @@ final class CompactRetainedConcession {
         } catch (RuntimeException invalid) {
             throw new MatchService.Failure("RECOVERY_CORRUPT");
         }
-        provenance.requireBinding(resolver.resolve(document), document.home.team);
+        provenance.requireBinding(resolver.resolve(document), document);
         var canonical = new CanonicalJson();
         if (!canonical.encode(new MatchJson().frozenIdentity(document), CompactMatchWrite.SNAPSHOT_LIMIT)
             .equals(canonical.encode(snapshot.get("frozen"), CompactMatchWrite.SNAPSHOT_LIMIT)))

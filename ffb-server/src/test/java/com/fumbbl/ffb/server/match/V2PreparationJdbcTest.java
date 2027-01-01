@@ -1,12 +1,14 @@
 package com.fumbbl.ffb.server.match;
 
-import com.eclipsesource.json.JsonObject;
 import com.fumbbl.ffb.server.db.ContractDatabase;
 import com.fumbbl.ffb.server.local.PreparationExchange;
+import com.fumbbl.ffb.server.team.Competition;
 import com.fumbbl.ffb.server.team.JdbcSavedTeamRepository;
 import com.fumbbl.ffb.server.team.SavedTeamService;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
+
+import com.eclipsesource.json.JsonObject;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -43,24 +46,51 @@ class V2PreparationJdbcTest {
 		insertAccount(connections, home); insertAccount(connections, away); insertAccount(connections, other);
 		SavedTeamService teams = new SavedTeamService(new JdbcSavedTeamRepository(connections::open, true), catalog);
 		String homeTeam = teams.create(home, draft(catalog)).document.teamId, awayTeam = teams.create(away, draft(catalog)).document.teamId, otherTeam = teams.create(other, draft(catalog)).document.teamId;
-		V2PreparationService service = new V2PreparationService(connections, teams, catalog, Clock.systemUTC());
+		var definition = MatchRulesResolver.Definition.exhibitionV1(RosterCatalog.RULESET);
+		var original = new MatchConfiguration(definition, catalog.exhibition());
+		var league = new AtomicReference<>(original);
+		var admission = new MatchAdmission(catalog, definition, league::get);
+		var service = new V2PreparationService(admission, connections, teams, Clock.systemUTC(), new ComputerOpponentService(null));
 		JsonObject created = accepted(exchange.send(service, home, create("create_" + shortId(), homeTeam))); String matchId = created.get("document").asObject().getString("matchId", null), firstCode = created.getString("invitationCode", null);
 		assertNoAccountIds(created, home, away, other); assertMembers(connections, matchId, 1);
+		assertFalse(created.get("document").asObject().names().contains("configuration"));
+		league.set(new MatchConfiguration(definition,
+			new Competition(catalog.key(), RosterCatalog.PRESET, 1_000_000, 8, List.of("orc"))));
+		assertEquals("INCOMPATIBLE_TEAM", exchange.send(service, home, create("new_" + shortId(), homeTeam)).getString("code", null));
+		assertEquals(original, stored(connections, matchId).configuration);
 		JsonObject reissued = accepted(exchange.send(service, home, mutation("reissue", "reissue_" + shortId(), matchId))); String code = reissued.getString("invitationCode", null); assertFalse(firstCode.equals(code));
 		assertEquals("INVITATION_INVALID", exchange.send(service, away, join("old_" + shortId(), firstCode, awayTeam)).getString("code", null));
 		assertEquals("INVITATION_INVALID", exchange.send(service, home, join("creator_" + shortId(), code, homeTeam)).getString("code", null));
+		assertEquals("NOT_FOUND", exchange.send(service, away, join("foreign_" + shortId(), code, homeTeam)).getString("code", null));
+		assertEquals("STALE_TEAM_REVISION", exchange.send(service, away,
+			join("stale_" + shortId(), code, awayTeam).set("expectedDocumentVersion", 2)).getString("code", null));
+		assertMembers(connections, matchId, 1);
+		assertEquals(1, stored(connections, matchId).documentVersion);
 		String joinRequest = "join_" + shortId(); JsonObject joined = accepted(exchange.send(service, away, join(joinRequest, code, awayTeam))); assertEquals("away", joined.getString("callerRole", null)); assertMembers(connections, matchId, 2); assertNoAccountIds(joined, home, away, other);
+		assertEquals(original, stored(connections, matchId).configuration);
 		JsonObject exactJoin = accepted(exchange.send(service, away, join(joinRequest, code, awayTeam)));
 		assertTrue(exactJoin.getBoolean("duplicate", false));
 		assertEquals("INVITATION_INVALID", exchange.send(service, away, join("second_" + shortId(), code, awayTeam)).getString("code", null));
 		assertEquals("INVITATION_INVALID", exchange.send(service, other, join("other_" + shortId(), code, otherTeam)).getString("code", null));
 		JsonObject released = accepted(exchange.reply(service.releaseAbandoned(home, matchId, "release_" + shortId(), true))); String releasedCode = released.getString("invitationCode", null); assertEquals(1, released.get("document").asObject().getInt("documentVersion", -1)); assertMembers(connections, matchId, 1);
+		assertEquals(original, stored(connections, matchId).configuration);
 		JsonObject releaseRetry = accepted(exchange.reply(service.releaseAbandoned(home, matchId, released.getString("requestId", null), false))); assertTrue(releaseRetry.getBoolean("duplicate", false));
 		assertEquals("INVITATION_INVALID", exchange.send(service, away, join("released_old_" + shortId(), code, awayTeam)).getString("code", null));
 		accepted(exchange.send(service, home, mutation("revoke", "revoke_" + shortId(), matchId))); assertEquals("INVITATION_INVALID", exchange.send(service, other, join("revoked_" + shortId(), releasedCode, otherTeam)).getString("code", null));
 		JsonObject fresh = accepted(exchange.send(service, home, mutation("reissue", "fresh_" + shortId(), matchId))); expire(connections, matchId, 5000L);
 		V2PreparationService boundary = new V2PreparationService(connections, teams, catalog, Clock.fixed(java.time.Instant.ofEpochMilli(5000L), java.time.ZoneOffset.UTC));
 		assertEquals("INVITATION_INVALID", exchange.send(boundary, other, join("expired_" + shortId(), fresh.getString("invitationCode", null), otherTeam)).getString("code", null));
+	}
+
+	private MatchDocument stored(V2PreparationService.Connections connections, String matchId) throws Exception {
+		try (var connection = connections.open(); var query = connection.prepareStatement(
+			"SELECT document_version,document_json FROM ffb_prepared_matches WHERE match_id=?")) {
+			query.setString(1, matchId);
+			try (var rows = query.executeQuery()) {
+				assertTrue(rows.next());
+				return new MatchJson().decode(rows.getString(2), rows.getInt(1));
+			}
+		}
 	}
 
 	private JsonObject create(String request, String team) { return new JsonObject().add("version", 2).add("type", "preparedMatch").add("operation", "create").add("requestId", request).add("teamId", team).add("expectedDocumentVersion", 1); }

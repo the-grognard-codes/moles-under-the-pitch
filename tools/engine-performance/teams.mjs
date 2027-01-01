@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fingerprints } from './baseline.mjs';
 
 const fixtures = fileURLToPath(new URL('./fixtures/teams/', import.meta.url));
 const operations = ['list', 'load', 'edit', 'validate', 'catalog', 'prepare', 'join'];
@@ -51,6 +52,16 @@ export function readTeamMeasurement(stdout, slowdown = false) {
   return { values, fingerprint, result };
 }
 
+// #831 changes only the private format number and appends the fixed exhibition configuration.
+// Pin the complete four-scenario observations, including the exact eight stored document strings.
+const configuredTeams = 'e252f4aa3cc0927eef334774136529f6c99e916a532ad33f7d4fb3f656452002';
+
+export function checkedTeamSample(configured, sample) {
+  if (!configured && sample.fingerprint !== configuredTeams) return sample;
+  assert.ok(configured && sample.fingerprint === configuredTeams, 'Unexpected match configuration in team probe');
+  return { ...sample, sourceFingerprint: sample.fingerprint, fingerprint: fingerprints.teams };
+}
+
 function jdk(name) {
   const command = process.platform === 'win32' ? name + '.exe' : name;
   return process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', command) : command;
@@ -76,6 +87,11 @@ export async function prepareTeamProbes(checkouts) {
 }
 
 export async function captureTeams({ cwd, dir, run, buildDir, slowdown = false }) {
+  const configured = await stat(join(cwd, 'ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchConfiguration.java'))
+    .then(file => file.isFile(), error => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    });
   const classes = join(dir, 'team-classes');
   if (buildDir) {
     // The trial sandbox cannot access the build logs or change subsequent trials' classes.
@@ -94,5 +110,5 @@ export async function captureTeams({ cwd, dir, run, buildDir, slowdown = false }
     ...result, values, fingerprint,
     scope: 'In-process browser/catalog adapters and V2 preparation service with synthetic in-memory storage',
   }, null, 2) + '\n', { flag: 'wx' });
-  return { values, fingerprint };
+  return checkedTeamSample(configured, { values, fingerprint });
 }

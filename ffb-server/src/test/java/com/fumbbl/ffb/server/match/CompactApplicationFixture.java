@@ -97,7 +97,7 @@ public final class CompactApplicationFixture {
         var server = mock(FantasyFootballServer.class);
         new StartupFixture().install(server);
         var definition = server.rulesResolver().resolve(active);
-        return new MatchProvenance(definition.selection(), definition.settings(), active.home.team)
+        return new MatchProvenance(definition.selection(), definition.settings(), active)
             .write(new JsonObject().add("formatVersion", CompletedMatch.SEAL_VERSION));
     }
 

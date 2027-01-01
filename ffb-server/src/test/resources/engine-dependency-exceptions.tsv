@@ -1112,28 +1112,26 @@
 1	<imports>	import	com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectory
 1	<imports>	import	com.fumbbl.ffb.server.skilluse.JdbcSkillUsePreferenceRepository
 1	<imports>	import	com.fumbbl.ffb.server.team.JdbcSavedTeamRepository
-1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	BrowserV2Runtime/EngineHealthServlet/EngineHealthServlet(com.fumbbl.ffb.server.FantasyFootballServer)	type	com.fumbbl.ffb.server.FantasyFootballServer
 1	BrowserV2Runtime/EngineHealthServlet/doGet(javax.servlet.http.HttpServletRequest,javax.servlet.http.HttpServletResponse)	call	com.fumbbl.ffb.server.FantasyFootballServer#getCommunication()
 1	BrowserV2Runtime/EngineHealthServlet/server	type	com.fumbbl.ffb.server.FantasyFootballServer
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	call	com.fumbbl.ffb.server.FantasyFootballServer#getMatchSafety()
-4	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	call	com.fumbbl.ffb.server.FantasyFootballServer#getProperty(java.lang.String)
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	call	com.fumbbl.ffb.server.FantasyFootballServer#teamCatalogs()
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	call	com.fumbbl.ffb.server.db.JdbcConnections#open()
-2	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	construct	com.fumbbl.ffb.server.match.JdbcMatchMembershipRepository#JdbcMatchMembershipRepository(com.fumbbl.ffb.server.db.JdbcConnections)
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	construct	com.fumbbl.ffb.server.match.JdbcMatchRepository#JdbcMatchRepository(com.fumbbl.ffb.server.match.JdbcMatchRepository.Connections)
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	construct	com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectory#JdbcV2PrincipalDirectory(com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectory.Connections,java.time.Clock)
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	construct	com.fumbbl.ffb.server.skilluse.JdbcSkillUsePreferenceRepository#JdbcSkillUsePreferenceRepository(com.fumbbl.ffb.server.db.JdbcConnections)
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	construct	com.fumbbl.ffb.server.team.JdbcSavedTeamRepository#JdbcSavedTeamRepository(com.fumbbl.ffb.server.team.JdbcSavedTeamRepository.Connections,boolean)
-7	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	method reference	com.fumbbl.ffb.server.db.JdbcConnections#open()
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	type	com.fumbbl.ffb.server.FantasyFootballServer
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	type	com.fumbbl.ffb.server.db.JdbcConnections
-2	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	type	com.fumbbl.ffb.server.match.JdbcMatchMembershipRepository
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	type	com.fumbbl.ffb.server.match.JdbcMatchRepository
-2	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	type	com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectory
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	type	com.fumbbl.ffb.server.skilluse.JdbcSkillUsePreferenceRepository
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	type	com.fumbbl.ffb.server.team.JdbcSavedTeamRepository
-1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	call	com.fumbbl.ffb.server.FantasyFootballServer#getMatchSafety()
+4	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	call	com.fumbbl.ffb.server.FantasyFootballServer#getProperty(java.lang.String)
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	call	com.fumbbl.ffb.server.FantasyFootballServer#teamCatalogs()
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	call	com.fumbbl.ffb.server.db.JdbcConnections#open()
+2	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	construct	com.fumbbl.ffb.server.match.JdbcMatchMembershipRepository#JdbcMatchMembershipRepository(com.fumbbl.ffb.server.db.JdbcConnections)
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	construct	com.fumbbl.ffb.server.match.JdbcMatchRepository#JdbcMatchRepository(com.fumbbl.ffb.server.match.JdbcMatchRepository.Connections)
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	construct	com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectory#JdbcV2PrincipalDirectory(com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectory.Connections,java.time.Clock)
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	construct	com.fumbbl.ffb.server.skilluse.JdbcSkillUsePreferenceRepository#JdbcSkillUsePreferenceRepository(com.fumbbl.ffb.server.db.JdbcConnections)
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	construct	com.fumbbl.ffb.server.team.JdbcSavedTeamRepository#JdbcSavedTeamRepository(com.fumbbl.ffb.server.team.JdbcSavedTeamRepository.Connections,boolean)
+7	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	method reference	com.fumbbl.ffb.server.db.JdbcConnections#open()
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	type	com.fumbbl.ffb.server.FantasyFootballServer
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	type	com.fumbbl.ffb.server.db.JdbcConnections
+2	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	type	com.fumbbl.ffb.server.match.JdbcMatchMembershipRepository
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	type	com.fumbbl.ffb.server.match.JdbcMatchRepository
+2	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	type	com.fumbbl.ffb.server.match.JdbcV2PrincipalDirectory
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	type	com.fumbbl.ffb.server.skilluse.JdbcSkillUsePreferenceRepository
+1	BrowserV2Runtime/mount(com.fumbbl.ffb.server.FantasyFootballServer,org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.db.JdbcConnections,com.fumbbl.ffb.server.match.MatchAdmission)	type	com.fumbbl.ffb.server.team.JdbcSavedTeamRepository
 1	BrowserV2Runtime/mountRoutes(org.eclipse.jetty.ee8.servlet.ServletContextHandler,com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.local.BrowserV2Adapter)	type	com.fumbbl.ffb.server.FantasyFootballServer
 # ffb-server/src/main/java/com/fumbbl/ffb/server/local/LocalSchema.java
 1	<imports>	import	com.fumbbl.ffb.server.db.DbConnectionManager
@@ -1257,53 +1255,10 @@
 2	Format4Records/publicView	type	com.fumbbl.ffb.server.match.PublicMatchView
 1	Format4Records/view(com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.match.PublicMatchView#recordedFacts(com.eclipsesource.json.JsonObject)
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/FrozenTeam.java
-1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
-1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamDraft
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamFormations
-2	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#forRoster(java.lang.String)
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	call	com.fumbbl.ffb.server.team.bb2025.TeamDraft#effectiveColors()
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	call	com.fumbbl.ffb.server.team.bb2025.TeamDraft#effectiveFormations()
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#BUDGET
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#FORMAT_VERSION
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#captainId
-2	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#catalogVersion
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#draftVersion
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#formations
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#presetId
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#resources
-3	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#rosterId
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#ruleset
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#teamName
-2	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
-2	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,com.fumbbl.ffb.server.team.bb2025.TeamDraft,int,int,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
-1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,int,int,int,java.util.List<com.fumbbl.ffb.server.match.FrozenTeam.Player>,java.util.Map<java.lang.String,java.lang.Integer>,java.lang.String,java.lang.String,com.fumbbl.ffb.server.team.TeamColors,com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet
-1	FrozenTeam/formations	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog#getPositions()
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	call	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#skillValue(java.lang.String)
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#ag
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#av
-2	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#baseSkills
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#cost
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#ma
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#maximum
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#name
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#pa
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#primary
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#race
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#role
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#secondary
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position#st
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft#players
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#id
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#jerseyNumber
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#playerName
-2	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#positionId
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#skillIds
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	field	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player#slot
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog.Position
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft
-1	FrozenTeam/freezePlayers(com.fumbbl.ffb.server.team.bb2025.TeamDraft,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.TeamDraft.Player
+1	FrozenTeam	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet
+1	FrozenTeam/FrozenTeam(com.fumbbl.ffb.server.team.MatchTeam<?>)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet
+1	FrozenTeam/FrozenTeam(java.lang.String,int,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,int,int,int,java.util.List<com.fumbbl.ffb.server.team.MatchTeam.Player>,java.util.Map<java.lang.String,java.lang.Integer>,java.lang.String,java.lang.String,com.fumbbl.ffb.server.team.TeamColors,com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/FrozenTeamEngineConverter.java
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.SkillDefinitions
 1	FrozenTeamEngineConverter/convert(com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.factory.IFactorySource)	literal member_select	BB2025
@@ -1400,10 +1355,7 @@
 2	MatchSafetyAdmin/clear(java.nio.file.Path,java.lang.String)	type	com.fumbbl.ffb.server.match.MatchSafetyJournal.FileStore
 2	MatchSafetyAdmin/clear(java.nio.file.Path,java.lang.String)	type	com.fumbbl.ffb.server.match.MatchSafetyJournal.State
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/MatchService.java
-1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
-1	MatchService/MatchService(com.fumbbl.ffb.server.match.MatchRepository,com.fumbbl.ffb.server.team.SavedTeamService<?>,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	MatchService/browseDocuments(java.util.List<java.lang.String>,com.fumbbl.ffb.server.match.LobbyReadBudget)	call	com.fumbbl.ffb.server.match.MatchJson#decodeAuthorized(java.lang.String,java.lang.String,int)
-1	MatchService/catalog	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	MatchService/json	construct	com.fumbbl.ffb.server.match.MatchJson#MatchJson()
 2	MatchService/json	type	com.fumbbl.ffb.server.match.MatchJson
 1	MatchService/record(com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.match.MatchJson#storageText(com.fumbbl.ffb.server.match.MatchDocument)
@@ -1913,10 +1865,6 @@
 1	<imports>	import	com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted
 1	<imports>	import	com.fumbbl.ffb.server.db.JdbcConnections.NotStarted
 1	<imports>	import	com.fumbbl.ffb.server.db.JdbcConnections.Unavailable
-1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
-1	V2PreparationService/V2PreparationService(com.fumbbl.ffb.server.match.V2PreparationService.Connections,com.fumbbl.ffb.server.team.SavedTeamService<?>,com.fumbbl.ffb.server.team.bb2025.RosterCatalog,java.time.Clock)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
-1	V2PreparationService/V2PreparationService(com.fumbbl.ffb.server.match.V2PreparationService.Connections,com.fumbbl.ffb.server.team.SavedTeamService<?>,com.fumbbl.ffb.server.team.bb2025.RosterCatalog,java.time.Clock,com.fumbbl.ffb.server.match.ComputerOpponentService)	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
-1	V2PreparationService/catalog	type	com.fumbbl.ffb.server.team.bb2025.RosterCatalog
 1	V2PreparationService/commit(java.sql.Connection)	type	com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted
 1	V2PreparationService/document(java.sql.Connection,java.lang.String,boolean)	call	com.fumbbl.ffb.server.match.BoundedJsonStorageCodec#decode(java.lang.String)
 1	V2PreparationService/document(java.sql.Connection,java.lang.String,boolean)	call	com.fumbbl.ffb.server.match.MatchJson#decode(java.lang.String,int)
@@ -2717,8 +2665,8 @@
 1	UtilServerReRoll/isProReRollAvailable(com.fumbbl.ffb.model.Player<?>,com.fumbbl.ffb.model.Game,com.fumbbl.ffb.server.step.bb2025.pass.state.PassState)	type	com.fumbbl.ffb.server.step.bb2025.pass.state.PassState
 # ffb-teams-bb2025/src/main/java/com/fumbbl/ffb/server/team/bb2025/FrozenCatalogJson.java
 1	FrozenCatalogJson/appendFacts(com.eclipsesource.json.JsonObject,com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetId
-1	FrozenCatalogJson/encode(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	catalogVersion
-1	FrozenCatalogJson/encode(com.fumbbl.ffb.server.team.bb2025.RosterCatalog)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
+1	FrozenCatalogJson/encode(com.fumbbl.ffb.server.team.bb2025.RosterCatalog,int)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	catalogVersion
+1	FrozenCatalogJson/encode(com.fumbbl.ffb.server.team.bb2025.RosterCatalog,int)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
 # ffb-teams-bb2025/src/main/java/com/fumbbl/ffb/server/team/bb2025/RosterCatalog.java
 1	RosterCatalog/HUMAN_SKILLS_VERSION	literal variable	bb2025-human-2026-09-25.1
 1	RosterCatalog/LEGACY_VERSION	literal variable	bb2025-human-2026-09-08.1
