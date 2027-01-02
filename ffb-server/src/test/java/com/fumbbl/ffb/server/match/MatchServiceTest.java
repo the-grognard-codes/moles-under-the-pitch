@@ -433,12 +433,13 @@ class MatchServiceTest {
 		MatchRepository.Record original = matches.rows.get(id);
 		for (String corruption : new String[] { "format", "missing", "parameter", "catalog" }) {
 			JsonObject stored = JsonObject.readFrom(original.json);
-			if ("format".equals(corruption)) stored.set("formatVersion", 2);
+			if ("format".equals(corruption)) stored.set("formatVersion", 99);
 			if ("missing".equals(corruption)) stored.get("home").asObject().get("roster").asObject().remove("resources");
 			if ("parameter".equals(corruption)) stored.get("home").asObject().get("roster").asObject().get("players").asArray().get(0).asObject().get("position").asObject().get("parameters").asObject().add("unknown", 8);
 			if ("catalog".equals(corruption)) stored.get("home").asObject().set("catalogVersion", "newer");
 			matches.rows.put(id, new MatchRepository.Record(id, 1, stored.toString()));
-			assertEquals("SNAPSHOT_UNSUPPORTED", invoke("home", load(id)).getString("code", null));
+			assertEquals("format".equals(corruption) || "catalog".equals(corruption) ? "SNAPSHOT_UNSUPPORTED" : "RECOVERY_CORRUPT",
+				invoke("home", load(id)).getString("code", null), corruption);
 			assertEquals(stored.toString(), matches.rows.get(id).json);
 		}
 	}
@@ -464,7 +465,7 @@ class MatchServiceTest {
 			if ("elite".equals(corruption)) { for (int i = 1; i <= 5; i++) players.get(i).asObject().get("skillIds").asArray().add("block"); validation.set("skillPoints", 5); }
 			if ("skill-metadata".equals(corruption)) home.get("resolvedCatalog").asObject().get("skills").asArray().get(0).asObject().set("category", "T");
 			matches.rows.put(id, new MatchRepository.Record(id, 1, stored.toString()));
-			assertEquals("SNAPSHOT_UNSUPPORTED", invoke("home", load(id)).getString("code", null), corruption);
+			assertEquals("RECOVERY_CORRUPT", invoke("home", load(id)).getString("code", null), corruption);
 			assertEquals(stored.toString(), matches.rows.get(id).json);
 		}
 	}

@@ -349,6 +349,184 @@ class CompactMatchStoreTest {
         }
     }
 
+    /** Include every durable column, including the private dice cursor and receipt diagnostics. */
+    private List<String> evidence() throws SQLException {
+        var result = new ArrayList<String>();
+        try (var db = direct(); var sql = db.createStatement()) {
+            for (var table : List.of("ffb_prepared_matches", "compact_state", "compact_record", "compact_receipt")) {
+                try (var rows = sql.executeQuery("SELECT * FROM " + table + " ORDER BY 1,2,3")) {
+                    while (rows.next()) {
+                        result.add(table);
+                        for (int column = 1; column <= rows.getMetaData().getColumnCount(); column++) {
+                            Object value = rows.getObject(column);
+                            result.add(value instanceof byte[] bytes ? HexFormat.of().formatHex(bytes) : rows.getString(column));
+                        }
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    private void unchanged(String code, SetupApplication app, JsonObject command) throws SQLException {
+        var before = evidence();
+        var outcome = app.handleWithOutcome("home", command);
+        assertFalse(outcome.publish());
+        assertEquals(code, outcome.response().getString("code", ""), command::toString);
+        assertTrue(outcome.response().get("state").isNull());
+        assertEquals(before, evidence());
+    }
+
+    @Test void exactRetryAndConflictAreIndependentOfNativeAndPublicDamage() throws Exception {
+        var app = worker();
+        var input = request("first", "saveRequest");
+        assertEquals("ACCEPTED", app.handle("home", input).getString("code", null));
+        for (String damage : List.of("snapshot=JSON_SET(snapshot,'$.engineVersion','other')",
+            "snapshot=JSON_SET(snapshot,'$.native',false)", "snapshot='{}'")) {
+            execute("UPDATE compact_state SET " + damage);
+            refreshSnapshotChecksum();
+            var before = evidence();
+            var reader = worker();
+            var retry = reader.handleWithOutcome("home", input);
+            assertFalse(retry.publish());
+            assertTrue(retry.response().getBoolean("duplicate", false), retry.response()::toString);
+            assertEquals("ACCEPTED", retry.response().getString("code", null));
+            assertEquals(0, retry.response().getInt("acceptedRevision", -1));
+            assertTrue(retry.response().get("state").isNull());
+            unchanged("REQUEST_ID_REUSED", reader, request("first", "confirm"));
+            assertFalse(reader.handle("away", input).getBoolean("duplicate", false));
+            assertEquals(before, evidence());
+        }
+        execute("UPDATE compact_state SET storage_version=99");
+        unchanged("RECOVERY_UNSUPPORTED", worker(), input);
+    }
+
+    @Test void malformedReceiptsNeverExecuteOrProjectTheirContents() throws Exception {
+        var input = request("first", "saveRequest");
+        assertEquals("ACCEPTED", worker().handle("home", input).getString("code", null));
+        var receipt = store.receipt(id, "home", "first");
+        for (var damage : List.of("revision=-1", "revision=99", "code='private'", "errors='[]'",
+            "fingerprint='truncated'", "code='ILLEGAL_SETUP',errors='[123]'", "code='ILLEGAL_SETUP',errors='[\"private\"]'")) {
+            execute("UPDATE compact_receipt SET revision=0,code='ACCEPTED',errors=NULL,fingerprint='" + receipt.fingerprint() + "'");
+            execute("UPDATE compact_receipt SET " + damage);
+            unchanged("RECOVERY_CORRUPT", worker(), input);
+        }
+    }
+
+    @Test void retainedConcessionRejectsDamageEvenWithAValidSnapshotChecksum() throws Exception {
+        var original = store.load(id, null, null);
+        var concede = request("close", "concede");
+        for (var change : List.of("'$.recordedView.homeScore',7", "'$.lastRecordTime',0",
+            "'$.recordedView.players',false", "'$.frozen.homeOwner','away'", "'$.historyBoundary.chatCount',-1",
+            "'$.modeVersion',false", "'$.writerBuild','broken'")) {
+            try (var db = direct(); var sql = db.prepareStatement(
+                "UPDATE compact_state SET snapshot=JSON_SET(?,'$.engineVersion','other'," + change + ")")) {
+                sql.setString(1, original.snapshot());
+                sql.executeUpdate();
+            }
+            refreshSnapshotChecksum();
+            unchanged("RECOVERY_CORRUPT", worker(), concede);
+        }
+        execute("UPDATE compact_state SET snapshot=JSON_SET(snapshot,'$.writerBuild',REPEAT('a',64),'$.mode','missing')");
+        refreshSnapshotChecksum();
+        unchanged("RECOVERY_UNSUPPORTED", worker(), concede);
+        execute("UPDATE compact_state SET snapshot=JSON_SET(snapshot,'$.mode','standard')");
+        refreshSnapshotChecksum();
+        unchanged("STALE_REVISION", worker(), new JsonObject(concede).set("expectedRevision", 1));
+        execute("UPDATE compact_state SET playable_until=1000");
+        unchanged("MATCH_ABANDONED", worker(Clock.fixed(Instant.ofEpochMilli(1000), ZoneOffset.UTC)), concede);
+        execute("UPDATE compact_state SET storage_version=99");
+        unchanged("RECOVERY_UNSUPPORTED", worker(), concede);
+    }
+
+    @Test void missingVersionIsDamageAndCannotBeGuessedFromThePayload() throws Exception {
+        execute("UPDATE compact_state SET snapshot=JSON_REMOVE(snapshot,'$.snapshotVersion')");
+        refreshSnapshotChecksum();
+        unchanged("RECOVERY_CORRUPT", worker(), request("load", "load"));
+        unchanged("RECOVERY_CORRUPT", worker(), request("close", "concede"));
+    }
+
+    @Test void damagedNativeStateCannotResumeButVerifiedHistoryCanClose() throws Exception {
+        execute("UPDATE compact_state SET snapshot=JSON_SET(snapshot,'$.native',false)");
+        refreshSnapshotChecksum();
+        unchanged("RECOVERY_CORRUPT", worker(), request("load", "load"));
+        assertTrue(worker().handleWithOutcome("home", request("end", "concede")).publish());
+    }
+
+    @Test void residentConcessionStillRequiresTheStoredBaselineAndBinding() throws Exception {
+        var app = worker();
+        assertEquals("ACCEPTED", app.handle("home", request("load", "load")).getString("code", null));
+        var close = request("close", "concede");
+        execute("UPDATE compact_record SET keyframe=NULL");
+        unchanged("RECOVERY_CORRUPT", app, close);
+        when(fixture.server.rulesResolver()).thenReturn(new MatchRulesResolver(mock(MatchRulesResolver.Lookup.class)));
+        unchanged("RECOVERY_UNSUPPORTED", app, close);
+    }
+
+    @Test void unknownKeyframeVersionBlocksConcession() throws Exception {
+        var concede = request("close", "concede");
+        execute("UPDATE compact_record SET keyframe=JSON_SET(keyframe,'$.formatVersion',99)");
+        unchanged("RECOVERY_UNSUPPORTED", worker(), concede);
+    }
+
+    @Test void damagedRecordsBlockNativeAndRetainedConcession() throws Exception {
+        var concede = request("close", "concede");
+        execute("UPDATE compact_record SET record_json=JSON_SET(record_json,'$.formatVersion',99)");
+        unchanged("RECOVERY_UNSUPPORTED", worker(), concede);
+        execute("UPDATE compact_state SET snapshot=JSON_SET(snapshot,'$.engineVersion','other')");
+        refreshSnapshotChecksum();
+        unchanged("RECOVERY_UNSUPPORTED", worker(), concede);
+        execute("UPDATE compact_record SET record_json=JSON_SET(record_json,'$.formatVersion',4,'$.at',1)");
+        unchanged("RECOVERY_CORRUPT", worker(), concede);
+        unchanged("RECOVERY_CORRUPT", worker(), request("status", "concessionStatus"));
+        execute("UPDATE compact_record SET record_json='invalid'");
+        unchanged("RECOVERY_CORRUPT", worker(), concede);
+    }
+
+    @Test void verifiedRecordedFactsAllowConcessionAndResultWithoutTheOriginalEngine() throws Exception {
+        var service = new MatchService(new JdbcMatchRepository(CompactMatchStoreTest::direct), null, null);
+        var reader = SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
+        var endpoint = new MatchResultJson();
+        var query = new MatchResultJson.Query("result", id, MatchResultJson.Kind.WITH_HISTORY);
+        execute("UPDATE compact_state SET snapshot=JSON_SET(snapshot,'$.engineVersion','other','$.native',false)");
+        refreshSnapshotChecksum();
+        unchanged("RECOVERY_UNSUPPORTED", reader, request("load", "load"));
+        var close = request("close", "concede");
+        assertTrue(reader.handleWithOutcome("home", close).publish());
+        var before = evidence();
+        var result = endpoint.read(reader, "away", query);
+        assertEquals("ACCEPTED", result.code());
+        assertEquals("other", result.metadata().asObject().getString("engineVersion", null));
+        assertEquals(2, reader.seekMatchRecords(id, 1, 1).getInt("total", -1));
+        assertTrue(reader.handle("home", close).getBoolean("duplicate", false));
+        assertEquals(before, evidence());
+        when(fixture.server.presentation()).thenReturn(new MatchPresentation(selection -> null));
+        assertEquals("REPLAY_UNSUPPORTED", endpoint.read(reader, "away", query).code());
+        assertEquals("ACCEPTED", endpoint.read(reader, "away",
+            new MatchResultJson.Query("metadata", id, MatchResultJson.Kind.METADATA)).code());
+        var sealed = service.load("home", id).document;
+        for (var version : List.of(true, false)) {
+            var saved = new MatchJson().encode(sealed);
+            var seal = saved.get("completion").asObject();
+            if (version) seal.set("formatVersion", 99);
+            else seal.remove("digest");
+            try (var db = direct(); var update = db.prepareStatement("UPDATE ffb_prepared_matches SET document_json=?")) {
+                update.setString(1, saved.toString());
+                update.executeUpdate();
+            }
+            var damaged = evidence();
+            assertEquals(version ? "RECOVERY_UNSUPPORTED" : "RECOVERY_CORRUPT", endpoint.read(reader, "away", query).code());
+            assertTrue(reader.handle("home", close).getBoolean("duplicate", false));
+            assertEquals(2, reader.matchRecordPage(id, 0, 2).getInt("total", -1));
+            assertEquals(damaged, evidence());
+        }
+        execute("UPDATE ffb_prepared_matches SET document_json='{'");
+        var malformed = evidence();
+        assertEquals("RECOVERY_CORRUPT", endpoint.read(reader, "away", query).code());
+        assertTrue(reader.handle("home", close).getBoolean("duplicate", false));
+        assertEquals(malformed, evidence());
+    }
+
     private void refreshSnapshotChecksum() throws SQLException {
         execute("UPDATE compact_state SET checksum=SHA2(CONCAT(match_id,CHAR(10),generation,CHAR(10),revision,CHAR(10),digest,CHAR(10),snapshot),256)");
     }
@@ -516,6 +694,7 @@ class CompactMatchStoreTest {
         assertEquals("ACCEPTED", app.handle("away", accept).getString("code", null));
         long until = store.summaries(List.of(id), new LobbyReadBudget()).get(id).summary().playableUntil();
         var expired = SetupApplication.compactForTests(fixture.server, matches, Clock.fixed(Instant.ofEpochMilli(until), ZoneOffset.UTC), store);
+        unchanged("MATCH_ABANDONED", expired, request("expired", "concede"));
         assertEquals("MATCH_ABANDONED", expired.handle("home", request("resume", "resumeRequest")).getString("code", null));
         assertEquals(0, store.summaries(List.of(id), new LobbyReadBudget()).get(id).summary().playableUntil());
     }
@@ -1259,6 +1438,7 @@ class CompactMatchStoreTest {
         }
         execute("DELETE FROM compact_record WHERE revision=0");
         assertEquals(40, store.load(id, null, null).revision());
+        unchanged("RECOVERY_CORRUPT", worker(), request("close", "concede").set("expectedRevision", 40));
         execute("DELETE FROM compact_record WHERE revision=30");
         assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class, () -> store.load(id, null, null)).code);
     }
@@ -1435,6 +1615,8 @@ class CompactMatchStoreTest {
         assertEquals(expected, result.history().asObject().get("turns"));
         execute("UPDATE compact_state SET summary=JSON_REMOVE(summary, '$.turns')");
         assertEquals("RECOVERY_CORRUPT", endpoint.read(reader, "away", request).code());
+        assertEquals("ACCEPTED", endpoint.read(reader, "away",
+            new MatchResultJson.Query("metadata", id, MatchResultJson.Kind.METADATA)).code());
         assertEquals("AUTHENTICATION_REQUIRED", endpoint.read(worker(), null, request).code());
     }
 

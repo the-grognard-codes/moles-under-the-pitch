@@ -788,6 +788,7 @@ class BrowserV2AdapterTest {
 		when(row.getBoolean(3)).thenReturn(true);
 		when(row.getString(5)).thenReturn("0".repeat(64));
 		when(row.getString(4)).thenReturn(new JsonObject().add("matchId", MATCH).add("revision", 1)
+			.add("terminal", true).add("failed", false)
 			.add("turns", new JsonArray()).add("board", new JsonObject().add("phase", "FULL_TIME")
 				.add("homeScore", 1).add("awayScore", 0)).toString());
 		var server = mock(FantasyFootballServer.class);

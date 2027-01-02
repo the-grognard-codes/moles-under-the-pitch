@@ -205,7 +205,7 @@ test('computer worker reloads a delayed large Solid Defence state while waiting 
   }
 });
 
-test('Bogruk retries a gameplay checkpoint and save/resume controls preserve it without metadata', { timeout: 15000 }, async () => {
+for (const receiptOnly of [false, true]) test(`Bogruk retries a gameplay checkpoint with ${receiptOnly ? 'only a receipt' : 'a current board'} and preserves it across save/resume`, { timeout: 15000 }, async () => {
   const sockets = new Set(), seen = [];
   let lost = false;
   const computer = { opponentId: 'coach-bogruk-weak', policyVersion: 'bogruk-v1', seed: 42, attackDirection: -1,
@@ -232,7 +232,7 @@ test('Bogruk retries a gameplay checkpoint and save/resume controls preserve it 
             actions: [] };
           lost = true; socket.destroy(); return;
         }
-        send(socket, { ...response(body.requestId, current), duplicate: true });
+        send(socket, { ...response(body.requestId, receiptOnly ? null : current), duplicate: true });
       } else if (body.operation === 'saveAccept') {
         seen.push(body);
         current = { ...current, revision: 2,

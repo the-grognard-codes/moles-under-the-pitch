@@ -263,6 +263,9 @@ covers temporary modifiers, continuation keys, writer provenance and independent
 [Stage 3 match configuration evidence (#831)](engine-match-configuration-outcome.md)
 covers invitation terms, eligibility, private preparation versions and cold restore.
 
+[Stage 3 recovery evidence (#832)](engine-match-recovery-outcome.md)
+covers private retries, result and replay access, verified concession and failed restores.
+
 ### Checks for each production slice
 
 1. The author identifies affected operations. Prove equivalent decisions,

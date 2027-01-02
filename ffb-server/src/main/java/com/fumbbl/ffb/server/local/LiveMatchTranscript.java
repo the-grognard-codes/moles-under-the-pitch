@@ -94,7 +94,7 @@ final class LiveMatchTranscript {
 			.add("code", "ACCEPTED").add("duplicate", response.getBoolean("duplicate", false)).add("matchId", matchId)
 			.add("revision", state.getInt("revision", -1)).add("role", state.getString("callerRole", "")).add("patch", patch);
 		if (response.get("status") != null) offer.add("status", response.get("status"));
-		if (response.get("acceptedRevision") != null) offer.add("acceptedRevision", response.get("acceptedRevision"));
+		if (response.get("status") != null && response.get("acceptedRevision") != null) offer.add("acceptedRevision", response.get("acceptedRevision"));
 		return offer;
 	}
 

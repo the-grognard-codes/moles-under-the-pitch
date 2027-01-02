@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Coaches can confirm an earlier action or read a verified result even when play cannot resume. Conceding now checks the recorded match history first. A failed recovery leaves the saved match intact.
+
 - Match invitations now keep the original play settings, budget and eligible rosters for both coaches through joining and recovery. Later edits to a saved team leave the match teams unchanged.
 
 - The team builder and saved teams now check the ruleset and catalog version on each draft. Owners can still view teams whose catalog is unavailable, without having their roster repriced under newer rules.

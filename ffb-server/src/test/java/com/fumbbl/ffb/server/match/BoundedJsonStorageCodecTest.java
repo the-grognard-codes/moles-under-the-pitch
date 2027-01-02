@@ -30,6 +30,15 @@ class BoundedJsonStorageCodecTest {
 		assertEquals(repetitive, codec.decode("  \n" + encoded));
 	}
 
+	@Test void distinguishesUnknownCompressionVersionFromDamagedPayload() {
+		var envelope = JsonObject.readFrom(codec.encode("x".repeat(1000))).set("payload", "invalid!");
+		assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
+			() -> codec.decode(envelope.toString())).code);
+		envelope.set("version", 99);
+		assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
+			() -> codec.decode(envelope.toString())).code);
+	}
+
 	@Test void rejectsCorruptionTruncationDeclaredLengthAndExpandedPayload() {
 		String valid = codec.encode("{\"state\":\"" + repeat("x", 100_000) + "\"}");
 		String payload = JsonObject.readFrom(valid).getString("payload", null);

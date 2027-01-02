@@ -32,7 +32,9 @@ test('fails closed for metadata, event and rejected-response inconsistencies', (
 test('accepts the maximum recorded history and reports unsupported formats explicitly', () => {
   assert.equal(decodeMatchResult(JSON.stringify({ ...response, result: { ...result, finalRevision: 2_147_483_646, eventCount: 2_147_483_647 } })).result?.eventCount, 2_147_483_647);
   assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, result: { ...result, finalRevision: 2_147_483_647, eventCount: 2_147_483_648 } })));
-  assert.throws(() => decodeMatchResult(JSON.stringify({ ...response, result: { ...result, engineVersion: 'future' } })));
+  const readEngine = (engineVersion: unknown) => decodeMatchResult(JSON.stringify({ ...response, result: { ...result, engineVersion } }));
+  assert.equal(readEngine('future').result?.engineVersion, 'future');
+  for (const invalid of [undefined, null, 1, ' ', 'x'.repeat(101)]) assert.throws(() => readEngine(invalid));
   assert.equal(decodeMatchResult(JSON.stringify({ ...response, code: 'REPLAY_UNSUPPORTED', history: undefined, result: null })).code, 'REPLAY_UNSUPPORTED');
 });
 

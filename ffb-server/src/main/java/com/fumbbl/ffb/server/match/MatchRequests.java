@@ -132,11 +132,19 @@ public final class MatchRequests {
 			};
 			reader.check();
 		}
-		return switch (query.kind()) {
-			case SEEK -> setup.seekMatchRecords(id, query.revision(), query.limit());
-			case RECORDS -> setup.matchRecordPage(id, query.revision(), query.limit());
-			case LIVE_TRANSCRIPT -> setup.authorizedTranscriptPage(id, query.revision(), query.limit(), reader);
-			case TRANSCRIPT -> setup.transcriptPage(id, query.revision(), query.limit());
-		};
+		try {
+			return switch (query.kind()) {
+				case SEEK -> setup.seekMatchRecords(id, query.revision(), query.limit());
+				case RECORDS -> setup.matchRecordPage(id, query.revision(), query.limit());
+				case LIVE_TRANSCRIPT -> setup.authorizedTranscriptPage(id, query.revision(), query.limit(), reader);
+				case TRANSCRIPT -> setup.transcriptPage(id, query.revision(), query.limit());
+			};
+		} catch (MatchService.Failure failure) {
+			MatchRecovery.Contract.RECORD.rejected(failure);
+			if ("RECOVERY_UNSUPPORTED".equals(failure.code)
+				&& (query.kind() == HistoryQuery.Kind.SEEK || query.kind() == HistoryQuery.Kind.RECORDS))
+				throw new MatchService.Failure("REPLAY_UNSUPPORTED");
+			throw failure;
+		}
 	}
 }

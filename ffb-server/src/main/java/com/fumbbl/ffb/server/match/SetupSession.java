@@ -222,11 +222,18 @@ public final class SetupSession {
 	}
 
 	static boolean supportsCompactSnapshot(JsonObject snapshot) {
-		return snapshot.get("retainedConcession") == null && snapshot.getInt("snapshotVersion", -1) == COMPACT_SNAPSHOT_VERSION
-			&& CompletedMatch.ENGINE_VERSION.equals(snapshot.getString(MatchProvenance.ENGINE, null))
-			&& snapshot.getInt("recordVersion", -1) == MatchRecordHistory.VERSION
-			&& snapshot.getInt("reactionVersion", -1) == 1 && snapshot.getInt("activationVersion", -1) == 1
-			&& snapshot.get("dice") instanceof JsonObject dice && dice.getInt("version", -1) == RecoveryDice.VERSION;
+		try {
+			if (snapshot.get("retainedConcession") != null || snapshot.get("snapshotVersion").asInt() != COMPACT_SNAPSHOT_VERSION)
+				return false;
+			var engine = snapshot.get(MatchProvenance.ENGINE).asString();
+			if (engine.isBlank() || engine.length() > 100) throw new MatchService.Failure("RECOVERY_CORRUPT");
+			return CompletedMatch.ENGINE_VERSION.equals(engine)
+				&& snapshot.get("recordVersion").asInt() == MatchRecordHistory.VERSION
+				&& snapshot.get("reactionVersion").asInt() == 1 && snapshot.get("activationVersion").asInt() == 1
+				&& snapshot.get("dice").asObject().get("version").asInt() == RecoveryDice.VERSION;
+		} catch (NullPointerException | UnsupportedOperationException | NumberFormatException malformed) {
+			throw new MatchService.Failure("RECOVERY_CORRUPT");
+		}
 	}
 
 	/** @throws IllegalArgumentException if the snapshot cannot be decoded or restored. */
@@ -258,6 +265,8 @@ public final class SetupSession {
 		if (!supportsCompactSnapshot(payload)) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
 		var resolver = server.rulesResolver();
 		var definition = resolver.resolve(document);
+		if (!matchId.equals(payload.getString("matchId", null)) || !ordered(frozen()).equals(ordered(payload.get("frozen"))))
+			throw new IllegalArgumentException("Recovery frozen inputs differ");
 		var saved = new MatchProvenance(payload);
 		saved.requireBinding(definition, document);
 		provenance = saved.writtenHere();
@@ -315,8 +324,6 @@ public final class SetupSession {
 			"turnTimeStarted", "lastCommandNr", "kickoffSelection", "saveResumeEnabled", "saveResume", "pendingRoute", "clock");
 		if (!saveResume && !payload.get("saveResume").isNull())
 			throw new IllegalArgumentException("Unexpected save/resume state");
-		if (!matchId.equals(payload.getString("matchId", null)) || !ordered(frozen()).equals(ordered(payload.get("frozen"))))
-			throw new IllegalArgumentException("Recovery frozen inputs differ");
 		revision = payload.get("revision").asInt();
 		drive = payload.get("drive").asInt();
 		failed = payload.get("failed").asBoolean();

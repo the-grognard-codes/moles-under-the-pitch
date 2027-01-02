@@ -50,7 +50,7 @@ public final class MatchJson {
 			}
 			return text;
 		} catch (MatchService.Failure failure) { throw failure; }
-		catch (RuntimeException failure) { throw new MatchService.Failure("SNAPSHOT_UNSUPPORTED"); }
+		catch (RuntimeException failure) { throw new MatchService.Failure("RECOVERY_CORRUPT"); }
 	}
 
 	JsonObject frozenIdentity(MatchDocument document) {
@@ -126,7 +126,7 @@ public final class MatchJson {
 	MatchDocument decodeAuthorized(String owner, String text, int persistedVersion) {
 		JsonObject object;
 		try { object = parse(text, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT, 16); }
-		catch (RuntimeException failure) { throw new MatchService.Failure("NOT_FOUND"); }
+		catch (RuntimeException failure) { throw new MatchService.Failure("RECOVERY_CORRUPT"); }
 		authorizePersisted(owner, object);
 		return decode(object, persistedVersion);
 	}
@@ -134,14 +134,15 @@ public final class MatchJson {
 	public MatchDocument decode(String text, int persistedVersion) {
 		try { return decode(parse(text, BoundedJsonStorageCodec.PREPARED_DECODED_LIMIT, 16), persistedVersion); }
 		catch (MatchService.Failure failure) { throw failure; }
-		catch (RuntimeException failure) { throw new MatchService.Failure("SNAPSHOT_UNSUPPORTED"); }
+		catch (RuntimeException failure) { throw new MatchService.Failure("RECOVERY_CORRUPT"); }
 	}
 
 	private MatchDocument decode(JsonObject object, int persistedVersion) {
 		try {
 			int format = object.get("formatVersion").asInt();
-			if (format < 1 || format > 8 || positive(object.get("documentVersion")) != persistedVersion)
+			if (format < 1 || format > 8 || persistedVersion < 1 || persistedVersion > 4)
 				throw new MatchService.Failure("SNAPSHOT_UNSUPPORTED");
+			if (positive(object.get("documentVersion")) != persistedVersion) throw new IllegalArgumentException();
 			ComputerCoach computer = takeComputer(object);
 			if (format % 2 == 0) return decodeCompleted(object, persistedVersion, computer);
 			MatchConfiguration configuration = takeConfiguration(object);
@@ -180,7 +181,7 @@ public final class MatchJson {
 			}
 			return computerIdentity(new MatchDocument(id, persistedVersion, invited, lifecycle, home, away, requests).configured(configuration), computer);
 		} catch (MatchService.Failure failure) { throw failure;
-		} catch (RuntimeException failure) { throw new MatchService.Failure("SNAPSHOT_UNSUPPORTED"); }
+		} catch (RuntimeException failure) { throw new MatchService.Failure("RECOVERY_CORRUPT"); }
 	}
 
 	private ComputerCoach takeComputer(JsonObject object) {
@@ -217,7 +218,7 @@ public final class MatchJson {
 	MatchProvenance validateCompletion(JsonObject artifact, MatchDocument document) {
 		try {
 			unique(artifact);
-			if (artifact.getInt("formatVersion", -1) != CompletedMatch.SEAL_VERSION) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+			if (artifact.get("formatVersion").asInt() != CompletedMatch.SEAL_VERSION) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
 			exact(artifact, "formatVersion", MatchProvenance.ENGINE, "writerBuild", "rulesetId", "rulesetVersion",
 				"mode", "modeVersion", "configurationId", "matchId", "finalRevision", "recordCount", "digest", "completedAt", "homeScore", "awayScore");
 			int revision = artifact.get("finalRevision").asInt();
@@ -232,7 +233,7 @@ public final class MatchJson {
 			if (document.configuration != null) provenance.requireBinding(document.configuration.definition(), document);
 			return provenance;
 		} catch (MatchService.Failure failure) { throw failure;
-		} catch (RuntimeException failure) { throw new MatchService.Failure("REPLAY_UNSUPPORTED"); }
+		} catch (RuntimeException failure) { throw new MatchService.Failure("RECOVERY_CORRUPT"); }
 	}
 
     private void bounded(JsonValue value, int min, int max) {
@@ -264,7 +265,8 @@ public final class MatchJson {
 		boolean current = RosterCatalog.VERSION.equals(catalogVersion) && RosterCatalog.supports(rosterId) && RosterCatalog.PRESET.equals(presetId);
 		boolean historicalHuman = "human".equals(rosterId) && "human-exhibition-1150".equals(presetId)
 			&& (RosterCatalog.HUMAN_SKILLS_VERSION.equals(catalogVersion) || RosterCatalog.PREVIOUS_VERSION.equals(catalogVersion) || RosterCatalog.LEGACY_VERSION.equals(catalogVersion));
-		if (!"BB2025".equals(ruleset) || !(current || historicalHuman) || !catalogVersion.equals(presetVersion)) throw new IllegalArgumentException();
+		if (!"BB2025".equals(ruleset) || !(current || historicalHuman) || !catalogVersion.equals(presetVersion))
+			throw new MatchService.Failure("SNAPSHOT_UNSUPPORTED");
 		JsonObject resolved = object.get("resolvedCatalog").asObject();
 		checkCatalog(resolved, catalogVersion, rosterId, presetId);
 		JsonObject validation = object.get("validation").asObject(); exact(validation, "valid", "total", "budget", "skillPoints", "messages");

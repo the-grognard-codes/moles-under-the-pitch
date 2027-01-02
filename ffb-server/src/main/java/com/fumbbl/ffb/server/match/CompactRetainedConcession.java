@@ -26,7 +26,7 @@ final class CompactRetainedConcession {
         } catch (RuntimeException invalid) {
             throw new MatchService.Failure("RECOVERY_CORRUPT");
         }
-        provenance.requireBinding(resolver.resolve(document), document);
+        provenance.requireBinding(resolver.recordedDefinition(document), document);
         var canonical = new CanonicalJson();
         if (!canonical.encode(new MatchJson().frozenIdentity(document), CompactMatchWrite.SNAPSHOT_LIMIT)
             .equals(canonical.encode(snapshot.get("frozen"), CompactMatchWrite.SNAPSHOT_LIMIT)))
@@ -50,6 +50,17 @@ final class CompactRetainedConcession {
             String id = player.get("id").asString();
             player.add("name", names.getOrDefault(id, id));
         }
+    }
+
+    void requireUnexpired(long now) {
+        if (snapshot.get("failed").asBoolean()) throw new MatchService.Failure("RECOVERY_CORRUPT");
+        if (snapshot.get("saveResumeEnabled").asBoolean()) {
+            var retention = new SetupSession.SaveResumeState(snapshot.get("saveResume").asObject());
+            var reaction = snapshot.get("reactiveDecision");
+            long deadline = reaction == null ? -1 : reaction.asObject().get("expiresAt").asLong();
+            if (retention.expired(document.computer != null, now, deadline))
+                throw new MatchService.Failure("MATCH_ABANDONED");
+        } else if (!snapshot.get("saveResume").isNull()) throw new MatchService.Failure("RECOVERY_CORRUPT");
     }
 
     JsonObject view(String role, int watermark) {

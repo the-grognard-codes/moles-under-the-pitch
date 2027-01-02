@@ -139,6 +139,7 @@ public final class SetupApplication {
 		this.memoryBudget = memoryBudget;
 		this.safety = safety;
 		this.compactStore = Objects.requireNonNull(store);
+		this.recovery = store;
 		safety.configureResidentMatches(this::retainedIds);
 	}
 
@@ -164,6 +165,7 @@ public final class SetupApplication {
 	}
 
 	private final CompactMatchStore compactStore;
+	private final MatchRecovery recovery;
 
 	/** Rejects a published match whose format-4 state is missing. */
 	private void requireStoredMatch(String id) throws SQLException {
@@ -191,7 +193,7 @@ public final class SetupApplication {
 				releaseIdle();
 				var staged = loadCompact(id, null, null);
 				if (staged != null) {
-					var restored = installCompact(id, staged);
+					var restored = installCompact(document, staged);
 					try {
 						restored.provenance().requireBinding(rulesResolver().resolve(document), document);
 					} finally {
@@ -260,18 +262,29 @@ public final class SetupApplication {
 	private CompactMatchStore.State loadCompact(String id, String actor, String key) throws SQLException {
 		safety.requireAutomaticAvailable(id);
 		if (!sessions.containsKey(id)) requireResidentSlot(id);
-		return compactStore.load(id, actor, key, bytes -> admitResident(id, memoryBudget.snapshotResident(bytes)));
+		try {
+			return compactStore.load(id, actor, key, bytes -> admitResident(id, memoryBudget.snapshotResident(bytes)));
+		} catch (MatchService.Failure failure) {
+			throw MatchRecovery.Contract.CHECKPOINT.rejected(failure);
+		}
 	}
 
-	private SetupSession installCompact(String id, CompactMatchStore.State state) {
+	private SetupSession installCompact(MatchDocument document, MatchRecovery.Checkpoint state) {
+		String id = document.matchId;
 		if (state == null) throw new MatchService.Failure("SESSION_UNAVAILABLE");
-		if (state.incompatible()) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
 		var size = memoryBudget.snapshotResident(state.snapshotBytes());
 		SetupSession session;
-		try { session = SetupSession.restoreCompactSnapshot(server, state.snapshot()); }
-		catch (MatchService.Failure failure) { throw failure; }
-		catch (IllegalArgumentException invalid) { throw new MatchService.Failure("RECOVERY_CORRUPT"); }
-		session.restoreCompactTurns(state.turns());
+		try {
+			if (state.incompatible()) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+			// The authorized preparation is authoritative for both membership and frozen inputs.
+			session = new SetupSession(server, document, state.payload());
+			if (session.isComplete() != state.terminal()) throw new MatchService.Failure("RECOVERY_CORRUPT");
+			session.restoreCompactTurns(state.turns());
+		} catch (MatchService.Failure failure) {
+			throw MatchRecovery.Contract.CHECKPOINT.rejected(failure);
+		} catch (RuntimeException invalid) {
+			throw MatchRecovery.Contract.CHECKPOINT.rejected(new MatchService.Failure("RECOVERY_CORRUPT"));
+		}
 		sessions.put(id, session);
 		generations.put(id, state.generation());
 		lastAccess.put(id, clock.millis());
@@ -283,10 +296,11 @@ public final class SetupApplication {
 		return session;
 	}
 
-	private SetupSession compactSession(String id) throws SQLException {
+	private SetupSession compactSession(MatchDocument document) throws SQLException {
+		String id = document.matchId;
 		SetupSession resident = sessions.get(id);
 		if (resident != null) return resident;
-		return installCompact(id, loadCompactRequest(id, null, null));
+		return installCompact(document, loadCompactRequest(id, null, null));
 	}
 
 	private CompactMatchStore.State loadCompactRequest(String id, String actor, String key) throws SQLException {
@@ -307,19 +321,37 @@ public final class SetupApplication {
 		long now = clock.millis();
 		releaseIdle();
 		if (sessions.containsKey(id)) lastAccess.put(id, now);
-		String fingerprint = read ? null : new JsonDigest().sha256(new CanonicalJson().encode(request, 1024 * 1024));
-		if (!sessions.containsKey(id) && (read || "concede".equals(operation) || document.lifecycle == MatchDocument.Lifecycle.COMPLETED)) {
+		String fingerprint = read ? null : fingerprint(request);
+		boolean concede = "concede".equals(operation);
+		MatchRecovery.Receipt previous = read ? null : recovery.receipt(id, actor, key);
+		if (previous != null) return compactRetry(document, role, request, fingerprint, previous);
+		if (document.lifecycle == MatchDocument.Lifecycle.COMPLETED && !read)
+			throw new MatchService.Failure("MATCH_COMPLETED");
+		if (concede && sessions.containsKey(id)) {
+			recovery.verifyResident(document, rulesResolver(), generations.get(id), request.get("expectedRevision").asInt(), now);
+		} else if (!sessions.containsKey(id)) {
 			try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.RECOVERY_RESTORE)) {
 				var state = loadCompactRequest(id, read ? null : actor, key);
-				if (state != null && state.incompatible())
+				if (state == null) throw new MatchService.Failure("SESSION_UNAVAILABLE");
+				MatchRecovery.Checkpoint checkpoint = state;
+				// A writer may have committed between the indexed lookup and acquiring the row lock.
+				if (checkpoint.receipt() != null)
+					return compactRetry(document, role, request, fingerprint, checkpoint.receipt());
+				if (concede) {
+					checkpoint.requireOpen(request.get("expectedRevision").asInt(), now);
+					recovery.verifyBaseline(id, checkpoint);
+				}
+				try {
+					installCompact(document, checkpoint);
+				} catch (MatchService.Failure failure) {
+					if (!failure.recoveryFailure() || !(concede || "concessionStatus".equals(operation)
+						|| checkpoint.terminal() && read)) throw failure;
 					return compactRetainedRequest(document, state, role, actor, request, fingerprint, now);
-				installCompact(id, state);
+				}
 			}
 		}
-		CompactMatchStore.Receipt previous = read ? null : compactStore.receipt(id, actor, key);
-		if (previous != null) return compactRetry(id, role, actor, key, fingerprint, "STALE_REVISION");
 		if (read) {
-			SetupSession session = compactSession(id);
+			SetupSession session = compactSession(document);
 			boolean changed = false;
 			if (session.computerMemberIs(role) && compactMaintenanceDue(id, session, now)) {
 				try (var reserved = compactStore.reserve()) {
@@ -330,10 +362,10 @@ public final class SetupApplication {
 			JsonObject reply = session.reply(key, "ACCEPTED", false, role);
 			return outcome(compactReply(id, session, reply, now, true), changed);
 		}
-		if (document.lifecycle == MatchDocument.Lifecycle.COMPLETED) return compactRetry(id, role, actor, key, fingerprint, "MATCH_COMPLETED");
 		var reservation = compactStore.reserve();
 		try (reservation) {
-			SetupSession session = compactSession(id);
+			SetupSession session = compactSession(document);
+			if (concede && session.expired(now)) throw new MatchService.Failure("MATCH_ABANDONED");
 			var maintenance = maintainCompact(id, session, now, true);
 			if (session.isAbandoned()) return outcome(failure(key, "MATCH_ABANDONED"), false);
 			if (maintenance.reaction())
@@ -362,10 +394,12 @@ public final class SetupApplication {
 		} catch (MatchService.Failure refused) {
 			SetupSession resident = sessions.get(id);
 			if (resident != null && (resident.isFailed() || resident.compactCapture() != null)) release(id);
-			// A concurrent winner can commit between the initial receipt lookup and a cold load.
-			if ("RECOVERY_CONFLICT".equals(refused.code)) return compactRetry(id, role, actor, key, fingerprint, "STALE_REVISION");
-			if ("MATCH_COMPLETED".equals(refused.code) || "STALE_REVISION".equals(refused.code))
-				return compactRetry(id, role, actor, key, fingerprint, refused.code);
+			if ("RECOVERY_CONFLICT".equals(refused.code) || "MATCH_COMPLETED".equals(refused.code)
+				|| "STALE_REVISION".equals(refused.code)) {
+				var winner = recovery.receipt(id, actor, key);
+				if (winner != null) return compactRetry(document, role, request, fingerprint, winner);
+				if ("RECOVERY_CONFLICT".equals(refused.code)) throw new MatchService.Failure("STALE_REVISION");
+			}
 			throw refused;
 		} catch (RuntimeException error) {
 			release(id);
@@ -376,20 +410,18 @@ public final class SetupApplication {
 	private HandleOutcome compactRetainedRequest(MatchDocument document, CompactMatchStore.State state, String role,
 		String actor, JsonObject request, String fingerprint, long now) throws SQLException {
 		String id = document.matchId, key = request.getString("requestId", null), operation = request.getString("operation", null);
-		var retained = new CompactRetainedConcession(state, document, rulesResolver());
+		CompactRetainedConcession retained;
+		try {
+			retained = new CompactRetainedConcession(state, document, rulesResolver());
+			if (!state.terminal()) retained.requireUnexpired(now);
+		} catch (MatchService.Failure failure) { throw failure; }
+		catch (RuntimeException damaged) { throw new MatchService.Failure("RECOVERY_CORRUPT"); }
 		int watermark = compactStore.chat().watermark(id);
-		if ("concessionStatus".equals(operation) || state.terminal() && "load".equals(operation))
+		if ("concessionStatus".equals(operation) || state.terminal() && "load".equals(operation)) {
+			recovery.verifyBaseline(id, state);
 			return outcome(setupReplies.create(key, "ACCEPTED", false, retained.view(role, watermark)), false);
-		if (state.receipt() != null) {
-			var prior = state.receipt();
-			if (!prior.fingerprint().equals(fingerprint)) throw new MatchService.Failure("REQUEST_ID_REUSED");
-			return outcome(setupReplies.create(key, prior.code(), true, retained.view(role, watermark))
-				.add("acceptedRevision", prior.revision()), false);
 		}
-		if (state.terminal()) throw new MatchService.Failure("MATCH_COMPLETED");
 		if (!"concede".equals(operation)) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
-		if (state.playableUntil() <= now) throw new MatchService.Failure("MATCH_ABANDONED");
-		if (state.revision() != request.getInt("expectedRevision", -1)) throw new MatchService.Failure("STALE_REVISION");
 		try (var reservation = compactStore.reserve()) {
 			requireWorkerTime(true);
 			var capture = retained.close(role, request, now);
@@ -421,16 +453,30 @@ public final class SetupApplication {
 			session.recordPlayerActivity(role, now);
 	}
 
-	private HandleOutcome compactRetry(String id, String role, String actor, String key, String fingerprint, String missingCode) throws SQLException {
-		var state = loadCompactRequest(id, actor, key);
-		SetupSession current = state != null && Objects.equals(generations.get(id), state.generation())
-			? sessions.get(id) : installCompact(id, state);
-		var receipt = state.receipt();
-		if (receipt == null) throw new MatchService.Failure(missingCode);
-		if (!fingerprint.equals(receipt.fingerprint())) throw new MatchService.Failure("REQUEST_ID_REUSED");
-		JsonObject reply = current.reply(key, receipt.code(), true, role).add("acceptedRevision", receipt.revision());
-		if (receipt.errors() != null) reply.add("setupErrors", com.eclipsesource.json.JsonArray.readFrom(receipt.errors()));
-		return outcome(compactReply(id, current, reply, clock.millis(), true), false);
+	private String fingerprint(JsonObject request) {
+		return new JsonDigest().sha256(new CanonicalJson().encode(request, 1024 * 1024));
+	}
+
+	private HandleOutcome receiptOnly(MatchRecovery.Receipt receipt, String key) {
+		return outcome(receipt.decorate(failure(key, receipt.code()).set("duplicate", true)), false);
+	}
+
+	private HandleOutcome compactRetry(MatchDocument document, String role, JsonObject request, String fingerprint,
+		MatchRecovery.Receipt receipt) throws SQLException {
+		receipt.check(request, fingerprint);
+		String id = document.matchId, key = request.get("requestId").asString();
+		try {
+			MatchRecovery.Checkpoint state = loadCompactRequest(id, null, null);
+			if (state == null) throw new MatchService.Failure("SESSION_UNAVAILABLE");
+			SetupSession current = Objects.equals(generations.get(id), state.generation()) && !state.incompatible()
+				? sessions.get(id) : installCompact(document, state);
+			var reply = receipt.decorate(current.reply(key, receipt.code(), true, role));
+			return outcome(compactReply(id, current, reply, clock.millis(), true), false);
+		} catch (MatchService.Failure failure) {
+			if (!failure.recoveryFailure() && !"ACTIVATION_LIMIT".equals(failure.code)
+				&& !"MATCH_QUARANTINED".equals(failure.code)) throw failure;
+			return receiptOnly(receipt, key);
+		}
 	}
 
 	private JsonObject compactReply(String id, SetupSession session, JsonObject reply, long now, boolean currentChat) throws SQLException {
@@ -475,8 +521,10 @@ public final class SetupApplication {
 				MatchDocument document = state == null ? null : matches.load("home", id).document;
 				if (document != null && document.documentVersion >= 3) {
 					int chatWatermark = compactStore.chat().watermark(id);
+					MatchRecovery.Checkpoint checkpoint = state;
+					if (checkpoint.incompatible()) recovery.verifyBaseline(id, checkpoint);
 					JsonObject view = state.incompatible() ? new CompactRetainedConcession(state, document, rulesResolver()).view("home", chatWatermark)
-						: publishedState(installCompact(id, state), "repair", "home", chatWatermark);
+						: publishedState(installCompact(document, state), "repair", "home", chatWatermark);
 					changed.put(id, new DeadlinePublication(view, true, Optional.empty()));
 				}
 				compactProbes.remove(id);
@@ -617,7 +665,21 @@ public final class SetupApplication {
 		try {
 			validate(request, computerChannel);
 			String id = request.getString("matchId", null);
-			MatchDocument document = matches.load(owner, id).document;
+			MatchDocument document;
+			try {
+				document = matches.load(owner, id).document;
+			} catch (MatchService.Failure failure) {
+				// The V2 caller already checked account membership. A computer still needs its frozen identity.
+				if (failure.recoveryFailure() && !computerChannel && request.get("expectedRevision") != null) {
+					matches.requirePublishedMatch(id);
+					var receipt = recovery.receipt(id, accountId, requestId);
+					if (receipt != null) {
+						receipt.check(request, fingerprint(request));
+						return receiptOnly(receipt, requestId);
+					}
+				}
+				throw failure;
+			}
 			if (computerChannel) {
 				MatchDocument.Member member = computerOpponents.member(document);
 				if (member == null || !member.role.equals(owner)) throw new MatchService.Failure("NOT_FOUND");
@@ -723,7 +785,7 @@ public final class SetupApplication {
 		releaseIdle();
 		if (!sessions.containsKey(matchId)) {
 			requireStoredMatch(matchId);
-			compactSession(matchId);
+			compactSession(document);
 		}
 		SetupSession session = sessions.get(matchId);
 		if (session == null || session.isFailed()) throw new MatchService.Failure("SESSION_UNAVAILABLE");
@@ -786,7 +848,7 @@ public final class SetupApplication {
 	}
 
 	private MatchPresentation.Splash splash(MatchDocument document) {
-		return server.presentation().bind(rulesResolver().selection(document)).splash();
+		return server.presentation().bind(rulesResolver().recordedDefinition(document).selection()).splash();
 	}
 
 	/** Timestamp from the terminal record for an already authorized preparation liveness check.
@@ -809,9 +871,7 @@ public final class SetupApplication {
 		}
 		var seal = document.completion;
 		if (seal == null) throw new MatchService.Failure("NOT_COMPLETED");
-		seal.provenance().requireBinding(rulesResolver().resolve(document), document);
-		if (!CompletedMatch.ENGINE_VERSION.equals(seal.provenance().engineVersion()))
-			throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+		seal.provenance().requireBinding(rulesResolver().recordedDefinition(document), document);
 		if (!seal.digest().equals(summary.digest()) || summary.revision() != seal.finalRevision()
 			|| summary.home() != seal.homeScore() || summary.away() != seal.awayScore())
 			throw new MatchService.Failure("RECOVERY_CORRUPT");
@@ -820,12 +880,19 @@ public final class SetupApplication {
 			.add("ruleset", home.ruleset).add("catalogVersion", home.catalogVersion).add("presetId", home.presetId)
 			.add("presetVersion", home.presetVersion).add("matchId", matchId).add("homeScore", summary.home())
 			.add("awayScore", summary.away()).add("finalRevision", summary.revision()).add("eventCount", summary.revision() + 1);
+		var turns = summary.turns();
+		if (turns == null) return new JsonObject().add("result", metadata);
 		JsonObject players = new JsonObject();
 		for (FrozenTeam team : List.of(home, away)) for (FrozenTeam.Player player : team.players)
 			players.add(team.sourceTeamId + ":" + player.id, player.playerName.isEmpty() ? player.id : player.playerName);
-		return new JsonObject().add("result", metadata).add("history", new JsonObject().add("turns", summary.turns())
-			.add("homeName", home.teamName).add("awayName", away.teamName).add("players", players)
-			.add("announcements", splash(document).replayCatalogue()));
+		var result = new JsonObject().add("result", metadata);
+		try {
+			return result.add("history", new JsonObject().add("turns", turns)
+				.add("homeName", home.teamName).add("awayName", away.teamName).add("players", players)
+				.add("announcements", splash(document).replayCatalogue()));
+		} catch (IllegalArgumentException unsupported) {
+			return result.add("historyFailure", "REPLAY_UNSUPPORTED");
+		}
 	}
 
 	/** Reads the keyframe at or before the target and the first page after that keyframe.

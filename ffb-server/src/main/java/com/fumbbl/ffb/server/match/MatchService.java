@@ -34,7 +34,7 @@ public final class MatchService {
 				MatchDocument document = json.decodeAuthorized("home", record.json, record.documentVersion);
 				if (ids.contains(record.matchId) && record.matchId.equals(document.matchId)) result.put(record.matchId, document);
 			} catch (Failure invalid) {
-				if (!"SNAPSHOT_UNSUPPORTED".equals(invalid.code) && !"NOT_FOUND".equals(invalid.code)) throw invalid;
+				if (!invalid.recoveryFailure() && !"NOT_FOUND".equals(invalid.code)) throw invalid;
 			}
 		}
 		return result;
@@ -129,11 +129,15 @@ public final class MatchService {
 	}
 
 	private MatchDocument required(String owner, String id) throws SQLException {
-		MatchRepository.Record record = matches.find(id);
-		if (record == null) throw new Failure("NOT_FOUND");
-		MatchDocument document = json.decodeAuthorized(owner, record.json, record.documentVersion);
-		if (!id.equals(document.matchId) || !id.equals(record.matchId)) throw new Failure("SNAPSHOT_UNSUPPORTED");
-		return document;
+		try {
+			MatchRepository.Record record = matches.find(id);
+			if (record == null) throw new Failure("NOT_FOUND");
+			MatchDocument document = json.decodeAuthorized(owner, record.json, record.documentVersion);
+			if (!id.equals(document.matchId) || !id.equals(record.matchId)) throw new Failure("RECOVERY_CORRUPT");
+			return document;
+		} catch (Failure failure) {
+			throw MatchRecovery.Contract.PREPARATION.rejected(failure);
+		}
 	}
 
 	private MatchRepository.Record record(MatchDocument document) {
@@ -156,6 +160,9 @@ public final class MatchService {
 	public static final class Failure extends IllegalArgumentException {
 		public final String code;
 		public Failure(String code) { super(code); this.code = code; }
+		boolean recoveryFailure() {
+			return "SNAPSHOT_UNSUPPORTED".equals(code) || "RECOVERY_UNSUPPORTED".equals(code) || "RECOVERY_CORRUPT".equals(code);
+		}
 	}
 	public static final class OutcomeUnknown extends IllegalStateException {
 		public final String matchId;

@@ -56,11 +56,16 @@ public final class MatchRulesResolver {
     }
 
     Definition resolve(MatchDocument document) {
+        var definition = recordedDefinition(document);
+        if (lookup.factory(definition.selection()) == null) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+        return definition;
+    }
+
+    Definition recordedDefinition(MatchDocument document) {
         var home = frozen(document.home.team);
         if (!home.equals(frozen(document.away.team))) throw new IllegalArgumentException("Different frozen selections");
         var definition = lookup.definition(home);
-        if (definition == null || !home.ruleset().equals(definition.selection().ruleset())
-            || lookup.factory(definition.selection()) == null)
+        if (definition == null || !home.ruleset().equals(definition.selection().ruleset()))
             throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
         if (document.configuration == null) {
             if (!definition.equals(Definition.exhibitionV1(home.ruleset())))

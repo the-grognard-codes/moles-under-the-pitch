@@ -60,7 +60,13 @@ final class BoundedJsonStorageCodec {
 	}
 
 	String decode(String stored) {
-		try (WorkerTiming.Scope ignored = WorkerTask.timing().span(WorkerTiming.Phase.STORAGE_DECODE)) { return decodeMeasured(stored); }
+		try (WorkerTiming.Scope ignored = WorkerTask.timing().span(WorkerTiming.Phase.STORAGE_DECODE)) {
+			return decodeMeasured(stored);
+		} catch (MatchService.Failure failure) {
+			throw failure;
+		} catch (RuntimeException damaged) {
+			throw new MatchService.Failure("RECOVERY_CORRUPT");
+		}
 	}
 
 	/** Lobby callers preflight decoded allocation before base64 or gzip allocation. */
@@ -85,11 +91,12 @@ final class BoundedJsonStorageCodec {
 
 	private String decodeEnvelope(String stored) {
 		try {
-			JsonObject object = JsonObject.readFrom(stored);
+			JsonObject object = new MatchJson().parse(stored, encodedLimit, 16);
 			if (object.size() != 4 || !new HashSet<String>(object.names()).equals(
 				new HashSet<String>(Arrays.asList("$codec", "version", "decodedBytes", "payload")))
-				|| !MARKER.equals(object.getString("$codec", null)) || object.getInt("version", -1) != VERSION)
+				|| !MARKER.equals(object.getString("$codec", null)))
 				throw new IllegalArgumentException("Invalid storage envelope");
+			if (object.get("version").asInt() != VERSION) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
 			int expected = object.getInt("decodedBytes", -1);
 			if (expected < 0 || expected > decodedLimit) throw new IllegalArgumentException("Stored JSON decoded limit");
 			String encoded = object.getString("payload", null);
