@@ -1,21 +1,20 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.TurnMode;
 import com.fumbbl.ffb.Weather;
+import com.fumbbl.ffb.engine.PlayPhase.Boundary;
 import com.fumbbl.ffb.kickoff.KickoffResult;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.GameResult;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.TeamResult;
 import com.fumbbl.ffb.model.change.ModelChangeList;
-import com.fumbbl.ffb.net.commands.ClientCommand;
-import com.fumbbl.ffb.net.commands.ClientCommandEndTurn;
 import com.fumbbl.ffb.net.commands.ServerCommandModelSync;
 import com.fumbbl.ffb.report.ReportList;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.PhaseRules;
+import com.fumbbl.ffb.server.engine.PhaseRules.Cause;
 import com.fumbbl.ffb.server.match.MatchPresentation.Splash.KickoffPresentation;
 import com.fumbbl.ffb.server.match.MatchPresentation.Splash.KickoffSide;
-import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.util.UtilServerGame;
 
 import com.eclipsesource.json.JsonArray;
@@ -28,8 +27,8 @@ import java.util.Map;
 import java.util.function.Function;
 
 /** Resident presentation sidecar. Only native committed boundaries produce events. */
-final class MatchAnnouncementPresentation {
-    private static final List<String> LEGACY_CHECKPOINT_FIELDS = List.of("voluntary", "confirmed", "reason", "lastTurn", "pending");
+final class MatchAnnouncementPresentation implements PhaseRules.TurnEvents {
+    private static final List<String> LEGACY_CHECKPOINT_FIELDS = List.of("reason", "lastTurn", "pending");
     private static final List<String> KICKOFF_CHECKPOINT_FIELDS = List.of("lastWeather", "pendingKickoff", "deferredWeather");
     private static final String PENDING_HALF_TIME_FIELD = "pendingHalfTime";
     private final MatchPresentation.Splash rules;
@@ -39,8 +38,6 @@ final class MatchAnnouncementPresentation {
     }
     private final Map<Integer, JsonArray> syncs = new LinkedHashMap<>();
     private JsonArray pending = new JsonArray();
-    private boolean voluntary;
-    private boolean confirmed;
     private String reason;
     private String lastTurn;
     private String lastWeather;
@@ -93,50 +90,36 @@ final class MatchAnnouncementPresentation {
         return game.getTeamHome().getName() + " " + home + " – " + away + " " + game.getTeamAway().getName();
     }
 
-    void prepare(Game game, ClientCommand command) {
-        if (command instanceof ClientCommandEndTurn && game.getTurnMode() == TurnMode.REGULAR)
-            voluntary = true;
-    }
-
-    void cause(Game game, StepId source, boolean endTurn) {
-        if (!endTurn) { confirmed = false; reason = null; return; }
-        if (game.getTurnMode() != TurnMode.REGULAR) return;
-        confirmed = true;
+    @Override public void cause(Game game, Cause cause) {
+        if (cause == Cause.CANCELLED) { reason = null; return; }
         if (reason != null) return;
         Player<?> player = game.getActingPlayer().getPlayer();
         String name = player == null ? "The active player" : player.getName();
-        switch (source) {
-            case MOVE_DODGE: reason = name + " failed to dodge."; break;
-            case GO_FOR_IT: reason = name + " fell while rushing."; break;
-            case JUMP: reason = name + " failed to jump."; break;
-            default: break;
-        }
+        reason = switch (cause) {
+            case DODGE -> name + " failed to dodge.";
+            case RUSH -> name + " fell while rushing.";
+            case JUMP -> name + " failed to jump.";
+            default -> null;
+        };
     }
 
-    void reason(Game game, String confirmedReason) {
-        if (game.getTurnMode() == TurnMode.REGULAR && reason == null) reason = confirmedReason;
+    @Override public void reason(String confirmedReason) {
+        if (reason == null) reason = confirmedReason;
     }
 
-    String end(Game game, Player<?> scorer, boolean lastTurnOfHalf) {
-        String boundary = null;
-        // Kickoff bonus actions and setup are not normal numbered team turns.
-        if (scorer != null) {
-            boundary = "touchdown";
+    @Override public void end(Game game, Player<?> scorer, boolean lastTurnOfHalf, Boundary boundary) {
+        if (boundary == Boundary.TOUCHDOWN) {
             boolean home = game.getTeamHome().hasPlayer(scorer);
             pending.add(event("touchdown", game, home, score(game))
                 .add("scorer", new JsonObject().add("name", scorer.getName()).add("number", scorer.getNr())));
-        } else if (game.getTurnMode() == TurnMode.REGULAR && confirmed && !voluntary && !game.isTimeoutEnforced()) {
-            boundary = "turnover";
+        } else if (boundary == Boundary.TURNOVER) {
             pending.add(event("turnover", game, game.isHomePlaying(),
                 reason == null ? "A rules-triggered turnover ended the turn." : reason));
         }
         if (lastTurnOfHalf && game.getHalf() == 1) {
             pendingHalfTime = event("halfTime", game, game.isHomePlaying(), score(game));
         }
-        voluntary = false;
-        confirmed = false;
         reason = null;
-        return boundary;
     }
 
     void halfEnd() {
@@ -146,8 +129,7 @@ final class MatchAnnouncementPresentation {
         }
     }
 
-    void playable(Game game) {
-        if (game.getTurnMode() != TurnMode.REGULAR || game.getFinished() != null) return;
+    @Override public void playable(Game game) {
         String identity = game.getHalf() + ":" + game.isHomePlaying() + ":" + game.getTurnData().getTurnNr();
         if (identity.equals(lastTurn)) return;
         lastTurn = identity;
@@ -202,7 +184,7 @@ final class MatchAnnouncementPresentation {
     void recorded() { syncs.clear(); pending = new JsonArray(); }
 
     JsonObject checkpoint() {
-        JsonObject saved = new JsonObject().add("voluntary", voluntary).add("confirmed", confirmed).add("reason", nullable(reason))
+        JsonObject saved = new JsonObject().add("reason", nullable(reason))
             .add("lastTurn", nullable(lastTurn)).add("pending", pending)
             .add("lastWeather", nullable(lastWeather)).add("pendingKickoff", pendingKickoff == null ? JsonValue.NULL : pendingKickoff)
             .add("deferredWeather", deferredWeather == null ? JsonValue.NULL : deferredWeather);
@@ -219,8 +201,6 @@ final class MatchAnnouncementPresentation {
         if (!saved.names().containsAll(LEGACY_CHECKPOINT_FIELDS) || !(legacy || current))
             throw new IllegalArgumentException("Invalid match announcement checkpoint fields");
         try {
-            voluntary = saved.get("voluntary").asBoolean();
-            confirmed = saved.get("confirmed").asBoolean();
             reason = readNullable(saved, "reason", JsonValue::asString);
             lastTurn = readNullable(saved, "lastTurn", JsonValue::asString);
             pending = JsonArray.readFrom(saved.get("pending").toString());

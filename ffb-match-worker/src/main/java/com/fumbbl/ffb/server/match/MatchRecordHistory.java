@@ -10,9 +10,8 @@ public interface MatchRecordHistory {
 
     /**
      * Returns the closest keyframe at or before a valid target revision.
-     * @throws MatchService.Failure with RECOVERY_UNSUPPORTED for an unsupported keyframe format version,
-     * or RECOVERY_CORRUPT if the expected keyframe is missing or invalid
-     * @throws IllegalArgumentException if the revision is outside the history
+     * @throws IllegalArgumentException if the revision is outside the history, the keyframe version
+     * is unsupported (RECOVERY_UNSUPPORTED) or the keyframe is missing or invalid (RECOVERY_CORRUPT)
      */
     MatchRecordHistory.Keyframe keyframeAtOrBefore(int revision) throws SQLException;
 
@@ -20,9 +19,8 @@ public interface MatchRecordHistory {
      * Contiguous record page starting at {@code from}, capped at 8 records and 512 KiB of record payload.
      * A larger format-4 record travels alone so the cursor can always advance.
      * The end cursor is valid and returns an empty page.
-     * @throws MatchService.Failure with RECOVERY_UNSUPPORTED for an unsupported record format version,
-     * or RECOVERY_CORRUPT if an expected record is missing or invalid
-     * @throws IllegalArgumentException if the cursor or limit is invalid
+     * @throws IllegalArgumentException if the cursor or limit is invalid, the record version
+     * is unsupported (RECOVERY_UNSUPPORTED) or a record is missing or invalid (RECOVERY_CORRUPT)
      */
     JsonObject recordPage(int from, int limit) throws SQLException;
 

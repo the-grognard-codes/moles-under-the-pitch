@@ -735,7 +735,8 @@ test('hosted replay seeks, steps and pages format-4 records at desktop and mobil
     awayTurn: revision < 32 ? 0 : revision < 94 ? 1 : 2,
     ...(revision === finalRevision && { phase: 'FULL_TIME', decisionKind: 'none', homeScore: 1 }) }));
   const kind = revision => revision === 0 ? 'START' : revision === finalRevision ? 'FULL_TIME' : 'ACTION';
-  const actor = revision => revision < 32 ? 'home' : 'away';
+  // Home ended its turn at the keyframe that starts Away's first playable turn.
+  const actor = revision => revision <= 32 ? 'home' : 'away';
   const decision = revision => revision === 0 ? null : {
     operation: revision === finalRevision ? 'concede' : 'action',
     ...(revision === 39 && { logPresentation: { version: 1, action: {
@@ -843,8 +844,9 @@ test('hosted replay seeks, steps and pages format-4 records at desktop and mobil
         await page.getByText('34 to 41 of 41').waitFor();
         await page.getByRole('button', { name: 'Last', exact: true }).click();
         await page.getByRole('heading', { name: 'Event 96 of 96: FULL_TIME' }).waitFor();
-        await page.locator('.replay-seek select').first().selectOption('32');
+        await turnsSelect.selectOption('32');
         await page.getByRole('heading', { name: 'Event 33 of 96: ACTION' }).waitFor();
+        assert.equal(await turnsSelect.locator('option:checked').textContent(), 'Half 1 · Away Eleven turn 1');
         await log.getByText(/Ada dodges/).first().waitFor();
         await page.getByRole('button', { name: 'First', exact: true }).click();
         await page.getByRole('heading', { name: 'Event 1 of 96: START' }).waitFor();

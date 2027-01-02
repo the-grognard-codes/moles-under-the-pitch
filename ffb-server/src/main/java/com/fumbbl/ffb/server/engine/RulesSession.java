@@ -15,7 +15,7 @@ import java.util.Objects;
 
 /** A match-local binding. Restoring a continuation never pushes a new sequence. */
 public record RulesSession(RulesSelection selection, PlaySettings settings, FactoryManager factories,
-                           DecisionRules.Factory decisions) {
+                           DecisionRules.Factory decisions, PhaseRules.Factory phases) {
     @FunctionalInterface
     public interface Factory {
         RulesSession open(RulesSelection selection, PlaySettings settings);
@@ -26,6 +26,7 @@ public record RulesSession(RulesSelection selection, PlaySettings settings, Fact
         Objects.requireNonNull(settings);
         Objects.requireNonNull(factories);
         Objects.requireNonNull(decisions);
+        Objects.requireNonNull(phases);
     }
 
     public void initialize(GameState state, DebugLog log) {

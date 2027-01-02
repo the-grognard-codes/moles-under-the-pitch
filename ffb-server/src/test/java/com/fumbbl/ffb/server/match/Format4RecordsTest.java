@@ -3,6 +3,7 @@ package com.fumbbl.ffb.server.match;
 import com.fumbbl.ffb.ReRollSources;
 import com.fumbbl.ffb.ReRolledActions;
 import com.fumbbl.ffb.net.commands.ClientCommandUseReRoll;
+import com.fumbbl.ffb.server.match.worker.MatchTurnIndex;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -11,6 +12,8 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -168,15 +171,41 @@ class Format4RecordsTest {
     }
 
     @Test
+    void missingDuplicateAndReorderedBoundariesFailEvenWithFreshOrdinals() throws Exception {
+        var fixture = new MatchTurnFixture(1, true);
+        var turn = fixture.advanceToTurn();
+        int revision = turn.get("revision").asInt();
+        var record = fixture.session.history().recordPage(revision, 1).get("records").asArray().get(0).asObject();
+        var ordered = codec.validateRecord(record).get("presentation").asArray();
+        int start = ordered.size() - 2;
+        assertEquals("turnStart", ordered.get(start).asObject().getString("kind", null));
+        assertEquals(turn.get("phaseCursor"), ordered.get(start).asObject().get("cursor"));
+        for (String change : List.of("missing", "duplicate", "reordered")) {
+            var damaged = new ArrayList<>(ordered.values());
+            switch (change) {
+                case "missing" -> damaged.remove(start);
+                case "duplicate" -> damaged.add(start, damaged.get(start));
+                case "reordered" -> Collections.swap(damaged, start - 1, start);
+            }
+            var markers = new JsonArray();
+            for (var marker : damaged) markers.add(new JsonObject(marker.asObject()).set("ordinal", markers.size()));
+            var error = assertThrows(IllegalArgumentException.class,
+                () -> codec.validateRecord(new JsonObject(record).set("presentation", markers)), change);
+            assertTrue(error.getMessage().contains("record.presentation boundary"), error::getMessage);
+        }
+    }
+
+    @Test
     void invalidLiveTurnIsSkippedWhileStoredTurnsStayStrict() {
         var turns = new MatchTurnIndex();
-        var board = new JsonObject().add("phase", "PLAY").add("revision", 1).add("half", 2).add("homeTurn", 9);
-        assertNull(turns.capture(board, "home"));
-        board.set("homeTurn", 8);
-        turns.add(turns.capture(board, "home"));
+        var cursor = new JsonObject().add("phase", "turnPlay").add("half", 2).add("team", "home").add("turn", 9);
+        var markers = new JsonArray().add(new JsonObject().add("kind", "turnStart").add("cursor", cursor));
+        assertNull(turns.capture(1, markers));
+        cursor.set("turn", 8);
+        turns.add(turns.capture(1, markers));
         assertEquals(1, turns.entries().size());
         var invalid = new JsonArray().add(new JsonObject().add("revision", 1).add("half", 2).add("actor", "home").add("number", 9));
-        assertThrows(MatchService.Failure.class, () -> new MatchTurnIndex().read(invalid, 1));
+        assertThrows(IllegalArgumentException.class, () -> new MatchTurnIndex().read(invalid, 1));
     }
 
     @Test

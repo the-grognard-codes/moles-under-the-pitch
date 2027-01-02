@@ -8,6 +8,7 @@ import com.fumbbl.ffb.factory.INamedObjectFactory;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.engine.RulesSession;
 import com.fumbbl.ffb.server.engine.bb2025.Bb2025Decisions;
+import com.fumbbl.ffb.server.engine.bb2025.Bb2025Phases;
 import com.fumbbl.ffb.server.match.InjuryPresentation;
 import com.fumbbl.ffb.server.match.MatchPresentation;
 import com.fumbbl.ffb.server.match.MatchRulesResolver.Definition;
@@ -55,7 +56,7 @@ public final class EngineStartup {
         var registry = new StartupRegistry(Set.of(definition), Set.of(current), supported);
         definitions.forEach(registry::define);
         registry.sessions(standard, (selection, settings) -> new RulesSession(selection, settings, new FactoryManager(bindings),
-            state -> new Bb2025Decisions(state, new InjuryPresentation())));
+            state -> new Bb2025Decisions(state, new InjuryPresentation()), Bb2025Phases::new));
         registry.presenters(standard, new MatchPresentation.Providers(new MatchSplashRules(),
             SkillMarkerProjection::new, NativeRollPresentation::new));
         registry.catalog(current, new RosterCatalog());

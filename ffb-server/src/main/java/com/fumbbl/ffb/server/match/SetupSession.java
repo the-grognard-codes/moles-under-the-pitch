@@ -23,7 +23,10 @@ import com.fumbbl.ffb.server.engine.DecisionRejected;
 import com.fumbbl.ffb.server.engine.DecisionRules;
 import com.fumbbl.ffb.server.engine.DeclaredAction;
 import com.fumbbl.ffb.server.engine.KickoffBudgetLookup;
+import com.fumbbl.ffb.server.engine.PhaseRules;
 import com.fumbbl.ffb.server.engine.RulesSession;
+import com.fumbbl.ffb.server.match.worker.MatchPhases;
+import com.fumbbl.ffb.server.match.worker.MatchTurnIndex;
 import com.fumbbl.ffb.server.match.worker.WorkerTask;
 import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
@@ -58,6 +61,7 @@ public final class SetupSession {
 	private int capturedCommandCount;
 	private CompactMatchWrite.Capture compactCapture;
 	private final Format4Records format4 = new Format4Records();
+	private final PhaseRules phaseRules;
 	private final MatchPhases phases = new MatchPhases();
 	private Format4Records.Baseline pendingFormat4;
 	private Format4Records.Baseline committedFormat4;
@@ -126,6 +130,7 @@ public final class SetupSession {
 		provenance = new MatchProvenance(rules.selection(), rules.settings(), document);
 		presenters = server.presentation().bind(rules.selection());
 		announcements = new MatchAnnouncementPresentation(presenters.splash());
+		phaseRules = rules.phases().bind(phases, announcements);
 		state = newGameState(server);
 		decisions = rules.decisions().bind(state);
 		movementRules = decisions.movement();
@@ -162,35 +167,21 @@ public final class SetupSession {
 				announcements.observe(sync);
 				phases.sync(sync.getCommandNr());
 			}
-			@Override public void observeEndTurnParameter(StepId source, boolean endTurn) { announcements.cause(getGame(), source, endTurn); }
-			@Override public void observeTurnoverReason(String reason) { announcements.reason(getGame(), reason); }
+			@Override public void observeEndTurnParameter(StepId source, boolean endTurn) { phaseRules.endTurnParameter(getGame(), source, endTurn); }
+			@Override public void observeTurnoverReason(String reason) { phaseRules.turnoverReason(getGame(), reason); }
 			@Override public void observeTurnEnd(Player<?> scorer, boolean lastTurnOfHalf) {
-				String boundary = announcements.end(getGame(), scorer, lastTurnOfHalf);
-				if ((scorer != null || getGame().getTurnMode() == TurnMode.REGULAR)) {
-					phases.enter("turnCleanup", getGame());
-					if (boundary != null) phases.marker(boundary);
-				}
+				phaseRules.turnEnd(getGame(), scorer, lastTurnOfHalf);
 				announcements.flush(this);
 			}
-			@Override public void observeStepStart(StepId step) {
-				switch (step) {
-					case INIT_START_GAME -> phases.enter("prelude", getGame());
-					case COIN_CHOICE, INIT_KICKOFF -> phases.enter("driveStart", getGame());
-					case KICKOFF -> phases.enter("kickoff", getGame());
-					case INIT_END_GAME -> phases.enter("matchEnd", getGame());
-					default -> { } // Nested steps and decisions inherit their caller's phase.
-				}
-			}
-			@Override public void observeDriveEnd() { phases.enter("driveEnd", getGame()); }
-			@Override public void observeTurnStarting() { phases.enter("turnStart", getGame()); }
+			@Override public void observeStepStart(StepId step) { phaseRules.stepStart(getGame(), step); }
+			@Override public void observeDriveEnd() { phaseRules.driveEnd(getGame()); }
+			@Override public void observeTurnStarting() { phaseRules.turnStarting(getGame()); }
 			@Override public void observeHalfEnd() {
-				phases.halfEnd();
+				phaseRules.halfEnd(getGame());
 				announcements.halfEnd();
 			}
 			@Override public void observePlayableTurn() {
-				announcements.playable(getGame());
-				if (getGame().getTurnMode() == TurnMode.REGULAR && getGame().getFinished() == null
-					&& phases.enter("turnPlay", getGame())) phases.marker("turnStart");
+				phaseRules.playableTurn(getGame());
 				announcements.flush(this);
 			}
 			@Override public void observeKickoffResult(KickoffResult result) { announcements.kickoff(getGame(), result); }
@@ -198,7 +189,7 @@ public final class SetupSession {
 				announcements.weather(getGame(), getCurrentStep() != null && getCurrentStep().getId() == StepId.APPLY_KICKOFF_RESULT);
 			}
 			@Override public void observeMatchFinished() {
-				phases.enter("matchEnd", getGame());
+				phaseRules.matchFinished(getGame());
 				announcements.finished(getGame());
 				announcements.flush(this);
 			}
@@ -257,6 +248,7 @@ public final class SetupSession {
 		rules = resolver.open(definition);
 		presenters = server.presentation().bind(rules.selection());
 		announcements = new MatchAnnouncementPresentation(presenters.splash());
+		phaseRules = rules.phases().bind(phases, announcements);
 		state = newGameState(server);
 		decisions = rules.decisions().bind(state);
 		movementRules = decisions.movement();
@@ -323,7 +315,9 @@ public final class SetupSession {
 		state.initFrom(server.getFactorySource(), nativeSnapshot);
 		state.restoreContinuation(nativeSnapshot.get("continuation").asObject());
 		blockPresentation.restore(savedBlockPresentation.asObject(), state.getGame());
-		announcements.restore(savedAnnouncements.asObject());
+		JsonObject savedTurn = savedAnnouncements.asObject();
+		phaseRules.restore(new PhaseRules.Pending(savedTurn.get("voluntary").asBoolean(), savedTurn.get("confirmed").asBoolean()));
+		announcements.restore(savedTurn.remove("voluntary").remove("confirmed"));
 		if (savedReaction != null && !savedReaction.isNull()) {
 			reactiveDecision.restoreSnapshot(savedReaction.asObject(), state);
 		}
@@ -484,7 +478,10 @@ public final class SetupSession {
 		if (reactiveDecision.pending()) payload.add("reactiveDecision", reactiveDecision.checkpoint());
 		payload.add("reactionVersion", 1);
 		payload.add("blockPresentation", blockPresentation.checkpoint());
-		payload.add("matchAnnouncements", announcements.checkpoint());
+		// Keep the checkpoint-4 location of the two pending turn flags.
+		var pendingTurn = phaseRules.pending();
+		payload.add("matchAnnouncements", announcements.checkpoint()
+			.add("voluntary", pendingTurn.voluntary()).add("confirmed", pendingTurn.confirmed()));
 		payload.add("saveResumeEnabled", saveResume);
 		payload.add("saveResume", saveResume ? saveResumeState.summaryJson() : JsonValue.NULL);
 		payload.add("pendingRoute", movementRules.routeCheckpoint());
@@ -957,7 +954,7 @@ public final class SetupSession {
 			staging.finish(stageEnd);
 			// No legacy socket is registered for these private engine IDs. Authorization above is persisted-role based.
 			blockPresentation.prepare(state, command);
-			announcements.prepare(game, command);
+			phaseRules.prepare(game, command);
 			if (committedBlitz != null) blockPresentation.plan(committedBlitz);
 			if ("concede".equals(operation)) {
 				kickoffSelection.clear();
@@ -1505,11 +1502,12 @@ public final class SetupSession {
         Format4Records.MatchSides sides = new Format4Records.MatchSides(matchId,
             new Format4Records.NativeSide(game.getTeamHome().getId(), game.getTeamHome().getCoach()),
             new Format4Records.NativeSide(game.getTeamAway().getId(), game.getTeamAway().getCoach()));
+        JsonArray markers = phases.finish(matchId, revision, !isComplete());
         Format4Records.Captured captured = format4.capture(committedFormat4, snapshot,
-            System.currentTimeMillis(), kind, role, decision, nativeOutcomes, sides, phases.finish(matchId, revision, !isComplete()));
+            System.currentTimeMillis(), kind, role, decision, nativeOutcomes, sides, markers);
         pendingFormat4 = captured.baseline();
         compactCapture = new CompactMatchWrite.Capture(revision, lastCapturedCommand,
-            ordered(nativeOutcomes).toString(), captured.encoded(), compactTurns.capture(snapshot, role));
+            ordered(nativeOutcomes).toString(), captured.encoded(), compactTurns.capture(revision, markers));
         driveTracker.recorded(drive, snapshot.getString("phase", null), snapshot.getString("actor", null), capture.modelSyncs);
         blockPresentation.recorded();
         announcements.recorded();

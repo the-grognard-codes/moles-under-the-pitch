@@ -10,6 +10,7 @@ import com.fumbbl.ffb.ReRolledActions;
 import com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter;
 import com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter;
 import com.fumbbl.ffb.dialog.DialogSkillUseParameter;
+import com.fumbbl.ffb.engine.PlayPhase;
 import com.fumbbl.ffb.factory.SkillFactory;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
@@ -19,6 +20,7 @@ import com.fumbbl.ffb.net.commands.ClientCommandUseSkill;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.engine.Action;
 import com.fumbbl.ffb.server.engine.DecisionRules;
+import com.fumbbl.ffb.server.engine.PhaseRules;
 import com.fumbbl.ffb.server.engine.RulesSession;
 import com.fumbbl.ffb.server.engine.bb2025.Bb2025Decisions;
 import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
@@ -71,6 +73,7 @@ class ReactiveSkillDecisionTest {
         var selected = resolver.open(fixture.document);
         var bindings = new ArrayList<DecisionRules>();
         var dispatches = new ArrayList<DecisionRules.Dispatch>();
+        var mappings = new ArrayList<PhaseRules>();
         var alternate = new RulesSession(selected.selection(), selected.settings(), selected.factories(), state -> {
             var nativeRules = selected.decisions().bind(state);
             var decisions = mock(DecisionRules.class, delegatesTo(nativeRules));
@@ -86,6 +89,11 @@ class ReactiveSkillDecisionTest {
             }).when(decisions).choose("sun");
             bindings.add(decisions);
             return decisions;
+        }, (sink, events) -> {
+            var mapping = spy(selected.phases().bind((phase, half, home, turn, boundary) ->
+                sink.enter(phase == PlayPhase.DRIVE_START ? PlayPhase.KICKOFF : phase, half, home, turn, boundary), events));
+            mappings.add(mapping);
+            return mapping;
         });
         var definition = resolver.resolve(fixture.document);
         doReturn(alternate).when(resolver).open(definition);
@@ -97,6 +105,10 @@ class ReactiveSkillDecisionTest {
         var restored = session.restart();
         var offer = live(restored, "away");
         assertEquals(original.get("prompt"), offer.get("prompt"));
+        assertEquals("kickoff", original.get("phaseCursor").asObject().getString("phase", null));
+        assertEquals(original.get("phaseCursor"), offer.get("phaseCursor"));
+        assertEquals(2, mappings.size());
+        verify(mappings.getLast()).restore(new PhaseRules.Pending(false, false));
         assertEquals(2, bindings.size());
         var choice = fixture.request("choice", "choose-sun", offer)
             .add("promptId", offer.get("prompt").asObject().get("id")).add("optionId", "sun");

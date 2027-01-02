@@ -24,8 +24,11 @@ import com.fumbbl.ffb.option.GameOptionBoolean;
 import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.report.ReportKickoffResult;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.PhaseRules;
+import com.fumbbl.ffb.server.engine.bb2025.Bb2025Phases;
 import com.fumbbl.ffb.server.factory.SequenceGeneratorFactory;
 import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
+import com.fumbbl.ffb.server.match.worker.MatchPhases;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
@@ -659,19 +662,26 @@ class MatchAnnouncementPresentationTest {
         assertTrue(outcomes.stream().anyMatch(sync -> sync.toString().contains("rightStuffRoll")));
     }
 
+    private PhaseRules phases(MatchAnnouncementPresentation presentation) {
+        return new Bb2025Phases(new MatchPhases(), presentation);
+    }
+
     @Test void pendingConfirmedCauseSurvivesCheckpointAndBonusModesDoNotStartNumberedTurns() throws Exception {
         MatchTurnFixture fixture = fixture();
         fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation(new MatchSplashRules());
-        presentation.reason(game, "Team-mate Test was hit by thrown player Flyer.");
-        presentation.cause(game, StepId.HANDLE_DROP_PLAYER_CONTEXT, true);
+        var original = phases(presentation);
+        original.turnoverReason(game, "Team-mate Test was hit by thrown player Flyer.");
+        original.endTurnParameter(game, StepId.HANDLE_DROP_PLAYER_CONTEXT, true);
         MatchAnnouncementPresentation restored = new MatchAnnouncementPresentation(new MatchSplashRules());
         restored.restore(JsonObject.readFrom(presentation.checkpoint().toString()));
-        restored.end(game, null, false);
+        var resumed = phases(restored);
+        resumed.restore(original.pending());
+        resumed.turnEnd(game, null, false);
         game.setHomePlaying(!game.isHomePlaying());
         game.getTurnData().setTurnNr(6);
-        restored.playable(game);
+        resumed.playableTurn(game);
         JsonObject sync = new JsonObject().add("commandNr", 42);
         restored.decorate(List.of(sync));
         List<JsonObject> events = events(new JsonArray().add(sync));
@@ -680,11 +690,11 @@ class MatchAnnouncementPresentationTest {
         assertEquals(6, events.getLast().getInt("turn", -1));
         for (TurnMode mode : new TurnMode[] {TurnMode.SETUP, TurnMode.KICKOFF, TurnMode.BLITZ, TurnMode.QUICK_SNAP}) {
             game.setTurnMode(mode);
-            restored.end(game, null, false);
-            restored.playable(game);
+            resumed.turnEnd(game, null, false);
+            resumed.playableTurn(game);
         }
         game.setTurnMode(TurnMode.REGULAR);
-        restored.end(game, null, true);
+        resumed.turnEnd(game, null, true);
         restored.halfEnd();
         JsonObject quiet = new JsonObject().add("commandNr", 43);
         restored.decorate(List.of(quiet));
@@ -759,14 +769,15 @@ class MatchAnnouncementPresentationTest {
         MatchTurnFixture fixture = fixture(); fixture.advanceToTurn();
         Game game = state(fixture.session).getGame();
         MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation(new MatchSplashRules());
-        presentation.cause(game, StepId.MOVE_DODGE, true);
-        presentation.cause(game, StepId.STEADY_FOOTING, false);
-        presentation.end(game, null, false);
+        var phases = phases(presentation);
+        phases.endTurnParameter(game, StepId.MOVE_DODGE, true);
+        phases.endTurnParameter(game, StepId.STEADY_FOOTING, false);
+        phases.turnEnd(game, null, false);
         JsonObject noTurnover = new JsonObject().add("commandNr", 1);
         presentation.decorate(List.of(noTurnover));
         assertTrue(events(new JsonArray().add(noTurnover)).isEmpty());
-        presentation.cause(game, StepId.PICK_UP, true);
-        presentation.end(game, null, true);
+        phases.endTurnParameter(game, StepId.PICK_UP, true);
+        phases.turnEnd(game, null, true);
         JsonObject finalTurn = new JsonObject().add("commandNr", 2);
         presentation.decorate(List.of(finalTurn));
         List<JsonObject> events = events(new JsonArray().add(finalTurn));
@@ -806,7 +817,7 @@ class MatchAnnouncementPresentationTest {
             contracts.add(kickoff.getFirst());
             for (TurnMode mode : new TurnMode[] {TurnMode.SETUP, TurnMode.KICKOFF, TurnMode.QUICK_SNAP, TurnMode.BLITZ}) {
                 game.setTurnMode(mode);
-                presentation.playable(game);
+                phases(presentation).playableTurn(game);
                 JsonObject quiet = new JsonObject().add("commandNr", 1);
                 presentation.decorate(List.of(quiet));
                 assertTrue(events(new JsonArray().add(quiet)).isEmpty());
@@ -814,8 +825,9 @@ class MatchAnnouncementPresentationTest {
             MatchAnnouncementPresentation recovered = new MatchAnnouncementPresentation(new MatchSplashRules());
             recovered.restore(JsonObject.readFrom(presentation.checkpoint().toString()));
             game.setTurnMode(TurnMode.REGULAR);
-            recovered.playable(game);
-            recovered.playable(game);
+            var resumed = phases(recovered);
+            resumed.playableTurn(game);
+            resumed.playableTurn(game);
             JsonObject sync = new JsonObject().add("commandNr", 2);
             recovered.decorate(List.of(sync));
             List<JsonObject> actual = events(new JsonArray().add(sync));
@@ -941,7 +953,7 @@ class MatchAnnouncementPresentationTest {
         presentation.kickoff(game, KickoffResult.WEATHER_CHANGE);
         presentation.weather(game, true);
         game.setTurnMode(TurnMode.REGULAR);
-        presentation.playable(game);
+        phases(presentation).playableTurn(game);
         JsonObject sync = new JsonObject().add("commandNr", 1);
         presentation.decorate(List.of(sync));
         List<JsonObject> facts = events(new JsonArray().add(sync));
@@ -953,16 +965,16 @@ class MatchAnnouncementPresentationTest {
             .set("pendingKickoff", facts.getFirst()).set("deferredWeather", facts.get(1));
         MatchAnnouncementPresentation restored = new MatchAnnouncementPresentation(new MatchSplashRules());
         restored.restore(legacy);
-        restored.playable(game);
+        phases(restored).playableTurn(game);
         JsonObject resumed = new JsonObject().add("commandNr", 2);
         restored.decorate(List.of(resumed));
         assertEquals(facts, events(new JsonArray().add(resumed)));
         restored.restore(restored.checkpoint());
-        restored.playable(game);
+        phases(restored).playableTurn(game);
         assertTrue(restored.checkpoint().get("pending").asArray().isEmpty());
 
         restored.restore(legacy.set("deferredWeather", JsonValue.NULL));
-        restored.playable(game);
+        phases(restored).playableTurn(game);
         JsonObject unchanged = new JsonObject().add("commandNr", 3);
         restored.decorate(List.of(unchanged));
         List<JsonObject> recovered = events(new JsonArray().add(unchanged));
@@ -993,7 +1005,7 @@ class MatchAnnouncementPresentationTest {
         Game game = state(fixture.session).getGame();
         MatchAnnouncementPresentation presentation = new MatchAnnouncementPresentation(new MatchSplashRules());
         game.setHalf(1);
-        presentation.end(game, game.getTeamHome().getPlayers()[0], true);
+        phases(presentation).turnEnd(game, game.getTeamHome().getPlayers()[0], true);
         JsonObject sync = new JsonObject().add("commandNr", 4);
         presentation.decorate(List.of(sync));
         assertEquals(List.of("touchdown"), events(new JsonArray().add(sync)).stream().map(e -> e.getString("kind", null)).toList());
@@ -1003,7 +1015,7 @@ class MatchAnnouncementPresentationTest {
         presentation.decorate(List.of(half));
         assertEquals(List.of("halfTime"), events(new JsonArray().add(half)).stream().map(e -> e.getString("kind", null)).toList());
         game.setHalf(2);
-        presentation.end(game, game.getTeamAway().getPlayers()[0], true);
+        phases(presentation).turnEnd(game, game.getTeamAway().getPlayers()[0], true);
         presentation.halfEnd();
         game.getGameResult().getTeamResultHome().setConceded(true);
         presentation.finished(game);
