@@ -74,7 +74,7 @@ final class CompactMatchStore implements MatchRecovery {
         // Chat may hold the state row. The final generation CAS protects this read-only check.
         State state = load(document.matchId, null, null, bytes -> {}, false);
         if (state == null) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
-        if (state.generation() != generation) throw new MatchService.Failure("STALE_REVISION");
+        if (state.generation() != generation) throw new MatchService.Failure("RECOVERY_CONFLICT");
         state.requireOpen(expected, now);
         try {
             new CompactRetainedConcession(state, document, resolver).requireUnexpired(now);

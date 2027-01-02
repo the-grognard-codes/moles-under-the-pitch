@@ -238,6 +238,30 @@ test('a play retry after a failed reconnect load settles and a superseded repair
   assert.equal(client.state, null);
 });
 
+for (const code of ['RECOVERY_CORRUPT', 'SNAPSHOT_UNSUPPORTED']) {
+  test(`a retained action settles from its receipt and stops repair after ${code}`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { client, connect, events } = fixture(new Map(), { matchId: match, watch: false }, false, 'play');
+    await connect(true, account, true);
+    const pending = client.request('setup', { operation: 'action', matchId: match, expectedRevision: 2, actionId: 'move' }, true);
+    const socket = await connect(true, account, true);
+    socket.reply({ type: 'setupState', requestId: socket.sent.at(-1).requestId, code, duplicate: false, state: null });
+    client.retry();
+    assert.equal(socket.sent.at(-1).requestId, pending);
+    socket.reply({ type: 'coachReceipt', requestId: pending, code: 'ACCEPTED' });
+    assert.equal(client.pending, null);
+    const repair = socket.sent.at(-1);
+    assert.equal(repair.operation, 'load');
+    socket.reply({ type: 'setupState', requestId: repair.requestId, code, duplicate: false, state: null });
+    assert.equal(events.at(-1).code, code);
+    const sent = socket.sent.length;
+    t.mock.timers.tick(30_000);
+    assert.equal(socket.sent.length, sent);
+    assert.equal(socket.closed, false);
+    client.disconnect();
+  });
+}
+
 test('a superseded preparation read cannot clear the match selected for concession', async () => {
   const { client, connect } = fixture(); const socket = await connect();
   const preparation = client.request('preparedMatch', { operation: 'load', matchId: match });

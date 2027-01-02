@@ -37,6 +37,12 @@ class BoundedJsonStorageCodecTest {
 		envelope.set("version", 99);
 		assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
 			() -> codec.decode(envelope.toString())).code);
+		envelope.add("futureField", true);
+		assertEquals("RECOVERY_UNSUPPORTED", assertThrows(MatchService.Failure.class,
+			() -> codec.decode(envelope.toString())).code);
+		envelope.remove("version");
+		assertEquals("RECOVERY_CORRUPT", assertThrows(MatchService.Failure.class,
+			() -> codec.decode(envelope.toString())).code);
 	}
 
 	@Test void rejectsCorruptionTruncationDeclaredLengthAndExpandedPayload() {

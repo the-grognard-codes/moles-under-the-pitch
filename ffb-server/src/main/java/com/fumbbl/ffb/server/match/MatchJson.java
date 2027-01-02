@@ -116,11 +116,13 @@ public final class MatchJson {
 
 	/** Inspect persisted membership before reporting a format incompatibility to a caller. */
 	private void authorizePersisted(String owner, JsonObject object) {
+		String creator, invited;
 		try {
-			String creator = object.get("homeOwner").asString();
-			String invited = object.get("invitation").asObject().get("intendedOpponent").asString();
-			if (!owner.equals(creator) && !owner.equals(invited)) throw new IllegalArgumentException();
-		} catch (RuntimeException failure) { throw new MatchService.Failure("NOT_FOUND"); }
+			creator = subject(object.get("homeOwner"));
+			invited = subject(object.get("invitation").asObject().get("intendedOpponent"));
+			if (creator.equals(invited)) throw new IllegalArgumentException();
+		} catch (RuntimeException failure) { throw new MatchService.Failure("RECOVERY_CORRUPT"); }
+		if (!creator.equals(owner) && !invited.equals(owner)) throw new MatchService.Failure("NOT_FOUND");
 	}
 
 	MatchDocument decodeAuthorized(String owner, String text, int persistedVersion) {

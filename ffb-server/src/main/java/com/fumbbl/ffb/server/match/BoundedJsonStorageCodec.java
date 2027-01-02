@@ -92,11 +92,11 @@ final class BoundedJsonStorageCodec {
 	private String decodeEnvelope(String stored) {
 		try {
 			JsonObject object = new MatchJson().parse(stored, encodedLimit, 16);
-			if (object.size() != 4 || !new HashSet<String>(object.names()).equals(
-				new HashSet<String>(Arrays.asList("$codec", "version", "decodedBytes", "payload")))
-				|| !MARKER.equals(object.getString("$codec", null)))
-				throw new IllegalArgumentException("Invalid storage envelope");
+			if (!MARKER.equals(object.getString("$codec", null))) throw new IllegalArgumentException("Invalid storage marker");
 			if (object.get("version").asInt() != VERSION) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+			if (object.size() != 4 || !new HashSet<String>(object.names()).equals(
+				new HashSet<String>(Arrays.asList("$codec", "version", "decodedBytes", "payload"))))
+				throw new IllegalArgumentException("Invalid storage envelope");
 			int expected = object.getInt("decodedBytes", -1);
 			if (expected < 0 || expected > decodedLimit) throw new IllegalArgumentException("Stored JSON decoded limit");
 			String encoded = object.getString("payload", null);

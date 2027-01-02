@@ -19,10 +19,13 @@ final class CompactRetainedConcession {
     CompactRetainedConcession(CompactMatchStore.State state, MatchDocument document, MatchRulesResolver resolver) {
         this.document = document;
         snapshot = new MatchJson().parse(state.snapshot(), CompactMatchWrite.SNAPSHOT_LIMIT, 96);
-        if (snapshot.getInt("recordVersion", -1) != MatchRecordHistory.VERSION)
-            throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
         try {
+            // Checkpoint 3 predates the explicit record version and frozen provenance.
+            if (snapshot.get("snapshotVersion").asInt() == 3 || snapshot.get("recordVersion").asInt() != MatchRecordHistory.VERSION)
+                throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
             provenance = new MatchProvenance(snapshot).writtenHere();
+        } catch (MatchService.Failure failure) {
+            throw failure;
         } catch (RuntimeException invalid) {
             throw new MatchService.Failure("RECOVERY_CORRUPT");
         }

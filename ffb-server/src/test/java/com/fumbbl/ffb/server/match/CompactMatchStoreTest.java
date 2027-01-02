@@ -11,6 +11,9 @@ import com.fumbbl.ffb.server.local.BrowserV2Adapter;
 import com.fumbbl.ffb.server.local.CaptureRequestProbe;
 import com.fumbbl.ffb.server.local.StateSyncWorker;
 import com.fumbbl.ffb.server.match.command.PreparationCommand;
+import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
+import com.fumbbl.ffb.server.match.worker.WorkerTask;
+import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 import com.fumbbl.ffb.server.step.IStepLabel;
 import com.fumbbl.ffb.server.step.generator.EndGame;
 import com.fumbbl.ffb.server.step.generator.SequenceGenerator;
@@ -439,6 +442,13 @@ class CompactMatchStoreTest {
         unchanged("RECOVERY_UNSUPPORTED", worker(), concede);
     }
 
+    @Test void incompatibleEngineDoesNotHideAMissingRecordVersionFromRetainedClosure() throws Exception {
+        execute("UPDATE compact_state SET snapshot=JSON_REMOVE(JSON_SET(snapshot,'$.engineVersion','other'),'$.recordVersion')");
+        refreshSnapshotChecksum();
+        unchanged("RECOVERY_CORRUPT", worker(), request("status", "concessionStatus"));
+        unchanged("RECOVERY_CORRUPT", worker(), request("close", "concede"));
+    }
+
     @Test void missingVersionIsDamageAndCannotBeGuessedFromThePayload() throws Exception {
         execute("UPDATE compact_state SET snapshot=JSON_REMOVE(snapshot,'$.snapshotVersion')");
         refreshSnapshotChecksum();
@@ -461,6 +471,22 @@ class CompactMatchStoreTest {
         unchanged("RECOVERY_CORRUPT", app, close);
         when(fixture.server.rulesResolver()).thenReturn(new MatchRulesResolver(mock(MatchRulesResolver.Lookup.class)));
         unchanged("RECOVERY_UNSUPPORTED", app, close);
+    }
+
+    @Test void staleResidentConcessionReloadsTheOtherWritersRevision() throws Exception {
+        var resident = worker();
+        var writer = worker();
+        var view = resident.handle("home", request("load", "load")).get("state").asObject();
+        var role = view.getString("actor", null);
+        var offer = writer.handle(role, request("offer", "load")).get("state").asObject();
+        var decision = fixture.recordedDecision(offer, "advance", 0);
+        assertEquals("ACCEPTED", writer.handle(role, decision).getString("code", null));
+        unchanged("STALE_REVISION", resident, request("close", "concede"));
+        var current = resident.handle("home", request("reload", "load")).get("state").asObject();
+        assertEquals(1, current.getInt("revision", -1));
+        var close = request("retry", "concede").set("expectedRevision", 1);
+        assertTrue(resident.handleWithOutcome("home", close).publish());
+        assertTrue(store.load(id, null, null).terminal());
     }
 
     @Test void unknownKeyframeVersionBlocksConcession() throws Exception {
@@ -520,11 +546,26 @@ class CompactMatchStoreTest {
             assertEquals(2, reader.matchRecordPage(id, 0, 2).getInt("total", -1));
             assertEquals(damaged, evidence());
         }
-        execute("UPDATE ffb_prepared_matches SET document_json='{'");
-        var malformed = evidence();
-        assertEquals("RECOVERY_CORRUPT", endpoint.read(reader, "away", query).code());
-        assertTrue(reader.handle("home", close).getBoolean("duplicate", false));
-        assertEquals(malformed, evidence());
+        var saved = new MatchJson().encode(sealed);
+        for (var damaged : List.of("{", "{}", new JsonObject(saved).remove("homeOwner").toString(),
+            new JsonObject(saved).set("homeOwner", 1).toString(), new JsonObject(saved).set("homeOwner", "other").toString(),
+            new JsonObject(saved).remove("invitation").toString(), new JsonObject(saved).set("invitation", false).toString(),
+            new JsonObject(saved).set("invitation", new JsonObject()).toString(),
+            new JsonObject(saved).set("invitation", new JsonObject().add("intendedOpponent", 1)).toString(),
+            new JsonObject(saved).set("invitation", new JsonObject().add("intendedOpponent", "other")).toString())) {
+            try (var db = direct(); var update = db.prepareStatement("UPDATE ffb_prepared_matches SET document_json=?")) {
+                update.setString(1, damaged);
+                update.executeUpdate();
+            }
+            var beforeDamageRead = evidence();
+            assertEquals("RECOVERY_CORRUPT", endpoint.read(reader, "away", query).code());
+            var retry = reader.handleWithOutcome("home", close);
+            assertFalse(retry.publish());
+            assertTrue(retry.response().getBoolean("duplicate", false));
+            assertEquals("ACCEPTED", retry.response().getString("code", null));
+            assertTrue(retry.response().get("state").isNull());
+            assertEquals(beforeDamageRead, evidence());
+        }
     }
 
     private void refreshSnapshotChecksum() throws SQLException {
@@ -552,14 +593,28 @@ class CompactMatchStoreTest {
         execute("UPDATE compact_state SET snapshot=JSON_SET(snapshot,'$.snapshotVersion',1,'$.native','unsupported')");
         refreshSnapshotChecksum();
         var req = request("retained", "concede");
-        var app = worker();
+        var clock = mock(Clock.class);
+        var now = new AtomicLong(System.currentTimeMillis());
+        when(clock.millis()).thenAnswer(call -> now.get());
+        var app = worker(clock);
         assertEquals("ACCEPTED", app.handle("home", request("status", "concessionStatus")).getString("code", null));
         // The retained writer can also lose its acknowledgement. The timer publishes the sealed public view.
         fault.set("hold-write");
         var reply = app.handle("home", req);
         assertEquals("MATCH_OUTCOME_UNKNOWN", reply.getString("code", null), reply::toString);
         try (var writer = held.getAndSet(null)) { writer.commit(); }
+        var audit = new LockProbe("SELECT revision,CASE WHEN OCTET_LENGTH(record_json)", new CountDownLatch(1));
+        nextLock.set(audit);
+        try (var ignored = WorkerTask.enter(() -> audit.ready().getCount() == 0 ? WorkerDeadline.REQUEST_BUDGET_NANOS : 0,
+            0, WorkerTiming.NONE)) {
+            assertTrue(app.expireDecisions().isEmpty());
+            assertTrue(WorkerTask.expired(), "The deadline expired during history verification");
+        }
+        nextLock.set(null);
+        assertTrue(app.expireDecisions().isEmpty(), "Respect the retry delay");
+        now.addAndGet(200);
         assertEquals("FULL_TIME", app.expireDecisions().get(id).state().getString("phase", null));
+        assertTrue(app.expireDecisions().isEmpty(), "Publish the repaired result once");
         assertTrue(worker().handle("home", req).getBoolean("duplicate", false));
         assertEquals("FULL_TIME", worker().handle("away", request("load", "load")).get("state").asObject().getString("phase", null));
         try (var db = direct()) { new CompactHistoryAudit().verify(db, id); }
@@ -1814,11 +1869,37 @@ class CompactMatchStoreTest {
             assertEquals("ACCEPTED", session.apply(role, req).getString("code", null));
             if (session.isComplete()) {
                 measureTerminal(transport, "late", role, req);
+                measureRetainedClosure(req.get("expectedRevision").asInt());
                 return;
             }
             assertEquals(CompactMatchWrite.Result.DURABLE, store.commit(id, revision + 1L, session, null, () -> {}));
         }
         throw new AssertionError("Regular match did not reach full time");
+    }
+
+    // The terminal measurements leave the database at the last playable revision.
+    private void measureRetainedClosure(int revision) throws Exception {
+        execute("UPDATE compact_state SET snapshot=JSON_SET(snapshot,'$.engineVersion','other')");
+        refreshSnapshotChecksum();
+        var service = new MatchService(new JdbcMatchRepository(this::connection), null, null);
+        var app = SetupApplication.compactForTests(fixture.server, service, Clock.systemUTC(), store);
+        for (String operation : List.of("concessionStatus", "concede", "load")) {
+            var command = request("retained-" + operation, operation);
+            if ("concede".equals(operation)) command.set("expectedRevision", revision);
+            long start = System.nanoTime();
+            JsonObject reply;
+            try (var ignored = WorkerTask.enter(System::nanoTime, start, WorkerTiming.NONE)) {
+                reply = app.handle("home", command);
+            }
+            long elapsed = System.nanoTime() - start;
+            assertEquals("ACCEPTED", reply.getString("code", null), reply::toString);
+            var state = reply.get("state").asObject();
+            boolean terminal = !"concessionStatus".equals(operation);
+            assertEquals(terminal, "FULL_TIME".equals(state.getString("phase", null)));
+            assertEquals(terminal ? revision + 1 : revision, state.getInt("revision", -1));
+            System.out.printf("COMPACT_RETAINED late %s revision=%d elapsed=%.2f ms%n",
+                operation, state.getInt("revision", -1), elapsed / 1e6);
+        }
     }
 
     private void measureTerminal(StateSyncWorker transport, String stage, String role, JsonObject req) throws Exception {

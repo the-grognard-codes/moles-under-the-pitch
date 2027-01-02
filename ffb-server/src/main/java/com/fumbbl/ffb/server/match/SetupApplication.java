@@ -328,7 +328,13 @@ public final class SetupApplication {
 		if (document.lifecycle == MatchDocument.Lifecycle.COMPLETED && !read)
 			throw new MatchService.Failure("MATCH_COMPLETED");
 		if (concede && sessions.containsKey(id)) {
-			recovery.verifyResident(document, rulesResolver(), generations.get(id), request.get("expectedRevision").asInt(), now);
+			try {
+				recovery.verifyResident(document, rulesResolver(), generations.get(id), request.get("expectedRevision").asInt(), now);
+			} catch (MatchService.Failure failure) {
+				if (!"RECOVERY_CONFLICT".equals(failure.code)) throw failure;
+				release(id);
+				throw new MatchService.Failure("STALE_REVISION");
+			}
 		} else if (!sessions.containsKey(id)) {
 			try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.RECOVERY_RESTORE)) {
 				var state = loadCompactRequest(id, read ? null : actor, key);
@@ -533,7 +539,7 @@ public final class SetupApplication {
 				break;
 			} catch (MatchService.Failure failure) {
 				if ("MATCH_QUARANTINED".equals(failure.code) || "ACTIVATION_LIMIT".equals(failure.code)
-					|| "STORAGE_UNAVAILABLE".equals(failure.code)) {
+					|| "STORAGE_UNAVAILABLE".equals(failure.code) || "PERSISTENCE_FAILED".equals(failure.code)) {
 					deferCompactProbe(id, probe, now);
 					continue;
 				}
