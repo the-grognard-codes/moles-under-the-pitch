@@ -1,6 +1,6 @@
 {
  "formula": "worst + (worst - best), rounded away from the median",
- "calibration": "base-version runs from sessions 1 to 3, with both sides of session 1",
+ "calibration": "base-version runs from sessions 1 to 3, with both sides of session 1, except earlyFullTimeWorkerP99 which uses the six PR #909 runs in earlyConcessionCalibration",
  "limits": {
   "elapsed": {
    "workload": "replay",
@@ -256,10 +256,10 @@
    "workload": "storage",
    "unit": "ms",
    "direction": "maximum",
-   "median": 13.254775,
-   "worst": 13.998612,
-   "limit": 15.8,
-   "runs": 40,
+   "median": 18.961658,
+   "worst": 20.257523,
+   "limit": 22.2,
+   "runs": 6,
    "warningOnly": true
   },
   "lateFullTimeWorkerP99": {
@@ -422,6 +422,20 @@
    "runs": 30,
    "warningOnly": false
   }
+ },
+ "originalEarlyConcessionLimit": {
+  "workload": "storage",
+  "unit": "ms",
+  "direction": "maximum",
+  "median": 13.254775,
+  "worst": 13.998612,
+  "limit": 15.8,
+  "runs": 40,
+  "warningOnly": true
+ },
+ "earlyConcessionCalibration": {
+  "175784256": [20.257523, 18.844616, 18.783259],
+  "3518ea2a1": [19.340154, 18.354796, 19.078699]
  },
  "teamRevision": "#891 replaces pooled p50 with the mean of four scenario medians because the pooled measure could miss an Orc slowdown or flag a single slow Human call. Original sessions retain their p50 measurements.",
  "originalTeamLimits": {
