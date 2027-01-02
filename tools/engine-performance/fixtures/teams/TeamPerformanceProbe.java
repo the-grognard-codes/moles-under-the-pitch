@@ -290,6 +290,8 @@ public final class TeamPerformanceProbe {
         }
 
         private Object[] query(String sql, Object[] values) {
+            if (sql.startsWith("SELECT 1 FROM ffb_prepared_matches"))
+                return values[1].equals(matchId) ? new Object[] {1} : null;
             if (sql.startsWith("SELECT document_version,document_json FROM ffb_prepared_matches"))
                 return values[1].equals(matchId) ? new Object[] {version, document} : null;
             if (sql.startsWith("SELECT 1 FROM ffb_v2_match_members"))
