@@ -61,7 +61,10 @@ public final class LobbyReadBudget {
 			checkStructure(stored);
 			String decoded;
 			try { decoded = codec.decode(stored, this); }
-			catch (MatchService.Failure exhausted) { throw exhausted; }
+			catch (MatchService.Failure failure) {
+				if (failure.recoveryFailure()) throw new InvalidRecord();
+				throw failure;
+			}
 			catch (RuntimeException invalid) { throw new InvalidRecord(); }
 			admit(decoded);
 			return decoded;

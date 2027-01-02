@@ -18,9 +18,12 @@ public final class MatchResultJson {
 			if (query.kind() == Kind.RETIRED_REPLAY) throw new MatchService.Failure("REPLAY_UNSUPPORTED");
 			JsonObject result = setup.result(owner, query.matchId());
 			if (result == null) throw new MatchService.Failure("NOT_COMPLETED");
+			if (query.kind() == Kind.WITH_HISTORY && result.get("history") == null)
+				throw new MatchService.Failure(result.getString("historyFailure", "RECOVERY_CORRUPT"));
 			return new Result(id, "ACCEPTED", result.get("result"),
 				query.kind() == Kind.WITH_HISTORY ? result.get("history") : null);
 		} catch (MatchService.Failure failure) {
+			MatchRecovery.Contract.RESULT.rejected(failure);
 			return new Result(id, failure.code, JsonValue.NULL, null);
 		} catch (SQLException failure) {
 			new MatchPersistenceLog().rejected("result-load", query.matchId(), id, failure);

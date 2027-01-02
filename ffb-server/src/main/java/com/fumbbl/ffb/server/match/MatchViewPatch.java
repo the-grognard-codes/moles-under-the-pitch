@@ -4,13 +4,13 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 /** Whole-section and whole-player changes between two projections of the same match. */
 public final class MatchViewPatch {
+    private final RecordedViewReducer reducer = new RecordedViewReducer();
     private static final Set<String> VIEW_IDENTITY = Set.of("matchId", "revision", "players");
 
     public JsonObject between(JsonObject previous, JsonObject current) {
@@ -22,8 +22,8 @@ public final class MatchViewPatch {
             sections.add(field.getName(), field.getValue());
         before.names().stream().filter(field -> !VIEW_IDENTITY.contains(field) && current.get(field) == null)
             .sorted().forEach(removeSections::add);
-        Map<String, JsonValue> oldPlayers = players(before);
-        Map<String, JsonValue> newPlayers = players(current);
+        Map<String, JsonValue> oldPlayers = reducer.players(before);
+        Map<String, JsonValue> newPlayers = reducer.players(current);
         JsonArray put = new JsonArray();
         JsonArray remove = new JsonArray();
         newPlayers.forEach((id, player) -> { if (!same(player, oldPlayers.get(id))) put.add(player); });
@@ -39,33 +39,7 @@ public final class MatchViewPatch {
     }
 
     JsonObject apply(JsonObject before, JsonObject record) {
-        JsonObject patch = record.get("patch").asObject();
-        if (!before.get("matchId").equals(record.get("matchId")) || !before.get("revision").equals(patch.get("baseRevision")))
-            throw new MatchService.Failure("RECOVERY_CORRUPT");
-        JsonObject next = new JsonObject(before).set("revision", record.get("revision"));
-        for (var field : patch.get("sections").asObject()) next.set(field.getName(), field.getValue());
-        for (var name : patch.get("removeSections").asArray()) {
-            if (next.get(name.asString()) == null) throw new MatchService.Failure("RECOVERY_CORRUPT");
-            next.remove(name.asString());
-        }
-        var roster = players(before);
-        var updates = players(patch);
-        var removedPlayers = patch.get("removePlayers").asArray();
-        if (patch.get("playerOrder") == null && (!removedPlayers.isEmpty() || !roster.keySet().containsAll(updates.keySet())))
-            throw new MatchService.Failure("RECOVERY_CORRUPT");
-        for (var id : removedPlayers)
-            if (roster.remove(id.asString()) == null) throw new MatchService.Failure("RECOVERY_CORRUPT");
-        roster.putAll(updates);
-        JsonArray ordered = new JsonArray();
-        if (patch.get("playerOrder") instanceof JsonArray order) {
-            for (var id : order) {
-                var player = roster.remove(id.asString());
-                if (player == null) throw new MatchService.Failure("RECOVERY_CORRUPT");
-                ordered.add(player);
-            }
-            if (!roster.isEmpty()) throw new MatchService.Failure("RECOVERY_CORRUPT");
-        } else roster.values().forEach(ordered::add);
-        return next.set("players", ordered);
+        return reducer.apply(before, record);
     }
 
     // Snapshot JSON sorts object keys. A restored baseline compares by contents and roster order.
@@ -82,14 +56,6 @@ public final class MatchViewPatch {
             return true;
         }
         return false;
-    }
-
-    private Map<String, JsonValue> players(JsonObject view) {
-        Map<String, JsonValue> players = new LinkedHashMap<>();
-        if (view.get("players") instanceof JsonArray roster) {
-            for (JsonValue player : roster) players.put(player.asObject().get("id").asString(), player);
-        }
-        return players;
     }
 
 }

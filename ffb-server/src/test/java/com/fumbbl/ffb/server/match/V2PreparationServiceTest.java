@@ -349,6 +349,17 @@ class V2PreparationServiceTest {
 	}
 
 	@Test
+	void revokedCreatorCannotDecodeAnExistingPreparation() throws Exception {
+		Connection db = connection(false);
+		singleRow(db, "SELECT 1 FROM ffb_prepared_matches");
+		var service = new V2PreparationService(() -> db, null, new RosterCatalog(), Clock.systemUTC());
+		var request = create("create", UUID.randomUUID().toString());
+		assertEquals("NOT_FOUND", exchange.send(service, UUID.randomUUID().toString(), request).getString("code", null));
+		verify(db, never()).prepareStatement(startsWith("SELECT document_version,document_json"));
+		verify(db, never()).commit();
+	}
+
+	@Test
 	void historicalTeamFreezesTheSamePrivateFactsAndSurvivesLaterEdits() throws Exception {
 		var original = SavedTeamCompatibilityTest.row(4);
 		var rows = new SavedTeamCompatibilityTest.Rows();

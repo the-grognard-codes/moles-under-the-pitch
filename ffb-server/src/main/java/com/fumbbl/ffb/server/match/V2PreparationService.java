@@ -195,9 +195,8 @@ public final class V2PreparationService {
 		try (Connection connection = connections.open()) {
 			connection.setAutoCommit(false);
 			try {
-				boolean creatorMembership = member(connection, matchId, accountId, "home");
-				MatchDocument existing = document(connection, matchId, true);
-				if (existing != null) { if (!creatorMembership) throw new Failure("NOT_FOUND"); Retry retry = retry(connection, matchId, accountId, requestId, fingerprint); commit(connection); return accepted(requestId, existing, "home", retry, true); }
+				MatchDocument existing = creationTarget(connection, matchId, accountId);
+				if (existing != null) { Retry retry = retry(connection, matchId, accountId, requestId, fingerprint); commit(connection); return accepted(requestId, existing, "home", retry, true); }
 				var configuration = admission.create();
 				FrozenTeam frozen = admission.select(teams, accountId, teamId, version, "home", configuration);
 				Map<String, MatchDocument.Request> history = new LinkedHashMap<>(); history.put("home\n" + requestId, new MatchDocument.Request(fingerprint));
@@ -224,10 +223,9 @@ public final class V2PreparationService {
 		try (Connection connection = connections.open()) {
 			connection.setAutoCommit(false);
 			try {
-				boolean creatorMembership = member(connection, matchId, accountId, "home");
-				MatchDocument existing = document(connection, matchId, true);
+				MatchDocument existing = creationTarget(connection, matchId, accountId);
 				if (existing != null) {
-					if (!creatorMembership || !member(connection, matchId, computers.memberId(), "away")) throw new Failure("REQUEST_ID_REUSED");
+					if (!member(connection, matchId, computers.memberId(), "away")) throw new Failure("REQUEST_ID_REUSED");
 					ComputerCoach selected = computers.coach(existing);
 					if (selected == null || !computerId.equals(selected.opponentId)) throw new Failure("REQUEST_ID_REUSED");
 					Retry retry = retry(connection, matchId, accountId, requestId,
@@ -312,10 +310,25 @@ public final class V2PreparationService {
 		}
 	}
 
+	private MatchDocument creationTarget(Connection connection, String id, String account) throws SQLException {
+		if (member(connection, id, account, "home")) return document(connection, id, true);
+		// A new request can allocate an unused ID. It cannot inspect another account's document.
+		try (var query = connection.prepareStatement("SELECT 1 FROM ffb_prepared_matches WHERE match_id=? FOR UPDATE")) {
+			query.setString(1, id);
+			try (var rows = query.executeQuery()) {
+				if (rows.next()) throw new Failure("NOT_FOUND");
+				return null;
+			}
+		}
+	}
+
 	private MatchDocument document(Connection connection, String matchId, boolean lock) throws SQLException {
 		try (PreparedStatement query = connection.prepareStatement("SELECT document_version,document_json FROM ffb_prepared_matches WHERE match_id=?" + (lock ? " FOR UPDATE" : ""))) {
 			query.setString(1, matchId); try (ResultSet rows = query.executeQuery()) {
-				return rows.next() ? json.decode(storageCodec.decode(rows.getString(2)), rows.getInt(1)) : null;
+				if (!rows.next()) return null;
+				var document = json.decode(storageCodec.decode(rows.getString(2)), rows.getInt(1));
+				if (!matchId.equals(document.matchId)) throw new MatchService.Failure("RECOVERY_CORRUPT");
+				return document;
 			}
 		}
 	}

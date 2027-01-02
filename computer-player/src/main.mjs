@@ -184,7 +184,7 @@ function receive(raw) {
   }
   if ((message.type === 'error' || message.type === 'setupState')
       && (loadId && message.requestId === loadId || pending && message.requestId === pending.requestId)
-      && ['RECOVERY_UNSUPPORTED', 'RECOVERY_CORRUPT', 'RECOVERY_LIMIT', 'MATCH_COMPLETED', 'NOT_FOUND'].includes(message.code)) {
+      && ['SNAPSHOT_UNSUPPORTED', 'RECOVERY_UNSUPPORTED', 'RECOVERY_CORRUPT', 'RECOVERY_LIMIT', 'MATCH_COMPLETED', 'NOT_FOUND'].includes(message.code)) {
     log(`Match ${matchId} stopped: ${message.code}.`);
     // The daemon remembers ended jobs until they leave the inventory.
     process.exitCode = process.connected ? terminalWorkerExitCode : 1;
@@ -232,6 +232,18 @@ function receive(raw) {
     return;
   }
   if (message.code === 'MATCH_ABANDONED') { abandon(); return; }
+  if (pending && message.requestId === pending.requestId && message.duplicate === true && message.state === null
+    && (message.code === 'ACCEPTED' || message.code === 'ILLEGAL_SETUP')) {
+    // The receipt is durable, but the previous board is no longer safe for a decision.
+    pending = null;
+    pacing?.cancel();
+    state = null;
+    lastDecisionKey = undefined;
+    storageGeneration = 0;
+    seenRevision = -1;
+    requestLoad();
+    return;
+  }
   if (typeof message.code !== 'string' || typeof message.duplicate !== 'boolean'
     || (message.code === 'ACCEPTED' && !message.state)) throw Error('Invalid setup response');
   if (message.requestId === null && message.code !== 'ACCEPTED') throw Error('Invalid setup response');

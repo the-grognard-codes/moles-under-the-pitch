@@ -46,7 +46,8 @@ record MatchConfiguration(Definition definition, Competition competition) {
 
 	static MatchConfiguration decode(JsonObject saved) {
 		// The enclosing codec already rejects duplicate keys. All fields are required.
-		if (saved.size() != 17 || saved.get("version").asInt() != 1)
+		if (saved.get("version").asInt() != 1) throw new MatchService.Failure("RECOVERY_UNSUPPORTED");
+		if (saved.size() != 17)
 			throw new IllegalArgumentException("Unsupported match configuration");
 		var selection = new RulesSelection(saved.get("rulesetId").asString(), saved.get("rulesetVersion").asInt(),
 			saved.get("mode").asString(), saved.get("modeVersion").asInt());

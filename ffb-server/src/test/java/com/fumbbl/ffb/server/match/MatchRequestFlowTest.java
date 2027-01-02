@@ -2,6 +2,7 @@ package com.fumbbl.ffb.server.match;
 
 import com.fumbbl.ffb.server.local.BrowserConnection;
 import com.fumbbl.ffb.server.local.BrowserV2Adapter;
+import com.fumbbl.ffb.server.match.command.HistoryQuery;
 import com.fumbbl.ffb.server.match.worker.WorkerDeadline;
 import com.fumbbl.ffb.server.match.worker.WorkerTask;
 import com.fumbbl.ffb.server.match.worker.WorkerTiming;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -109,13 +111,13 @@ class MatchRequestFlowTest {
 		var activate = request("preparedMatch", "activate").add("operation", "activate").add("matchId", id)
 			.add("expectedRevision", 1);
 		for (var request : List.of(load, activate)) {
-			home.reject(request, "preparedMatch", "INVALID_REQUEST");
+			home.reject(request, "preparedMatch", "RECOVERY_CORRUPT");
 			assertTrue(home.last.get("document").isNull());
 			assertTrue(home.last.get("callerRole").isNull());
 			assertTrue(home.last.get("recoveryMatchId").isNull());
 			assertFalse(home.last.get("duplicate").asBoolean());
 		}
-		home.reject(activate.set("requestId", "preflight"), "error", "MALFORMED_MESSAGE");
+		home.reject(activate.set("requestId", "preflight"), "preparedMatch", "RECOVERY_CORRUPT");
 		assertEquals(before, storage.row(id));
 	}
 
@@ -150,6 +152,36 @@ class MatchRequestFlowTest {
 			assertFalse(home.last.toString().contains("callerRole"));
 		}
 		assertEquals(before, storage.row(id));
+	}
+
+	@Test void replayDistinguishesUnsupportedRecordsFromCorruptionAfterAuthorization() throws Exception {
+		var setup = mock(SetupApplication.class);
+		var requests = new MatchRequests(new V2MatchAccess(memberships, directory, clock), setup, matches, null);
+		var query = new HistoryQuery("page", id, HistoryQuery.Kind.RECORDS, 0, 1);
+		when(setup.matchRecordPage(id, 0, 1)).thenThrow(new MatchService.Failure("RECOVERY_UNSUPPORTED"),
+			new MatchService.Failure("RECOVERY_CORRUPT"));
+		for (String expected : List.of("REPLAY_UNSUPPORTED", "RECOVERY_CORRUPT")) {
+			var failure = assertThrows(MatchService.Failure.class,
+				() -> requests.history(identities.get("home"), query, (match, audience, code) -> {}));
+			assertEquals(expected, failure.code);
+		}
+	}
+
+	@Test void verifiedReceiptSurvivesUnreadablePreparationOnlyForItsCurrentMember() throws Exception {
+		var home = new Peer("home");
+		var request = setup("concede", "close").add("expectedRevision", 0);
+		assertEquals("ACCEPTED", home.ask(request).getString("code", null));
+		var committed = storage.row(id);
+		when(matches.load("home", id)).thenThrow(new MatchService.Failure("RECOVERY_CORRUPT"));
+		restart();
+		home = new Peer("home");
+		var reply = home.ask(request);
+		assertEquals("coachReceipt", reply.getString("type", null));
+		assertEquals(Set.of("version", "type", "requestId", "code"), Set.copyOf(reply.names()));
+		home.reject(new JsonObject(request).set("expectedRevision", 3), "setupState", "REQUEST_ID_REUSED");
+		when(memberships.find(id, identities.get("home").accountId())).thenReturn(null);
+		home.reject(request, "error", "NOT_FOUND");
+		assertEquals(committed, storage.row(id));
 	}
 
 	@Test void pausedChoiceHasOneReceiptAndOnlyTheActorCanSeeTheNextOfferAfterRestart() throws Exception {

@@ -489,6 +489,13 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 				var outcome = requests.play(principal, commands.play(request), publisher.usesCoachChanges(connection), denial(connection));
 				response = outcome.response();
 				timing.soakPosition(response);
+				if (response.getBoolean("duplicate", false) && response.get("state").isNull()) {
+					// A verified private receipt can settle the intent without enrolling a viewer.
+					if ("ACCEPTED".equals(response.getString("code", "")))
+						send(connection, new JsonObject().add("type", "coachReceipt").add("requestId", requestId).add("code", "ACCEPTED"));
+					else send(connection, response.remove("acceptedRevision"));
+					return;
+				}
 				if ("ACCEPTED".equals(response.getString("code", ""))) {
 					// Retain the socket's original credential identity; publication refreshes scopes locally.
 					publisher.enrollPlayer(connection, principals.get(connection), id);
@@ -691,7 +698,7 @@ public final class BrowserV2Adapter implements BrowserProtocol {
 			if (!supportsProbes) response.remove("storageGeneration");
 			LiveMatchTranscript transcript = publisher.transcript(matchId,
 				response.get("state") instanceof JsonObject state ? state : new JsonObject());
-			if ("ACCEPTED".equals(response.getString("code", ""))) {
+			if ("ACCEPTED".equals(response.getString("code", "")) && response.get("state") instanceof JsonObject) {
 				publisher.enrollComputer(connection, matchId, supportsProbes);
 				if (pacing) publisher.enablePacing(connection);
 				publisher.addTiming(connection, matchId, response, transcript);
