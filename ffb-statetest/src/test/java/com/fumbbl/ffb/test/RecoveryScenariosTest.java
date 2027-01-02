@@ -7,6 +7,7 @@ import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import com.fumbbl.ffb.FieldCoordinate;
+import com.fumbbl.ffb.FieldCoordinateBounds;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.dialog.DialogKickSkillParameter;
@@ -202,11 +203,143 @@ class RecoveryScenariosTest {
 		assertEquals(game.getFieldModel().getPlayerCoordinate(game.getPlayerById(recipientId)), game.getFieldModel().getBallCoordinate());
 	}
 
-	// ADR 0015 Stage 4 should offer a durable move with one committed trap-door roll.
-	// https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792
 	@Test
-	void quickSnapTrapDoorDestinationIsFilteredAndTheStaleOfferCannotChangeTheCheckpoint() throws Exception {
+	void quickSnapTrapDoorRollsOncePerEntryAndSurvivesRestartAndRetry() throws Exception {
+		for (int firstRoll : new int[] { 1, 2 }) {
+			CompactSessionFixture session = quickSnap(2);
+			Game game = engine(session).getGame();
+			var field = game.getFieldModel();
+			String role = view(session, "home").getString("actor", null);
+			JsonArray ids = view(session, role).get("kickoff").asObject().get("participantIds").asArray();
+			String first = ids.get(0).asString(), second = ids.get(1).asString();
+			FieldCoordinate from = field.getPlayerCoordinate(game.getPlayerById(first));
+			FieldCoordinate door = from.add(game.isHomePlaying() ? -1 : 1, 0);
+			assertTrue(door.isAdjacent(field.getPlayerCoordinate(game.getPlayerById(second))));
+			field.add(new TrapDoor(door));
+			String suffix = "-" + door.getX() + "-" + door.getY();
+			JsonObject move = ending(session, ":event-" + first + suffix);
+			JsonObject command = request(view(session, role), "action", unique("trap-move")).add("actionId", move.get("id"));
+			assertTrue(!session.isStagedRequest(command));
+			int before = session.revision();
+			CompactSessionFixture restored = session.restart();
+			assertViewsEqual(session, restored);
+			for (var candidate : new CompactSessionFixture[] {session, restored}) {
+				if (firstRoll == 1) setRolls(candidate, 1, 2, 2, 6);
+				else setRolls(candidate, 2, 6);
+			}
+			resumeBoth(session, restored, role, command);
+			assertEquals(before + 1, restored.revision());
+			assertEquals(firstRoll, onlyNativeReport(restored, before + 1, "trapDoor").getInt("roll", -1));
+			assertEquals(6, nextRoll(restored));
+			CompactSessionFixture retry = restored.restart();
+			setRolls(retry, 5, 6);
+			String snapshot = retry.snapshot();
+			assertTrue(retry.apply(role, command).getBoolean("duplicate", false));
+			assertEquals(snapshot, retry.snapshot());
+			assertEquals(5, nextRoll(retry));
+			assertEquals("STALE_REVISION", assertThrows(MatchService.Failure.class, () -> retry.apply(role,
+				new JsonObject(command).set("requestId", unique("stale")))).code);
+			var board = engine(retry).getGame().getFieldModel();
+			assertTrue(board.getTrapDoors().stream().anyMatch(trap -> door.equals(trap.getCoordinate())));
+			String secondId = ":event-" + second + suffix;
+			JsonObject next = request(view(retry, role), "action", unique("second")).add("actionId", retry.revision() + secondId);
+			if (firstRoll == 1) {
+				assertEquals(null, board.getPlayer(door));
+				assertTrue(!FieldCoordinateBounds.FIELD.isInBounds(
+					board.getPlayerCoordinate(engine(retry).getGame().getPlayerById(first))));
+				assertEquals(next.get("actionId"), ending(retry, secondId).get("id"));
+				assertEquals("ACCEPTED", retry.apply(role, next).getString("code", null));
+				assertEquals(before + 2, retry.revision());
+				assertEquals(second, board.getPlayer(door).getId());
+				assertEquals(6, nextRoll(retry));
+				var replay = retry.restart();
+				assertViewsEqual(retry, replay);
+				assertTrue(replay.apply(role, command).getBoolean("duplicate", false));
+				assertTrue(replay.apply(role, next).getBoolean("duplicate", false));
+				assertEquals(before + 2, replay.revision());
+				assertEquals(1, onlyNativeReport(replay, before + 1, "trapDoor").getInt("roll", -1));
+				assertEquals(5, onlyNativeReport(replay, before + 2, "trapDoor").getInt("roll", -1));
+			} else {
+				assertEquals(first, board.getPlayer(door).getId());
+				assertEquals("INVALID_OPTION", assertThrows(MatchService.Failure.class, () -> retry.apply(role, next)).code);
+				assertEquals(snapshot, retry.snapshot());
+				assertEquals(5, nextRoll(retry));
+			}
+		}
+	}
+
+	@Test
+	void quickSnapEntryCommitsTheMoveThatVacatedTheDoor() throws Exception {
+		CompactSessionFixture session = quickSnap(3);
+		Game game = engine(session).getGame();
+		var field = game.getFieldModel();
+		String role = view(session, "home").getString("actor", null);
+		JsonArray ids = view(session, role).get("kickoff").asObject().get("participantIds").asArray();
+		String first = ids.get(0).asString(), second = ids.get(1).asString();
+		FieldCoordinate door = field.getPlayerCoordinate(game.getPlayerById(first));
+		field.add(new TrapDoor(door));
+		FieldCoordinate safe = door.add(game.isHomePlaying() ? -1 : 1, 0);
+		setRolls(session, 5, 4);
+		int before = session.revision();
+		String checkpoint = session.snapshot();
+		String entry = ":event-" + second + "-" + door.getX() + "-" + door.getY();
+		JsonObject move = request(view(session, role), "action", unique("enter")).add("actionId", before + entry);
+		assertEquals("INVALID_OPTION", assertThrows(MatchService.Failure.class, () -> session.apply(role, move)).code);
+		submit(session, ending(session, ":event-" + first + "-" + safe.getX() + "-" + safe.getY()), unique("vacate"));
+		assertEquals(checkpoint, session.snapshot());
+		assertEquals(5, nextRoll(session));
+		assertEquals(move.get("actionId"), ending(session, entry).get("id"));
+		assertTrue(!session.isStagedRequest(move));
+		assertEquals("ACCEPTED", session.apply(role, move).getString("code", null));
+		assertEquals(before + 1, session.revision());
+		assertEquals(5, onlyNativeReport(session, before + 1, "trapDoor").getInt("roll", -1));
+		var restored = session.restart();
+		assertViewsEqual(session, restored);
+		var board = engine(restored).getGame().getFieldModel();
+		assertEquals(first, board.getPlayer(safe).getId());
+		assertEquals(second, board.getPlayer(door).getId());
+		assertEquals(4, nextRoll(restored));
+		assertEquals(2, view(restored, role).get("kickoff").asObject().getInt("completed", -1));
+		submit(restored, action(restored, "kickoffMove"), unique("last-safe"));
+		assertEquals(3, view(restored, role).get("kickoff").asObject().getInt("completed", -1));
+		assertEquals(before + 1, restored.revision());
+		assertTrue(!hasAction(restored, "kickoffMove"));
+		submit(restored, ending(restored, ":end-event"), unique("end"));
+		assertEquals(before + 2, restored.revision());
+	}
+
+	@Test
+	void quickSnapWaitsForTheTrapDoorInjuryDecisionAcrossRestore() throws Exception {
+		var session = quickSnap(2);
+		var game = engine(session).getGame();
+		(game.isHomePlaying() ? game.getTurnDataHome() : game.getTurnDataAway()).setApothecaries(1);
+		JsonObject entry = action(session, "kickoffMove");
+		JsonObject target = entry.get("target").asObject();
+		game.getFieldModel().add(new TrapDoor(new FieldCoordinate(target.getInt("x", -1), target.getInt("y", -1))));
+		setRolls(session, 1, 6, 6, 16, 6);
+		submit(session, entry, unique("fall"));
+		assertEquals(1, onlyNativeReport(session, session.revision(), "trapDoor").getInt("roll", -1));
+		assertTrue(!hasAction(session, "kickoffMove"));
+		assertTrue(!hasAction(session, "kickoffChoice"));
+		JsonObject decline = ending(session, ":apothecary:no");
+		var restored = session.restart();
+		assertViewsEqual(session, restored);
+		assertEquals("WRONG_PHASE", assertThrows(MatchService.Failure.class,
+			() -> restored.forceConfirmStage(System.currentTimeMillis())).code);
+		resumeBoth(session, restored, decline, unique("decline-treatment"));
+		assertTrue(hasAction(restored, "kickoffMove"));
+	}
+
+	private int nextRoll(CompactSessionFixture session) {
+		var rolls = engine(session).getDiceRoller().getTestRolls().get("General");
+		return rolls.getFirst().testRoll();
+	}
+
+	private CompactSessionFixture quickSnap(int count) throws Exception {
 		CompactSessionFixture session = ready(recoverable());
+		Game game = engine(session).getGame();
+		game.getTurnDataHome().setReRolls(0);
+		game.getTurnDataAway().setReRolls(0);
 		setRolls(session, 1, 1, 4, 5, 1, 6, 6, 6);
 		submit(session, SetupSessionFixtureState.actingView(session).get("actions").asArray().get(82).asObject(), unique("trap-kick"));
 		JsonObject initial = SetupSessionFixtureState.actingView(session);
@@ -217,30 +350,14 @@ class RecoveryScenariosTest {
 			JsonObject option = offered.asObject();
 			if (option.getString("id", "").contains(":event-pick:")) {
 				selected.add(option.get("target").asObject().get("playerId"));
-				break;
+				if (selected.size() == count) break;
 			}
 		}
-		assertEquals(1, selected.size(), "Quick Snap offers an eligible receiving player");
+		assertEquals(count, selected.size());
 		assertEquals("ACCEPTED", session.apply(selection.getString("actor", null),
 			request(initial, "action", unique("trap-select")).add("actionId", selection.get("id"))
 				.add("playerIds", selected)).getString("code", null));
-
-		JsonObject moving = action(session, "kickoffMove");
-		String role = moving.getString("actor", null);
-		JsonObject target = moving.get("target").asObject();
-		engine(session).getGame().getFieldModel().add(new TrapDoor(
-			new FieldCoordinate(target.getInt("x", -1), target.getInt("y", -1))));
-		CompactSessionFixture restored = session.restart();
-		assertViewsEqual(session, restored);
-		JsonObject command = request(view(session, role), "action", unique("trap-move")).add("actionId", moving.get("id"));
-		for (CompactSessionFixture candidate : new CompactSessionFixture[] {session, restored}) {
-			for (JsonValue offer : view(candidate, role).get("actions").asArray()) {
-				assertTrue(!moving.get("id").equals(offer.asObject().get("id")), "A trap door is excluded from the staged offers");
-			}
-			String checkpoint = candidate.snapshot();
-			assertEquals("INVALID_OPTION", assertThrows(MatchService.Failure.class, () -> candidate.apply(role, command)).code);
-			assertEquals(checkpoint, candidate.snapshot(), "Rejecting the stale offer leaves the checkpoint intact");
-		}
+		return session;
 	}
 
 	private JsonObject onlyNativeReport(CompactSessionFixture session, int revision, String reportId) {

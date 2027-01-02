@@ -21,6 +21,7 @@ import com.fumbbl.ffb.server.engine.DecisionRejected;
 import com.fumbbl.ffb.server.engine.KickoffBudgetLookup;
 import com.fumbbl.ffb.server.step.KickoffAdjustmentBudget;
 import com.fumbbl.ffb.server.step.StepId;
+import com.fumbbl.ffb.server.step.bb2025.kickoff.StepApplyKickoffResult.QuickSnapEntry;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -43,8 +44,8 @@ public final class KickoffActions {
         return actions(budget, budget != null && budget.kickoffAdjustmentsExhausted(), -1);
     }
 
-    public List<Action> stagedActions(KickoffAdjustmentBudget budget, int sequence, int moved) {
-        return actions(budget, sequence >= KickoffAdjustmentBudget.KICKOFF_ADJUSTMENT_LIMIT, moved);
+    public List<Action> stagedActions(KickoffAdjustmentBudget budget, boolean exhausted, int moved) {
+        return actions(budget, exhausted, moved);
     }
 
     private List<Action> actions(KickoffAdjustmentBudget budget, boolean exhausted, int stagedMoved) {
@@ -96,6 +97,9 @@ public final class KickoffActions {
                     "Decline " + dialog.getPlayerChoiceMode().name(), role,
                     new ClientCommandPlayerChoice(dialog.getPlayerChoiceMode(), new Player<?>[0])));
             }
+        } else if (game.getTurnMode() == TurnMode.QUICK_SNAP && state.getCurrentStep().getId() != StepId.APPLY_KICKOFF_RESULT) {
+            // A trap-door reroll or injury decision must settle before the event can resume.
+            return actions;
         } else if (game.getTurnMode() == TurnMode.SOLID_DEFENCE) {
             solidDefence(actions, game, role, exhausted, budget);
 
@@ -104,19 +108,24 @@ public final class KickoffActions {
                 new ClientCommandEndTurn(game.getTurnMode(), null)));
             boolean staging = stagedMoved >= 0;
             int allowed = game.getTurnMode() == TurnMode.HIGH_KICK ? 1 : budget == null ? 0 : budget.allowedParticipants();
-            if (!exhausted && (!staging || stagedMoved < allowed)) for (Player<?> player : game.getActingTeam().getPlayers()) {
-                if (staging && game.getTurnMode() == TurnMode.QUICK_SNAP
-                    && (budget == null || !budget.selectedParticipantIds().contains(player.getId()))) continue;
+            int completed = budget == null ? 0 : budget.completedParticipants();
+            if (exhausted || staging && stagedMoved + completed >= allowed) return actions;
+            boolean quickSnap = staging && game.getTurnMode() == TurnMode.QUICK_SNAP;
+            List<String> selected = quickSnap ? budget.selectedParticipantIds() : List.of();
+            for (Player<?> player : game.getActingTeam().getPlayers()) {
+                if (quickSnap && !selected.contains(player.getId())) continue;
                 FieldCoordinate from = game.getFieldModel().getPlayerCoordinate(player);
                 if (!FieldCoordinateBounds.FIELD.isInBounds(from) || !game.getFieldModel().getPlayerState(player).isActive()) continue;
                 for (int x = 0; x < 26; x++) for (int y = 0; y < 15; y++) {
                     FieldCoordinate to = new FieldCoordinate(x, y);
-                    boolean safe = !staging || game.getTurnMode() != TurnMode.QUICK_SNAP
-                        || game.getFieldModel().getTrapDoors().stream().noneMatch(trap -> to.equals(trap.getCoordinate()));
-                    boolean legal = safe && game.getFieldModel().getPlayer(to) == null && (game.getTurnMode() == TurnMode.HIGH_KICK
+                    boolean legal = game.getFieldModel().getPlayer(to) == null && (game.getTurnMode() == TurnMode.HIGH_KICK
                         ? to.equals(game.getFieldModel().getBallCoordinate()) : Math.max(Math.abs(x - from.getX()), Math.abs(y - from.getY())) == 1);
-                    if (legal) actions.add(new Action("event-" + player.getId() + "-" + x + "-" + y, "kickoffMove",
-                        player.getName() + " to " + x + ", " + y, role, new ClientCommandSetupPlayer(player.getId(), oriented(to, role)), to));
+                    if (!legal) continue;
+                    var command = quickSnap
+                        ? new QuickSnapEntry(player.getId(), oriented(to, role))
+                        : new ClientCommandSetupPlayer(player.getId(), oriented(to, role));
+                    actions.add(new Action("event-" + player.getId() + "-" + x + "-" + y, "kickoffMove",
+                        player.getName() + " to " + x + ", " + y, role, command, to));
                 }
             }
         }

@@ -21,7 +21,7 @@ public final class SyntheticBoard {
         field("decisions").set(engine, decisions);
         field("movementRules").set(engine, decisions.movement());
         field("reactiveDecision").set(engine, decisions.reaction());
-        field("staging").set(engine, new SetupStaging(state, document, decisions.setup()));
+        field("staging").set(engine, new SetupStaging(state, document, decisions));
     }
 
     private Field field(String name) throws NoSuchFieldException {

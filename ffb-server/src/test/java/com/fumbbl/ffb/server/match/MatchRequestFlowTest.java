@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.FieldCoordinate;
+import com.fumbbl.ffb.model.stadium.TrapDoor;
 import com.fumbbl.ffb.server.local.BrowserConnection;
 import com.fumbbl.ffb.server.local.BrowserV2Adapter;
 import com.fumbbl.ffb.server.match.command.HistoryQuery;
@@ -8,6 +10,7 @@ import com.fumbbl.ffb.server.match.worker.WorkerTask;
 import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 
+import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 
@@ -182,6 +185,76 @@ class MatchRequestFlowTest {
 		when(memberships.find(id, identities.get("home").accountId())).thenReturn(null);
 		home.reject(request, "error", "NOT_FOUND");
 		assertEquals(committed, storage.row(id));
+	}
+
+	@Test void quickSnapEntriesHaveSeparatePrivateReceiptsAndPublishOnlyAfterCommit() throws Exception {
+		var session = fixture.session;
+		session.startSaveResumeRetention(clock.millis());
+		for (int index = 0; index < 4; index++) {
+			var view = MatchTurnFixture.actingView(session, session.spectatorView());
+			session.apply(view.getString("actor", null), BogrukEngineFixture.recordedDecision(id, view, "prepare-" + index, false));
+		}
+		MatchTurnFixture.forceGeneralRolls(session, 1, 1, 4, 5, 1, 6, 6);
+		var kick = MatchTurnFixture.actingView(session, session.spectatorView());
+		var target = kick.get("actions").asArray().get(82).asObject();
+		session.apply(kick.getString("actor", null), fixture.request("action", "kick", kick).add("actionId", target.get("id")));
+		var game = MatchTurnFixture.nativeState(session).getGame();
+		String role = game.isHomePlaying() ? "home" : "away";
+		int x = game.isHomePlaying() ? 11 : 14;
+		var field = game.getFieldModel();
+		String first = field.getPlayer(new FieldCoordinate(x, 2)).getId();
+		String second = field.getPlayer(new FieldCoordinate(x, 3)).getId();
+		var door = new FieldCoordinate(game.isHomePlaying() ? 10 : 15, 2);
+		field.add(new TrapDoor(door));
+		session.apply(role, fixture.request("action", "group", session.spectatorView())
+			.add("actionId", session.revision() + ":event-confirm").add("playerIds", new JsonArray().add(first).add(second)));
+		MatchTurnFixture.forceGeneralRolls(session, 1, 2, 2, 5, 6);
+		storage.seed(session);
+		int revision = session.revision();
+		String suffix = "-" + door.getX() + "-" + door.getY();
+		var enter = setup("action", "fall").add("expectedRevision", revision).add("actionId", revision + ":event-" + first + suffix);
+		var follow = setup("action", "escape").add("expectedRevision", revision + 1)
+			.add("actionId", (revision + 1) + ":event-" + second + suffix);
+		var original = storage.row(id);
+		var coach = new Peer(role);
+		coach.load();
+		var spectator = new Peer("spectator");
+		spectator.ask(request("watch", "watch").add("matchId", id).add("spectatorChanges", true));
+		var last = spectator.last;
+		storage.unknownNextWrite(id);
+		coach.reject(enter, "setupState", "MATCH_OUTCOME_UNKNOWN");
+		assertEquals(original, storage.row(id));
+		assertEquals(last, spectator.last);
+
+		restart();
+		coach = new Peer(role);
+		coach.load();
+		spectator = new Peer("spectator");
+		spectator.ask(request("watch", "rejoin").add("matchId", id).add("spectatorChanges", true));
+		assertEquals("ACCEPTED", coach.ask(enter).getString("code", ""));
+		assertEquals("spectatorChange", spectator.last.getString("type", ""));
+		var fall = storage.row(id);
+		assertEquals(revision + 1, fall.revision());
+		assertEquals("fall", fall.receipt().requestId());
+		assertEquals(identities.get(role).accountId(), fall.receipt().actor());
+
+		restart();
+		coach = new Peer(role);
+		assertEquals(revision + 1, coach.ask(enter).getInt("acceptedRevision", -1));
+		assertEquals(fall, storage.row(id));
+		assertEquals("ACCEPTED", coach.ask(follow).getString("code", ""));
+		var escape = storage.row(id);
+		assertEquals(revision + 2, escape.revision());
+		assertEquals("escape", escape.receipt().requestId());
+		assertEquals(fall.receipt().actor(), escape.receipt().actor());
+		restart();
+		coach = new Peer(role);
+		for (var command : List.of(enter, follow)) {
+			var retry = coach.ask(command);
+			assertTrue(retry.getBoolean("duplicate", false));
+			assertEquals(command.getInt("expectedRevision", -1) + 1, retry.getInt("acceptedRevision", -1));
+			assertEquals(escape, storage.row(id));
+		}
 	}
 
 	@Test void pausedChoiceHasOneReceiptAndOnlyTheActorCanSeeTheNextOfferAfterRestart() throws Exception {

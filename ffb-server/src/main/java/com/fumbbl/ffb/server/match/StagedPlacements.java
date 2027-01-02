@@ -5,6 +5,7 @@ import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.model.FieldModel;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.Team;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -21,13 +22,21 @@ final class StagedPlacements {
         base.clear();
     }
 
-    void adjust(FieldModel field, Team team, Runnable adjustment) {
+    void adjust(FieldModel field, Team team, Map<String, FieldCoordinate> participants, Runnable adjustment) {
         Map<Player<?>, Position> before = capture(field, team);
         field.withQuietPlayerPositions(() -> {
             try {
                 apply(field, positions);
                 adjustment.run();
-                for (Map.Entry<Player<?>, Position> entry : capture(field, team).entrySet()) {
+                var after = capture(field, team);
+                for (var entry : after.entrySet()) {
+                    var player = entry.getKey();
+                    var original = before.get(player);
+                    if (!entry.getValue().equals(original) && (original == null
+                        || !original.square().equals(participants.get(player.getId()))))
+                        throw new MatchService.Failure("INVALID_OPTION");
+                }
+                for (Map.Entry<Player<?>, Position> entry : after.entrySet()) {
                     Player<?> player = entry.getKey();
                     Position original = before.get(player);
                     if (!entry.getValue().equals(original)) {

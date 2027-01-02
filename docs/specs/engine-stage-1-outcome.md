@@ -102,14 +102,11 @@ validates against those offers, which rejects a stale action ID before the
 native Step can roll. The overlay path cannot substitute for native durable
 execution.
 
-**V2 coaches currently cannot choose this legal Quick Snap move.**
-The follow-up belongs to [#792](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792)
-under the [Stage 4 exit criteria](game-engine-review-adr.md#implementation-stages).
-**Timing remains open for the maintainer to confirm or bring forward.**
-Stage 1 preserves both observations. The fix must expose
-the legal move as a durable decision and verify a single committed roll,
-ordered outcome, receipt and replay after recovery. The existing V2 rejection
-fixture can then become the positive durable-path check.
+These observations describe Stage 1. The [maintainer assigned the fix to
+Stage 4](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7939958824).
+The [#835 controls](engine-rules-staging-outcome.md) replace the V2 rejection
+fixture with durable entry, recovery, retry and replay checks and retain
+the stale-request case.
 
 ## Verification
 

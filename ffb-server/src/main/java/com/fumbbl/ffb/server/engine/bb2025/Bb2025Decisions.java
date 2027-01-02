@@ -16,6 +16,7 @@ import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.engine.Action;
 import com.fumbbl.ffb.server.engine.DecisionRejected;
 import com.fumbbl.ffb.server.engine.DecisionRules;
+import com.fumbbl.ffb.server.engine.StagingRules;
 import com.fumbbl.ffb.server.factory.SequenceGeneratorFactory;
 import com.fumbbl.ffb.server.match.bb2025.DecisionPeriodEnd;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
@@ -52,6 +53,7 @@ public final class Bb2025Decisions implements DecisionRules {
     public Reaction reaction() { return reaction; }
     public Movement movement() { return movement; }
     public Setup setup() { return setup; }
+    public StagingRules staging() { return Bb2025Staging.current(state, setup); }
     public Pending pending() { return new DecisionOwner().read(state); }
 
     public Prompt prompt() {
@@ -97,7 +99,7 @@ public final class Bb2025Decisions implements DecisionRules {
         List<Action> result = reactions.actions(state, selections);
         if (result.isEmpty()) {
             result = stage == null ? new KickoffActions(state, selections).actions(budget)
-                : new KickoffActions(state, stage.selection()).stagedActions(budget, stage.sequence(), stage.moved());
+                : new KickoffActions(state, stage.selection()).stagedActions(budget, stage.exhausted(), stage.moved());
         }
         if (result.isEmpty()) result = new CorePromptActions(state, labels).actions();
         if (result.isEmpty()) result = new CoreTurnActions(state, true).actions();
@@ -121,10 +123,11 @@ public final class Bb2025Decisions implements DecisionRules {
             command = new KickoffActions(state).confirmSelection(action.role, players);
         }
         if (command == null) {
-            if (!action.id.startsWith("event-pick:")) throw new DecisionRejected("INVALID_OPTION");
-            return new Selection(null, action.targetPlayerId, false);
+            if (!"reactiveSkill".equals(action.kind) || !action.id.startsWith("event-pick:"))
+                throw new DecisionRejected("INVALID_OPTION");
+            return new Selection(null, action.targetPlayerId);
         }
-        return new Selection(new Prepared(action.role, command, action), null, "confirm-solid-defence".equals(action.id));
+        return new Selection(new Prepared(action.role, command, action), null);
     }
 
     private final class Prepared implements Dispatch {

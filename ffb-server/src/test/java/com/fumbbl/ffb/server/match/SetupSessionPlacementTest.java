@@ -1,7 +1,6 @@
 package com.fumbbl.ffb.server.match;
 
 import com.eclipsesource.json.Json;
-import com.fumbbl.ffb.DiceCategory;
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerState;
@@ -15,9 +14,15 @@ import com.fumbbl.ffb.kickoff.bb2025.KickoffResult;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.Team;
+import com.fumbbl.ffb.model.stadium.TrapDoor;
 import com.fumbbl.ffb.server.DebugLog;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.DecisionRules;
+import com.fumbbl.ffb.server.engine.RulesSession;
+import com.fumbbl.ffb.server.engine.StagingRules;
+import com.fumbbl.ffb.server.engine.StagingRules.Effect;
 import com.fumbbl.ffb.server.net.ServerCommunication;
 import com.fumbbl.ffb.server.startup.StartupFixture;
 import com.fumbbl.ffb.server.step.StepParameter;
@@ -43,7 +48,14 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 class SetupSessionPlacementTest {
     @Test
@@ -505,6 +517,17 @@ class SetupSessionPlacementTest {
             if (wideCount >= 2) { illegal = option; break; }
         }
         assertTrue(illegal != null);
+        var expiring = fixture.session.restart();
+        assertEquals(base.get("players"), expiring.spectatorView().get("players"));
+        var moved = expiring.apply(actor, fixture.request("action", "illegal-before-expiry", base)
+            .add("actionId", illegal.get("id"))).get("state").asObject();
+        assertEquals("ILLEGAL_SETUP", expiring.apply(actor, fixture.request("action", "invalid-layout", moved)
+            .add("actionId", fixture.action(moved, "confirm-solid-defence").get("id"))).getString("code", null));
+        var reverted = expiring.forceConfirmStage(System.currentTimeMillis()).get("state").asObject();
+        assertEquals(base.getInt("revision", -1) + 1, expiring.revision());
+        assertEquals(initial.get("x"), fixture.player(reverted, playerId).get("x"));
+        assertEquals(initial.get("y"), fixture.player(reverted, playerId).get("y"));
+
         live = fixture.submit(live, "move-50", illegal);
         assertEquals(50, live.getInt("stageSeq", -1));
         assertEquals(initial.get("x"), fixture.player(live, playerId).get("x"));
@@ -538,6 +561,9 @@ class SetupSessionPlacementTest {
             assertEquals(move.get("target").asObject().get("x"), fixture.player(live, player).get("x"));
             assertEquals(move.get("target").asObject().get("y"), fixture.player(live, player).get("y"));
             assertEquals(artifact, fixture.session.snapshot());
+            assertEquals(base.get("players"), fixture.session.restart().spectatorView().get("players"));
+            assertEquals(live.get("players"), fixture.session.reply("reconnect", "ACCEPTED", false,
+                live.getString("actor", null)).get("state").asObject().get("players"));
             assertEquals(null, fixture.actionOrNull(live, "event-"));
             JsonObject confirmed = fixture.submit(live, "end-event", fixture.action(live, "end-event"));
             assertEquals(base.getInt("revision", -1) + 1, confirmed.getInt("revision", -1));
@@ -554,6 +580,221 @@ class SetupSessionPlacementTest {
         JsonObject envelope = new JsonObject().add("payload", payload).add("sha256", new JsonDigest().sha256(payload));
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
             () -> fixture.session.restore(envelope.toString()));
+    }
+
+    @Test void manualSetupAtTheCapDeploysAFallbackWithoutConfirmingIt() throws Exception {
+        Fixture fixture = new Fixture("human", "human", 11, false, false);
+        var base = fixture.setup();
+        String actor = base.getString("actor", null);
+        String player = base.get("players").asArray().values().stream().map(JsonValue::asObject)
+            .filter(item -> actor.equals(item.getString("role", null))).findFirst().orElseThrow().getString("id", null);
+        String checkpoint = fixture.session.snapshot();
+        int x = "home".equals(actor) ? 11 : 14;
+        for (int i = 1; i <= 100; i++) {
+            String id = i == 1 ? "stage-timeout-" + base.get("revision") : "move-" + i;
+            var request = fixture.place(id, base, player, x, 5 + i % 2);
+            var live = fixture.session.apply(actor, request).get("state").asObject();
+            assertEquals(i, live.getInt("stageSeq", 0));
+            assertEquals(i == 100, live.getBoolean("setupAdjustmentsExhausted", false));
+        }
+        assertEquals(checkpoint, fixture.session.snapshot());
+        assertEquals(base.get("players"), fixture.session.restart().spectatorView().get("players"));
+        assertEquals("INVALID_OPTION", fixture.failure(actor, fixture.place("excess", base, player, x, 6)));
+        var confirmed = fixture.session.forceConfirmStage(System.currentTimeMillis());
+        assertEquals("ACCEPTED", confirmed.getString("code", null));
+        assertEquals(base.getInt("revision", -1) + 1, fixture.session.revision());
+    }
+
+    @Test void priorQuickSnapAdjustmentsShareTheApplicationCapWithNewEdits() throws Exception {
+        var fixture = new Fixture();
+        var view = fixture.kick(4, 5);
+        for (int i = 0; i < 2; i++) {
+            var pick = view.get("actions").asArray().values().stream().map(JsonValue::asObject)
+                .filter(action -> action.getString("label", "").startsWith("Select ")).findFirst().orElseThrow();
+            view = fixture.submit(view, "pick-" + i, pick);
+        }
+        view = fixture.submit(view, "confirm-selection", fixture.action(view, "event-confirm"));
+        String role = view.getString("actor", null);
+        var state = MatchTurnFixture.nativeState(fixture.session);
+        var kickoff = (StepApplyKickoffResult) state.getCurrentStep();
+        kickoff.initFrom(state.getGame().getRules(), kickoff.toJsonValue().set("kickoffAdjustments", 49));
+        String checkpoint = fixture.session.snapshot();
+        var move = fixture.action(view, "event-");
+        var another = view.get("actions").asArray().values().stream().map(JsonValue::asObject)
+            .filter(a -> "kickoffMove".equals(a.getString("kind", "")) && !move.get("sourcePlayerId").equals(a.get("sourcePlayerId")))
+            .findFirst().orElseThrow();
+        var last = fixture.request("action", "last", view).add("actionId", move.get("id"));
+        var live = fixture.session.apply(role, last).get("state").asObject();
+        assertEquals(1, live.getInt("stageSeq", 0));
+        assertEquals(1, live.get("actions").asArray().size());
+        assertTrue(fixture.session.apply(role, last).getBoolean("duplicate", false));
+        assertEquals("INVALID_OPTION", fixture.failure(role, fixture.request("action", "excess", view).add("actionId", another.get("id"))));
+        assertEquals(checkpoint, fixture.session.snapshot());
+        var cold = fixture.session.restart();
+        assertTrue(!cold.apply(role, last).getBoolean("duplicate", false));
+        assertEquals("ACCEPTED", fixture.session.forceConfirmStage(System.currentTimeMillis()).getString("code", null));
+        assertEquals(view.getInt("revision", -1) + 1, fixture.session.revision());
+    }
+
+    @Test void aModeCannotReofferHighKickPlacementsPastTheApplicationLimit() throws Exception {
+        var fixture = new Fixture();
+        var base = fixture.kick(2, 3);
+        String role = base.getString("actor", null);
+        var resolver = spy(fixture.server.rulesResolver());
+        var selected = resolver.open(fixture.document);
+        var definition = resolver.resolve(fixture.document);
+        var alternate = new RulesSession(selected.selection(), selected.settings(), selected.factories(), state -> {
+            var nativeRules = selected.decisions().bind(state);
+            var decisions = mock(DecisionRules.class, delegatesTo(nativeRules));
+            doAnswer(binding -> {
+                var current = nativeRules.staging();
+                if (current == null) return null;
+                var procedure = mock(StagingRules.class, delegatesTo(current));
+                doReturn(49).when(procedure).committedAdjustments();
+                return procedure;
+            }).when(decisions).staging();
+            // This mode keeps offering the original destinations even when told to stop.
+            var original = new ArrayList<Action>();
+            doAnswer(call -> {
+                DecisionRules.Stage stage = call.getArgument(2);
+                if (stage.exhausted()) return original;
+                var offers = nativeRules.actions(call.getArgument(0), call.getArgument(1), stage, call.getArgument(3));
+                if (original.isEmpty()) original.addAll(offers);
+                return offers;
+            }).when(decisions).actions(any(), any(), any(), anyBoolean());
+            return decisions;
+        });
+        doReturn(alternate).when(resolver).open(definition);
+        when(fixture.server.rulesResolver()).thenReturn(resolver);
+        var session = fixture.session.restart();
+        String checkpoint = session.snapshot();
+        var move = fixture.request("action", "last", base).add("actionId", fixture.action(base, "event-").get("id"));
+        var live = session.apply(role, move).get("state").asObject();
+        assertEquals(1, live.getInt("stageSeq", 0));
+        assertEquals(1, live.get("actions").asArray().size());
+        assertEquals(fixture.action(base, "end-event").get("id"), live.get("actions").asArray().get(0).asObject().get("id"));
+        assertTrue(session.apply(role, move).getBoolean("duplicate", false));
+        assertEquals("INVALID_OPTION", assertThrows(MatchService.Failure.class,
+            () -> session.apply(role, new JsonObject(move).set("requestId", "excess"))).code);
+        assertEquals(checkpoint, session.snapshot());
+        assertEquals("ACCEPTED", session.forceConfirmStage(System.currentTimeMillis()).getString("code", null));
+        assertEquals(base.getInt("revision", -1) + 1, session.revision());
+    }
+
+    @Test void unsafeProcedureIsRejectedBeforeAnyDrawOrOverlayEdit() throws Exception {
+        Fixture fixture = new Fixture();
+        JsonObject base = fixture.kick(2, 3);
+        String role = base.getString("actor", null);
+        JsonObject request = fixture.request("action", "bad-declaration", base)
+            .add("actionId", fixture.action(base, "event-").get("id"));
+        var resolver = spy(fixture.server.rulesResolver());
+        var selected = resolver.open(fixture.document);
+        var definition = resolver.resolve(fixture.document);
+        for (var effect : List.of(Effect.ROLL, Effect.HIDDEN_INFORMATION, Effect.OPPONENT_DECISION, Effect.REACTION)) {
+            var alternate = new RulesSession(selected.selection(), selected.settings(), selected.factories(), state -> {
+                var nativeRules = selected.decisions().bind(state);
+                var decisions = mock(DecisionRules.class, delegatesTo(nativeRules));
+                doAnswer(binding -> {
+                    var procedure = nativeRules.staging();
+                    var unsafe = mock(StagingRules.class, delegatesTo(procedure));
+                    doAnswer(call -> new StagingRules.Adjustment(StagingRules.Edit.MOVE,
+                        Set.of(Effect.POSITION, effect), procedure.endings().getFirst()))
+                        .when(unsafe).classify(eq("action"), any());
+                    doAnswer(call -> {
+                        state.getDiceRoller().rollDice(6);
+                        throw new AssertionError("Unsafe adjustment ran");
+                    }).when(unsafe).place(any());
+                    return unsafe;
+                }).when(decisions).staging();
+                return decisions;
+            });
+            doReturn(alternate).when(resolver).open(definition);
+            when(fixture.server.rulesResolver()).thenReturn(resolver);
+            var session = fixture.session.restart();
+            String checkpoint = session.snapshot();
+            assertThrows(IllegalArgumentException.class, () -> session.engine().apply(role, request));
+            assertEquals(checkpoint, session.snapshot(), effect.name());
+            assertEquals(0, session.spectatorView().getInt("stageSeq", 0));
+            assertEquals(base.get("players"), session.spectatorView().get("players"));
+        }
+        assertThrows(IllegalArgumentException.class, () ->
+            new StagingRules.Adjustment(StagingRules.Edit.MOVE, Set.of(Effect.POSITION), null));
+    }
+
+    @Test void eachSelectionStopsAtFiftyWithConfirmAndDeclineStillAvailable() throws Exception {
+        for (int[] dice : List.of(new int[] {2, 2}, new int[] {4, 5}, new int[] {5, 5})) {
+            var fixture = new Fixture();
+            var base = fixture.kick(dice[0], dice[1]);
+            String role = base.getString("actor", null);
+            String checkpoint = fixture.session.snapshot();
+            var pick = fixture.action(base, "event-pick:");
+            var live = base;
+            for (int i = 1; i <= 50; i++) {
+                live = fixture.submit(live, "pick-" + i, pick);
+                assertEquals(i, live.getInt("stageSeq", -1));
+                assertEquals(i < 50, fixture.actionOrNull(live, "event-pick:") != null);
+            }
+            assertEquals(checkpoint, fixture.session.snapshot());
+            assertTrue(fixture.session.apply(role, fixture.request("action", "pick-50", base)
+                .add("actionId", pick.get("id"))).getBoolean("duplicate", false));
+            assertEquals("INVALID_OPTION", fixture.failure(role, fixture.request("action", "pick-51", base)
+                .add("actionId", pick.get("id"))));
+            assertTrue(fixture.actionOrNull(live, "event-confirm") != null);
+            var declined = fixture.submit(live, "decline", fixture.action(live, "decline-event"));
+            assertEquals(base.getInt("revision", -1) + 1, declined.getInt("revision", -1));
+        }
+    }
+
+    @Test void forcedSelectionUsesTheLatestGroupAndDeclineDiscardsItForEachEvent() throws Exception {
+        for (int[] dice : List.of(new int[] {2, 2}, new int[] {4, 5}, new int[] {5, 5})) {
+            var fixture = new Fixture();
+            JsonObject base = fixture.kick(dice[0], dice[1]);
+            String role = base.getString("actor", null);
+            JsonObject pick = fixture.action(base, "event-pick:");
+            var request = fixture.request("action", "select", base).add("actionId", pick.get("id"));
+            var other = fixture.session.restart();
+            var selected = fixture.submit(base, "select", pick);
+            assertTrue(fixture.session.apply(role, request).getBoolean("duplicate", false));
+            var forced = fixture.session.forceConfirmStage(System.currentTimeMillis()).get("state").asObject();
+            assertEquals(base.getInt("revision", -1) + 1, fixture.session.revision());
+            assertEquals(selected.get("kickoff").asObject().get("participantIds"), forced.get("kickoff").asObject().get("participantIds"));
+            assertEquals("movement", forced.get("kickoff").asObject().getString("stage", null));
+            assertEquals(0, forced.getInt("stageSeq", 0));
+            other.apply(role, request);
+            var decline = fixture.request("action", "decline", base).add("actionId", fixture.action(base, "decline-event").get("id"));
+            assertEquals("ACCEPTED", other.apply(role, decline).getString("code", null));
+            assertTrue(other.restart().apply(role, decline).getBoolean("duplicate", false));
+            assertEquals(base.getInt("revision", -1) + 1, other.revision());
+            assertEquals(0, other.spectatorView().getInt("stageSeq", 0));
+        }
+    }
+
+    @Test void forcedEventEndRechecksTheLayoutAndRevertsANewlyIllegalMove() throws Exception {
+        for (boolean quick : List.of(true, false)) {
+            var fixture = new Fixture();
+            var view = fixture.kick(quick ? 4 : 2, quick ? 5 : 3);
+            if (quick) {
+                view = fixture.submit(view, "pick", fixture.action(view, "event-pick:"));
+                view = fixture.submit(view, "confirm", fixture.action(view, "event-confirm"));
+            }
+            var move = fixture.action(view, "event-");
+            String player = move.getString("sourcePlayerId", null);
+            var base = fixture.player(view, player);
+            var live = fixture.submit(view, "move", move);
+            var target = move.get("target").asObject();
+            var field = MatchTurnFixture.nativeState(fixture.session).getGame().getFieldModel();
+            if (quick) field.add(new TrapDoor(
+                new FieldCoordinate(target.getInt("x", -1), target.getInt("y", -1))));
+            else field.setBallCoordinate(new FieldCoordinate(5, 5));
+            var end = fixture.request("action", "end", live).add("actionId", fixture.action(live, "end-event").get("id"));
+            assertEquals("ILLEGAL_SETUP", fixture.session.apply(live.getString("actor", null), end).getString("code", null));
+            assertEquals(1, fixture.session.spectatorView().getInt("stageSeq", 0));
+            var confirmed = fixture.session.forceConfirmStage(System.currentTimeMillis()).get("state").asObject();
+            assertEquals(view.getInt("revision", -1) + 1, fixture.session.revision());
+            assertEquals(base.get("x"), fixture.player(confirmed, player).get("x"));
+            assertEquals(base.get("y"), fixture.player(confirmed, player).get("y"));
+            assertEquals(confirmed.get("players"), fixture.session.restart().spectatorView().get("players"));
+        }
     }
 
     private static final class Fixture {
@@ -575,6 +816,10 @@ class SetupSessionPlacementTest {
         }
 
         Fixture(String homeRoster, String awayRoster, int players, boolean legacyFormation) {
+            this(homeRoster, awayRoster, players, legacyFormation, true);
+        }
+
+        Fixture(String homeRoster, String awayRoster, int players, boolean legacyFormation, boolean defaultSetup) {
             FrozenTeam home = frozen("00000000-0000-0000-0000-000000000011", "home", homeRoster, players);
             FrozenTeam away = frozen("00000000-0000-0000-0000-000000000012", "away", awayRoster, players);
             MatchDocument match = new MatchDocument("00000000-0000-0000-0000-000000000021", 3, "away", MatchDocument.Lifecycle.ACTIVATED,
@@ -595,7 +840,7 @@ class SetupSessionPlacementTest {
             new StartupFixture().install(server);
             when(server.getDebugLog()).thenReturn(mock(DebugLog.class));
             when(server.getCommunication()).thenReturn(mock(ServerCommunication.class));
-            session = new CompactSessionFixture(server, document, -2, true, true);
+            session = new CompactSessionFixture(server, document, -2, defaultSetup, true);
         }
 
         private FrozenTeam frozen(String id, String role, String roster, int playerCount) {
@@ -623,24 +868,14 @@ class SetupSessionPlacementTest {
             return MatchTurnFixture.actingView(session, state);
         }
 
-
         JsonObject kick(int first, int second) throws Exception {
             JsonObject view = setup();
             for (int index = 0; index < 2; index++) {
                 view = session.apply(view.getString("actor", null), request("confirm", "setup-" + index, view))
                     .get("state").asObject();
             }
-            Field engine = SetupSession.class.getDeclaredField("state");
-            engine.setAccessible(true);
-            GameState nativeState = (GameState) engine.get(session.engine());
-            Game game = nativeState.getGame();
-            List<DiceCategory> dice = new ArrayList<>();
-            for (int value : new int[] { 1, 1, first, second, 1, 6, 6 }) {
-                DiceCategory roll = new DiceCategory();
-                roll.parseCommand(Integer.toString(value), game, game.getTeamHome());
-                dice.add(roll);
-            }
-            nativeState.getDiceRoller().getTestRolls().put("General", dice);
+            Game game = MatchTurnFixture.nativeState(session).getGame();
+            MatchTurnFixture.forceGeneralRolls(session, 1, 1, first, second, 1, 6, 6);
             return submit(view, "kick", action(view, game.isHomePlaying() ? "kick-22-8" : "kick-3-8"));
         }
 

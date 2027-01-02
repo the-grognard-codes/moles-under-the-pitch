@@ -24,6 +24,7 @@ import com.fumbbl.ffb.server.engine.DecisionRules;
 import com.fumbbl.ffb.server.engine.DeclaredAction;
 import com.fumbbl.ffb.server.engine.KickoffBudgetLookup;
 import com.fumbbl.ffb.server.engine.RulesSession;
+import com.fumbbl.ffb.server.engine.StagingRules;
 import com.fumbbl.ffb.server.match.worker.WorkerTask;
 import com.fumbbl.ffb.server.match.worker.WorkerTiming;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
@@ -130,7 +131,7 @@ public final class SetupSession {
 		decisions = rules.decisions().bind(state);
 		movementRules = decisions.movement();
 		reactiveDecision = decisions.reaction();
-		staging = new SetupStaging(state, document, decisions.setup());
+		staging = new SetupStaging(state, document, decisions);
 		recoveryDice = initialDice;
 		state.getDiceRoller().setRecoveryRoll(recoveryDice::roll);
 		Game game = state.getGame();
@@ -274,7 +275,7 @@ public final class SetupSession {
 		JsonValue savedReaction = payload.get("reactiveDecision");
 		if (savedReaction != null) payload.remove("reactiveDecision");
 		payload.remove("reactionVersion");
-		staging = new SetupStaging(state, document, decisions.setup());
+		staging = new SetupStaging(state, document, decisions);
 		defaultSetup = payload.get("defaultSetupEnabled").asBoolean();
 		payload.remove("defaultSetupEnabled");
 		saveResume = payload.get("saveResumeEnabled").asBoolean();
@@ -839,7 +840,14 @@ public final class SetupSession {
 	}
 
 	JsonObject apply(String role, JsonObject request, long decisionTime) {
-		return validate(() -> applyDecision(role, request, decisionTime));
+		return apply(role, request, decisionTime, () -> { }).reply();
+	}
+
+	record Applied(JsonObject reply, boolean staged) { }
+
+	/** Admit a write only after validating the visible offer, before any durable mutation. */
+	Applied apply(String role, JsonObject request, long decisionTime, Runnable admitWrite) {
+		return validate(() -> applyDecision(role, request, decisionTime, admitWrite));
 	}
 
 	private <T> T validate(Supplier<T> operation) {
@@ -850,7 +858,7 @@ public final class SetupSession {
 		}
 	}
 
-	private JsonObject applyDecision(String role, JsonObject request, long decisionTime) {
+	private Applied applyDecision(String role, JsonObject request, long decisionTime, Runnable admitWrite) {
 		requireCommittedCompactState();
 		if (!expiringReaction) {
 			// An expired compact reaction has its own revision and must be written before new coach input.
@@ -859,7 +867,7 @@ public final class SetupSession {
 		String id = request.getString("requestId", null);
 		String key = role + "\n" + id;
 		String fingerprint = canonical(request);
-		if (staging.duplicate(key, fingerprint)) return reply(id, "ACCEPTED", true, role);
+		if (staging.duplicate(key, fingerprint)) return new Applied(reply(id, "ACCEPTED", true, role), true);
 		if (failed) throw new MatchService.Failure("SESSION_UNAVAILABLE");
 		if (isComplete()) throw new MatchService.Failure("MATCH_COMPLETED");
 		if (saveResume && saveResumeState.abandoned) throw new MatchService.Failure("MATCH_ABANDONED");
@@ -869,11 +877,25 @@ public final class SetupSession {
 		String oldActor = actor();
 		if (!"concede".equals(operation) && !role.equals(oldActor))
 			throw new MatchService.Failure("WRONG_ACTOR");
-		if (isStagedRequest(request)) {
-			staging.stage(role, request, key, fingerprint, () -> offeredAction(role, request));
-			return reply(id, "ACCEPTED", false, role);
+		var procedure = staging.current();
+		Action offered = "action".equals(operation) ? offeredAction(role, request) : null;
+		var change = procedure == null ? null : procedure.classify(operation, offered);
+		if (change instanceof StagingRules.Adjustment adjustment) {
+			staging.stage(procedure, adjustment, offered, role, request, key, fingerprint);
+			return new Applied(reply(id, "ACCEPTED", false, role), true);
 		}
-		SetupStaging.StageEnd stageEnd = staging.stageEnd(request, role.equals(oldActor));
+		admitWrite.run();
+		var ending = (StagingRules.Ending) change;
+		if (ending == null && role.equals(oldActor) && staging.sequence() > 0)
+			throw new MatchService.Failure("INVALID_OPTION");
+		// An explicit group supersedes the toggles. The rules session validates the entire replacement.
+		if (request.get("playerIds") != null && (ending == null || ending.outcome() != StagingRules.Outcome.CONFIRM_SELECTION))
+			throw new MatchService.Failure("INVALID_OPTION");
+		if ("place".equals(operation) || "formation".equals(operation)) throw new MatchService.Failure("WRONG_PHASE");
+		if (ending != null && ending.outcome() != StagingRules.Outcome.DISCARD && request.get("playerIds") == null) {
+			JsonArray errors = staging.errors(procedure);
+			if (!errors.isEmpty()) return new Applied(reply(id, "ILLEGAL_SETUP", false, role, errors), false);
+		}
 		DecisionRules.Dispatch dispatch;
 		JsonObject committedBlitz = null;
 		Game game = state.getGame();
@@ -906,7 +928,7 @@ public final class SetupSession {
 			movement = narrative.movement(revision, move.playerId(), move.origin());
 			if (dispatch.action() != null) logPresentation.set("action", narrative.action(game, dispatch.action()));
 		} else if ("action".equals(operation)) {
-			Action selected = offeredAction(role, request);
+			Action selected = offered;
 			JsonObject acceptedAction = narrative.action(game, selected);
 			narrative.addRerollSource(acceptedAction, selected.command);
 			logPresentation.set("action", acceptedAction);
@@ -914,6 +936,7 @@ public final class SetupSession {
 				String movingId = game.getActingPlayer().getPlayerId();
 				movement = narrative.movement(revision, movingId, game.getFieldModel().getPlayerCoordinate(game.getPlayerById(movingId)));
 			}
+			// The projected offer already carries the toggled group in native order.
 			List<String> chosen = request.get("playerIds") == null ? null
 				: request.get("playerIds").asArray().values().stream().map(JsonValue::asString).toList();
 			var selection = decisions.validate(selected, chosen);
@@ -927,19 +950,13 @@ public final class SetupSession {
 				revision++;
 				endRunawayPeriod(decisionTime);
 				captureMatchRecord(DecisionLimit.SELECTION, role, acceptedDecision, rollPresentation);
-				return reply(id, "ACCEPTED", false, role);
-			}
-			if (selection.confirmPositions()) {
-				JsonObject rejection = rejectIllegalSetup(id, role, state.getKickingSwarmers());
-				if (rejection != null) return rejection;
+				return new Applied(reply(id, "ACCEPTED", false, role), false);
 			}
 		} else if ("choice".equals(operation)) {
 			if (!promptId().equals(request.getString("promptId", null))) throw new MatchService.Failure("PROMPT_MISMATCH");
 			dispatch = decisions.choose(request.getString("optionId", null));
 		} else if ("confirm".equals(operation)) {
 			dispatch = decisions.confirmSetup();
-			JsonObject rejection = rejectIllegalSetup(id, role, 0);
-			if (rejection != null) return rejection;
 		} else throw new MatchService.Failure("INVALID_REQUEST");
 		ClientCommand command = dispatch == null ? null : dispatch.command();
 		int oldHalf = game.getHalf();
@@ -954,7 +971,7 @@ public final class SetupSession {
 		int oldScore = homeScore() + awayScore();
 		boolean wasSetup = decisions.setup().pending();
 		try {
-			staging.finish(stageEnd);
+			staging.finish(procedure, ending);
 			// No legacy socket is registered for these private engine IDs. Authorization above is persisted-role based.
 			blockPresentation.prepare(state, command);
 			announcements.prepare(game, command);
@@ -997,7 +1014,7 @@ public final class SetupSession {
 			logPresentation.set("movement", progress == null ? JsonValue.NULL : progress);
 			if (!isComplete() && !startsNextDrive && !touchdown) endRunawayPeriod(decisionTime);
 			captureMatchRecord(isComplete() ? "FULL_TIME" : newHalf ? "HALFTIME" : touchdown ? "TOUCHDOWN" : DecisionLimit.ACTION, role, acceptedDecision, rollPresentation);
-			return reply(id, "ACCEPTED", false, role);
+			return new Applied(reply(id, "ACCEPTED", false, role), false);
 		} catch (RuntimeException failure) {
 			failed = true;
 			MatchService.Failure unavailable = new MatchService.Failure("SESSION_UNAVAILABLE");
@@ -1008,7 +1025,11 @@ public final class SetupSession {
 
 	boolean usesStagedPlacements() { return staging != null; }
 
-	boolean isStagedRequest(JsonObject request) { return staging != null && staging.isStagedRequest(request); }
+	boolean isStagedRequest(JsonObject request) {
+		if (staging == null) return false;
+		if (staging.sequence() > 0 && staging.accepted(canonical(request))) return true;
+		return staging.isStagedRequest(request, revision, this::liveActions);
+	}
 
 	JsonObject stagedPlacement() { return staging.message(matchId, revision); }
 
@@ -1026,11 +1047,6 @@ public final class SetupSession {
 		if (staging == null) throw new MatchService.Failure("WRONG_PHASE");
 		String role = actor();
 		return apply(role, staging.forcedConfirmation(role, revision, this::liveActions), now);
-	}
-
-	private JsonObject rejectIllegalSetup(String id, String role, int swarmers) {
-		JsonArray errors = staging.setupErrors(swarmers);
-		return errors.isEmpty() ? null : reply(id, "ILLEGAL_SETUP", false, role, errors);
 	}
 
 	private List<TeamFormations.Formation> savedFormations() {
@@ -1127,7 +1143,10 @@ public final class SetupSession {
 		if (staging == null || staging.sequence() == 0) return view(role);
 		return staging.project(() -> {
 			JsonObject view = view(role, true).add("stageSeq", staging.sequence());
-			if (staging.setupExhausted()) view.add("setupAdjustmentsExhausted", true);
+			if (staging.setupExhausted()) {
+				view.add("setupAdjustmentsExhausted", true);
+				view.remove("savedFormations");
+			}
 			return view;
 		});
 	}
@@ -1375,9 +1394,13 @@ public final class SetupSession {
     private List<Action> liveActions() { return actions(new KickoffBudgetLookup().find(state), true); }
 
     private List<Action> actions(KickoffAdjustmentBudget budget, boolean live) {
-		var stage = new DecisionRules.Stage(live ? staging.selection() : Set.of(),
-			live ? staging.sequence() : 0, live ? staging.movedCount() : 0);
-		return decisions.actions(kickoffSelection, budget, stage, recoveryDice != null);
+		var procedure = staging.current();
+		boolean exhausted = staging.exhausted(procedure, live ? staging.sequence() : 0);
+		var stage = new DecisionRules.Stage(live ? staging.selection() : Set.of(), exhausted, live ? staging.movedCount() : 0);
+		var offers = decisions.actions(kickoffSelection, budget, stage, recoveryDice != null);
+		if (!exhausted) return offers;
+		return offers.stream().filter(action -> procedure.endings().stream()
+			.anyMatch(end -> action.id.equals(end.actionId()))).toList();
 	}
 
 	private void refreshReaction(long now) {
@@ -1448,7 +1471,7 @@ public final class SetupSession {
 		if (live && staging != null && kickoff != null && "selection".equals(kickoff.getString("stage", null)))
 			kickoff.add("participantIds", new StagedPlacementMessage().selectedPlayers(staging.selection()));
         if (live && staging != null && kickoff != null && "movement".equals(kickoff.getString("stage", null))
-            && game.getTurnMode() != TurnMode.BLITZ) kickoff.set("completed", staging.movedCount());
+            && staging.sequence() > 0) kickoff.set("completed", kickoff.getInt("completed", 0) + staging.movedCount());
         if (kickoff == null && confirmedKickoff != null && "CHARGE".equals(confirmedKickoff.getString("event", null))) {
             int count = confirmedKickoff.get("playerIds").asArray().size();
             kickoff = new JsonObject().add("version", 1).add("event", "CHARGE").add("actor", confirmedKickoff.get("actor"))

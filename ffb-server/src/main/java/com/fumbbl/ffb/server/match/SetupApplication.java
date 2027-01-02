@@ -229,6 +229,15 @@ public final class SetupApplication {
 		if (needsWrite) storageAdmission.requireAvailable();
 	}
 
+	private void admitDecisionWrite(String matchId, String requestId) {
+		try {
+			requireWorkerTime(true);
+		} catch (SQLException failure) {
+			logFailure("match-load", matchId, requestId, failure);
+			throw new MatchService.Failure("PERSISTENCE_FAILED");
+		}
+	}
+
 	private void commitCompact(String id, SetupSession session, CompactMatchStore.Receipt receipt) throws SQLException {
 		// Native execution cannot be interrupted. Discard an uncommitted candidate on expiry.
 		if (WorkerTask.expired()) {
@@ -377,15 +386,18 @@ public final class SetupApplication {
 			if (session.isAbandoned()) return outcome(failure(key, "MATCH_ABANDONED"), false);
 			if (maintenance.reaction())
 				return outcome(compactReply(id, session, session.reply(key, "STALE_REVISION", false, role), now, false), true);
-			boolean staged = session.isStagedRequest(request);
 			boolean save = isSaveResumeOperation(operation);
 			if (request.get("computerDecision") != null) session.validateComputerDecision(request);
 			JsonObject reply;
 			try (var ignored = WorkerTask.timing().span(WorkerTiming.Phase.SESSION_APPLY)) {
-				requireWorkerTime(!staged);
-				reply = save ? session.saveResume(role, request, now) : session.apply(role, request, now);
+				requireWorkerTime(save);
+				if (save) reply = session.saveResume(role, request, now);
+				else {
+					var applied = session.apply(role, request, now, () -> admitDecisionWrite(id, key));
+					reply = applied.reply();
+					if (applied.staged()) return stagedOutcome(session, reply);
+				}
 			}
-			if (staged) return stagedOutcome(session, reply);
 			String code = reply.getString("code", null);
 			if (reply.getBoolean("duplicate", false) || "ILLEGAL_SETUP".equals(code) && session.usesStagedPlacements())
 				return outcome(session.decorateSaveResume(reply), false);
@@ -1054,8 +1066,7 @@ public final class SetupApplication {
                 if (request.get("actionId").asString().length() > 200) throw new IllegalArgumentException();
                 if (request.get("playerIds") != null) {
                     fields.add("playerIds");
-                    if (!request.get("actionId").asString().endsWith(":event-confirm")
-                        || request.get("playerIds").asArray().size() > 16) throw new IllegalArgumentException();
+                    if (request.get("playerIds").asArray().size() > 16) throw new IllegalArgumentException();
                     for (JsonValue player : request.get("playerIds").asArray())
                         if (player.asString().isEmpty() || player.asString().length() > 200) throw new IllegalArgumentException();
                 }
