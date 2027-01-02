@@ -1,14 +1,18 @@
 # Build the browser client with TypeScript, React and Vite
 
-Status: accepted by the owner on 2026-09-06. Last changed on 2026-11-24. See [Changes](#changes).
+Status: accepted by the owner on 2026-09-06. Last changed on 2027-01-01. See [Changes](#changes).
 Sources: [acceptance](../../.notes/overhaul-analysis/04-technology-and-decisions.md#adr-002-typescript-react-dom-interface-pixijs-board-vite) · [founding ADR consolidation](../specs/adr-founding-records.md) · [#610](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/610)
 
-The browser client uses TypeScript, React and Vite, and draws the pitch with DOM and SVG.
+The browser client uses TypeScript, React and Vite. It draws the pitch's markings, controls and sprites with DOM and SVG, and the 3D pitch, players and ball with three.js.
 
 ## Decision
 
 - **Code and interface:** TypeScript for browser code, React for forms, panels and roster editing, and CSS for layout. React was chosen for maintainability, because its component and state model fits the roster builder and panels.
-- **Pitch:** DOM/SVG. [ADR 0003](0003-coach-oriented-angled-pitch.md) defines the camera and targeting. Rendering stays behind a small board-view interface and never owns rules or connection state.
+- **Pitch:** DOM/SVG for the markings, controls and sprites. [ADR 0003](0003-coach-oriented-angled-pitch.md) defines the camera and targeting. Rendering stays behind a small board-view interface and never owns rules or connection state.
+- **3D view:** three.js on WebGL 2, in two layers. The pitch is below the SVG ground markings, and the players and ball are above them. Input, focus and screen-reader text stay in the DOM.
+  - The 3D code is a separate file, loaded only when a coach uses 3D.
+  - Without WebGL 2, or after a model or 3D context fails, the match continues in sprites.
+- **Model format:** binary glTF, with pictures as separate files. The hosted security rules block pictures stored inside the model file. Don't use compression that needs WebAssembly, because those rules block it too.
 - **Tooling:** Vite on a supported Node release line. Node is not a game-server process.
 
 [`package.json`](../../browser-client/package.json) holds the exact versions.
@@ -17,9 +21,10 @@ The browser client uses TypeScript, React and Vite, and draws the pitch with DOM
 
 | Renderer | Strength | Why not |
 | --- | --- | --- |
-| PixiJS | Sprite and overlay scene graph with GPU rendering | The original choice. DOM/SVG passed the same review and live-match acceptance without a second renderer. Pixi needs a WebGL failure path and separate accessibility work. |
+| PixiJS | Sprite and overlay scene graph with GPU rendering | The original choice. DOM/SVG passed the same review and live-match acceptance without a second renderer. Pixi needs a WebGL failure path and separate accessibility work, and it is a 2D renderer. |
 | Phaser | Integrated 2D game framework | More framework lifecycle to coordinate with forms and server state |
 | Canvas 2D | Small dependency surface | Needs its own hit testing, zoom, asset handling, redraw policy and accessibility bridge |
+| One 3D layer for everything | One renderer and one picture | Markings drawn over it cross the players' boots and shirts. Moving every marking and control into 3D would repeat working code and lose its accessibility |
 
 ## Changes
 
@@ -57,3 +62,10 @@ The browser client uses TypeScript, React and Vite, and draws the pitch with DOM
 - **Previously:** [the full earlier text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/4108cd2d5165759583e5e13045d46d56da7e655a/docs/adr/0011-browser-stack.md)
 - **Why:** the maintainer asked for ADRs that read as current references, with their history at the bottom.
 - **Source:** [PR #783](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/783)
+
+### 2027-01-01 — three.js for the 3D view
+
+- **Changed:** three.js draws the 3D pitch, players and ball. DOM/SVG keeps the markings, controls and sprites.
+- **Previously:** DOM/SVG was the only pitch renderer.
+- **Why:** the maintainer chose 3D as the default angled view. In the sandbox, two 3D layers around the existing markings cost no more than one.
+- **Source:** maintainer decisions recorded in [#899](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/899), based on the [sandbox outcome](../specs/pitch-3d-sandbox-outcome.md)
