@@ -105,6 +105,7 @@ or backup dependency changes. See the [evidence checklist](specs/engine-persiste
 
 ### 2. 3D feasibility spike and ADR
 
+- **Result (2027-01-01):** 3D becomes the default angled view, and the sprite views stay. See the [outcome](specs/pitch-3d-sandbox-outcome.md). [The live 3D spec](specs/pitch-3d-live.md) brings the players, ball and pitch into the match view first, tracked in #899.
 - **Why now:**
   - Flat sprites in a panning vanishing-point perspective view stretch, and several attempts have not produced a satisfactory fix.
   - A 3D scene renders perspective correctly from any camera position.
@@ -126,7 +127,7 @@ or backup dependency changes. See the [evidence checklist](specs/engine-persiste
 - **Goal:** one stadium finished in every view, as the template for later stadiums.
 - **Work:**
   - Finish the overhead view.
-  - Build the perspective view the spike chose: a 3D stadium if it chose 3D, otherwise 2D art at 30°, 40° and 50°.
+  - Build the 3D stadium for the 30°, 45° and 60° views.
   - Include the crowd, the rails, and the stands that move with the camera.
 - **Exit:** a full match is playable and replayable in every view. The [stadium creation skill](specs/stadium-creation-skill.md) (#619) records the method for the next stadium.
 
@@ -137,7 +138,7 @@ or backup dependency changes. See the [evidence checklist](specs/engine-persiste
   - Add the roster to the versioned team catalog.
   - Confirm the engine supports its starting skills, traits and special rules.
   - Create its overhead sprites with the team sprite skill.
-  - Create 3D models for its positions if the spike chose 3D.
+  - Create 3D models for its positions.
 - **Order:** ship in batches, starting with rosters whose skills the engine already covers.
 - **Exit:** every roster can be built, saved, played and replayed. The computer coach plays each one legally.
 
@@ -172,8 +173,6 @@ or backup dependency changes. See the [evidence checklist](specs/engine-persiste
   - The sprite views, including top-down, stay selectable.
 - **Exit:** a full match and its replay run in 3D within the frame and memory budgets the spike set, on the supported devices.
 
-If the spike rules out 3D, this stage becomes finishing the 2D perspective art for every roster and stadium.
-
 ## Computer coach lane
 
 This lane builds on the #567 harness and [the computer opponent learning roadmap](specs/computer-opponent-learning-roadmap.md), and supersedes that roadmap's note deferring AI work. Its target is four tiers: Bogruk, Improving, Seasoned and Elite. Its method is imitation learning first, then reinforcement learning.
@@ -200,7 +199,7 @@ This lane builds on the #567 harness and [the computer opponent learning roadmap
 
 ## Open decisions
 
-1. Which renderer and model format to use, and the frame and memory budgets for 3D (stage 2).
+1. The memory budget for 3D. Memory has not been measured yet (stage 2, #906).
 2. How inducements are budgeted in exhibition matches (stage 5).
 3. Whether league teams are entered by hand only, or later imported from a league site (stage 6).
 4. Whether replay data from FUMBBL is permitted and usable for imitation learning (C2).

@@ -8,7 +8,7 @@ purposes live in [Readme.md](../../Readme.md); vocabulary lives in
 ## Foundations
 
 - [ADR 0010](../adr/0010-java-backend.md) retains the Java rules engine. Java 21 is the sole build and runtime baseline.
-- [ADR 0011](../adr/0011-browser-stack.md) selects TypeScript, React and Vite, with DOM/SVG for the pitch described in [ADR 0003](../adr/0003-coach-oriented-angled-pitch.md).
+- [ADR 0011](../adr/0011-browser-stack.md) selects TypeScript, React and Vite, with DOM/SVG for the pitch described in [ADR 0003](../adr/0003-coach-oriented-angled-pitch.md). It also selects three.js for the planned 3D view, which is not in the client yet.
 - [ADR 0012](../adr/0012-versioned-browser-protocol.md) defines the versioned JSON/WebSocket boundary. V2 is the sole browser runtime.
 - [ADR 0013](../adr/0013-application-seams.md) defines application services, engine contracts, public projections, private offers and adapters.
 - [ADR 0015](../adr/0015-engine-separation.md) sets the engine separation strategy. The path below describes the current code. [Roadmap stage 1](../roadmap.md#1-engine-separation-550) tracks the work to enforce the new boundaries.
