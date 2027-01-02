@@ -1,9 +1,9 @@
-# Stage placement-style actions in memory and make only their confirmation durable
+# Stage eligible placements and selections in memory
 
-Status: accepted on 2026-11-15 ([approval](../specs/staged-placements-adr.md#maintainer-acceptance)). Last changed on 2026-12-20. See [Changes](#changes).
+Status: accepted on 2026-11-15 ([approval](../specs/staged-placements-adr.md#maintainer-acceptance)). Last changed on 2027-01-02. See [Changes](#changes).
 Sources: [#555](https://github.com/the-grognard-codes/fumbbl-rebuild/issues/555) · [request](../specs/staged-placements-adr.md) · [implementation outcome](../specs/staged-placements-outcome.md)
 
-An eligible placement or selection during setup or a kick-off event changes the in-memory overlay and is visible live to enrolled viewers. Confirmation records the final positions.
+An eligible placement or selection during setup or a kick-off event changes the in-memory overlay and is visible live to enrolled viewers. Confirmation records the final positions. A Quick Snap trap-door entry also commits pending placements while the event stays open.
 
 ## Decision and boundaries
 
@@ -18,7 +18,7 @@ The table maps those shared criteria to BB2025.
 | Setup | Placements, swaps, moves to reserves, and applying a saved formation | Confirm setup, after `checkSetup` |
 | Kick-off event selection (Solid Defence, Quick Snap, Charge) | Selecting and deselecting players | Confirm or decline the event |
 | Solid Defence | Placements | Confirm, after `checkSetup` |
-| Quick Snap | One-square moves, except onto a trap door, which can roll dice | End the event |
+| Quick Snap | One-square moves except onto a trap door | End the event, or enter a trap door to commit pending moves without ending the event |
 | High Kick | The placement | End the event |
 
 Charge movement, kicking and touchback take the durable path. Browser V2 offers no Swarming actions. If it adds them, their placements are staged under the shared criteria.
@@ -43,12 +43,13 @@ Charge movement, kicking and touchback take the durable path. Browser V2 offers 
 
 ### Durability
 
-- **Confirm.** The confirming action is the only durable step in a stage. It makes one revision with one match record, one write of the current state and one receipt, all holding the final positions ([ADR 0014](0014-match-state-records-and-live-sync.md#identity-and-order)).
+- **Confirm.** Except for Quick Snap trap-door entries, placements stay in memory until confirmation. Confirmation records the final positions in one revision with one match record, one write of the current state and one receipt ([ADR 0014](0014-match-state-records-and-live-sync.md#identity-and-order)).
+- **Quick Snap trap-door entry.** Validate the move against the visible board. Roll one D6 immediately and commit the preceding staged moves, the entry and the roll together in one revision. This includes any move that vacated the trap door. Resolve any resulting decisions before offering another move. Quick Snap stays open until End, even after the last player moves.
 - **Ending a stage.** Confirming a selection passes its participants to the native command. Declining it clears the selection. Concession ends the match from the confirmed board.
 - **While adjustments are pending,** the acting coach's unrelated gameplay commands are rejected. The other coach's commands use normal role and action checks. Either coach can use save and resume without clearing the stage.
-- **Crash, release or reload before confirm.** Recovery restores the stage's base positions, as if no staged action had happened.
-- **Retries.** Staged request IDs are deduplicated in memory. The set is cleared at confirm and lost on restore, where a retried staged request applies to the restored board. The confirming request has a durable receipt.
-- **Replay** shows only confirmed states. A formation appears at confirm.
+- **Recovery.** The latest committed positions form the base for further placements. A crash, release or reload loses only the pending edits.
+- **Retries.** Staged request IDs are deduplicated in memory and cleared at the end of the stage, on trap-door entry or on restore. A retried staged request applies to the restored board. Confirmation and each trap-door entry have separate durable receipts. Retrying an entry returns its recorded outcome without another roll or revision.
+- **Replay** shows committed states. A formation appears at confirmation. Each trap-door entry appears with its roll and the placements it committed.
 
 ### Disconnect and clock expiry
 
@@ -88,7 +89,7 @@ In a Solid Defence, Quick Snap or High Kick stage with illegal positions, the bo
 
 ## Consequences and known gaps
 
-- A setup or kick-off event costs one durable write per stage, whatever the number of placements.
+- Confirming a stage costs one durable write regardless of the number of staged placements. Each Quick Snap trap-door entry costs one additional write, including all preceding staged moves.
 - A crash or release during a stage loses unconfirmed placements. This is accepted.
 - The forced-confirmation routine is built and tested, but nothing triggers it. Clock enforcement needs a worker deadline for staged stages, and a way to show a coach a forced confirmation or revert.
 - A locally revoked viewer can keep receiving standalone staged frames until a fresh check detects the denial and removes the viewer or the token expires.
@@ -149,3 +150,10 @@ In a Solid Defence, Quick Snap or High Kick stage with illegal positions, the bo
 - **Previously:** the ADR listed BB2025 stages and their confirmations without a rules-session declaration. It set technical limits and prohibited provider, service and database calls for staged publication without spelling out the recipient checks or the delayed local cutoff. [Prior text](https://github.com/the-grognard-codes/moles-under-the-pitch/blob/a989d3aec887364056124594ab448b8790ac8a6d/docs/adr/0008-staged-placements.md).
 - **Why:** shared code needs enough information to run permitted mode variations without inspecting concrete BB2025 Steps, turn modes or action IDs. Skipping local refresh keeps interim updates bounded and makes the revocation window explicit.
 - **Source:** [maintainer acceptance](../specs/game-engine-review-adr.md#maintainer-acceptance)
+
+### 2027-01-02T15:40:06Z — Quick Snap durability and write cost
+
+- **Changed:** Each trap-door entry commits the pending Quick Snap moves and its roll together. The event stays open for an explicit End.
+- **Previously:** “The confirming action is the only durable step in a stage.” The write estimate allowed one write per stage.
+- **Why:** A staged move can free the square for entry. Recovery must preserve both that move and the die result even if the match restarts before End.
+- **Source:** [Maintainer decision on #792](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/792#issuecomment-7939958824) · [Quick Snap requirements on #835](https://github.com/the-grognard-codes/moles-under-the-pitch/issues/835#issuecomment-7940590351)

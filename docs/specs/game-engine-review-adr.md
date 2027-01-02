@@ -269,6 +269,9 @@ covers private retries, result and replay access, verified concession and failed
 [Stage 4 decision evidence (#833)](engine-rules-decisions-outcome.md)
 covers both coaches and the spectator, ordered block targets, reaction expiry and prior checkpoints.
 
+[Stage 4 staging evidence (#835)](engine-rules-staging-outcome.md)
+covers procedure declarations, adjustment limits, forced confirmation and durable Quick Snap trap-door entries.
+
 ### Checks for each production slice
 
 1. The author identifies affected operations. Prove equivalent decisions,

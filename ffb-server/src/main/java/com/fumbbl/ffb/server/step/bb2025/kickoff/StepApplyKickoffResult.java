@@ -127,6 +127,24 @@ public final class StepApplyKickoffResult extends AbstractStep implements Kickof
         kickoffAdjustments++;
     }
 
+    /** V2 keeps End available after the last entry, including after a nested reroll or injury. */
+    public static final class QuickSnapEntry extends ClientCommandSetupPlayer {
+        public QuickSnapEntry(String playerId, FieldCoordinate coordinate) {
+            super(playerId, coordinate);
+        }
+    }
+
+    public int committedAdjustments() { return kickoffAdjustments; }
+
+    /** The overlay already placed and deactivated these players. Do not replay their commands. */
+    public void commitQuickSnapMoves(int count) {
+        if (fKickoffResult != KickoffResult.QUICK_SNAP || count < 0
+            || count > nrOfPlayersAllowed - nrOfMovedPlayers || count > KICKOFF_ADJUSTMENT_LIMIT - kickoffAdjustments)
+            throw new IllegalArgumentException("Invalid Quick Snap move count");
+        nrOfMovedPlayers += count;
+        kickoffAdjustments += count;
+    }
+
     @Override
     public int completedParticipants() {
         if (fKickoffResult == KickoffResult.QUICK_SNAP) return nrOfMovedPlayers;
@@ -238,7 +256,8 @@ public final class StepApplyKickoffResult extends AbstractStep implements Kickof
 					if (getGameState().getGame().getTurnMode() == TurnMode.QUICK_SNAP) {
 						movedPlayer = setupPlayerCommand.getPlayerId();
 						toCoordinate = setupPlayerCommand.getCoordinate();
-						commandStatus = StepCommandStatus.EXECUTE_STEP;
+						handleQuickSnap(setupPlayerCommand instanceof QuickSnapEntry);
+						return StepCommandStatus.EXECUTE_STEP;
 					} else if (getGameState().getGame().getTurnMode() == TurnMode.SOLID_DEFENCE) {
                         Game game = getGameState().getGame();
                         if (!pitchRedeployment) {
@@ -376,7 +395,7 @@ public final class StepApplyKickoffResult extends AbstractStep implements Kickof
 				handleBrilliantCoaching();
 				break;
 			case QUICK_SNAP:
-				handleQuickSnap();
+				handleQuickSnap(false);
 				break;
 			case CHARGE:
 				handleCharge();
@@ -706,7 +725,7 @@ public final class StepApplyKickoffResult extends AbstractStep implements Kickof
 
 	}
 
-	private void handleQuickSnap() {
+	private void handleQuickSnap(boolean explicitEnd) {
 		if (fEndKickoff) {
 			return;
 		}
@@ -759,10 +778,10 @@ public final class StepApplyKickoffResult extends AbstractStep implements Kickof
 						new ReportKickoffSequenceActivationsCount(activePlayersOnField, nrOfMovedPlayers, nrOfPlayersAllowed));
 
 					if (nrOfMovedPlayers == nrOfPlayersAllowed) {
-						fEndKickoff = true;
+						fEndKickoff = !explicitEnd;
 						getResult().addReport(new ReportKickoffSequenceActivationsExhausted(true));
 					} else if (activePlayersOnField == 0) {
-						fEndKickoff = true;
+						fEndKickoff = !explicitEnd;
 						getResult().addReport(new ReportKickoffSequenceActivationsExhausted(false));
 					}
 

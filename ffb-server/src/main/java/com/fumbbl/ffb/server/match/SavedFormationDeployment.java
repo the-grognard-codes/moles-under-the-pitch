@@ -27,9 +27,11 @@ final class SavedFormationDeployment {
 	void applyDefault(GameState state, boolean home, FrozenTeam team, boolean quiet) {
 		List<TeamFormations.Formation> forms = savedFormations(state, team);
 		List<Integer> jerseys = team.players.stream().map(player -> player.jerseyNumber > 0 ? player.jerseyNumber : player.slot).toList();
-		TeamFormations.Formation formation = forms.isEmpty()
-			? new TeamFormations().fallback(jerseys, state.getGame().isSetupOffense()) : forms.getFirst();
-		apply(home, team, formation, true, quiet);
+		if (!forms.isEmpty()) {
+			apply(home, team, forms.getFirst(), true, quiet);
+			if (setup.errors(0).isEmpty()) return;
+		}
+		apply(home, team, new TeamFormations().fallback(jerseys, state.getGame().isSetupOffense()), true, quiet);
 		if (!setup.errors(0).isEmpty()) apply(home, team, null, true, quiet);
 	}
 

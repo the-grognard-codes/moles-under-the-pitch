@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Quick Snap now lets a selected player enter an empty trap-door square. The match saves the move and roll immediately. If the player falls through, another eligible player can enter the same square and roll again.
+
 - Coaches can confirm an earlier action or read a verified result even when play cannot resume. Conceding now checks the recorded match history first. A failed recovery leaves the saved match intact.
 
 - Match invitations now keep the original play settings, budget and eligible rosters for both coaches through joining and recovery. Later edits to a saved team leave the match teams unchanged.

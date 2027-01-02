@@ -31,7 +31,7 @@ public interface DecisionRules {
 
     record Pending(String actor, String kind) { }
     record Prompt(String kind, List<String> options) { }
-    record Stage(Set<String> selection, int sequence, int moved) { }
+    record Stage(Set<String> selection, boolean exhausted, int moved) { }
     record TurnEnd(Boolean endingHome, boolean finishingHalf) { }
 
     Pending pending();
@@ -44,11 +44,11 @@ public interface DecisionRules {
     Reaction reaction();
     Movement movement();
     Setup setup();
+    StagingRules staging();
 
     List<Action> actions(Set<String> selections, KickoffAdjustmentBudget budget, Stage stage, boolean ordered);
     List<Action> menu();
     Action select(List<Action> offered, String id);
-    record Selection(Dispatch dispatch, String togglePlayer, boolean confirmPositions) { }
 
     /** The command can be observed for presentation. Only its originating session can settle it. */
     interface Dispatch {
@@ -58,6 +58,7 @@ public interface DecisionRules {
         void execute(Supplier<List<Action>> offers);
     }
 
+    record Selection(Dispatch dispatch, String togglePlayer) { }
     Selection validate(Action action, List<String> players);
     void concede(String role);
     void finishPeriod(boolean normalHome, TurnMode mode);

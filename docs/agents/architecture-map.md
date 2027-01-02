@@ -45,6 +45,7 @@ ffb-server/.../server/match/
   MatchService, V2PreparationService          durable preparation (no engine)
   MatchRulesResolver, MatchPresentation      bind frozen identities to a session and presenters
   SetupSession                                actor, revision, deadline, staging and commit checks
+  SetupStaging, StagedPlacements              limits, fallback, request IDs and provisional board
   *Presentation / *Projection                 read-only views sent to browsers
   CompactMatchWrite, CompactMatchStore        format-4 snapshot, record, receipt and keyframe writes
   MatchCatchupTail, CompactMatchHistory       recent live changes and paged durable history
@@ -53,6 +54,7 @@ ffb-match-worker/                             application deadline, timing, prep
 ffb-server/.../server/
   engine/RulesSession                         bind native factories and decision rules per match
   engine/DecisionRules                        pending actor, legal options and single-use dispatch
+  engine/StagingRules, bb2025/Bb2025Staging   eligible edits, base positions, endings and legality
   engine/bb2025/Bb2025Decisions, *Actions     native offers, reactions and ordered continuations
   GameState, StepExecutor                     native engine state and step stack
   step/ (+ step/bb2025/…)                     Step classes: one rules unit each
@@ -108,8 +110,9 @@ canonical art synced into the browser by `npm run assets:sync`.
   outcomes and the new match state together, and the action is accepted and
   published only after it. Exact retries return the recorded outcome and append
   nothing; storage admission rejects an action before native execution when it
-  cannot reserve room. Staged placements (setup and kick-off-event positioning)
-  have no durable boundary; only their confirming action does
+  cannot reserve room. Setup and safe kick-off edits stay in memory until
+  confirmation. A [Quick Snap trap-door entry](../specs/engine-rules-staging-outcome.md)
+  commits the visible placements and the native roll in one durable action
   ([ADR 0014](../adr/0014-match-state-records-and-live-sync.md),
   [ADR 0008](../adr/0008-staged-placements.md)).
 - **Marker 14 uses format 4 for every match.** The live runtime reads compact

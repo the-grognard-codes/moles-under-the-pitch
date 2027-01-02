@@ -1,21 +1,13 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.FieldCoordinate;
-import com.fumbbl.ffb.FieldCoordinateBounds;
-import com.fumbbl.ffb.PlayerChoiceMode;
-import com.fumbbl.ffb.TurnMode;
-import com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter;
-import com.fumbbl.ffb.model.FieldModel;
-import com.fumbbl.ffb.model.Game;
-import com.fumbbl.ffb.model.Player;
-import com.fumbbl.ffb.model.Team;
-import com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.engine.Action;
 import com.fumbbl.ffb.server.engine.DecisionRules;
-import com.fumbbl.ffb.server.step.KickoffAdjustmentBudget;
-import com.fumbbl.ffb.server.step.StepId;
-import com.fumbbl.ffb.server.util.UtilServerSetup;
+import com.fumbbl.ffb.server.engine.StagingRules;
+import com.fumbbl.ffb.server.engine.StagingRules.Adjustment;
+import com.fumbbl.ffb.server.engine.StagingRules.Ending;
+import com.fumbbl.ffb.server.engine.StagingRules.Kind;
+import com.fumbbl.ffb.server.engine.StagingRules.Outcome;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -27,49 +19,44 @@ import java.util.function.Supplier;
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 
-/** Manages one in-memory setup or kick-off stage on the match worker. */
+/** Owns the transient board, request identities and technical limits on the match worker. */
 final class SetupStaging {
 	static final int SETUP_ADJUSTMENT_LIMIT = 100;
-
-	enum StageEnd { NONE, CONFIRM_POSITIONS, CONFIRM_SELECTION, DISCARD }
-
-	private enum StageKind {
-		SETUP(SETUP_ADJUSTMENT_LIMIT), KICKOFF(KickoffAdjustmentBudget.KICKOFF_ADJUSTMENT_LIMIT);
-
-		private final int limit;
-
-		StageKind(int limit) { this.limit = limit; }
-	}
+	private static final int KICKOFF_ADJUSTMENT_LIMIT = 50;
 
 	private final GameState state;
 	private final MatchDocument document;
-	private final DecisionRules.Setup setup;
+	private final DecisionRules decisions;
 	private final SavedFormationDeployment formations;
 	private final StagedPlacements overlay = new StagedPlacements();
 	private final Map<String, String> requests = new LinkedHashMap<>();
 	private final Set<String> selection = new LinkedHashSet<>();
+	private StagingRules pending;
 
-	SetupStaging(GameState state, MatchDocument document, DecisionRules.Setup setup) {
+	SetupStaging(GameState state, MatchDocument document, DecisionRules decisions) {
 		this.state = state;
 		this.document = document;
-		this.setup = setup;
-		formations = new SavedFormationDeployment(setup);
+		this.decisions = decisions;
+		formations = new SavedFormationDeployment(decisions.setup());
 	}
 
-	boolean isStagedRequest(JsonObject request) {
+	StagingRules current() { return pending == null ? decisions.staging() : pending; }
+
+	/** Read-only probe for replay and simulation. Dispatch classifies the actual offer once. */
+	boolean isStagedRequest(JsonObject request, int revision, Supplier<List<Action>> available) {
+		var rules = current();
+		if (rules == null) return false;
 		String operation = request.getString("operation", "");
-		if ("place".equals(operation) || "formation".equals(operation)) return true;
-		if (!"action".equals(operation) || step() != StepId.APPLY_KICKOFF_RESULT) return false;
-		String action = localActionId(request);
-		Game game = state.getGame();
-		TurnMode mode = game.getTurnMode();
-		if (mode == TurnMode.SOLID_DEFENCE) return action.startsWith("solid-place:") || action.startsWith("event-pick:");
-		if (mode == TurnMode.QUICK_SNAP || mode == TurnMode.HIGH_KICK)
-			return action.startsWith("event-") && !"event-confirm".equals(action);
-		return action.startsWith("event-pick:") && game.getDialogParameter() instanceof DialogPlayerChoiceParameter dialog
-			&& (dialog.getPlayerChoiceMode() == PlayerChoiceMode.SOLID_DEFENCE
-				|| dialog.getPlayerChoiceMode() == PlayerChoiceMode.QUICK_SNAP || dialog.getPlayerChoiceMode() == PlayerChoiceMode.CHARGE);
+		Action offered = null;
+		if ("action".equals(operation)) {
+			String id = request.getString("actionId", "");
+			offered = project(available).stream().filter(action -> id.equals(revision + ":" + action.id)).findFirst().orElse(null);
+		}
+		return rules.classify(operation, offered) instanceof Adjustment;
 	}
+
+	// A retry can arrive after the original offer disappeared, for example on the last adjustment.
+	boolean accepted(String fingerprint) { return requests.containsValue(fingerprint); }
 
 	boolean duplicate(String key, String fingerprint) {
 		String prior = requests.get(key);
@@ -78,65 +65,49 @@ final class SetupStaging {
 		return true;
 	}
 
-	void stage(String role, JsonObject request, String key, String fingerprint, Supplier<Action> offeredAction) {
-		Game game = state.getGame();
-		StageKind kind = step() == StepId.SETUP ? StageKind.SETUP : StageKind.KICKOFF;
+	void stage(StagingRules rules, Adjustment adjustment, Action offered, String role, JsonObject request,
+		String key, String fingerprint) {
+		if (exhausted(rules, sequence()) || request.get("playerIds") != null
+			|| !rules.endings().contains(adjustment.confirmation())) throw new MatchService.Failure("INVALID_OPTION");
 		boolean home = "home".equals(role);
-		Team team = home ? game.getTeamHome() : game.getTeamAway();
-		String operation = request.getString("operation", "");
-		FieldModel field = game.getFieldModel();
-		if (exhausted(kind)) throw new MatchService.Failure("INVALID_OPTION");
-		if ("action".equals(operation)) {
-			stageKickoffAction(request, offeredAction.get(), team);
+		if (adjustment.edit() == StagingRules.Edit.TOGGLE) {
+			String player = offered.targetPlayerId;
+			if (!rules.basePositions().containsKey(player)) throw new MatchService.Failure("INVALID_OPTION");
+			if (!selection.remove(player)) selection.add(player);
 		} else {
-			if (!setup.allowsFormations()) throw new MatchService.Failure("WRONG_PHASE");
-			overlay.adjust(field, team, () -> {
-				if ("formation".equals(operation))
-					formations.applyStaged(state, home, frozenTeam(home), request.getInt("formationIndex", -1));
-				else setup.place(role, request);
+			adjust(rules, () -> {
+				switch (adjustment.edit()) {
+					case PLACE -> decisions.setup().place(role, request);
+					case FORMATION -> formations.applyStaged(state, home, frozenTeam(home), request.getInt("formationIndex", -1));
+					case MOVE -> rules.place(offered);
+					default -> throw new MatchService.Failure("INVALID_OPTION");
+				}
 			});
 		}
+		pending = rules;
 		requests.put(key, fingerprint);
-		if (exhausted(kind) && (kind == StageKind.SETUP || game.getTurnMode() == TurnMode.SOLID_DEFENCE)
-			&& !setupErrors(kind == StageKind.SETUP ? 0 : state.getKickingSwarmers()).isEmpty()) {
-			overlay.revert();
-			// Default setup supplies a legal base. With default setup disabled the base can be empty,
-			// so deploy a legal formation to keep Confirm usable at the limit.
-			if (kind == StageKind.SETUP && !setupErrors(0).isEmpty())
-				overlay.adjust(field, team, () -> deployDefault(role, true));
-		}
+		if (exhausted(rules, sequence())) ensureLegal(rules, role, false);
 	}
 
-	private void stageKickoffAction(JsonObject request, Action option, Team team) {
-		if (request.get("playerIds") != null) throw new MatchService.Failure("INVALID_OPTION");
-		if (option.id.startsWith("event-pick:")) {
-			if (!selection.remove(option.targetPlayerId)) selection.add(option.targetPlayerId);
-			return;
-		}
-		if (!(option.command instanceof ClientCommandSetupPlayer move)) throw new MatchService.Failure("INVALID_OPTION");
-		Game game = state.getGame();
-		FieldModel field = game.getFieldModel();
-		overlay.adjust(field, team, () -> {
-			if (game.getTurnMode() == TurnMode.SOLID_DEFENCE) {
-				Player<?> player = game.getPlayerById(move.getPlayerId());
-				FieldCoordinate to = option.targetSquare;
-				Player<?> occupant = field.getPlayer(to);
-				if (occupant != null) field.setPlayerCoordinate(occupant, field.getPlayerCoordinate(player));
-				if (FieldCoordinateBounds.FIELD.isInBounds(field.getPlayerCoordinate(player))) {
-					field.setPlayerCoordinate(player, to);
-					return;
-				}
-			}
-			UtilServerSetup.setupPlayer(state, move.getPlayerId(), move.getCoordinate());
-		});
+	private void adjust(StagingRules rules, Runnable adjustment) {
+		var game = state.getGame();
+		overlay.adjust(game.getFieldModel(), game.getActingTeam(), rules.basePositions(), adjustment);
 	}
 
-	JsonArray setupErrors(int swarmers) {
-		return project(() -> {
-			JsonArray errors = new JsonArray();
-			setup.errors(swarmers).forEach(errors::add);
-			return errors;
-		});
+	JsonArray errors(StagingRules rules) {
+		JsonArray errors = new JsonArray();
+		project(() -> rules.errors(Set.copyOf(selection))).forEach(errors::add);
+		return errors;
+	}
+
+	private void ensureLegal(StagingRules rules, String role, boolean forced) {
+		if (errors(rules).isEmpty()) return;
+		overlay.revert();
+		selection.clear();
+		// At the cap prefer the legal base. On expiry deploy the coach's preferred setup first.
+		if (rules.kind() == Kind.SETUP && (forced || !errors(rules).isEmpty()))
+			adjust(rules, () -> deployDefault(role, true));
+		if (!errors(rules).isEmpty()) throw new MatchService.Failure("INVALID_OPTION");
 	}
 
 	void deployDefault(String role, boolean quiet) {
@@ -144,29 +115,21 @@ final class SetupStaging {
 		formations.applyDefault(state, home, frozenTeam(home), quiet);
 	}
 
-	/** Future clock enforcement submits this through the durable confirmation path. */
+	/** Controlled worker entry only. Display clocks and disconnects do not call this. */
 	JsonObject forcedConfirmation(String role, int revision, Supplier<List<Action>> available) {
-		Game game = state.getGame();
-		JsonObject request = new JsonObject().add("requestId", "stage-timeout-" + revision).add("expectedRevision", revision);
-		if (step() == StepId.SETUP) {
-			if (!setupErrors(0).isEmpty())
-				overlay.adjust(game.getFieldModel(), game.getActingTeam(), () -> deployDefault(role, true));
-			return request.add("operation", "confirm");
+		var rules = current();
+		if (rules == null) throw new MatchService.Failure("WRONG_PHASE");
+		ensureLegal(rules, role, true);
+		List<Action> offers = project(available);
+		String id = "stage-timeout-" + revision;
+		while (requests.containsKey(role + "\n" + id)) id += "-";
+		for (Ending end : rules.endings()) {
+			JsonObject request = new JsonObject().add("requestId", id)
+				.add("expectedRevision", revision).add("operation", end.operation());
+			if (end.actionId() == null) return request;
+			if (offers.stream().anyMatch(action -> action.id.equals(end.actionId()) && action.role.equals(role)))
+				return request.add("actionId", revision + ":" + end.actionId());
 		}
-		String id = switch (game.getTurnMode()) {
-			case SOLID_DEFENCE -> {
-				if (!setupErrors(state.getKickingSwarmers()).isEmpty()) overlay.revert();
-				yield "confirm-solid-defence";
-			}
-			case QUICK_SNAP, HIGH_KICK -> "end-event";
-			default -> selectionConfirmation(available.get());
-		};
-		return request.add("operation", "action").add("actionId", revision + ":" + id);
-	}
-
-	private String selectionConfirmation(List<Action> available) {
-		if (available.stream().anyMatch(action -> "event-confirm".equals(action.id))) return "event-confirm";
-		if (available.stream().anyMatch(action -> "decline-event".equals(action.id))) return "decline-event";
 		throw new MatchService.Failure("WRONG_PHASE");
 	}
 
@@ -174,54 +137,36 @@ final class SetupStaging {
 		return overlay.project(state.getGame().getFieldModel(), projection);
 	}
 
-	/** Classify before preparing a durable command, which can itself change session state. */
-	StageEnd stageEnd(JsonObject request, boolean fromActor) {
-		StageEnd end = switch (request.getString("operation", "")) {
-			case "confirm" -> StageEnd.CONFIRM_POSITIONS;
-			case "concede" -> StageEnd.DISCARD;
-			case "action" -> switch (localActionId(request)) {
-				case "confirm-solid-defence", "end-event" -> StageEnd.CONFIRM_POSITIONS;
-				case "event-confirm" -> StageEnd.CONFIRM_SELECTION;
-				case "decline-event" -> StageEnd.DISCARD;
-				default -> StageEnd.NONE;
-			};
-			default -> StageEnd.NONE;
-		};
-		if (end == StageEnd.NONE && fromActor && !requests.isEmpty()) throw new MatchService.Failure("INVALID_OPTION");
-		return end;
-	}
-
-	private String localActionId(JsonObject request) {
-		String id = request.getString("actionId", "");
-		return id.substring(id.indexOf(':') + 1);
-	}
-
-	void finish(StageEnd end) {
-		if (end == StageEnd.NONE) return;
-		// event-confirm already carries the validated participant list in its native command.
-		if (end == StageEnd.CONFIRM_POSITIONS) overlay.commit(state.getGame().getFieldModel());
+	void finish(StagingRules rules, Ending end) {
+		if (end == null) return;
+		if (end.outcome() == Outcome.COMMIT_POSITIONS) {
+			overlay.commit(state.getGame().getFieldModel());
+			rules.committed(movedCount());
+		}
 		overlay.clear();
 		requests.clear();
 		selection.clear();
+		pending = null;
 	}
 
 	JsonObject message(String matchId, int revision) {
-		// The legacy Solid Defence placement prompt uses the set to choose which player to move.
-		Set<String> participants = state.getGame().getTurnMode() == TurnMode.SOLID_DEFENCE ? Set.of() : selection;
-		return new StagedPlacementMessage().encode(matchId, revision, sequence(), overlay.squares(), participants);
+		boolean selecting = pending != null && pending.endings().stream().anyMatch(end -> end.outcome() == Outcome.CONFIRM_SELECTION);
+		return new StagedPlacementMessage().encode(matchId, revision, sequence(), overlay.squares(), selecting ? selection : Set.of());
 	}
 
 	int sequence() { return requests.size(); }
-
 	int movedCount() { return overlay.movedCount(); }
-
 	Set<String> selection() { return selection; }
 
-	boolean setupExhausted() { return step() == StepId.SETUP && exhausted(StageKind.SETUP); }
+	boolean setupExhausted() {
+		return pending != null && pending.kind() == Kind.SETUP && exhausted(pending, sequence());
+	}
 
-	private boolean exhausted(StageKind kind) { return sequence() >= kind.limit; }
-
-	private StepId step() { return state.getCurrentStep() == null ? StepId.END_GAME : state.getCurrentStep().getId(); }
+	boolean exhausted(StagingRules rules, int adjustments) {
+		if (rules == null) return false;
+		int limit = rules.kind() == Kind.SETUP ? SETUP_ADJUSTMENT_LIMIT : KICKOFF_ADJUSTMENT_LIMIT;
+		return adjustments >= limit || rules.committedAdjustments() >= limit - adjustments;
+	}
 
 	private FrozenTeam frozenTeam(boolean home) { return home ? document.home.team : document.away.team; }
 }
