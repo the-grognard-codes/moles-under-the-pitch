@@ -9,8 +9,8 @@ import com.fumbbl.ffb.ReRollProperty;
 import com.fumbbl.ffb.ReRollSources;
 import com.fumbbl.ffb.ReRolledActions;
 import com.fumbbl.ffb.factory.SkillFactory;
-import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.BlockRollProperties;
+import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.model.change.ModelChangeList;
@@ -19,17 +19,13 @@ import com.fumbbl.ffb.net.commands.ClientCommandBlockOrReRollChoiceForTarget;
 import com.fumbbl.ffb.net.commands.ServerCommandModelSync;
 import com.fumbbl.ffb.report.ReportList;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.MultipleBlockPromptActions;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences.Mode;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences.UseCase;
+import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
 import com.fumbbl.ffb.server.util.BlockAssistService;
 import com.fumbbl.ffb.util.UtilBox;
-
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
-
-import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
@@ -40,6 +36,11 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -341,8 +342,8 @@ class BlockVisibilityTest {
         sources.put(ReRolledActions.SINGLE_BLOCK_DIE.getName(skills), ReRollSources.WORKING_IN_TANDEM.getName());
         sources.put(ReRolledActions.MULTI_BLOCK_DICE.getName(skills), ReRollSources.SAVAGE_BLOW.getName());
         roll.setReRollSources(sources);
-        List<CoreTurnActions.Action> actions = new MultipleBlockPromptActions().project(scenario.game, Arrays.asList(roll), scenario.role, false);
-        for (CoreTurnActions.Action action : actions) {
+        List<Action> actions = new MultipleBlockPromptActions().project(scenario.game, Arrays.asList(roll), scenario.role, false);
+        for (Action action : actions) {
             assertEquals(scenario.role, action.role); assertEquals(scenario.defender.getId(), action.targetPlayerId);
             ClientCommandBlockOrReRollChoiceForTarget command = (ClientCommandBlockOrReRollChoiceForTarget) action.command;
             assertEquals(scenario.defender.getId(), command.getTargetId());

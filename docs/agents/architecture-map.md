@@ -44,15 +44,16 @@ ffb-server/.../server/match/
   MatchAdmission, MatchConfiguration         resolve terms once and authorize each team selection
   MatchService, V2PreparationService          durable preparation (no engine)
   MatchRulesResolver, MatchPresentation      bind frozen identities to a session and presenters
-  SetupSession                                setup and engine hand-off
-  *Actions (CoreTurnActions, KickoffActions…) browser decisions → native commands
+  SetupSession                                actor, revision, deadline, staging and commit checks
   *Presentation / *Projection                 read-only views sent to browsers
   CompactMatchWrite, CompactMatchStore        format-4 snapshot, record, receipt and keyframe writes
   MatchCatchupTail, CompactMatchHistory       recent live changes and paged durable history
   Jdbc*Repository                             persistence
 ffb-match-worker/                             application deadline, timing, preparation commands and history queries
 ffb-server/.../server/
-  engine/RulesSession                         initialize or rebind match-local native factories
+  engine/RulesSession                         bind native factories and decision rules per match
+  engine/DecisionRules                        pending actor, legal options and single-use dispatch
+  engine/bb2025/Bb2025Decisions, *Actions     native offers, reactions and ordered continuations
   GameState, StepExecutor                     native engine state and step stack
   step/ (+ step/bb2025/…)                     Step classes: one rules unit each
   step/generator/bb2025/                      SequenceGenerator builders that

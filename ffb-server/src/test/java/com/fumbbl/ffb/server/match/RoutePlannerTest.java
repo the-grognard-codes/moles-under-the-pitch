@@ -5,8 +5,8 @@ import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.FieldCoordinateBounds;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.TurnMode;
-import com.fumbbl.ffb.factory.MechanicsFactory;
 import com.fumbbl.ffb.factory.DodgeModifierFactory;
+import com.fumbbl.ffb.factory.MechanicsFactory;
 import com.fumbbl.ffb.factory.PickupModifierFactory;
 import com.fumbbl.ffb.factory.common.GoForItModifierFactory;
 import com.fumbbl.ffb.mechanics.AgilityMechanic;
@@ -23,11 +23,8 @@ import com.fumbbl.ffb.modifiers.DodgeContext;
 import com.fumbbl.ffb.modifiers.DodgeModifier;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.PrayerState;
-
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
-
-import org.junit.jupiter.api.Test;
+import com.fumbbl.ffb.server.engine.DecisionRejected;
+import com.fumbbl.ffb.server.engine.bb2025.RoutePlanner;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -35,10 +32,14 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -296,9 +297,9 @@ class RoutePlannerTest {
 		RoutePlanner planner = planner();
 		Player<?> blocker = mock(Player.class);
 		doReturn(blocker).when(field).getPlayer(new FieldCoordinate(6, 5));
-		assertEquals("INVALID_ROUTE", assertThrows(MatchService.Failure.class,
+		assertEquals("INVALID_ROUTE", assertThrows(DecisionRejected.class,
 			() -> planner.preview(Collections.singletonList(new FieldCoordinate(6, 5)))).code);
-		assertEquals("NO_ROUTE", assertThrows(MatchService.Failure.class,
+		assertEquals("NO_ROUTE", assertThrows(DecisionRejected.class,
 			() -> planner.preview(Collections.singletonList(new FieldCoordinate(25, 14)))).code);
 	}
 
@@ -464,7 +465,7 @@ class RoutePlannerTest {
 		RoutePlanner selected = new RoutePlanner(state, player, true);
 		assertEquals(3, selected.blitzApproachSteps());
 		assertTrue(selected.approach(new FieldCoordinate(9, 5)).isAdjacent(new FieldCoordinate(9, 5)));
-		assertEquals("NO_ROUTE", assertThrows(MatchService.Failure.class,
+		assertEquals("NO_ROUTE", assertThrows(DecisionRejected.class,
 			() -> selected.approach(new FieldCoordinate(10, 5))).code);
 	}
 }

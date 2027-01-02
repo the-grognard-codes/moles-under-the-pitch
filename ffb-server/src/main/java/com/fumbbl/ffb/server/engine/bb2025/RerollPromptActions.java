@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.HasReRollProperties;
@@ -22,6 +22,7 @@ import com.fumbbl.ffb.net.commands.ClientCommandUseProReRollForBlock;
 import com.fumbbl.ffb.net.commands.ClientCommandUseReRoll;
 import com.fumbbl.ffb.net.commands.ClientCommandUseSingleBlockDieReRoll;
 import com.fumbbl.ffb.net.commands.ClientCommandUseSkill;
+import com.fumbbl.ffb.server.engine.Action;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,8 +34,8 @@ final class RerollPromptActions {
 
 	RerollPromptActions(Game game, String role) { this.game = game; this.role = role; }
 
-	List<CoreTurnActions.Action> blockRoll(DialogBlockRollPropertiesParameter dialog) {
-		List<CoreTurnActions.Action> result = new ArrayList<>();
+	List<Action> blockRoll(DialogBlockRollPropertiesParameter dialog) {
+		List<Action> result = new ArrayList<>();
 		int count = dialog.getBlockRoll().length;
 		boolean ownChoice = dialog.getNrOfDice() > 0 || !dialog.hasActualReRoll();
 		if (ownChoice) for (int index = 0; index < count; index++) {
@@ -62,8 +63,8 @@ final class RerollPromptActions {
 		return result;
 	}
 
-	List<CoreTurnActions.Action> reroll(DialogReRollPropertiesParameter dialog) {
-		List<CoreTurnActions.Action> result = new ArrayList<>();
+	List<Action> reroll(DialogReRollPropertiesParameter dialog) {
+		List<Action> result = new ArrayList<>();
 		ReRolledAction action = dialog.getReRolledAction();
 		add(result, "reroll:none", "reroll", "Do not re-roll " + action.getName(game.getRules().getSkillFactory()), new ClientCommandUseReRoll(action, null));
 		teamChoices(result, dialog, "reroll", action);
@@ -74,7 +75,7 @@ final class RerollPromptActions {
 		return result;
 	}
 
-	private void teamChoices(List<CoreTurnActions.Action> result, HasReRollProperties dialog, String prefix, ReRolledAction action) {
+	private void teamChoices(List<Action> result, HasReRollProperties dialog, String prefix, ReRolledAction action) {
 		String suffix = action == ReRolledActions.BLOCK ? "" : " for " + action.getName(game.getRules().getSkillFactory());
 		String teamLabel = dialog.hasProperty(ReRollProperty.BRILLIANT_COACHING) ? "Use Brilliant Coaching re-roll"
 			: dialog.hasProperty(ReRollProperty.PUMP_UP_THE_CROWD) ? "Use Pump up the Crowd re-roll"
@@ -92,7 +93,7 @@ final class RerollPromptActions {
 		ReRollSourceFactory factory = game.getFactory(FactoryType.Factory.RE_ROLL_SOURCE);
 		return name == null ? null : factory.forName(name);
 	}
-	private void add(List<CoreTurnActions.Action> result, String id, String kind, String label, ClientCommand command) {
-		result.add(new CoreTurnActions.Action(id, kind, label, role, command));
+	private void add(List<Action> result, String id, String kind, String label, ClientCommand command) {
+		result.add(new Action(id, kind, label, role, command));
 	}
 }

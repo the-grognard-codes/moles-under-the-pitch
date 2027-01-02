@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.Constant;
 import com.fumbbl.ffb.FactoryType;
@@ -25,12 +25,11 @@ import com.fumbbl.ffb.modifiers.JumpModifier;
 import com.fumbbl.ffb.modifiers.ModifierType;
 import com.fumbbl.ffb.server.DiceInterpreter;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.DecisionRejected;
+import com.fumbbl.ffb.server.engine.MovementWaypoint;
 import com.fumbbl.ffb.util.UtilCards;
 import com.fumbbl.ffb.util.UtilPlayer;
-
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -43,8 +42,11 @@ import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
 
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+
 /** Read-only route forecast. Each step is checked again by the native engine when committed. */
-final class RoutePlanner {
+public final class RoutePlanner {
 	private final GameState state;
 	private final Game game;
 	private final ActingPlayer acting;
@@ -56,18 +58,18 @@ final class RoutePlanner {
 	private final AgilityMechanic agility;
 	private final MovementChecks movementChecks;
 
-	RoutePlanner(GameState state) { this(state, false); }
+	public RoutePlanner(GameState state) { this(state, false); }
 
-	RoutePlanner(GameState state, boolean allowJump) {
+	public RoutePlanner(GameState state, boolean allowJump) {
 		this(state, state.getGame().getActingPlayer().getPlayer(), false, allowJump);
 	}
 
 	/** A player-specific forecast uses a detached acting context and never selects a player in the game. */
-	RoutePlanner(GameState state, Player<?> selected, boolean nextTurn) {
+	public RoutePlanner(GameState state, Player<?> selected, boolean nextTurn) {
 		this(state, selected, nextTurn, false);
 	}
 
-	static RoutePlanner forRange(GameState state, Player<?> selected, boolean nextTurn) {
+	public static RoutePlanner forRange(GameState state, Player<?> selected, boolean nextTurn) {
 		// A selected jump action does not suppress the ordinary movement forecast.
 		return new RoutePlanner(state, selected, nextTurn, true);
 	}
@@ -82,9 +84,9 @@ final class RoutePlanner {
 		if (acting != active && selected != null) acting.setPlayerId(selected.getId());
 		movementChecks = new MovementChecks(state, selected);
 		if (player == null || (acting.isJumping() && !allowJump) || player.hasSkillProperty(NamedProperties.movesRandomly))
-			throw new MatchService.Failure("ROUTE_UNAVAILABLE");
+			throw new DecisionRejected("ROUTE_UNAVAILABLE");
 		start = game.getFieldModel().getPlayerCoordinate(player);
-		if (!FieldCoordinateBounds.FIELD.isInBounds(start)) throw new MatchService.Failure("ROUTE_UNAVAILABLE");
+		if (!FieldCoordinateBounds.FIELD.isInBounds(start)) throw new DecisionRejected("ROUTE_UNAVAILABLE");
 		PlayerState status = game.getFieldModel().getPlayerState(player);
 		int standing = status.getBase() == PlayerState.PRONE && !player.hasSkillProperty(NamedProperties.canStandUpForFree)
 			? Math.min(Constant.MINIMUM_MOVE_TO_STAND_UP, player.getMovementWithModifiers()) : 0;
@@ -106,18 +108,18 @@ final class RoutePlanner {
 			: FieldCoordinateBounds.FIELD.isInBounds(square);
 	}
 
-	JsonObject range() {
+	public JsonObject range() {
 		return range(start, 0);
 	}
 
-	JsonObject budget() {
+	public JsonObject budget() {
 		boolean special = rangeMode == TurnMode.KICKOFF_RETURN || rangeMode == TurnMode.PASS_BLOCK;
 		int remaining = Math.max(0, (special ? 3 : allowance) - currentMove);
 		int normalRemaining = special ? remaining : Math.max(0, player.getMovementWithModifiers() - currentMove);
 		return new JsonObject().add("normalRemaining", normalRemaining).add("remaining", remaining);
 	}
 
-	JsonObject rangeAfter(JsonObject preview) {
+	public JsonObject rangeAfter(JsonObject preview) {
 		JsonArray steps = preview.get("steps").asArray();
 		JsonObject endpoint = steps.isEmpty() ? preview.get("from").asObject() : steps.get(steps.size() - 1).asObject();
 		return range(new FieldCoordinate(endpoint.getInt("x", -1), endpoint.getInt("y", -1)), cost(preview));
@@ -159,22 +161,22 @@ final class RoutePlanner {
 			.add("normal", normal).add("full", full);
 	}
 
-	JsonObject preview(List<FieldCoordinate> waypoints) {
+	public JsonObject preview(List<FieldCoordinate> waypoints) {
 		List<MovementWaypoint> points = new ArrayList<>();
 		for (FieldCoordinate waypoint : waypoints) points.add(new MovementWaypoint(waypoint, false));
 		return previewWaypoints(points);
 	}
 
-	JsonObject previewWaypoints(List<MovementWaypoint> waypoints) {
-		if (acting.isJumping()) throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-		if (waypoints.isEmpty() || waypoints.size() > 20) throw new MatchService.Failure("INVALID_ROUTE");
+	public JsonObject previewWaypoints(List<MovementWaypoint> waypoints) {
+		if (acting.isJumping()) throw new DecisionRejected("ROUTE_UNAVAILABLE");
+		if (waypoints.isEmpty() || waypoints.size() > 20) throw new DecisionRejected("INVALID_ROUTE");
 		List<Step> path = new ArrayList<>();
 		FieldCoordinate from = start;
 		int used = 0;
 		for (MovementWaypoint instruction : waypoints) {
 			FieldCoordinate waypoint = instruction.coordinate();
 			if (!inMovementBounds(waypoint) || waypoint.equals(from)
-				|| occupied(waypoint)) throw new MatchService.Failure("INVALID_ROUTE");
+				|| occupied(waypoint)) throw new DecisionRejected("INVALID_ROUTE");
 			boolean jumping = instruction.isJump();
 			boolean ballHandled = path.stream().anyMatch(step -> step.checks.ballContact);
 			List<Step> segment = jumping ? java.util.Collections.singletonList(jumpStep(from, waypoint, used, ballHandled))
@@ -182,7 +184,7 @@ final class RoutePlanner {
 				? (currentMove + used < allowance
 					? java.util.Collections.singletonList(step(from, waypoint, used, ballHandled, false)) : null)
 				: span(from, waypoint, used, ballHandled);
-			if (segment == null) throw new MatchService.Failure("NO_ROUTE");
+			if (segment == null) throw new DecisionRejected("NO_ROUTE");
 			path.addAll(segment);
 			used += jumping ? 2 : segment.size();
 			from = waypoint;
@@ -194,22 +196,26 @@ final class RoutePlanner {
 			.add("steps", steps);
 	}
 
-	JsonObject emptyPreview() {
+	public JsonObject emptyPreview() {
 		return new JsonObject().add("routeVersion", 3).add("playerId", player.getId())
 			.add("from", point(start)).add("remaining", Math.max(0, allowance - currentMove))
 			.add("steps", new JsonArray());
 	}
 
-	int cost(JsonObject preview) {
+	public int cost(JsonObject preview) {
 		int used = 0;
-		for (com.eclipsesource.json.JsonValue step : preview.get("steps").asArray())
-			used += step.asObject().get("checks").asArray().values().stream()
-				.anyMatch(check -> "Jump".equals(check.asObject().getString("name", null))) ? 2 : 1;
+		JsonObject previous = preview.get("from").asObject();
+		for (com.eclipsesource.json.JsonValue step : preview.get("steps").asArray()) {
+			JsonObject next = step.asObject();
+			used += Math.max(Math.abs(next.get("x").asInt() - previous.get("x").asInt()),
+				Math.abs(next.get("y").asInt() - previous.get("y").asInt()));
+			previous = next;
+		}
 		return used;
 	}
 
 	/** Legal native jump forecasts at the planned endpoint, without changing the acting player. */
-	JsonArray jumpOptions(JsonObject preview) {
+	public JsonArray jumpOptions(JsonObject preview) {
 		JsonArray options = new JsonArray();
 		if (!jumpPlanningAvailable()) return options;
 		JsonArray path = preview.get("steps").asArray();
@@ -233,7 +239,7 @@ final class RoutePlanner {
 		if (!jumpPlanningAvailable() || currentMove + used + 2 > allowance
 			|| !inMovementBounds(to)
 			|| !mechanic.canJump(game, player, from) || !mechanic.isValidJump(game, player, from, to))
-			throw new MatchService.Failure("INVALID_ROUTE");
+			throw new DecisionRejected("INVALID_ROUTE");
 		JumpModifierFactory factory = game.getFactory(FactoryType.Factory.JUMP_MODIFIER);
 		Set<JumpModifier> modifiers = game.getActingPlayer().getPlayer() == player && acting.isJumpsWithoutModifiers()
 			? java.util.Collections.emptySet() : factory.findModifiers(new JumpContext(game, player, from, to));
@@ -256,28 +262,28 @@ final class RoutePlanner {
 			&& !(game.getActingPlayer().getPlayer() == player && acting.isHeldInPlace());
 	}
 
-	int blitzApproachSteps() {
+	public int blitzApproachSteps() {
 		return player.getMovementWithModifiers() - currentMove
 			+ (player.hasSkillProperty(NamedProperties.canMakeAnExtraGfi) ? 2 : 1);
 	}
 
 	/** Choose one reachable adjacent approach with the same ordering as an ordinary route. */
-	FieldCoordinate approach(FieldCoordinate target) {
+	public FieldCoordinate approach(FieldCoordinate target) {
 		return approach(target, true);
 	}
 
-	FieldCoordinate approach(FieldCoordinate target, boolean blitz) {
+	public FieldCoordinate approach(FieldCoordinate target, boolean blitz) {
 		return approach(target, blitz, java.util.Collections.emptyList());
 	}
 
 	/** Continue after the requested path, charging every earlier square before choosing an approach. */
-	FieldCoordinate approach(FieldCoordinate target, boolean blitz, List<FieldCoordinate> waypoints) {
+	public FieldCoordinate approach(FieldCoordinate target, boolean blitz, List<FieldCoordinate> waypoints) {
 		List<MovementWaypoint> points = new ArrayList<>();
 		for (FieldCoordinate waypoint : waypoints) points.add(new MovementWaypoint(waypoint, false));
 		return approachWaypoints(target, blitz, points);
 	}
 
-	FieldCoordinate approachWaypoints(FieldCoordinate target, boolean blitz, List<MovementWaypoint> waypoints) {
+	public FieldCoordinate approachWaypoints(FieldCoordinate target, boolean blitz, List<MovementWaypoint> waypoints) {
 		FieldCoordinate origin = waypoints.isEmpty() ? start : waypoints.get(waypoints.size() - 1).coordinate();
 		JsonObject route = waypoints.isEmpty() ? emptyPreview() : previewWaypoints(waypoints);
 		JsonArray prefix = route.get("steps").asArray();
@@ -288,13 +294,13 @@ final class RoutePlanner {
 				|| "Ball scatter".equals(check.asObject().getString("name", null))));
 		Node result = preferredPath(origin, target, used, ballHandled, blitz ? blitzApproachSteps() : allowance - currentMove, true);
 		if (result != null) return result.at;
-		throw new MatchService.Failure("NO_ROUTE");
+		throw new DecisionRejected("NO_ROUTE");
 	}
 
-	JsonObject adjacent(List<Action> actions) { return adjacent(actions, false); }
+	public JsonObject adjacent(List<Action> actions) { return adjacent(actions, false); }
 
 	/** Regenerate T08 metadata for strict comparison of an older, durable public view. */
-	JsonObject legacyAdjacent(List<Action> actions) { return adjacent(actions, true); }
+	public JsonObject legacyAdjacent(List<Action> actions) { return adjacent(actions, true); }
 
 	private JsonObject adjacent(List<Action> actions, boolean legacy) {
 		JsonArray steps = new JsonArray();
@@ -478,7 +484,7 @@ final class RoutePlanner {
 			this.at = at; this.dodge = dodge; this.rush = rush; this.dodgeModifier = dodgeModifier; this.reactions = reactions; this.checks = checks;
 		}
 		JsonObject json() { return json(false); }
-		boolean isJump() { return checks.checks.values().stream().anyMatch(check -> "Jump".equals(check.asObject().getString("name", null))); }
+		boolean isJump() { return checks.jumping; }
 		JsonObject json(boolean legacy) {
 			JsonArray hazards = new JsonArray();
 			reactions.stream().sorted().forEach(hazards::add);

@@ -7,10 +7,12 @@ import com.fumbbl.ffb.engine.RulesSelection;
 import com.fumbbl.ffb.factory.INamedObjectFactory;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.engine.RulesSession;
+import com.fumbbl.ffb.server.engine.bb2025.Bb2025Decisions;
+import com.fumbbl.ffb.server.match.InjuryPresentation;
 import com.fumbbl.ffb.server.match.MatchPresentation;
-import com.fumbbl.ffb.server.match.MatchRulesResolver;
 import com.fumbbl.ffb.server.match.MatchRulesResolver.Definition;
 import com.fumbbl.ffb.server.match.MatchRulesResolver.FrozenSelection;
+import com.fumbbl.ffb.server.match.MatchRulesResolver;
 import com.fumbbl.ffb.server.match.NativeRollPresentation;
 import com.fumbbl.ffb.server.match.bb2025.MatchSplashRules;
 import com.fumbbl.ffb.server.match.bb2025.SkillMarkerProjection;
@@ -52,7 +54,8 @@ public final class EngineStartup {
             supported.add(new StartupRegistry.Supported(frozen(version, "human-exhibition-1150"), standard));
         var registry = new StartupRegistry(Set.of(definition), Set.of(current), supported);
         definitions.forEach(registry::define);
-        registry.sessions(standard, (selection, settings) -> new RulesSession(selection, settings, new FactoryManager(bindings)));
+        registry.sessions(standard, (selection, settings) -> new RulesSession(selection, settings, new FactoryManager(bindings),
+            state -> new Bb2025Decisions(state, new InjuryPresentation())));
         registry.presenters(standard, new MatchPresentation.Providers(new MatchSplashRules(),
             SkillMarkerProjection::new, NativeRollPresentation::new));
         registry.catalog(current, new RosterCatalog());

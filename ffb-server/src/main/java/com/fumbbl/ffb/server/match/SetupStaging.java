@@ -11,8 +11,8 @@ import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.Team;
 import com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
-import com.fumbbl.ffb.server.mechanic.SetupMechanic;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.DecisionRules;
 import com.fumbbl.ffb.server.step.KickoffAdjustmentBudget;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.util.UtilServerSetup;
@@ -43,16 +43,17 @@ final class SetupStaging {
 
 	private final GameState state;
 	private final MatchDocument document;
-	private final Supplier<SetupMechanic> mechanic;
-	private final SavedFormationDeployment formations = new SavedFormationDeployment();
+	private final DecisionRules.Setup setup;
+	private final SavedFormationDeployment formations;
 	private final StagedPlacements overlay = new StagedPlacements();
 	private final Map<String, String> requests = new LinkedHashMap<>();
 	private final Set<String> selection = new LinkedHashSet<>();
 
-	SetupStaging(GameState state, MatchDocument document, Supplier<SetupMechanic> mechanic) {
+	SetupStaging(GameState state, MatchDocument document, DecisionRules.Setup setup) {
 		this.state = state;
 		this.document = document;
-		this.mechanic = mechanic;
+		this.setup = setup;
+		formations = new SavedFormationDeployment(setup);
 	}
 
 	boolean isStagedRequest(JsonObject request) {
@@ -88,11 +89,11 @@ final class SetupStaging {
 		if ("action".equals(operation)) {
 			stageKickoffAction(request, offeredAction.get(), team);
 		} else {
-			if (kind != StageKind.SETUP || game.getTurnMode() != TurnMode.SETUP) throw new MatchService.Failure("WRONG_PHASE");
+			if (!setup.allowsFormations()) throw new MatchService.Failure("WRONG_PHASE");
 			overlay.adjust(field, team, () -> {
 				if ("formation".equals(operation))
 					formations.applyStaged(state, home, frozenTeam(home), request.getInt("formationIndex", -1));
-				else new SetupPlayerPlacement(game, role, request).applyStaged(state);
+				else setup.place(role, request);
 			});
 		}
 		requests.put(key, fingerprint);
@@ -133,14 +134,14 @@ final class SetupStaging {
 	JsonArray setupErrors(int swarmers) {
 		return project(() -> {
 			JsonArray errors = new JsonArray();
-			mechanic.get().setupErrors(state, state.getGame().isHomePlaying(), swarmers).forEach(errors::add);
+			setup.errors(swarmers).forEach(errors::add);
 			return errors;
 		});
 	}
 
 	void deployDefault(String role, boolean quiet) {
 		boolean home = "home".equals(role);
-		formations.applyDefault(state, home, frozenTeam(home), mechanic.get(), quiet);
+		formations.applyDefault(state, home, frozenTeam(home), quiet);
 	}
 
 	/** Future clock enforcement submits this through the durable confirmation path. */

@@ -1,10 +1,12 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.FieldCoordinateBounds;
 import com.fumbbl.ffb.MoveSquare;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerChoiceMode;
+import com.fumbbl.ffb.ReRolledAction;
+import com.fumbbl.ffb.ReRolledActions;
 import com.fumbbl.ffb.TurnMode;
 import com.fumbbl.ffb.dialog.DialogDefenderActionParameter;
 import com.fumbbl.ffb.dialog.DialogKickoffReturnParameter;
@@ -17,6 +19,7 @@ import com.fumbbl.ffb.mechanics.Mechanic;
 import com.fumbbl.ffb.mechanics.PassRangeService;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
+import com.fumbbl.ffb.model.skill.Skill;
 import com.fumbbl.ffb.net.commands.ClientCommand;
 import com.fumbbl.ffb.net.commands.ClientCommandActingPlayer;
 import com.fumbbl.ffb.net.commands.ClientCommandEndTurn;
@@ -28,36 +31,72 @@ import com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice;
 import com.fumbbl.ffb.net.commands.ClientCommandUseSkill;
 import com.fumbbl.ffb.server.DiceInterpreter;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.DecisionRules;
 import com.fumbbl.ffb.server.step.bb2025.block.StepPushback;
 import com.fumbbl.ffb.server.step.bb2025.block.StepTrickster;
 import com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall;
+import com.fumbbl.ffb.skill.bb2025.ArmBar;
+import com.fumbbl.ffb.skill.bb2025.DivingTackle;
+import com.fumbbl.ffb.skill.bb2025.Dodge;
+import com.fumbbl.ffb.skill.bb2025.Grab;
+import com.fumbbl.ffb.skill.bb2025.OnTheBall;
+import com.fumbbl.ffb.skill.bb2025.Saboteur;
+import com.fumbbl.ffb.skill.bb2025.SafePairOfHands;
+import com.fumbbl.ffb.skill.bb2025.Shadowing;
+import com.fumbbl.ffb.skill.bb2025.Sidestep;
+import com.fumbbl.ffb.skill.bb2025.SteadyFooting;
+import com.fumbbl.ffb.skill.bb2025.SureFeet;
+import com.fumbbl.ffb.skill.bb2025.Taunt;
+import com.fumbbl.ffb.skill.bb2025.Trickster;
+import com.fumbbl.ffb.skill.bb2025.special.DwarfenGrit;
+import com.fumbbl.ffb.skill.common.Catch;
+import com.fumbbl.ffb.skill.common.DivingCatch;
+import com.fumbbl.ffb.skill.common.DumpOff;
+import com.fumbbl.ffb.skill.common.Fend;
+import com.fumbbl.ffb.skill.common.Pass;
+import com.fumbbl.ffb.skill.common.StandFirm;
+import com.fumbbl.ffb.skill.common.StripBall;
+import com.fumbbl.ffb.skill.common.SureHands;
+import com.fumbbl.ffb.skill.common.Tackle;
+import com.fumbbl.ffb.skill.common.Tentacles;
+import com.fumbbl.ffb.skill.common.Wrestle;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /** Browser projection of native reactions. No rolls or skill eligibility are invented here. */
-final class ReactiveSkillActions {
+public final class ReactiveSkillActions {
 
-    private final Set<String> skills = new HashSet<>(Arrays.asList("divingtackle", "tentacles", "shadowing",
-        "armbar", "dodge", "standfirm", "sidestep", "wrestle", "fend", "taunt", "dumpoff", "trickster",
-        "steadyfooting", "safepairofhands", "saboteur", "ontheball", "divingcatch", "catch", "dwarfengrit",
-        "tackle", "stripball", "pass", "surehands", "surefeet", "grab"));
+    boolean covered(Skill skill) {
+        return skill instanceof ArmBar || skill instanceof Catch || skill instanceof DivingCatch
+            || skill instanceof DivingTackle || skill instanceof Dodge || skill instanceof DumpOff
+            || skill instanceof DwarfenGrit || skill instanceof Fend || skill instanceof Grab
+            || skill instanceof OnTheBall || skill instanceof Pass || skill instanceof Saboteur
+            || skill instanceof SafePairOfHands || skill instanceof Shadowing || skill instanceof Sidestep
+            || skill instanceof StandFirm || skill instanceof SteadyFooting || skill instanceof StripBall
+            || skill instanceof SureFeet || skill instanceof SureHands || skill instanceof Tackle
+            || skill instanceof Taunt || skill instanceof Tentacles || skill instanceof Trickster
+            || skill instanceof Wrestle;
+    }
 
-    boolean covered(String name) { return name != null && skills.contains(name.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", "")); }
+    boolean covered(ReRolledAction action) {
+        return action == ReRolledActions.CATCH || action == ReRolledActions.DODGE || action == ReRolledActions.PASS
+            || action == ReRolledActions.SHADOWING || action == ReRolledActions.TENTACLES
+            || action == ReRolledActions.STEADY_FOOTING;
+    }
 
-    boolean covered(PlayerChoiceMode mode) {
+    public boolean covered(PlayerChoiceMode mode) {
         return mode == PlayerChoiceMode.DIVING_TACKLE || mode == PlayerChoiceMode.TENTACLES
             || mode == PlayerChoiceMode.SHADOWING || mode == PlayerChoiceMode.ARM_BAR
             || mode == PlayerChoiceMode.DIVING_CATCH || mode == PlayerChoiceMode.DECLARE_DIVING_CATCH || mode == PlayerChoiceMode.CATCH
             || mode == PlayerChoiceMode.PICK_ME_UP;
     }
 
-    List<Action> actions(GameState state, Set<String> selected) {
+    public List<Action> actions(GameState state, Set<String> selected) {
         Game game = state.getGame();
         List<Action> result = new ArrayList<>();
         if (game.getDialogParameter() instanceof DialogPlayerChoiceParameter) {
@@ -144,27 +183,21 @@ final class ReactiveSkillActions {
         return result;
     }
 
-    boolean isOptionalSquareSkill(DialogSkillUseParameter dialog) {
-        return switch (skillName(dialog)) {
-            case "sidestep", "trickster", "safepairofhands", "dumpoff" -> true;
-            default -> false;
-        };
-    }
-
-    private String skillName(DialogSkillUseParameter dialog) {
-        return dialog.getSkill().getName().toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", "");
+    public boolean isOptionalSquareSkill(DialogSkillUseParameter dialog) {
+        Skill skill = dialog.getSkill();
+        return skill instanceof Sidestep || skill instanceof Trickster || skill instanceof SafePairOfHands || skill instanceof DumpOff;
     }
 
     private List<FieldCoordinate> optionalSquares(GameState state, DialogSkillUseParameter dialog) {
-        String name = skillName(dialog);
-        if ("sidestep".equals(name) && state.getCurrentStep() instanceof StepPushback) {
+        Skill skill = dialog.getSkill();
+        if (skill instanceof Sidestep && state.getCurrentStep() instanceof StepPushback) {
             List<FieldCoordinate> squares = new ArrayList<>();
             Arrays.stream(((StepPushback) state.getCurrentStep()).sideStepChoices()).forEach(square -> squares.add(square.getCoordinate()));
             return squares;
         }
-        if ("trickster".equals(name) && state.getCurrentStep() instanceof StepTrickster) return ((StepTrickster) state.getCurrentStep()).reactionChoices();
-        if ("safepairofhands".equals(name) && state.getCurrentStep() instanceof StepPlaceBall) return ((StepPlaceBall) state.getCurrentStep()).reactionChoices();
-        if ("dumpoff".equals(name)) {
+        if (skill instanceof Trickster && state.getCurrentStep() instanceof StepTrickster) return ((StepTrickster) state.getCurrentStep()).reactionChoices();
+        if (skill instanceof SafePairOfHands && state.getCurrentStep() instanceof StepPlaceBall) return ((StepPlaceBall) state.getCurrentStep()).reactionChoices();
+        if (skill instanceof DumpOff) {
             Game game = state.getGame();
             return passTargets(game, game.getPlayerById(dialog.getPlayerId()));
         }
@@ -181,12 +214,12 @@ final class ReactiveSkillActions {
         return squares;
     }
 
-    ClientCommand continuation(GameState state, Action action) {
+    public ClientCommand continuation(GameState state, Action action, DecisionRules.InjuryLabels labels) {
         if (!action.id.startsWith("reaction-use:")) return null;
         ClientCommandUseSkill use = (ClientCommandUseSkill) action.command;
         if (state.getGame().getTurnMode() == TurnMode.DUMP_OFF)
             return new ClientCommandPass(use.getPlayerId(), orient(action.targetSquare, action.role));
-        for (Action offered : new CorePromptActions(state).actions())
+        for (Action offered : new CorePromptActions(state, labels).actions())
             if (action.targetSquare.equals(offered.targetSquare) && action.role.equals(offered.role)) return offered.command;
         for (Action offered : actions(state, Collections.emptySet()))
             if (action.targetSquare.equals(offered.targetSquare) && action.role.equals(offered.role)) return offered.command;

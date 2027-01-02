@@ -1,21 +1,13 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.FieldCoordinateBounds;
-import com.fumbbl.ffb.IDialogParameter;
-import com.fumbbl.ffb.PlayerAction;
-import com.fumbbl.ffb.PlayerChoiceMode;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.TurnMode;
 import com.fumbbl.ffb.dialog.DialogKickSkillParameter;
-import com.fumbbl.ffb.dialog.DialogSetupErrorParameter;
-import com.fumbbl.ffb.factory.MechanicsFactory;
 import com.fumbbl.ffb.inducement.Inducement;
 import com.fumbbl.ffb.inducement.Usage;
 import com.fumbbl.ffb.kickoff.KickoffResult;
-import com.fumbbl.ffb.mechanics.GameMechanic;
-import com.fumbbl.ffb.mechanics.Mechanic;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.Team;
@@ -23,30 +15,20 @@ import com.fumbbl.ffb.model.TurnData;
 import com.fumbbl.ffb.model.property.NamedProperties;
 import com.fumbbl.ffb.model.skill.Skill;
 import com.fumbbl.ffb.net.commands.ClientCommand;
-import com.fumbbl.ffb.net.commands.ClientCommandActingPlayer;
-import com.fumbbl.ffb.net.commands.ClientCommandCoinChoice;
-import com.fumbbl.ffb.net.commands.ClientCommandEndTurn;
-import com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice;
-import com.fumbbl.ffb.net.commands.ClientCommandReceiveChoice;
-import com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer;
-import com.fumbbl.ffb.net.commands.ClientCommandUseSkill;
 import com.fumbbl.ffb.net.commands.ServerCommandModelSync;
 import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.DecisionRejected;
+import com.fumbbl.ffb.server.engine.DecisionRules;
+import com.fumbbl.ffb.server.engine.DeclaredAction;
+import com.fumbbl.ffb.server.engine.KickoffBudgetLookup;
 import com.fumbbl.ffb.server.engine.RulesSession;
-import com.fumbbl.ffb.server.factory.SequenceGeneratorFactory;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
-import com.fumbbl.ffb.server.match.bb2025.DecisionPeriodEnd;
 import com.fumbbl.ffb.server.match.worker.WorkerTask;
 import com.fumbbl.ffb.server.match.worker.WorkerTiming;
-import com.fumbbl.ffb.server.mechanic.SetupMechanic;
-import com.fumbbl.ffb.server.net.ReceivedCommand;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
 import com.fumbbl.ffb.server.step.KickoffAdjustmentBudget;
 import com.fumbbl.ffb.server.step.StepId;
-import com.fumbbl.ffb.server.step.bb2025.StepEndTurn;
-import com.fumbbl.ffb.server.step.generator.EndGame;
-import com.fumbbl.ffb.server.step.generator.SequenceGenerator;
 import com.fumbbl.ffb.server.team.bb2025.TeamFormations;
 import com.fumbbl.ffb.util.UtilBox;
 
@@ -65,6 +47,7 @@ import java.util.function.Supplier;
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
+
 /** One authoritative engine lifetime, initialized once or restored from a versioned private checkpoint. */
 public final class SetupSession {
 	private static final int COMPACT_SNAPSHOT_VERSION = 4;
@@ -89,9 +72,8 @@ public final class SetupSession {
 	private boolean defaultSetup;
 	private boolean saveResume;
 
-	private PendingRoute pendingRoute;
-	private PendingActivation pendingActivation;
-	private boolean activationSequencing = true;
+	private final DecisionRules decisions;
+	private final DecisionRules.Movement movementRules;
 	private final GameState state;
 
 	void configureSkillUsePreferences(SkillUsePreferences home, SkillUsePreferences away) {
@@ -112,7 +94,7 @@ public final class SetupSession {
 	private ComputerPolicyState computerPolicy;
 	private long homeReserveUsedMs;
 	private long awayReserveUsedMs;
-	private final ReactiveDecision reactiveDecision = new ReactiveDecision();
+	private final DecisionRules.Reaction reactiveDecision;
 	private final CommittedBlockPresentation blockPresentation = new CommittedBlockPresentation();
 	private final MatchAnnouncementPresentation announcements;
 	private final MatchPresentation.Providers presenters;
@@ -120,7 +102,6 @@ public final class SetupSession {
 	private final MatchProvenance provenance;
 	private final DriveTrackerPresentation driveTracker = new DriveTrackerPresentation();
 	private boolean expiringReaction;
-	private boolean reactiveSequencing = true;
 	private static final long TURN_ALLOWANCE_MS = 120_000L;
 	private static final long RESERVE_ALLOWANCE_MS = 600_000L;
 
@@ -146,7 +127,10 @@ public final class SetupSession {
 		presenters = server.presentation().bind(rules.selection());
 		announcements = new MatchAnnouncementPresentation(presenters.splash());
 		state = newGameState(server);
-		staging = new SetupStaging(state, document, this::mechanic);
+		decisions = rules.decisions().bind(state);
+		movementRules = decisions.movement();
+		reactiveDecision = decisions.reaction();
+		staging = new SetupStaging(state, document, decisions.setup());
 		recoveryDice = initialDice;
 		state.getDiceRoller().setRecoveryRoll(recoveryDice::roll);
 		Game game = state.getGame();
@@ -274,6 +258,9 @@ public final class SetupSession {
 		presenters = server.presentation().bind(rules.selection());
 		announcements = new MatchAnnouncementPresentation(presenters.splash());
 		state = newGameState(server);
+		decisions = rules.decisions().bind(state);
+		movementRules = decisions.movement();
+		reactiveDecision = decisions.reaction();
 		JsonValue savedAnnouncements = payload.get("matchAnnouncements");
 		if (savedAnnouncements != null) payload.remove("matchAnnouncements");
 		JsonValue savedBlockPresentation = payload.get("blockPresentation");
@@ -287,7 +274,7 @@ public final class SetupSession {
 		JsonValue savedReaction = payload.get("reactiveDecision");
 		if (savedReaction != null) payload.remove("reactiveDecision");
 		payload.remove("reactionVersion");
-		staging = new SetupStaging(state, document, this::mechanic);
+		staging = new SetupStaging(state, document, decisions.setup());
 		defaultSetup = payload.get("defaultSetupEnabled").asBoolean();
 		payload.remove("defaultSetupEnabled");
 		saveResume = payload.get("saveResumeEnabled").asBoolean();
@@ -377,20 +364,7 @@ public final class SetupSession {
 				|| state.getGame().getPlayerById(unfinishedMovement.get("playerId").asString()) == null)
 				throw new IllegalArgumentException("Invalid unfinished movement");
 		}
-		if (!payload.get("pendingRoute").isNull())
-			pendingRoute = new PendingRoute(payload.get("pendingRoute").asObject());
-		if (savedActivation != null) pendingActivation = new PendingActivation(savedActivation.asObject(), state.getGame());
-		// Older checkpoints could retain a route when its last native command ended the match.
-		// A terminal engine has no continuation, even when that stored route is well-formed.
-		clearTerminalContinuations();
-		if (pendingRoute != null) {
-			Player<?> active = pendingActivation == null ? state.getGame().getActingPlayer().getPlayer()
-				: state.getGame().getPlayerById(pendingActivation.command.getPlayerId());
-			if (pendingRoute.declaredRevision >= revision || active == null
-				|| !pendingRoute.playerId.equals(active.getId())
-				|| !pendingRoute.expectedPosition().equals(state.getGame().getFieldModel().getPlayerCoordinate(active)))
-				throw new IllegalArgumentException("Pending route does not match native state");
-		}
+		movementRules.restore(payload.get("pendingRoute"), savedActivation, revision);
 		assertSupported();
 		if (!ordered(compactNative()).equals(payload.get("native")))
 			throw new IllegalArgumentException("Compact native state did not round-trip");
@@ -513,9 +487,10 @@ public final class SetupSession {
 		payload.add("matchAnnouncements", announcements.checkpoint());
 		payload.add("saveResumeEnabled", saveResume);
 		payload.add("saveResume", saveResume ? saveResumeState.summaryJson() : JsonValue.NULL);
-		payload.add("pendingRoute", pendingRoute == null ? JsonValue.NULL : pendingRoute.json());
+		payload.add("pendingRoute", movementRules.routeCheckpoint());
 		payload.add("activationVersion", 1);
-		if (pendingActivation != null) payload.add("pendingActivation", pendingActivation.json());
+		var activation = movementRules.activationCheckpoint();
+		if (activation != null) payload.add("pendingActivation", activation);
 		payload.add("clock", new JsonObject().add("homeUsedMs", homeReserveUsedMs).add("awayUsedMs", awayReserveUsedMs));
 		if (computerPolicy != null) payload.add("computerMemory", computerPolicy.json());
 	}
@@ -555,7 +530,7 @@ public final class SetupSession {
 		if (mover != null && team.hasPlayer(mover)
 			&& FieldCoordinateBounds.FIELD.isInBounds(game.getFieldModel().getPlayerCoordinate(mover))
 			&& !mover.hasSkillProperty(NamedProperties.movesRandomly))
-			movement = new RoutePlanner(state, true).budget();
+			movement = movementRules.budget();
 		String key = Math.max(1, game.getHalf()) + ":" + drive + ":" + turn.getTurnNr();
 		return new JsonObject().add("opponentId", coach.opponentId).add("policyVersion", coach.policyVersion)
 			.add("seed", coach.seed).add("policyState", computerPolicy == null ? JsonValue.NULL : computerPolicy.policyState())
@@ -864,6 +839,18 @@ public final class SetupSession {
 	}
 
 	JsonObject apply(String role, JsonObject request, long decisionTime) {
+		return validate(() -> applyDecision(role, request, decisionTime));
+	}
+
+	private <T> T validate(Supplier<T> operation) {
+		try {
+			return operation.get();
+		} catch (DecisionRejected rejected) {
+			throw new MatchService.Failure(rejected.code);
+		}
+	}
+
+	private JsonObject applyDecision(String role, JsonObject request, long decisionTime) {
 		requireCommittedCompactState();
 		if (!expiringReaction) {
 			// An expired compact reaction has its own revision and must be written before new coach input.
@@ -872,182 +859,118 @@ public final class SetupSession {
 		String id = request.getString("requestId", null);
 		String key = role + "\n" + id;
 		String fingerprint = canonical(request);
-		if (staging != null && staging.duplicate(key, fingerprint)) return reply(id, "ACCEPTED", true, role);
+		if (staging.duplicate(key, fingerprint)) return reply(id, "ACCEPTED", true, role);
 		if (failed) throw new MatchService.Failure("SESSION_UNAVAILABLE");
 		if (isComplete()) throw new MatchService.Failure("MATCH_COMPLETED");
 		if (saveResume && saveResumeState.abandoned) throw new MatchService.Failure("MATCH_ABANDONED");
 		if (saveResume && saveResumeState.suspended()) throw new MatchService.Failure("MATCH_SUSPENDED");
 		if (request.get("expectedRevision").asInt() != revision) throw new MatchService.Failure("STALE_REVISION");
 		String operation = request.getString("operation", null);
-		if (!"action".equals(operation) && !"concede".equals(operation) && !role.equals(actor()))
+		String oldActor = actor();
+		if (!"concede".equals(operation) && !role.equals(oldActor))
 			throw new MatchService.Failure("WRONG_ACTOR");
 		if (isStagedRequest(request)) {
 			staging.stage(role, request, key, fingerprint, () -> offeredAction(role, request));
 			return reply(id, "ACCEPTED", false, role);
 		}
-		SetupStaging.StageEnd stageEnd = staging == null ? SetupStaging.StageEnd.NONE : staging.stageEnd(request, role.equals(actor()));
-		ClientCommand command;
+		SetupStaging.StageEnd stageEnd = staging.stageEnd(request, role.equals(oldActor));
+		DecisionRules.Dispatch dispatch;
 		JsonObject committedBlitz = null;
-		Action reactionAction = null;
-		SetupPlayerPlacement setupPlacement = null;
 		Game game = state.getGame();
-        MatchPresentation.Rolls rollPresentation = presenters.rolls().apply(state);
-        AcceptedActionPresentation narrative = new AcceptedActionPresentation();
-        JsonObject logPresentation = new JsonObject().add("version", 1).add("action", JsonValue.NULL).add("movement", JsonValue.NULL);
-        JsonObject acceptedDecision = JsonObject.readFrom(request.toString()).add("logPresentation", logPresentation);
-        acceptedDecision.remove("computerDecision"); // Keep private plans out of public transcripts; fingerprint retains them.
-        JsonObject movement = unfinishedMovement;
-        if (movement == null && pendingRoute != null)
-            movement = narrative.movement(pendingRoute.declaredRevision, pendingRoute.playerId, pendingRoute.origin);
+		MatchPresentation.Rolls rollPresentation = presenters.rolls().apply(state);
+		AcceptedActionPresentation narrative = new AcceptedActionPresentation();
+		JsonObject logPresentation = new JsonObject().add("version", 1).add("action", JsonValue.NULL).add("movement", JsonValue.NULL);
+		JsonObject acceptedDecision = JsonObject.readFrom(request.toString()).add("logPresentation", logPresentation);
+		acceptedDecision.remove("computerDecision"); // Keep private plans out of public transcripts; fingerprint retains them.
+		JsonObject movement = unfinishedMovement;
+		var pending = movementRules.pending();
+		if (movement == null && pending != null)
+			movement = narrative.movement(pending.declaredRevision(), pending.playerId(), pending.origin());
 		if ("concede".equals(operation)) {
-			command = null;
+			dispatch = null;
 		} else if ("route".equals(operation)) {
 			JsonObject preview = routePreview(role, revision, request.get("waypoints").asArray());
 			if (!preview.getString("playerId", "").equals(request.getString("playerId", "")))
 				throw new MatchService.Failure("WRONG_PLAYER");
-			pendingRoute = new PendingRoute(role, revision, preview);
-            movement = narrative.movement(revision, pendingRoute.playerId, pendingRoute.origin);
-			command = null;
+			dispatch = decisions.followRoute(role, revision, preview);
+			var move = movementRules.pending();
+			movement = narrative.movement(revision, move.playerId(), move.origin());
 		} else if ("movement".equals(operation)) {
-			if (game.getTurnMode() == TurnMode.SELECT_BLITZ_TARGET && "move".equals(request.getString("kind", null))
-				&& request.getString("playerId", "").equals(game.getActingPlayer().getPlayerId()))
-				throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-			JsonObject plan = movementPreview(role, revision, request.getString("playerId", null),
-				request.getString("kind", null), nullableString(request, "targetPlayerId"),
+			String kind = request.getString("kind", null);
+			String playerId = request.getString("playerId", null);
+			JsonObject plan = movementPreview(role, revision, playerId, kind, nullableString(request, "targetPlayerId"),
 				request.get("targetSquare") == null ? null : request.get("targetSquare").asObject(), request.get("waypoints").asArray());
-			JsonObject preview = plan.get("route").asObject();
-			if ("blitz".equals(plan.getString("kind", null))) committedBlitz = plan.get("blockHighlight").asObject();
-			PendingRoute proposed = new PendingRoute(role, revision, preview, plan.getString("kind", "move"),
-				nullableString(plan, "targetPlayerId"), plan.get("targetSquare") == null ? null : squareTarget(plan.get("targetSquare").asObject()));
-			movement = narrative.movement(revision, proposed.playerId, proposed.origin);
-			Player<?> active = game.getActingPlayer().getPlayer();
-			if (active != null && active.getId().equals(proposed.playerId)) command = null;
-			else {
-				String declaration = movementDeclaration(proposed.kind);
-				Action offered = actions().stream().filter(action -> (declaration + proposed.playerId).equals(action.id)
-					&& role.equals(action.role)).findFirst().orElse(null);
-				if (offered == null) throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-				command = offered.command;
-				logPresentation.set("action", narrative.action(game, offered));
-			}
-			pendingRoute = proposed;
+			if (plan.get("blockHighlight") != null) committedBlitz = plan.get("blockHighlight").asObject();
+			dispatch = decisions.declareMovement(role, revision, plan, this::actions);
+			var move = movementRules.pending();
+			movement = narrative.movement(revision, move.playerId(), move.origin());
+			if (dispatch.action() != null) logPresentation.set("action", narrative.action(game, dispatch.action()));
 		} else if ("action".equals(operation)) {
-            Action selected = offeredAction(role, request);
-            JsonObject acceptedAction = narrative.action(game, selected);
-            narrative.addRerollSource(acceptedAction, selected.command);
-            logPresentation.set("action", acceptedAction);
-            if ("move".equals(selected.kind) || "jump".equals(selected.kind)) {
-                String movingId = game.getActingPlayer().getPlayerId();
-                movement = narrative.movement(revision, movingId, game.getFieldModel().getPlayerCoordinate(game.getPlayerById(movingId)));
-            }
-            command = selected.command;
-			reactionAction = selected;
-            if (request.get("playerIds") != null) {
-                if (!"event-confirm".equals(selected.id)) throw new MatchService.Failure("INVALID_OPTION");
-                List<String> chosen = new ArrayList<>();
-                for (JsonValue player : request.get("playerIds").asArray()) chosen.add(player.asString());
-                command = new KickoffActions(state).confirmSelection(role, chosen);
-            }
-            if (command == null) {
-                if (!selected.id.startsWith("event-pick:")) throw new MatchService.Failure("INVALID_OPTION");
-                KickoffAdjustmentBudget budget = new KickoffBudgetLookup().find(state);
-                if (budget == null || budget.kickoffAdjustmentsExhausted()) throw new MatchService.Failure("INVALID_OPTION");
-                budget.recordSelectionAdjustment();
-                String player = selected.id.substring("event-pick:".length());
-                if (!kickoffSelection.remove(player)) kickoffSelection.add(player);
-                revision++;
+			Action selected = offeredAction(role, request);
+			JsonObject acceptedAction = narrative.action(game, selected);
+			narrative.addRerollSource(acceptedAction, selected.command);
+			logPresentation.set("action", acceptedAction);
+			if ("move".equals(selected.kind) || "jump".equals(selected.kind)) {
+				String movingId = game.getActingPlayer().getPlayerId();
+				movement = narrative.movement(revision, movingId, game.getFieldModel().getPlayerCoordinate(game.getPlayerById(movingId)));
+			}
+			List<String> chosen = request.get("playerIds") == null ? null
+				: request.get("playerIds").asArray().values().stream().map(JsonValue::asString).toList();
+			var selection = decisions.validate(selected, chosen);
+			dispatch = selection.dispatch();
+			if (selection.togglePlayer() != null) {
+				KickoffAdjustmentBudget budget = new KickoffBudgetLookup().find(state);
+				if (budget == null || budget.kickoffAdjustmentsExhausted()) throw new MatchService.Failure("INVALID_OPTION");
+				budget.recordSelectionAdjustment();
+				String player = selection.togglePlayer();
+				if (!kickoffSelection.remove(player)) kickoffSelection.add(player);
+				revision++;
 				endRunawayPeriod(decisionTime);
-                captureMatchRecord(DecisionLimit.SELECTION, role, acceptedDecision, rollPresentation);
-                return reply(id, "ACCEPTED", false, role);
-            }
-            if ("confirm-solid-defence".equals(selected.id)) {
-                JsonObject rejection = rejectIllegalSetup(id, role, key, fingerprint, state.getKickingSwarmers());
-                if (rejection != null) return rejection;
-            }
-        } else if ("choice".equals(operation)) {
+				captureMatchRecord(DecisionLimit.SELECTION, role, acceptedDecision, rollPresentation);
+				return reply(id, "ACCEPTED", false, role);
+			}
+			if (selection.confirmPositions()) {
+				JsonObject rejection = rejectIllegalSetup(id, role, state.getKickingSwarmers());
+				if (rejection != null) return rejection;
+			}
+		} else if ("choice".equals(operation)) {
 			if (!promptId().equals(request.getString("promptId", null))) throw new MatchService.Failure("PROMPT_MISMATCH");
-			String option = request.getString("optionId", null);
-			if (step() == StepId.COIN_CHOICE && ("heads".equals(option) || "tails".equals(option)))
-				command = new ClientCommandCoinChoice("heads".equals(option));
-			else if (step() == StepId.RECEIVE_CHOICE && ("receive".equals(option) || "kick".equals(option)))
-				command = new ClientCommandReceiveChoice("receive".equals(option));
-			else throw new MatchService.Failure("INVALID_OPTION");
-		} else if ("formation".equals(operation)) {
-            if (step() != StepId.SETUP || game.getTurnMode() != TurnMode.SETUP) throw new MatchService.Failure("WRONG_PHASE");
-            int index = request.getInt("formationIndex", -1);
-            if (index < 0 || index >= savedFormations().size()) throw new MatchService.Failure("INVALID_OPTION");
-            command = null;
-        } else if ("place".equals(operation)) {
-			if (step() != StepId.SETUP) throw new MatchService.Failure("WRONG_PHASE");
-			setupPlacement = new SetupPlayerPlacement(game, role, request);
-			command = setupPlacement.command();
+			dispatch = decisions.choose(request.getString("optionId", null));
 		} else if ("confirm".equals(operation)) {
-			if (step() != StepId.SETUP) throw new MatchService.Failure("WRONG_PHASE");
-			JsonObject rejection = rejectIllegalSetup(id, role, key, fingerprint, 0);
+			dispatch = decisions.confirmSetup();
+			JsonObject rejection = rejectIllegalSetup(id, role, 0);
 			if (rejection != null) return rejection;
-			command = new ClientCommandEndTurn(TurnMode.SETUP, null);
 		} else throw new MatchService.Failure("INVALID_REQUEST");
+		ClientCommand command = dispatch == null ? null : dispatch.command();
 		int oldHalf = game.getHalf();
 		int oldHomeTurn = game.getTurnDataHome().getTurnNr(), oldAwayTurn = game.getTurnDataAway().getTurnNr();
 		long oldTurnStarted = state.getTurnTimeStarted();
 		boolean oldHomePlaying = game.isHomePlaying();
-		Boolean pendingTouchdownEndingHome = homeTurnEndingBeforeStarOfTheShow();
-		boolean finishingHalfAfterTouchdown = state.getCurrentStep() instanceof StepEndTurn endTurn
-			&& endTurn.isFinishingHalfAfterTouchdown();
+		var turnEnd = decisions.turnEnd();
+		Boolean pendingTouchdownEndingHome = turnEnd.endingHome();
+		boolean finishingHalfAfterTouchdown = turnEnd.finishingHalf();
 		boolean normalHomePlaying = clockOwnerHome(pendingTouchdownEndingHome);
 		long oldElapsed = oldTurnStarted > 0 ? Math.max(0L, System.currentTimeMillis() - oldTurnStarted) : game.getTurnTime();
 		int oldScore = homeScore() + awayScore();
-		StepId oldStep = step();
-		String oldActor = actor();
+		boolean wasSetup = decisions.setup().pending();
 		try {
-			if (staging != null) staging.finish(stageEnd);
+			staging.finish(stageEnd);
 			// No legacy socket is registered for these private engine IDs. Authorization above is persisted-role based.
 			blockPresentation.prepare(state, command);
 			announcements.prepare(game, command);
 			if (committedBlitz != null) blockPresentation.plan(committedBlitz);
 			if ("concede".equals(operation)) {
-				pendingRoute = null;
-				pendingActivation = null;
 				kickoffSelection.clear();
-				Team conceding = "home".equals(role) ? game.getTeamHome() : game.getTeamAway();
-				GameMechanic gameMechanic = (GameMechanic) game.getFactory(FactoryType.Factory.MECHANIC)
-					.forName(Mechanic.Type.GAME.name());
-				game.setConcededLegally(gameMechanic.isLegalConcession(game, conceding));
-				if ("home".equals(role)) game.getGameResult().getTeamResultHome().setConceded(true);
-				else game.getGameResult().getTeamResultAway().setConceded(true);
-				state.getStepStack().clear();
-				SequenceGeneratorFactory factory = game.getFactory(FactoryType.Factory.SEQUENCE_GENERATOR);
-				((EndGame) factory.forName(SequenceGenerator.Type.EndGame.name()))
-					.pushSequence(new EndGame.SequenceParams(state, true));
-				state.startNextStep();
-				if (!isComplete()) throw new IllegalStateException("Concession stopped at " + step()
-					+ " with dialog " + game.getDialogParameter());
-			} else if ("formation".equals(operation)) {
-                FrozenTeam frozen = "home".equals(role) ? document.home.team : document.away.team;
-                new SavedFormationDeployment().apply(state, "home".equals(role), frozen,
-                    savedFormations().get(request.getInt("formationIndex", -1)), computerMemberIs(role));
-            } else if (command != null) {
-				if (setupPlacement != null)
-					setupPlacement.prepareSwap(move -> state.handleCommand(new ReceivedCommand(move, "home".equals(role))));
-				if ((reactionAction == null || !reactionAction.kind.startsWith("reaction") && !reactionAction.kind.startsWith("reactive") && !"onTheBall".equals(reactionAction.kind))) {
-					if (!new PlayerActivation(state).handle(command, role))
-						pendingActivation = new PendingActivation(role, (ClientCommandActingPlayer) command, game);
-				}
-				else state.handleCommand(new ReceivedCommand(command, "home".equals(role)));
-				if (reactionAction != null && reactionAction.id.startsWith("reaction-use:")) {
-					ClientCommand continuation = new ReactiveSkillActions().continuation(state, reactionAction);
-					state.handleCommand(new ReceivedCommand(continuation, "home".equals(role)));
-				}
+				decisions.concede(role);
+			} else {
+				dispatch.execute(this::actions);
 			}
-			continueActivation();
-			if (pendingRoute != null && pendingActivation == null) continueRoute();
-			clearTerminalContinuations();
-			blockPresentation.finishCommand(state, pendingRoute != null);
+			blockPresentation.finishCommand(state, movementRules.pending() != null);
 			if (oldTurnStarted > 0 && !game.isTurnTimeEnabled() && game.getFinished() == null)
 				game.setTurnTime(Math.max(0L, System.currentTimeMillis() - oldTurnStarted));
 			boolean awaitingStarOfTheShow = homeTurnEndingBeforeStarOfTheShow() != null;
 			boolean resolvedStarOfTheShow = pendingTouchdownEndingHome != null && !awaitingStarOfTheShow
-				&& command instanceof ClientCommandUseSkill;
+				&& dispatch != null && dispatch.answersTurnEnd();
 			boolean turnCounterChanged = oldHalf != game.getHalf() || oldHomeTurn != game.getTurnDataHome().getTurnNr()
 				|| oldAwayTurn != game.getTurnDataAway().getTurnNr();
 			// Defer the off-turn counter adjustment's reserve charge until the Star of the Show response.
@@ -1057,17 +980,8 @@ public final class SetupSession {
 				if (normalHomePlaying) homeReserveUsedMs = Math.min(RESERVE_ALLOWANCE_MS, homeReserveUsedMs + excess);
 				else awayReserveUsedMs = Math.min(RESERVE_ALLOWANCE_MS, awayReserveUsedMs + excess);
 			}
-            if (command instanceof ClientCommandPlayerChoice choice
-                && (choice.getPlayerChoiceMode() == PlayerChoiceMode.CHARGE
-                    || choice.getPlayerChoiceMode() == PlayerChoiceMode.SOLID_DEFENCE
-                    || choice.getPlayerChoiceMode() == PlayerChoiceMode.QUICK_SNAP)) {
-                JsonArray ids = new JsonArray();
-                for (String player : choice.getPlayerIds()) ids.add(player);
-                confirmedKickoff = new JsonObject().add("event", choice.getPlayerChoiceMode().name()).add("actor", role).add("playerIds", ids);
-            }
-            if (game.getTurnMode() == TurnMode.KICKOFF || game.getTurnMode() == TurnMode.REGULAR || game.getTurnMode() == TurnMode.TOUCHBACK
-                || game.getTurnMode() == TurnMode.SETUP || isComplete()) confirmedKickoff = null;
-            kickoffSelection.clear();
+			confirmedKickoff = decisions.kickoffConfirmation(command, role, confirmedKickoff);
+			kickoffSelection.clear();
 			assertSupported();
 			revision++;
 			refreshReaction(decisionTime);
@@ -1077,18 +991,18 @@ public final class SetupSession {
 			boolean startsNextDrive = (newHalf || touchdown || resolvedStarOfTheShow) && !awaitingStarOfTheShow;
 			// A touchdown that entered cleanup in an earlier decision already advanced the drive.
 			if (!isComplete() && startsNextDrive && !(newHalf && finishingHalfAfterTouchdown)) drive++;
-			if (defaultSetup && step() == StepId.SETUP && (oldStep != StepId.SETUP || !oldActor.equals(actor())))
+			if (defaultSetup && decisions.setup().pending() && (!wasSetup || !oldActor.equals(actor())))
 				deployDefaultSetup();
-            JsonObject progress = narrative.finishMovement(game, movement, pendingRoute != null);
-            logPresentation.set("movement", progress == null ? JsonValue.NULL : progress);
+			JsonObject progress = narrative.finishMovement(game, movement, movementRules.pending() != null);
+			logPresentation.set("movement", progress == null ? JsonValue.NULL : progress);
 			if (!isComplete() && !startsNextDrive && !touchdown) endRunawayPeriod(decisionTime);
 			captureMatchRecord(isComplete() ? "FULL_TIME" : newHalf ? "HALFTIME" : touchdown ? "TOUCHDOWN" : DecisionLimit.ACTION, role, acceptedDecision, rollPresentation);
 			return reply(id, "ACCEPTED", false, role);
 		} catch (RuntimeException failure) {
 			failed = true;
-            MatchService.Failure unavailable = new MatchService.Failure("SESSION_UNAVAILABLE");
-            unavailable.initCause(failure);
-            throw unavailable;
+			MatchService.Failure unavailable = new MatchService.Failure("SESSION_UNAVAILABLE");
+			unavailable.initCause(failure);
+			throw unavailable;
 		}
 	}
 
@@ -1100,12 +1014,12 @@ public final class SetupSession {
 
 	private Action offeredAction(String role, JsonObject request) {
 		String id = request.getString("actionId", null);
-		List<Action> available = staging == null ? actions() : staging.project(this::liveActions);
-		for (Action option : available) if (actionId(option).equals(id)) {
-			if (!role.equals(option.role)) throw new MatchService.Failure("WRONG_ACTOR");
-			return option;
-		}
-		throw new MatchService.Failure("INVALID_OPTION");
+		List<Action> available = staging.project(this::liveActions);
+		String prefix = revision + ":";
+		if (id == null || !id.startsWith(prefix)) throw new MatchService.Failure("INVALID_OPTION");
+		Action option = decisions.select(available, id.substring(prefix.length()));
+		if (!role.equals(option.role)) throw new MatchService.Failure("WRONG_ACTOR");
+		return option;
 	}
 
 	JsonObject forceConfirmStage(long now) {
@@ -1114,63 +1028,18 @@ public final class SetupSession {
 		return apply(role, staging.forcedConfirmation(role, revision, this::liveActions), now);
 	}
 
-	private JsonObject rejectIllegalSetup(String id, String role, String key, String fingerprint, int swarmers) {
-		if (staging != null) {
-			JsonArray errors = staging.setupErrors(swarmers);
-			return errors.isEmpty() ? null : reply(id, "ILLEGAL_SETUP", false, role, errors);
-		}
-		Game game = state.getGame();
-		IDialogParameter previous = game.getDialogParameter();
-		if (mechanic().checkSetup(state, game.isHomePlaying(), swarmers)) return null;
-		JsonArray errors = setupErrors(game.getDialogParameter());
-		game.setDialogParameter(previous);
-		return reply(id, "ILLEGAL_SETUP", false, role, errors);
+	private JsonObject rejectIllegalSetup(String id, String role, int swarmers) {
+		JsonArray errors = staging.setupErrors(swarmers);
+		return errors.isEmpty() ? null : reply(id, "ILLEGAL_SETUP", false, role, errors);
 	}
 
 	private List<TeamFormations.Formation> savedFormations() {
 		FrozenTeam frozen = "home".equals(actor()) ? document.home.team : document.away.team;
-		return new SavedFormationDeployment().savedFormations(state, frozen);
+		return new SavedFormationDeployment(decisions.setup()).savedFormations(state, frozen);
 	}
 
-	/** Apply ordinary native setup commands as part of the triggering mutation, before checkpoint/ack. */
 	private void deployDefaultSetup() {
-		Game game = state.getGame();
-        if (staging != null) {
-            staging.deployDefault(actor(), false);
-            return;
-        }
-        FrozenTeam selectedTeam = "home".equals(actor()) ? document.home.team : document.away.team;
-        if (selectedTeam.formations != null) {
-            List<TeamFormations.Formation> group = savedFormations();
-            boolean computer = computerMemberIs(actor());
-            // A stable per-drive draw survives journal replay without another source of randomness.
-            int index = computer && !group.isEmpty() ? new java.util.Random(java.util.Objects.hash(matchId, drive, actor())).nextInt(group.size()) : 0;
-            new SavedFormationDeployment().apply(state, "home".equals(actor()), selectedTeam, group.isEmpty() ? null : group.get(index), computer);
-            return;
-        }
-		boolean home = "home".equals(actor());
-		Team team = home ? game.getTeamHome() : game.getTeamAway();
-		java.util.ArrayList<Player<?>> eligible = new java.util.ArrayList<>();
-		for (Player<?> player : team.getPlayers())
-			if (game.getFieldModel().getPlayerState(player).canBeMovedDuringSetup()) eligible.add(player);
-		FrozenTeam frozen = home ? document.home.team : document.away.team;
-		eligible.sort(java.util.Comparator.comparingInt(player -> rosterSlot(frozen, player)));
-		// Clear this side only, so prior-drive coordinates cannot occupy template squares.
-		for (Player<?> player : eligible) {
-			FieldCoordinate current = game.getFieldModel().getPlayerCoordinate(player);
-			if (current == null || !FieldCoordinateBounds.FIELD.isInBounds(current)) continue;
-			int box = home ? FieldCoordinate.RSV_HOME_X : FieldCoordinate.RSV_AWAY_X;
-			int row = 0;
-			while (game.getFieldModel().getPlayer(new FieldCoordinate(box, row)) != null) row++;
-			FieldCoordinate reserve = new FieldCoordinate(box, row);
-			state.handleCommand(new ReceivedCommand(new ClientCommandSetupPlayer(player.getId(), home ? reserve : reserve.transform()), home));
-		}
-		int[] rows = { 6, 7, 8, 3, 4, 5, 6, 8, 9, 10, 11 };
-		for (int index = 0; index < Math.min(11, eligible.size()); index++) {
-			int x = index < 3 ? 12 : 11;
-			FieldCoordinate square = new FieldCoordinate(home ? x : 25 - x, rows[index]);
-			state.handleCommand(new ReceivedCommand(new ClientCommandSetupPlayer(eligible.get(index).getId(), home ? square : square.transform()), home));
-		}
+		staging.deployDefault(actor(), false);
 	}
 
 	public JsonObject reply(String requestId, String code, boolean duplicate, String role) {
@@ -1184,13 +1053,6 @@ public final class SetupSession {
 			if (!failed && "ILLEGAL_SETUP".equals(code) && setupErrors != null) response.add("setupErrors", setupErrors);
 			return response;
 		}
-	}
-
-	private JsonArray setupErrors(IDialogParameter dialog) {
-		JsonArray errors = new JsonArray();
-		if (dialog instanceof DialogSetupErrorParameter)
-			for (String error : ((DialogSetupErrorParameter) dialog).getSetupErrors()) errors.add(error);
-		return errors;
 	}
 
 	/** The same public game state as a player, with no player seat assigned. */
@@ -1244,7 +1106,7 @@ public final class SetupSession {
 
 	MatchRowSummary rowSummary() {
 		String currentActor = actor();
-		String promptActor = step() == StepId.COIN_CHOICE || step() == StepId.RECEIVE_CHOICE ? currentActor : null;
+		String promptActor = decisions.prompt() != null ? currentActor : null;
 		return new MatchRowSummary(matchId, revision, failed ? new JsonObject() : browseSummary(),
 			computerMember == null ? null : computerMember.role, currentActor, promptActor, isComplete(), failed,
 			saveResume ? new SaveResumeState(saveResumeState.summaryJson()) : null, reactionDeadline());
@@ -1290,7 +1152,7 @@ public final class SetupSession {
 	private JsonObject view(String role, boolean live, Supplier<List<JsonObject>> pendingOutcomes,
 		boolean coachOffer) {
 		requireAvailable();
-		PublicMatchDecision decision = PublicMatchDecision.read(state);
+		var decision = decisions.pending();
 		KickoffAdjustmentBudget budget = new KickoffBudgetLookup().find(state);
 		JsonObject passing = "PLAY".equals(browsePhase()) ? passingGuidance() : null;
 		String viewActor = decision.actor();
@@ -1365,7 +1227,7 @@ public final class SetupSession {
 			.add("homeResources", resources(game.getTeamHome(), game.getTurnDataHome()))
 			.add("awayResources", resources(game.getTeamAway(), game.getTurnDataAway()));
 		if (game.getActingPlayer().getPlayer() != null && game.getActingPlayer().getPlayerAction() != null)
-            projected.add("activePlayerAction", new HailMaryActions().action(game).getName());
+            projected.add("activePlayerAction", new DeclaredAction().action(game).getName());
 		projected.add("ballState", new BallPresentation().project(game));
         if (kickChoice != null) {
             FieldCoordinate alternate = kickChoice.getBallCoordinateWithKick();
@@ -1391,10 +1253,12 @@ public final class SetupSession {
 		String viewActor = projected.getString("actor", null);
 		boolean eligibleCoach = role.equals(viewActor);
 		JsonValue prompt = JsonValue.NULL;
-		if (step() == StepId.COIN_CHOICE || step() == StepId.RECEIVE_CHOICE) {
-			boolean coin = step() == StepId.COIN_CHOICE;
-			prompt = new JsonObject().add("id", promptId()).add("actor", viewActor).add("kind", coin ? "coin" : "receive")
-				.add("options", new JsonArray().add(coin ? "heads" : "receive").add(coin ? "tails" : "kick"));
+		var choice = decisions.prompt();
+		if (choice != null) {
+			var options = new JsonArray();
+			choice.options().forEach(options::add);
+			prompt = new JsonObject().add("id", promptId()).add("actor", viewActor).add("kind", choice.kind())
+				.add("options", options);
 		}
 		JsonArray legal = new JsonArray();
         ActionSource source = new ActionSource();
@@ -1409,7 +1273,7 @@ public final class SetupSession {
         }
         JsonArray playerActionMenu = new JsonArray();
         if (!isComplete()) {
-            for (Action action : new CoreTurnActions(state, activationSequencing).playerActionMenu()) {
+            for (Action action : decisions.menu()) {
                 if (action.targetPlayerId == null || !role.equals(action.role)) continue;
                 playerActionMenu.add(new JsonObject().add("playerId", action.targetPlayerId).add("kind", action.kind)
                     .add("spent", action.spent));
@@ -1423,14 +1287,14 @@ public final class SetupSession {
 		if (mover != null
 			&& !mover.hasSkillProperty(NamedProperties.movesRandomly)
 			&& offered.stream().anyMatch(action -> "move".equals(action.kind) || "jump".equals(action.kind) || "reactionMove".equals(action.kind))) {
-			JsonObject forecast = new RoutePlanner(state, true).adjacent(offered);
+			JsonObject forecast = movementRules.adjacent(offered);
 			if (forecast != null) projected.add("movementForecast", forecast);
 		}
 		if (eligibleCoach && "PLAY".equals(projected.getString("phase", null))) {
 			JsonObject blockPreview = new BlockPreviewPresentation(state).project(offered, revision);
 			if (blockPreview != null) projected.add("blockPreview", blockPreview);
 		}
-		if (step() == StepId.SETUP && game.getTurnMode() == TurnMode.SETUP && eligibleCoach && !savedFormations().isEmpty()) {
+		if (decisions.setup().allowsFormations() && eligibleCoach && !savedFormations().isEmpty()) {
 			JsonArray formations = new JsonArray();
 			List<TeamFormations.Formation> group = savedFormations();
 			for (int index = 0; index < group.size(); index++)
@@ -1499,7 +1363,7 @@ public final class SetupSession {
 		throw new IllegalStateException("Unrecognized frozen player");
 	}
 
-	private String actor() { return PublicMatchDecision.read(state).actor(); }
+	private String actor() { return decisions.pending().actor(); }
 
 	private String promptId() { return matchId + "-" + revision; }
 	private StepId step() { return state.getCurrentStep() == null ? StepId.END_GAME : state.getCurrentStep().getId(); }
@@ -1511,18 +1375,10 @@ public final class SetupSession {
     private List<Action> liveActions() { return actions(new KickoffBudgetLookup().find(state), true); }
 
     private List<Action> actions(KickoffAdjustmentBudget budget, boolean live) {
-        if (isComplete()) return java.util.Collections.emptyList();
-        List<Action> result = reactiveSequencing ? new ReactiveSkillActions().actions(state, kickoffSelection) : java.util.Collections.emptyList();
-        if (result.isEmpty()) {
-            if (staging == null) result = new KickoffActions(state, kickoffSelection).actions(budget);
-            else result = new KickoffActions(state, live ? staging.selection() : Set.of())
-                .stagedActions(budget, live ? staging.sequence() : 0, live ? staging.movedCount() : 0);
-        }
-        if (result.isEmpty()) result = new CorePromptActions(state).actions();
-        if (result.isEmpty()) result = new CoreTurnActions(state, activationSequencing).actions();
-        if (recoveryDice != null) result.sort(java.util.Comparator.comparing(action -> action.role + "\n" + action.id));
-        return result;
-    }
+		var stage = new DecisionRules.Stage(live ? staging.selection() : Set.of(),
+			live ? staging.sequence() : 0, live ? staging.movedCount() : 0);
+		return decisions.actions(kickoffSelection, budget, stage, recoveryDice != null);
+	}
 
 	private void refreshReaction(long now) {
 		reactiveDecision.refresh(state, actions(), revision, now);
@@ -1570,8 +1426,7 @@ public final class SetupSession {
 	}
 
     private Boolean homeTurnEndingBeforeStarOfTheShow() {
-        return state.getCurrentStep() instanceof StepEndTurn endTurn
-            ? endTurn.getHomeTurnEndingBeforeStarOfTheShow() : null;
+        return decisions.turnEnd().endingHome();
     }
 
 	private boolean clockOwnerHome(Boolean pendingTouchdownEndingHome) {
@@ -1615,17 +1470,15 @@ public final class SetupSession {
         if (!decisionLimit.reached(period)) return;
         JsonObject kickoff = period.get("kickoff") == null ? null : period.get("kickoff").asObject();
         System.err.println("DECISION_LIMIT matchId=" + matchId + " limit=" + DecisionLimit.MAX_DECISIONS);
-        pendingRoute = null;
-        pendingActivation = null;
         kickoffSelection.clear();
         TurnMode periodMode = kickoff != null && "CHARGE".equals(kickoff.getString("event", null)) ? TurnMode.BLITZ : TurnMode.REGULAR;
         int halfBefore = game.getHalf(), scoreBefore = homeScore() + awayScore();
-        new DecisionPeriodEnd().finish(state,
+        decisions.finishPeriod(
             reactiveDecision.pending() ? reactiveDecision.normalHome() : game.isHomePlaying(), periodMode);
         if (!isComplete() && homeTurnEndingBeforeStarOfTheShow() == null
             && (halfBefore != game.getHalf() || scoreBefore != homeScore() + awayScore())) drive++;
         confirmedKickoff = null;
-        if (defaultSetup && step() == StepId.SETUP) deployDefaultSetup();
+        if (defaultSetup && decisions.setup().pending()) deployDefaultSetup();
         refreshReaction(decisionTime);
     }
 
@@ -1672,49 +1525,13 @@ public final class SetupSession {
 		if (expectedRevision != revision) throw new MatchService.Failure("STALE_REVISION");
 		if (failed || isComplete() || saveResume && saveResumeState.suspended())
 			throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-		if (!role.equals(actor()) || actions().stream().noneMatch(action -> role.equals(action.role)
-			&& ("move".equals(action.kind) || "jump".equals(action.kind))))
-			throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-		if (points.size() < 1 || points.size() > 20) throw new MatchService.Failure("INVALID_ROUTE");
-		List<FieldCoordinate> waypoints = new ArrayList<>();
-		for (JsonValue value : points) {
-			JsonObject point = value.asObject();
-			if (point.size() != 2 || !point.names().contains("x") || !point.names().contains("y"))
-				throw new MatchService.Failure("INVALID_ROUTE");
-			waypoints.add(new FieldCoordinate(point.get("x").asInt(), point.get("y").asInt()));
-		}
-		return new RoutePlanner(state).preview(waypoints).add("revision", revision).add("actor", role);
+		if (!role.equals(actor())) throw new MatchService.Failure("ROUTE_UNAVAILABLE");
+		return validate(() -> movementRules.route(role, revision, points, actions()));
 	}
 
 	public JsonObject movementRange(String role, int expectedRevision, String playerId) {
 		movementRead(role, expectedRevision);
-		Game game = state.getGame();
-		Player<?> player = game.getPlayerById(playerId);
-		if (player == null) throw new MatchService.Failure("WRONG_PLAYER");
-		FieldCoordinate from = game.getFieldModel().getPlayerCoordinate(player);
-		if (!FieldCoordinateBounds.FIELD.isInBounds(from)) throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-		boolean activeTeam = (game.isHomePlaying() ? game.getTeamHome() : game.getTeamAway()).hasPlayer(player);
-		PlayerState status = game.getFieldModel().getPlayerState(player);
-		boolean capable = (status.getBase() == PlayerState.STANDING || status.getBase() == PlayerState.MOVING
-			|| status.getBase() == PlayerState.PRONE) && !status.isPinned()
-			&& !player.hasSkillProperty(NamedProperties.movesRandomly);
-		boolean active = game.getActingPlayer().getPlayer() == player;
-		TurnMode mode = game.getTurnMode();
-		boolean supported = mode == TurnMode.REGULAR || mode == TurnMode.BLITZ || mode == TurnMode.SELECT_BLITZ_TARGET && active
-			|| mode == TurnMode.KICKOFF_RETURN || mode == TurnMode.PASS_BLOCK;
-		boolean special = mode == TurnMode.KICKOFF_RETURN || mode == TurnMode.PASS_BLOCK;
-		boolean eligible = supported && (!activeTeam || (active
-			? game.getActingPlayer().getPlayerAction() != null
-				&& (game.getActingPlayer().getPlayerAction().isMoving()
-					|| !special && game.getActingPlayer().getPlayerAction().isStandingUp())
-				&& !game.getActingPlayer().isHeldInPlace()
-			: !special && status.isActive()));
-		JsonObject range;
-		if (capable && eligible) range = RoutePlanner.forRange(state, player, !activeTeam).range();
-		else range = new JsonObject().add("rangeVersion", 2).add("playerId", playerId)
-			.add("from", point(from)).add("remaining", 0).add("normalRemaining", 0)
-			.add("normal", new JsonArray()).add("full", new JsonArray());
-		return range.add("revision", revision);
+		return validate(() -> movementRules.range(revision, playerId));
 	}
 
 	public JsonObject movementPreview(String role, int expectedRevision, String playerId, String kind,
@@ -1725,102 +1542,17 @@ public final class SetupSession {
 	public JsonObject movementPreview(String role, int expectedRevision, String playerId, String kind,
 		String targetPlayerId, JsonObject targetSquareValue, JsonArray points) {
 		movementRead(role, expectedRevision);
-		if (pendingActivation != null || !role.equals(actor())
-			|| !("move".equals(kind) || "blitz".equals(kind) || "foul".equals(kind) || ballTransfer(kind)))
-			throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-		Game game = state.getGame();
-		Player<?> player = game.getPlayerById(playerId);
-		if (player == null || !("home".equals(role) ? game.getTeamHome() : game.getTeamAway()).hasPlayer(player))
-			throw new MatchService.Failure("WRONG_PLAYER");
-		Player<?> active = game.getActingPlayer().getPlayer();
-		PlayerAction currentAction = game.getActingPlayer().getPlayerAction();
-		FieldCoordinate targetSquare = targetSquareValue == null ? null : squareTarget(targetSquareValue);
-		boolean squarePass = targetSquare != null;
-		if (squarePass && (!"pass".equals(kind) || targetPlayerId != null)) throw new MatchService.Failure("INVALID_TARGET");
-		if (squarePass && (active != player || game.getTurnMode() != TurnMode.REGULAR
-			|| currentAction != PlayerAction.PASS_MOVE && currentAction != PlayerAction.PASS
-			|| game.getActingPlayer().isHailMaryPassMode() || game.getActingPlayer().hasPassed()))
-			throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-		if (ballTransfer(kind) && active == player && !squarePass) throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-		boolean selectingBlitzTarget = active == player && game.getTurnMode() == TurnMode.SELECT_BLITZ_TARGET;
-		if (active == player && (!("move".equals(kind) && currentAction != null
-				&& (currentAction.isMoving() || currentAction.isStandingUp() || selectingBlitzTarget)
-			|| "blitz".equals(kind) && (currentAction == PlayerAction.BLITZ_MOVE || selectingBlitzTarget)
-			|| squarePass && (currentAction == PlayerAction.PASS_MOVE || currentAction == PlayerAction.PASS)
-			|| "foul".equals(kind) && currentAction == PlayerAction.FOUL_MOVE)
-			|| "blitz".equals(kind) && game.getActingPlayer().hasBlocked()
-			|| "foul".equals(kind) && game.getActingPlayer().hasFouled()))
-			throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-		List<Action> offered = actions();
-		boolean reactionMovement = (game.getTurnMode() == TurnMode.PASS_BLOCK || game.getTurnMode() == TurnMode.KICKOFF_RETURN)
-			&& active == player && "move".equals(kind);
-		if (active == player && offered.stream().noneMatch(action -> role.equals(action.role)
-			&& ("move".equals(action.kind) || "jump".equals(action.kind)
-				|| reactionMovement && "reactionMove".equals(action.kind)
-				|| squarePass && points.isEmpty() && "pass".equals(action.kind)
-				|| ("blitz".equals(kind) || selectingBlitzTarget) && ("blitzTarget".equals(action.kind) || "block".equals(action.kind))
-				|| "foul".equals(kind) && "foul".equals(action.kind))))
-			throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-		if (active != player && offered.stream().noneMatch(action ->
-			(movementDeclaration(kind) + playerId).equals(action.id)))
-			throw new MatchService.Failure("ROUTE_UNAVAILABLE");
-		boolean jumpPlanning = game.getMechanic(Mechanic.Type.JUMP) instanceof com.fumbbl.ffb.mechanics.bb2025.JumpMechanic;
-		List<MovementWaypoint> waypoints = routePoints(points, !"move".equals(kind) || jumpPlanning);
-		RoutePlanner planner = new RoutePlanner(state, player, false);
-		Player<?> target = null;
-		if (!"move".equals(kind) && !ballTransfer(kind)) {
-			target = game.getPlayerById(targetPlayerId);
-			if (target == null || !game.getOtherTeam(player.getTeam()).hasPlayer(target)
-				|| !("blitz".equals(kind) ? game.getFieldModel().getPlayerState(target).canBeBlocked()
-					: game.getFieldModel().getPlayerState(target).canBeFouled()
-						&& !target.hasSkillProperty(NamedProperties.preventBeingFouled)))
-				throw new MatchService.Failure("INVALID_TARGET");
-			FieldCoordinate at = game.getFieldModel().getPlayerCoordinate(target);
-			if (!FieldCoordinateBounds.FIELD.isInBounds(at)) throw new MatchService.Failure("INVALID_TARGET");
-			FieldCoordinate end = waypoints.isEmpty() ? game.getFieldModel().getPlayerCoordinate(player) : waypoints.get(waypoints.size() - 1).coordinate();
-			if (!end.isAdjacent(at)) {
-				if (waypoints.size() >= 20) throw new MatchService.Failure("INVALID_ROUTE");
-				waypoints.add(new MovementWaypoint(planner.approachWaypoints(at, "blitz".equals(kind), waypoints), false));
-			}
-		} else if ("move".equals(kind) && targetPlayerId != null) throw new MatchService.Failure("INVALID_ROUTE");
-		JsonObject route = waypoints.isEmpty() ? planner.emptyPreview() : planner.previewWaypoints(waypoints);
-		if (ballTransfer(kind)) new PlannedBallTransfer().validate(state, playerId, targetPlayerId, kind, role, route, targetSquare);
-		if ("blitz".equals(kind) && planner.cost(route) > planner.blitzApproachSteps())
-			throw new MatchService.Failure("NO_ROUTE");
-		route.add("revision", revision).add("actor", role);
-		JsonArray canonicalPoints = new JsonArray();
-		for (MovementWaypoint waypoint : waypoints) canonicalPoints.add(waypoint.json());
-		JsonObject plan = new JsonObject().add("planVersion", 1).add("kind", kind)
-			.add("targetPlayerId", targetPlayerId == null ? JsonValue.NULL : JsonValue.valueOf(targetPlayerId))
-			.add("waypoints", canonicalPoints).add("route", route);
-		if (targetSquare != null) plan.add("targetSquare", point(targetSquare));
-		plan.add("range", planner.rangeAfter(route).add("revision", revision));
-		if (game.getMechanic(Mechanic.Type.JUMP) instanceof com.fumbbl.ffb.mechanics.bb2025.JumpMechanic)
-			plan.add("jumpOptions", planner.jumpOptions(route));
-		if ("blitz".equals(kind)) {
-			FieldCoordinate end = waypoints.isEmpty() ? game.getFieldModel().getPlayerCoordinate(player)
-				: waypoints.get(waypoints.size() - 1).coordinate();
-			JsonObject block = new BlockPreviewPresentation(state).blitzPreview(playerId, targetPlayerId, end,
-				active == player, !route.get("steps").asArray().isEmpty());
+		if (!role.equals(actor())) throw new MatchService.Failure("ROUTE_UNAVAILABLE");
+		var preview = validate(() -> movementRules.preview(role, revision, playerId, kind, targetPlayerId,
+			targetSquareValue, points, this::actions));
+		JsonObject plan = preview.details();
+		if (preview.blitzEndpoint() != null) {
+			JsonObject block = new BlockPreviewPresentation(state).blitzPreview(playerId, targetPlayerId, preview.blitzEndpoint(),
+				preview.active(), !plan.get("route").asObject().get("steps").asArray().isEmpty());
 			plan.add("blockDice", block.get("dice")).add("blockHighlight", block.get("highlight"));
 		}
 		return plan;
 	}
-
-	private static FieldCoordinate squareTarget(JsonObject value) {
-		if (value.size() != 2 || !value.names().containsAll(java.util.Arrays.asList("x", "y")))
-			throw new MatchService.Failure("INVALID_TARGET");
-		FieldCoordinate square = new FieldCoordinate(value.get("x").asInt(), value.get("y").asInt());
-		if (!FieldCoordinateBounds.FIELD.isInBounds(square)) throw new MatchService.Failure("INVALID_TARGET");
-		return square;
-	}
-
-	private String movementDeclaration(String kind) {
-		return "blitz".equals(kind) ? "blitz-" : "foul".equals(kind) ? "declareFoul-"
-			: "pass".equals(kind) ? "declarePass-" : "handOff".equals(kind) ? "declareHandOff-" : "select-";
-	}
-
-	private boolean ballTransfer(String kind) { return "pass".equals(kind) || "handOff".equals(kind); }
 
 	private void movementRead(String role, int expectedRevision) {
 		requireAvailable();
@@ -1830,28 +1562,11 @@ public final class SetupSession {
 		if (!("home".equals(role) || "away".equals(role))) throw new MatchService.Failure("AUTHORIZATION");
 	}
 
-	private List<MovementWaypoint> routePoints(JsonArray points, boolean allowEmpty) {
-		if (points.size() > 20 || !allowEmpty && points.isEmpty()) throw new MatchService.Failure("INVALID_ROUTE");
-		List<MovementWaypoint> result = new ArrayList<>();
-		for (JsonValue value : points) {
-			JsonObject point = value.asObject();
-			try { result.add(new MovementWaypoint(point)); }
-			catch (IllegalArgumentException failure) { throw new MatchService.Failure("INVALID_ROUTE"); }
-		}
-		return result;
-	}
-	private static JsonObject point(FieldCoordinate coordinate) {
-		return new JsonObject().add("x", coordinate.getX()).add("y", coordinate.getY());
-	}
 	private static String nullableString(JsonObject source, String key) {
 		JsonValue value = source.get(key);
 		return value == null || value.isNull() ? null : value.asString();
 	}
 
-	private SetupMechanic mechanic() {
-		MechanicsFactory factory = state.getGame().getFactory(FactoryType.Factory.MECHANIC);
-		return (SetupMechanic) factory.forName(Mechanic.Type.SETUP.name());
-	}
 	private String canonical(JsonObject request) {
 		JsonObject result = new JsonObject();
 		request.names().stream().sorted().forEach(name -> {
@@ -1862,213 +1577,6 @@ public final class SetupSession {
 		return result.toString();
 	}
 	/** Remaining canonical squares after a route commit, retained through native prompts and recovery. */
-	private static final class PendingRoute {
-		final String actor, playerId, kind, targetPlayerId;
-		final FieldCoordinate targetSquare;
-		final int declaredRevision;
-		final FieldCoordinate origin;
-		final List<MovementWaypoint> steps = new ArrayList<>();
-		int next;
-		boolean targetSelected;
-
-		PendingRoute(String actor, int revision, JsonObject preview) {
-			this(actor, revision, preview, "move", null);
-		}
-
-		PendingRoute(String actor, int revision, JsonObject preview, String kind, String targetPlayerId) {
-			this(actor, revision, preview, kind, targetPlayerId, null);
-		}
-
-		PendingRoute(String actor, int revision, JsonObject preview, String kind, String targetPlayerId, FieldCoordinate targetSquare) {
-			this.actor = actor;
-			this.kind = kind;
-			this.targetPlayerId = targetPlayerId;
-			this.targetSquare = targetSquare;
-			playerId = preview.get("playerId").asString();
-			declaredRevision = revision;
-			origin = coordinate(preview.get("from").asObject()).coordinate();
-			int version = preview.getInt("routeVersion", 1);
-			if (version != 1 && version != 2 && version != 3 && version != 4) throw new IllegalArgumentException("Unsupported route version");
-			for (JsonValue value : preview.get("steps").asArray()) {
-				JsonObject step = value.asObject();
-				if (step.size() != (version >= 3 ? 7 : version == 2 ? 6 : 5) || !step.names().containsAll(java.util.Arrays.asList(
-					"x", "y", "dodge", "rush", "reactions")) || (version >= 2 && !step.names().contains("dodgeModifier")) || (version >= 3 && !step.names().contains("checks"))) throw new IllegalArgumentException("Invalid route step");
-				JsonObject square = new JsonObject().add("x", step.get("x")).add("y", step.get("y"));
-				if (version == 4 && step.get("checks").asArray().values().stream().anyMatch(check -> "Jump".equals(check.asObject().getString("name", null)))) square.add("jump", true);
-				steps.add(new MovementWaypoint(square));
-			}
-			check();
-		}
-
-		PendingRoute(JsonObject saved) {
-			if ((saved.size() != 6 && saved.size() != 8 && saved.size() != 9 && saved.size() != 10) || !saved.names().containsAll(java.util.Arrays.asList(
-				"actor", "playerId", "declaredRevision", "origin", "steps", "next")))
-				throw new IllegalArgumentException("Invalid pending route shape");
-			actor = saved.get("actor").asString();
-			playerId = saved.get("playerId").asString();
-			kind = saved.size() >= 8 ? saved.get("kind").asString() : "move";
-			targetPlayerId = saved.size() >= 8 && !saved.get("targetPlayerId").isNull()
-				? saved.get("targetPlayerId").asString() : null;
-			targetSelected = saved.size() >= 9 && saved.get("targetSelected").asBoolean();
-			targetSquare = saved.size() == 10 ? squareTarget(saved.get("targetSquare").asObject()) : null;
-			declaredRevision = saved.get("declaredRevision").asInt();
-			origin = coordinate(saved.get("origin").asObject()).coordinate();
-			for (JsonValue value : saved.get("steps").asArray()) steps.add(coordinate(value.asObject()));
-			next = saved.get("next").asInt();
-			check();
-		}
-
-		FieldCoordinate expectedPosition() { return next == 0 ? origin : steps.get(next - 1).coordinate(); }
-		FieldCoordinate nextSquare() { return steps.get(next).coordinate(); }
-		boolean complete() { return next >= steps.size(); }
-
-		JsonObject json() {
-			JsonArray path = new JsonArray();
-			for (MovementWaypoint coordinate : steps) path.add(coordinate.json());
-			JsonObject result = new JsonObject().add("actor", actor).add("playerId", playerId)
-				.add("declaredRevision", declaredRevision).add("origin", point(origin))
-				.add("steps", path).add("next", next);
-			if (!"move".equals(kind)) result.add("kind", kind).add("targetPlayerId", targetPlayerId)
-				.add("targetSelected", targetSelected);
-			if (targetSquare != null) result.add("targetSquare", point(targetSquare));
-			return result;
-		}
-
-		private void check() {
-			if (!("home".equals(actor) || "away".equals(actor)) || playerId.isEmpty()
-				|| declaredRevision < 0 || !FieldCoordinateBounds.FIELD.isInBounds(origin)
-				|| steps.size() > 20 || next < 0 || next > steps.size()
-				|| steps.isEmpty() && "move".equals(kind)
-				|| !"move".equals(kind) && !"blitz".equals(kind) && !"foul".equals(kind)
-					&& !"pass".equals(kind) && !"handOff".equals(kind)
-				|| !"move".equals(kind) && targetSquare == null && (targetPlayerId == null || targetPlayerId.isEmpty())
-				|| targetSquare != null && (!"pass".equals(kind) || targetPlayerId != null))
-				throw new IllegalArgumentException("Invalid pending route");
-			FieldCoordinate previous = origin;
-			for (MovementWaypoint instruction : steps) {
-				FieldCoordinate coordinate = instruction.coordinate();
-				boolean jump = instruction.isJump();
-				if (!FieldCoordinateBounds.FIELD.isInBounds(coordinate) || (jump ? coordinate.distanceInSteps(previous) != 2 : !coordinate.isAdjacent(previous)))
-					throw new IllegalArgumentException("Invalid pending route step");
-				previous = coordinate;
-			}
-		}
-		private static MovementWaypoint coordinate(JsonObject point) {
-			return new MovementWaypoint(point);
-		}
-		private static JsonObject point(FieldCoordinate coordinate) {
-			return new JsonObject().add("x", coordinate.getX()).add("y", coordinate.getY());
-		}
-	}
-
-	/** Resume the confirmed next player only after the old activation's native decisions finish. */
-	private void continueActivation() {
-		if (pendingActivation == null) return;
-		Game game = state.getGame();
-		if (isComplete() || !pendingActivation.sameTurn(game)) {
-			pendingActivation = null; pendingRoute = null; return;
-		}
-		if (game.getActingPlayer().getPlayer() != null || game.getDialogParameter() != null) return;
-		PendingActivation next = pendingActivation;
-		pendingActivation = null;
-		boolean offered = actions().stream().anyMatch(action -> action.command instanceof ClientCommandActingPlayer
-			&& next.command.getPlayerId().equals(((ClientCommandActingPlayer) action.command).getPlayerId())
-			&& next.command.getPlayerAction() == ((ClientCommandActingPlayer) action.command).getPlayerAction()
-			&& (!(next.command instanceof JumpUpBlockDeclaration) || action.command instanceof JumpUpBlockDeclaration
-				&& ((JumpUpBlockDeclaration) next.command).targetPlayerId.equals(((JumpUpBlockDeclaration) action.command).targetPlayerId)));
-		if (offered) new PlayerActivation(state).handle(next.command, next.role);
-		else pendingRoute = null;
-	}
-
-	private void clearTerminalContinuations() {
-		if (isComplete()) {
-			pendingRoute = null;
-			pendingActivation = null;
-		}
-	}
-
-	/** Native adjacent actions remain the authority at every square and after every resumed prompt. */
-	private void continueRoute() {
-		while (pendingRoute != null) {
-			Game game = state.getGame();
-			Player<?> active = game.getActingPlayer().getPlayer();
-			if (isComplete() || active == null || !pendingRoute.playerId.equals(active.getId())) {
-				pendingRoute = null;
-				return;
-			}
-			FieldCoordinate current = game.getFieldModel().getPlayerCoordinate(active);
-			if (!pendingRoute.expectedPosition().equals(current)) {
-				// A native decision can finish the offered step after its original command returned.
-				if (!pendingRoute.complete() && pendingRoute.nextSquare().equals(current)) {
-					pendingRoute.next++;
-					if (pendingRoute.complete() && "move".equals(pendingRoute.kind)) { pendingRoute = null; return; }
-				} else { pendingRoute = null; return; }
-			}
-			if ("blitz".equals(pendingRoute.kind) && !pendingRoute.targetSelected) {
-				Action target = actions().stream().filter(action -> "blitzTarget".equals(action.kind)
-					&& pendingRoute.actor.equals(action.role)
-					&& pendingRoute.targetPlayerId.equals(action.targetPlayerId)).findFirst().orElse(null);
-				if (target != null) {
-					pendingRoute.targetSelected = true;
-					state.handleCommand(new ReceivedCommand(target.command, "home".equals(pendingRoute.actor)));
-					continue;
-				}
-				if (game.getTurnMode() == TurnMode.SELECT_BLITZ_TARGET) { pendingRoute = null; return; }
-			}
-			if (pendingRoute.complete()) {
-				if ("move".equals(pendingRoute.kind)) { pendingRoute = null; return; }
-				boolean transfer = ballTransfer(pendingRoute.kind);
-				PlannedBallTransfer transfers = new PlannedBallTransfer();
-				if (transfer && pendingRoute.targetSquare == null && !transfers.eligibleRecipient(game, active, pendingRoute.targetPlayerId, pendingRoute.kind)) {
-					pendingRoute = null; return;
-				}
-				Action plannedAction = actions().stream().filter(action -> transfer
-					? pendingRoute.actor.equals(action.role) && transfers.matches(game, action, pendingRoute.targetPlayerId, pendingRoute.kind, pendingRoute.targetSquare)
-					: ("foul".equals(pendingRoute.kind) ? "foul" : "block").equals(action.kind)
-					&& pendingRoute.actor.equals(action.role)
-					&& pendingRoute.targetPlayerId.equals(action.targetPlayerId)).findFirst().orElse(null);
-				if (plannedAction == null) {
-					if (game.getDialogParameter() != null || step() != StepId.INIT_MOVING && step() != StepId.INIT_SELECTING) return;
-					pendingRoute = null; return;
-				}
-				String actionActor = pendingRoute.actor;
-				pendingRoute = null;
-				state.handleCommand(new ReceivedCommand(plannedAction.command, "home".equals(actionActor)));
-				return;
-			}
-			Action offered = null;
-			boolean jumping = pendingRoute.steps.get(pendingRoute.next).isJump();
-			if (game.getActingPlayer().isJumping() != jumping) {
-				Action toggle = actions().stream().filter(action -> ("jumpMode".equals(action.kind) || "reaction-jump-mode".equals(action.id))
-					&& pendingRoute.actor.equals(action.role)).findFirst().orElse(null);
-				if (toggle != null) {
-					state.handleCommand(new ReceivedCommand(toggle.command, "home".equals(pendingRoute.actor)));
-					if (game.getActingPlayer().isJumping() == jumping) continue;
-				}
-				if (game.getDialogParameter() != null) return;
-				pendingRoute = null; return;
-			}
-			for (Action action : actions()) {
-				if (((jumping ? "jump" : "move").equals(action.kind) || "reactionMove".equals(action.kind)) && pendingRoute.actor.equals(action.role)
-					&& pendingRoute.nextSquare().equals(action.targetSquare)) { offered = action; break; }
-			}
-			if (offered == null) {
-				// An engine prompt may temporarily transfer the decision to the other coach.
-				if (game.getDialogParameter() != null || step() != StepId.INIT_MOVING && step() != StepId.INIT_SELECTING) return;
-				pendingRoute = null;
-				return;
-			}
-			state.handleCommand(new ReceivedCommand(offered.command, "home".equals(pendingRoute.actor)));
-			FieldCoordinate after = game.getFieldModel().getPlayerCoordinate(active);
-			if (!pendingRoute.nextSquare().equals(after)) {
-				if (game.getDialogParameter() == null) pendingRoute = null;
-				return;
-			}
-			pendingRoute.next++;
-			if (pendingRoute.complete() && "move".equals(pendingRoute.kind)) pendingRoute = null;
-		}
-	}
-
 	/** Private checkpoint state for a consent protocol; public projection is deliberately smaller. */
 	static final class SaveResumeState {
 		static final long PROPOSAL_MILLIS = 5 * 60 * 1000L;

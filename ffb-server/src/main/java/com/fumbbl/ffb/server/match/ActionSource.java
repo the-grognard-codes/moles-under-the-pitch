@@ -1,13 +1,15 @@
 package com.fumbbl.ffb.server.match;
 
-import com.fumbbl.ffb.dialog.DialogSkillUseParameter;
 import com.fumbbl.ffb.dialog.DialogKickSkillParameter;
 import com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter;
+import com.fumbbl.ffb.dialog.DialogSkillUseParameter;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.Team;
+import com.fumbbl.ffb.model.property.NamedProperties;
 import com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.JumpUpBlockDeclaration;
 
 /** Resolves the player declaring a server-offered action for the browser ribbon. */
 final class ActionSource {
@@ -43,7 +45,7 @@ final class ActionSource {
     boolean isSidestepChoice(Game game, String kind) {
         return ("reactiveSquare".equals(kind) || "reactiveSkill".equals(kind))
             && game.getDialogParameter() instanceof DialogSkillUseParameter
-            && "Sidestep".equals(((DialogSkillUseParameter) game.getDialogParameter()).getSkill().getName());
+            && ((DialogSkillUseParameter) game.getDialogParameter()).getSkill().hasSkillProperty(NamedProperties.canChooseOwnPushedBackSquare);
     }
 
     private String ownedPlayerId(Game game, String sourcePlayerId, String role) {

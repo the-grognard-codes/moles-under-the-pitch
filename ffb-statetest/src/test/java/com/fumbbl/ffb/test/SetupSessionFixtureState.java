@@ -1,15 +1,18 @@
 package com.fumbbl.ffb.test;
 
-import com.eclipsesource.json.JsonObject;
 import com.fumbbl.ffb.net.commands.ServerCommandModelSync;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
 import com.fumbbl.ffb.server.match.SetupSession;
+import com.fumbbl.ffb.server.match.SyntheticBoard;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+
+import com.eclipsesource.json.JsonObject;
+
 /** Keeps injected engine fixtures on the same presentation-observer path as a real session. */
 final class SetupSessionFixtureState extends GameState {
     private Object blockPresentation;
@@ -39,7 +42,7 @@ final class SetupSessionFixtureState extends GameState {
         // GameStateBuilder supplies the synthetic board. Retain the session's frozen play options for restart.
         GameState original = (GameState) engine.get(session.engine());
         replacement.getGame().getOptions().init(original.getGame().getOptions());
-        engine.set(session.engine(), replacement);
+        new SyntheticBoard(session).attach(replacement);
     }
 
     @Override public void observeModelSync(ServerCommandModelSync sync) {

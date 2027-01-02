@@ -5,7 +5,6 @@ import com.fumbbl.ffb.DiceCategory;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerState;
-import com.fumbbl.ffb.ReRollSources;
 import com.fumbbl.ffb.TurnMode;
 import com.fumbbl.ffb.dialog.DialogKickoffReturnParameter;
 import com.fumbbl.ffb.dialog.DialogPileDriverParameter;
@@ -17,6 +16,9 @@ import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.net.commands.ClientCommandBlockChoice;
 import com.fumbbl.ffb.net.commands.ClientCommandPileDriver;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
+import com.fumbbl.ffb.server.engine.bb2025.ReactiveSkillActions;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
 import com.fumbbl.ffb.server.step.StepAction;
 import com.fumbbl.ffb.server.step.StepId;
@@ -334,7 +336,7 @@ class Roundup5NativeActionsTest {
         scenario.skill(scenario.attacker, "On the Ball");
         scenario.game.setTurnMode(TurnMode.KICKOFF_RETURN);
         scenario.game.setDialogParameter(new DialogKickoffReturnParameter());
-        List<CoreTurnActions.Action> actions = new ReactiveSkillActions().actions(scenario.state, Collections.emptySet());
+        List<Action> actions = new ReactiveSkillActions().actions(scenario.state, Collections.emptySet());
         assertTrue(actions.stream().anyMatch(action -> action.id.startsWith("reaction-select:")), actions.toString());
         assertTrue(actions.stream().anyMatch(action -> action.id.equals("reaction-stop")));
     }
@@ -343,7 +345,7 @@ class Roundup5NativeActionsTest {
         Scenario scenario = new Scenario(PlayerState.STANDING);
         scenario.game.setDialogParameter(new DialogPileDriverParameter(scenario.attacker.getTeam().getId(),
             Collections.singletonList(scenario.defender.getId())));
-        List<CoreTurnActions.Action> actions = new CorePromptActions(scenario.state).actions();
+        List<Action> actions = new CorePromptActions(scenario.state, new InjuryPresentation()).actions();
         assertEquals(2, actions.size());
         assertTrue(actions.stream().allMatch(action -> action.role.equals(scenario.role)));
         assertTrue(actions.stream().anyMatch(action -> action.command instanceof ClientCommandPileDriver

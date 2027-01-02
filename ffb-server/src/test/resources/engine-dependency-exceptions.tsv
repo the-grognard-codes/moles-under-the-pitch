@@ -1214,25 +1214,6 @@
 1	CompletedMatch/CompletedMatch(com.eclipsesource.json.JsonObject,com.fumbbl.ffb.server.match.MatchDocument)	construct	com.fumbbl.ffb.server.match.MatchJson#MatchJson()
 1	CompletedMatch/CompletedMatch(com.eclipsesource.json.JsonObject,com.fumbbl.ffb.server.match.MatchDocument)	type	com.fumbbl.ffb.server.match.MatchJson
 1	CompletedMatch/ENGINE_VERSION	literal variable	ffb-3.4.0-bb2025-m3d.1
-# ffb-server/src/main/java/com/fumbbl/ffb/server/match/CorePromptActions.java
-1	<imports>	import	com.fumbbl.ffb.bb2025.InjuryDescription
-1	<imports>	import	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll
-1	CorePromptActions/actions()	call	com.fumbbl.ffb.bb2025.InjuryDescription#getApothecaryTypes()
-3	CorePromptActions/actions()	call	com.fumbbl.ffb.bb2025.InjuryDescription#getPlayerId()
-2	CorePromptActions/actions()	call	com.fumbbl.ffb.bb2025.InjuryDescription#getPlayerState()
-2	CorePromptActions/actions()	call	com.fumbbl.ffb.bb2025.InjuryDescription#getSeriousInjury()
-4	CorePromptActions/actions()	call	com.fumbbl.ffb.server.match.InjuryPresentation#injury(com.fumbbl.ffb.PlayerState,com.fumbbl.ffb.SeriousInjury)
-2	CorePromptActions/actions()	call	com.fumbbl.ffb.server.match.InjuryPresentation#treatment(com.fumbbl.ffb.ApothecaryType)
-2	CorePromptActions/actions()	call	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll#getRerollDieIndexes()
-1	CorePromptActions/actions()	cast	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll
-3	CorePromptActions/actions()	construct	com.fumbbl.ffb.server.match.InjuryPresentation#InjuryPresentation()
-1	CorePromptActions/actions()	type	com.fumbbl.ffb.bb2025.InjuryDescription
-6	CorePromptActions/actions()	type	com.fumbbl.ffb.server.match.InjuryPresentation
-1	CorePromptActions/actions()	type	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll
-1	CorePromptActions/actions()	type test	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll
-1	CorePromptActions/reroll(java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,com.fumbbl.ffb.model.Game,com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter)	call	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll#getBlockRerollPhase()
-1	CorePromptActions/reroll(java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,com.fumbbl.ffb.model.Game,com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter)	cast	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll
-1	CorePromptActions/reroll(java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,com.fumbbl.ffb.model.Game,com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter)	type test	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/DriveTrackerTranscriptRestore.java
 1	DriveTrackerTranscriptRestore/restore(com.fumbbl.ffb.server.match.DriveTrackerPresentation,com.eclipsesource.json.JsonArray)	call	com.fumbbl.ffb.server.match.DriveTrackerPresentation#recorded(int,java.lang.String,java.lang.String,java.lang.Iterable<? extends com.eclipsesource.json.JsonValue>)
 1	DriveTrackerTranscriptRestore/restore(com.fumbbl.ffb.server.match.DriveTrackerPresentation,com.eclipsesource.json.JsonArray)	type	com.fumbbl.ffb.server.match.DriveTrackerPresentation
@@ -1356,10 +1337,6 @@
 2	MatchService/json	type	com.fumbbl.ffb.server.match.MatchJson
 1	MatchService/record(com.fumbbl.ffb.server.match.MatchDocument)	call	com.fumbbl.ffb.server.match.MatchJson#storageText(com.fumbbl.ffb.server.match.MatchDocument)
 1	MatchService/required(java.lang.String,java.lang.String)	call	com.fumbbl.ffb.server.match.MatchJson#decodeAuthorized(java.lang.String,java.lang.String,int)
-# ffb-server/src/main/java/com/fumbbl/ffb/server/match/MovementChecks.java
-1	<imports>	import	com.fumbbl.ffb.server.step.bb2025.shared.StepSteadyFooting
-1	MovementChecks/at(com.fumbbl.ffb.FieldCoordinate,com.fumbbl.ffb.FieldCoordinate,boolean,int,com.fumbbl.ffb.MoveSquare,boolean)	field	com.fumbbl.ffb.server.step.bb2025.shared.StepSteadyFooting#MINIMUM_ROLL
-1	MovementChecks/at(com.fumbbl.ffb.FieldCoordinate,com.fumbbl.ffb.FieldCoordinate,boolean,int,com.fumbbl.ffb.MoveSquare,boolean)	type	com.fumbbl.ffb.server.step.bb2025.shared.StepSteadyFooting
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/NativeRollPresentation.java
 1	<imports>	import	com.fumbbl.ffb.report.bb2025.ReportDodgeRoll
 1	<imports>	import	com.fumbbl.ffb.report.bb2025.ReportPassRoll
@@ -1398,66 +1375,26 @@
 1	NegativeConditionProjection/project(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.model.Player<?>)	field	com.fumbbl.ffb.kickoff.bb2025.KickoffResult#DODGY_SNACK
 1	NegativeConditionProjection/project(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.model.Player<?>)	type	com.fumbbl.ffb.inducement.bb2025.Prayer
 1	NegativeConditionProjection/project(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.model.Player<?>)	type	com.fumbbl.ffb.kickoff.bb2025.KickoffResult
-# ffb-server/src/main/java/com/fumbbl/ffb/server/match/PlannedBallTransfer.java
-1	PlannedBallTransfer/validate(com.fumbbl.ffb.server.GameState,java.lang.String,java.lang.String,java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,com.fumbbl.ffb.FieldCoordinate)	call	com.fumbbl.ffb.server.FantasyFootballServer#getDebugLog()
-1	PlannedBallTransfer/validate(com.fumbbl.ffb.server.GameState,java.lang.String,java.lang.String,java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,com.fumbbl.ffb.FieldCoordinate)	call	com.fumbbl.ffb.server.FantasyFootballServer#getFactorySource()
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/PreparationData.java
 1	PreparationData/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	catalogVersion
 1	PreparationData/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetId
 1	PreparationData/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	presetVersion
 1	PreparationData/member(com.fumbbl.ffb.server.match.MatchDocument.Member)	literal argument 1 to com.eclipsesource.json.JsonObject#add(java.lang.String,java.lang.String)	ruleset
-# ffb-server/src/main/java/com/fumbbl/ffb/server/match/PublicMatchDecision.java
-1	<imports>	import	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll
-1	PublicMatchDecision/read(com.fumbbl.ffb.server.GameState)	call	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll#getRerollDieIndexes()
-1	PublicMatchDecision/read(com.fumbbl.ffb.server.GameState)	type	com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/PublicNativeReports.java
 1	PublicNativeReports/fieldsByReport	call	com.fumbbl.ffb.server.match.Format4Json#publicNativeReportFields()
 1	PublicNativeReports/fieldsByReport	construct	com.fumbbl.ffb.server.match.Format4Json#Format4Json()
 1	PublicNativeReports/fieldsByReport	type	com.fumbbl.ffb.server.match.Format4Json
-# ffb-server/src/main/java/com/fumbbl/ffb/server/match/ReactiveDecision.java
-1	<imports>	import	com.fumbbl.ffb.server.step.bb2025.block.StepPushback
-1	<imports>	import	com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall
-1	ReactiveDecision/decline(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>)	call	com.fumbbl.ffb.server.step.bb2025.block.StepPushback#hasSelectedSideStep(java.lang.String)
-1	ReactiveDecision/decline(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>)	cast	com.fumbbl.ffb.server.step.bb2025.block.StepPushback
-1	ReactiveDecision/decline(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>)	type test	com.fumbbl.ffb.server.step.bb2025.block.StepPushback
-1	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	call	com.fumbbl.ffb.server.match.PublicMatchDecision#actor()
-1	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	call	com.fumbbl.ffb.server.match.PublicMatchDecision#read(com.fumbbl.ffb.server.GameState)
-1	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	call	com.fumbbl.ffb.server.step.bb2025.block.StepPushback#hasSelectedSideStep(java.lang.String)
-2	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	call	com.fumbbl.ffb.server.step.bb2025.move.StepMoveDodge#isPreDivingTackleReroll()
-1	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	call	com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall#isBallCarrierTeamTurn()
-1	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	cast	com.fumbbl.ffb.server.step.bb2025.block.StepPushback
-2	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	cast	com.fumbbl.ffb.server.step.bb2025.move.StepMoveDodge
-1	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	cast	com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall
-1	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	type	com.fumbbl.ffb.server.match.PublicMatchDecision
-1	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	type test	com.fumbbl.ffb.server.step.bb2025.block.StepPushback
-2	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	type test	com.fumbbl.ffb.server.step.bb2025.move.StepMoveDodge
-1	ReactiveDecision/refresh(com.fumbbl.ffb.server.GameState,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int,long)	type test	com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall
-# ffb-server/src/main/java/com/fumbbl/ffb/server/match/ReactiveSkillActions.java
-1	<imports>	import	com.fumbbl.ffb.server.step.bb2025.block.StepPushback
-1	<imports>	import	com.fumbbl.ffb.server.step.bb2025.block.StepTrickster
-1	<imports>	import	com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall
-1	ReactiveSkillActions/optionalSquares(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.dialog.DialogSkillUseParameter)	call	com.fumbbl.ffb.server.step.bb2025.block.StepPushback#sideStepChoices()
-1	ReactiveSkillActions/optionalSquares(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.dialog.DialogSkillUseParameter)	call	com.fumbbl.ffb.server.step.bb2025.block.StepTrickster#reactionChoices()
-1	ReactiveSkillActions/optionalSquares(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.dialog.DialogSkillUseParameter)	call	com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall#reactionChoices()
-1	ReactiveSkillActions/optionalSquares(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.dialog.DialogSkillUseParameter)	cast	com.fumbbl.ffb.server.step.bb2025.block.StepPushback
-1	ReactiveSkillActions/optionalSquares(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.dialog.DialogSkillUseParameter)	cast	com.fumbbl.ffb.server.step.bb2025.block.StepTrickster
-1	ReactiveSkillActions/optionalSquares(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.dialog.DialogSkillUseParameter)	cast	com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall
-1	ReactiveSkillActions/optionalSquares(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.dialog.DialogSkillUseParameter)	type test	com.fumbbl.ffb.server.step.bb2025.block.StepPushback
-1	ReactiveSkillActions/optionalSquares(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.dialog.DialogSkillUseParameter)	type test	com.fumbbl.ffb.server.step.bb2025.block.StepTrickster
-1	ReactiveSkillActions/optionalSquares(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.dialog.DialogSkillUseParameter)	type test	com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/SavedFormationDeployment.java
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamFormations
-1	SavedFormationDeployment/apply(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
-1	SavedFormationDeployment/apply(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean,boolean)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Assignment#column()
-1	SavedFormationDeployment/apply(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean,boolean)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Assignment#depth()
-1	SavedFormationDeployment/apply(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean,boolean)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Assignment#jerseyNumber()
-1	SavedFormationDeployment/apply(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean,boolean)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation#players()
-1	SavedFormationDeployment/apply(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Assignment
-1	SavedFormationDeployment/apply(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
-1	SavedFormationDeployment/applyDefault(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.mechanic.SetupMechanic,boolean)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations#fallback(java.util.List<java.lang.Integer>,boolean)
-1	SavedFormationDeployment/applyDefault(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.mechanic.SetupMechanic,boolean)	construct	com.fumbbl.ffb.server.team.bb2025.TeamFormations#TeamFormations()
-1	SavedFormationDeployment/applyDefault(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.mechanic.SetupMechanic,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations
-2	SavedFormationDeployment/applyDefault(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.mechanic.SetupMechanic,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
+1	SavedFormationDeployment/apply(boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean,boolean)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Assignment#column()
+1	SavedFormationDeployment/apply(boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean,boolean)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Assignment#depth()
+1	SavedFormationDeployment/apply(boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean,boolean)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Assignment#jerseyNumber()
+1	SavedFormationDeployment/apply(boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean,boolean)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation#players()
+1	SavedFormationDeployment/apply(boolean,com.fumbbl.ffb.server.match.FrozenTeam,com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation,boolean,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
+1	SavedFormationDeployment/applyDefault(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,boolean)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations#fallback(java.util.List<java.lang.Integer>,boolean)
+1	SavedFormationDeployment/applyDefault(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,boolean)	construct	com.fumbbl.ffb.server.team.bb2025.TeamFormations#TeamFormations()
+1	SavedFormationDeployment/applyDefault(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations
+2	SavedFormationDeployment/applyDefault(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,boolean)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
 1	SavedFormationDeployment/applyStaged(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.server.match.FrozenTeam,int)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
 1	SavedFormationDeployment/savedFormations(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.server.match.FrozenTeam)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations.FormationSet#forReceiving(boolean)
 1	SavedFormationDeployment/savedFormations(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.server.match.FrozenTeam)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
@@ -1587,8 +1524,6 @@
 1	SetupApplication/splash(com.fumbbl.ffb.server.match.MatchDocument)	type	com.fumbbl.ffb.server.match.MatchPresentation.Splash
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/SetupSession.java
 1	<imports>	import	com.fumbbl.ffb.server.FantasyFootballServer
-1	<imports>	import	com.fumbbl.ffb.server.match.bb2025.DecisionPeriodEnd
-1	<imports>	import	com.fumbbl.ffb.server.step.bb2025.StepEndTurn
 1	<imports>	import	com.fumbbl.ffb.server.team.bb2025.TeamFormations
 1	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.FantasyFootballServer#getDebugLog()
 1	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.FantasyFootballServer#getFactorySource()
@@ -1623,33 +1558,28 @@
 1	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,long,boolean,boolean,com.fumbbl.ffb.server.match.RecoveryDice)	construct	com.fumbbl.ffb.server.match.MatchAnnouncementPresentation#MatchAnnouncementPresentation(com.fumbbl.ffb.server.match.MatchPresentation.Splash)
 1	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,long,boolean,boolean,com.fumbbl.ffb.server.match.RecoveryDice)	type	com.fumbbl.ffb.server.FantasyFootballServer
 1	SetupSession/SetupSession(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.server.match.MatchDocument,long,boolean,boolean,com.fumbbl.ffb.server.match.RecoveryDice)	type	com.fumbbl.ffb.server.match.MatchAnnouncementPresentation
-1	SetupSession/actor()	call	com.fumbbl.ffb.server.match.PublicMatchDecision#actor()
-1	SetupSession/actor()	call	com.fumbbl.ffb.server.match.PublicMatchDecision#read(com.fumbbl.ffb.server.GameState)
-1	SetupSession/actor()	type	com.fumbbl.ffb.server.match.PublicMatchDecision
 1	SetupSession/addContinuationFields(com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.match.CommittedBlockPresentation#checkpoint()
 1	SetupSession/addContinuationFields(com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.match.MatchAnnouncementPresentation#checkpoint()
-1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>)	call	com.fumbbl.ffb.server.match.BlockPreviewPresentation#project(java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,int)
-1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>)	call	com.fumbbl.ffb.server.match.MatchPhases#gateRef(java.lang.String,int)
-1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation#name()
-1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>)	construct	com.fumbbl.ffb.server.match.BlockPreviewPresentation#BlockPreviewPresentation(com.fumbbl.ffb.server.GameState)
-1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>)	type	com.fumbbl.ffb.server.match.BlockPreviewPresentation
-1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>)	type	com.fumbbl.ffb.server.match.MatchPhases
-1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
+1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.engine.Action>)	call	com.fumbbl.ffb.server.match.BlockPreviewPresentation#project(java.util.List<com.fumbbl.ffb.server.engine.Action>,int)
+1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.engine.Action>)	call	com.fumbbl.ffb.server.match.MatchPhases#gateRef(java.lang.String,int)
+1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.engine.Action>)	call	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation#name()
+1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.engine.Action>)	construct	com.fumbbl.ffb.server.match.BlockPreviewPresentation#BlockPreviewPresentation(com.fumbbl.ffb.server.GameState)
+1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.engine.Action>)	type	com.fumbbl.ffb.server.match.BlockPreviewPresentation
+1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.engine.Action>)	type	com.fumbbl.ffb.server.match.MatchPhases
+1	SetupSession/addOffer(com.eclipsesource.json.JsonObject,java.lang.String,java.util.List<com.fumbbl.ffb.server.engine.Action>)	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
 1	SetupSession/announcements	type	com.fumbbl.ffb.server.match.MatchAnnouncementPresentation
-2	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.AcceptedActionPresentation#action(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.server.match.CoreTurnActions.Action)
-1	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.AcceptedActionPresentation#addRerollSource(com.eclipsesource.json.JsonObject,com.fumbbl.ffb.net.commands.ClientCommand)
-1	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.AcceptedActionPresentation#finishMovement(com.fumbbl.ffb.model.Game,com.eclipsesource.json.JsonObject,boolean)
-4	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.AcceptedActionPresentation#movement(int,java.lang.String,com.fumbbl.ffb.FieldCoordinate)
-1	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.CommittedBlockPresentation#finishCommand(com.fumbbl.ffb.server.GameState,boolean)
-1	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.CommittedBlockPresentation#plan(com.eclipsesource.json.JsonObject)
-1	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.CommittedBlockPresentation#prepare(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.net.commands.ClientCommand)
-1	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.MatchAnnouncementPresentation#prepare(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.net.commands.ClientCommand)
-1	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.MatchPresentation.Providers#rolls()
-1	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.step.bb2025.StepEndTurn#isFinishingHalfAfterTouchdown()
-1	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	construct	com.fumbbl.ffb.server.match.AcceptedActionPresentation#AcceptedActionPresentation()
-2	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	type	com.fumbbl.ffb.server.match.AcceptedActionPresentation
-1	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	type	com.fumbbl.ffb.server.match.MatchPresentation.Rolls
-1	SetupSession/apply(java.lang.String,com.eclipsesource.json.JsonObject,long)	type	com.fumbbl.ffb.server.step.bb2025.StepEndTurn
+2	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.AcceptedActionPresentation#action(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.server.engine.Action)
+1	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.AcceptedActionPresentation#addRerollSource(com.eclipsesource.json.JsonObject,com.fumbbl.ffb.net.commands.ClientCommand)
+1	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.AcceptedActionPresentation#finishMovement(com.fumbbl.ffb.model.Game,com.eclipsesource.json.JsonObject,boolean)
+4	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.AcceptedActionPresentation#movement(int,java.lang.String,com.fumbbl.ffb.FieldCoordinate)
+1	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.CommittedBlockPresentation#finishCommand(com.fumbbl.ffb.server.GameState,boolean)
+1	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.CommittedBlockPresentation#plan(com.eclipsesource.json.JsonObject)
+1	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.CommittedBlockPresentation#prepare(com.fumbbl.ffb.server.GameState,com.fumbbl.ffb.net.commands.ClientCommand)
+1	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.MatchAnnouncementPresentation#prepare(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.net.commands.ClientCommand)
+1	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	call	com.fumbbl.ffb.server.match.MatchPresentation.Providers#rolls()
+1	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	construct	com.fumbbl.ffb.server.match.AcceptedActionPresentation#AcceptedActionPresentation()
+2	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	type	com.fumbbl.ffb.server.match.AcceptedActionPresentation
+1	SetupSession/applyDecision(java.lang.String,com.eclipsesource.json.JsonObject,long)	type	com.fumbbl.ffb.server.match.MatchPresentation.Rolls
 1	SetupSession/blockPresentation	construct	com.fumbbl.ffb.server.match.CommittedBlockPresentation#CommittedBlockPresentation()
 2	SetupSession/blockPresentation	type	com.fumbbl.ffb.server.match.CommittedBlockPresentation
 1	SetupSession/cachedCompactChange(int)	call	com.fumbbl.ffb.server.match.CompactCoachTranscript#board(com.eclipsesource.json.JsonObject)
@@ -1714,12 +1644,8 @@
 1	SetupSession/decorateSaveResumeState(com.eclipsesource.json.JsonObject)	call	com.fumbbl.ffb.server.match.ThreatPresentation#project(com.fumbbl.ffb.server.GameState,java.lang.String,java.util.Set<java.lang.String>)
 1	SetupSession/decorateSaveResumeState(com.eclipsesource.json.JsonObject)	construct	com.fumbbl.ffb.server.match.ThreatPresentation#ThreatPresentation()
 1	SetupSession/decorateSaveResumeState(com.eclipsesource.json.JsonObject)	type	com.fumbbl.ffb.server.match.ThreatPresentation
-1	SetupSession/deployDefaultSetup()	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
 1	SetupSession/driveTracker	construct	com.fumbbl.ffb.server.match.DriveTrackerPresentation#DriveTrackerPresentation()
 2	SetupSession/driveTracker	type	com.fumbbl.ffb.server.match.DriveTrackerPresentation
-1	SetupSession/endRunawayPeriod(long)	call	com.fumbbl.ffb.server.match.bb2025.DecisionPeriodEnd#finish(com.fumbbl.ffb.server.GameState,boolean,com.fumbbl.ffb.TurnMode)
-1	SetupSession/endRunawayPeriod(long)	construct	com.fumbbl.ffb.server.match.bb2025.DecisionPeriodEnd#DecisionPeriodEnd()
-1	SetupSession/endRunawayPeriod(long)	type	com.fumbbl.ffb.server.match.bb2025.DecisionPeriodEnd
 1	SetupSession/format4	construct	com.fumbbl.ffb.server.match.Format4Records#Format4Records()
 2	SetupSession/format4	type	com.fumbbl.ffb.server.match.Format4Records
 1	SetupSession/format4Status(long,long)	call	com.fumbbl.ffb.server.match.Format4Json#encode(com.eclipsesource.json.JsonObject)
@@ -1729,12 +1655,9 @@
 1	SetupSession/frozen()	call	com.fumbbl.ffb.server.match.MatchJson#frozenIdentity(com.fumbbl.ffb.server.match.MatchDocument)
 1	SetupSession/frozen()	construct	com.fumbbl.ffb.server.match.MatchJson#MatchJson()
 1	SetupSession/frozen()	type	com.fumbbl.ffb.server.match.MatchJson
-1	SetupSession/homeTurnEndingBeforeStarOfTheShow()	call	com.fumbbl.ffb.server.step.bb2025.StepEndTurn#getHomeTurnEndingBeforeStarOfTheShow()
-1	SetupSession/homeTurnEndingBeforeStarOfTheShow()	type	com.fumbbl.ffb.server.step.bb2025.StepEndTurn
 1	SetupSession/movementPreview(java.lang.String,int,java.lang.String,java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,com.eclipsesource.json.JsonArray)	call	com.fumbbl.ffb.server.match.BlockPreviewPresentation#blitzPreview(java.lang.String,java.lang.String,com.fumbbl.ffb.FieldCoordinate,boolean,boolean)
 1	SetupSession/movementPreview(java.lang.String,int,java.lang.String,java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,com.eclipsesource.json.JsonArray)	construct	com.fumbbl.ffb.server.match.BlockPreviewPresentation#BlockPreviewPresentation(com.fumbbl.ffb.server.GameState)
 1	SetupSession/movementPreview(java.lang.String,int,java.lang.String,java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,com.eclipsesource.json.JsonArray)	type	com.fumbbl.ffb.server.match.BlockPreviewPresentation
-2	SetupSession/movementPreview(java.lang.String,int,java.lang.String,java.lang.String,java.lang.String,com.eclipsesource.json.JsonObject,com.eclipsesource.json.JsonArray)	type test	com.fumbbl.ffb.mechanics.bb2025.JumpMechanic
 1	SetupSession/newGameState(com.fumbbl.ffb.server.FantasyFootballServer)	type	com.fumbbl.ffb.server.FantasyFootballServer
 1	SetupSession/newGameState(com.fumbbl.ffb.server.FantasyFootballServer)/<anonymous>/(com.fumbbl.ffb.server.FantasyFootballServer,com.fumbbl.ffb.FactoryManager)	type	com.fumbbl.ffb.server.FantasyFootballServer
 1	SetupSession/newGameState(com.fumbbl.ffb.server.FantasyFootballServer)/<anonymous>/observeDriveEnd()	call	com.fumbbl.ffb.server.match.MatchPhases#enter(java.lang.String,com.fumbbl.ffb.model.Game)
@@ -1811,10 +1734,6 @@
 1	SetupSession/savedFormations()	type	com.fumbbl.ffb.server.team.bb2025.TeamFormations.Formation
 1	SetupSession/view(java.lang.String,boolean)	field	com.fumbbl.ffb.server.match.NativeOutcomeCapture.Capture#modelSyncs
 1	SetupSession/view(java.lang.String,boolean,java.util.function.Supplier<java.util.List<com.eclipsesource.json.JsonObject>>,boolean)	call	com.fumbbl.ffb.server.match.MatchPhases#cursor()
-1	SetupSession/view(java.lang.String,boolean,java.util.function.Supplier<java.util.List<com.eclipsesource.json.JsonObject>>,boolean)	call	com.fumbbl.ffb.server.match.PublicMatchDecision#actor()
-1	SetupSession/view(java.lang.String,boolean,java.util.function.Supplier<java.util.List<com.eclipsesource.json.JsonObject>>,boolean)	call	com.fumbbl.ffb.server.match.PublicMatchDecision#kind()
-1	SetupSession/view(java.lang.String,boolean,java.util.function.Supplier<java.util.List<com.eclipsesource.json.JsonObject>>,boolean)	call	com.fumbbl.ffb.server.match.PublicMatchDecision#read(com.fumbbl.ffb.server.GameState)
-2	SetupSession/view(java.lang.String,boolean,java.util.function.Supplier<java.util.List<com.eclipsesource.json.JsonObject>>,boolean)	type	com.fumbbl.ffb.server.match.PublicMatchDecision
 1	SetupSession/writeCompactSnapshot(com.fumbbl.ffb.server.match.CompactMatchWrite.History,java.util.function.Function<com.fumbbl.ffb.server.match.CompactMatchWrite,com.fumbbl.ffb.server.match.CompactMatchWrite.Result>,java.lang.Runnable)	call	com.fumbbl.ffb.server.match.CompactMatchWrite.Capture#record()
 1	SetupSession/writeCompactSnapshot(com.fumbbl.ffb.server.match.CompactMatchWrite.History,java.util.function.Function<com.fumbbl.ffb.server.match.CompactMatchWrite,com.fumbbl.ffb.server.match.CompactMatchWrite.Result>,java.lang.Runnable)	call	com.fumbbl.ffb.server.match.CompactMatchWrite.Capture#turn()
 2	SetupSession/writeCompactSnapshot(com.fumbbl.ffb.server.match.CompactMatchWrite.History,java.util.function.Function<com.fumbbl.ffb.server.match.CompactMatchWrite,com.fumbbl.ffb.server.match.CompactMatchWrite.Result>,java.lang.Runnable)	call	com.fumbbl.ffb.server.match.CompactMatchWrite.History#chatCount()
@@ -1830,12 +1749,6 @@
 1	SetupStaging/message(java.lang.String,int)	call	com.fumbbl.ffb.server.match.StagedPlacementMessage#encode(java.lang.String,int,int,java.util.Map<java.lang.String,com.fumbbl.ffb.FieldCoordinate>,java.util.Set<java.lang.String>)
 1	SetupStaging/message(java.lang.String,int)	construct	com.fumbbl.ffb.server.match.StagedPlacementMessage#StagedPlacementMessage()
 1	SetupStaging/message(java.lang.String,int)	type	com.fumbbl.ffb.server.match.StagedPlacementMessage
-# ffb-server/src/main/java/com/fumbbl/ffb/server/match/SpecialTurnActions.java
-1	<imports>	import	com.fumbbl.ffb.mechanics.bb2025.GameMechanic
-1	SpecialTurnActions/declarations(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.model.Player<?>,com.fumbbl.ffb.PlayerState,java.lang.String,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,boolean)	call	com.fumbbl.ffb.mechanics.bb2025.GameMechanic#isBombActionAllowed(com.fumbbl.ffb.TurnMode)
-1	SpecialTurnActions/declarations(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.model.Player<?>,com.fumbbl.ffb.PlayerState,java.lang.String,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,boolean)	call	com.fumbbl.ffb.mechanics.bb2025.GameMechanic#isGazeActionAllowed(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.model.Player<?>)
-1	SpecialTurnActions/declarations(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.model.Player<?>,com.fumbbl.ffb.PlayerState,java.lang.String,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,boolean)	call	com.fumbbl.ffb.mechanics.bb2025.GameMechanic#isKickTeamMateActionAllowed(com.fumbbl.ffb.TurnMode)
-1	SpecialTurnActions/declarations(com.fumbbl.ffb.model.Game,com.fumbbl.ffb.model.Player<?>,com.fumbbl.ffb.PlayerState,java.lang.String,java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action>,boolean)	type	com.fumbbl.ffb.mechanics.bb2025.GameMechanic
 # ffb-server/src/main/java/com/fumbbl/ffb/server/match/V2PreparationService.java
 1	<imports>	import	com.fumbbl.ffb.server.db.JdbcConnections.CleanupNotStarted
 1	<imports>	import	com.fumbbl.ffb.server.db.JdbcConnections.CommitNotStarted

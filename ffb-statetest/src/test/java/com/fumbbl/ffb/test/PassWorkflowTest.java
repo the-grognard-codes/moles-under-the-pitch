@@ -5,26 +5,26 @@ import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
-import com.fumbbl.ffb.server.match.SetupSession;
+import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.server.match.SyntheticBoard;
 import com.fumbbl.ffb.util.UtilPlayer;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.UUID;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
-import java.util.UUID;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class PassWorkflowTest {
 
 	@Test void declarationMovementPickupAndConfirmedTargetRetainNativePassForBothCoaches() throws Exception {
@@ -42,9 +42,7 @@ class PassWorkflowTest {
 			game.getTurnData().setReRolls(2);
 			StepEngine.start(state);
 			CompactSessionFixture session = new SetupSessionTest().session(11, true);
-			Field engine = SetupSession.class.getDeclaredField("state");
-			engine.setAccessible(true);
-			engine.set(session.engine(), state);
+			new SyntheticBoard(session).attach(state);
 			String role = home ? "home" : "away";
 			if (mode.equals("pickup-reroll")) TestRolls.on(state).general(1, 6, 6, 6);
 			else if (mode.equals("pickup-decline")) TestRolls.on(state).general(1, 1);

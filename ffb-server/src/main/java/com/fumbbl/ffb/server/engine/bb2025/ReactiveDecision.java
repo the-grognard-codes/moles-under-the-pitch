@@ -1,9 +1,10 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.IDialogParameter;
+import com.fumbbl.ffb.ReRolledAction;
 import com.fumbbl.ffb.TurnMode;
-import com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter;
 import com.fumbbl.ffb.dialog.DialogPileDriverParameter;
+import com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter;
 import com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter;
 import com.fumbbl.ffb.dialog.DialogSkillUseParameter;
 import com.fumbbl.ffb.model.Game;
@@ -11,18 +12,22 @@ import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.net.commands.ClientCommandPushback;
 import com.fumbbl.ffb.server.DiceInterpreter;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.DecisionRules;
+import com.fumbbl.ffb.server.step.AbstractStepWithReRoll;
 import com.fumbbl.ffb.server.step.bb2025.block.StepPushback;
+import com.fumbbl.ffb.server.step.bb2025.move.StepMoveDodge;
 import com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall;
 import com.fumbbl.ffb.server.util.UtilServerTimer;
-
-import com.eclipsesource.json.JsonObject;
+import com.fumbbl.ffb.skill.bb2025.Dodge;
 
 import java.util.List;
 
+import com.eclipsesource.json.JsonObject;
+
 /** One authoritative optional activation. Automatic native resolutions never create this state. */
-final class ReactiveDecision {
-    static final long ALLOWANCE_MS = 30_000L;
+public final class ReactiveDecision implements DecisionRules.Reaction {
+    public static final long ALLOWANCE_MS = 30_000L;
     private String id, key, actor, title, detail;
     private long expiresAt;
     private long allowanceMs = ALLOWANCE_MS;
@@ -32,7 +37,7 @@ final class ReactiveDecision {
     private JsonObject interruptedMovement;
     private long movementRemainingMs;
 
-    void refresh(GameState state, List<Action> actions, int revision, long now) {
+    public void refresh(GameState state, List<Action> actions, int revision, long now) {
         Game game = state.getGame();
         ReactiveSkillActions catalog = new ReactiveSkillActions();
         IDialogParameter dialog = game.getDialogParameter();
@@ -41,17 +46,16 @@ final class ReactiveDecision {
         boolean nextOptionalSkillPrompt = false;
         if (dialog instanceof DialogSkillUseParameter) {
             DialogSkillUseParameter choice = (DialogSkillUseParameter) dialog;
-            if (catalog.covered(choice.getSkill().getName()) || game.getTurnMode() == TurnMode.PASS_BLOCK) {
-                nextKey = choice.getSkill().getName() + ":" + choice.getPlayerId();
-                if (state.getOptionalSkillUse().enabled() && state.getCurrentStep() instanceof com.fumbbl.ffb.server.step.AbstractStepWithReRoll) {
-                    com.fumbbl.ffb.ReRolledAction action = ((com.fumbbl.ffb.server.step.AbstractStepWithReRoll) state.getCurrentStep()).getReRolledAction();
+            if (catalog.covered(choice.getSkill()) || game.getTurnMode() == TurnMode.PASS_BLOCK) {
+                nextKey = choice.getSkill().checkpointName() + ":" + choice.getPlayerId();
+                if (state.getOptionalSkillUse().enabled() && state.getCurrentStep() instanceof AbstractStepWithReRoll step) {
+                    ReRolledAction action = step.getReRolledAction();
                     nextOptionalSkillPrompt = state.getOptionalSkillUse().rerollCase(choice.getSkill().getRerollSource(action), action) != null;
                 }
                 nextTitle = "Use " + choice.getSkill().getName() + "?" + target(choice.getMinimumRoll());
                 player = game.getPlayerById(choice.getPlayerId());
-                if ("Dodge".equals(choice.getSkill().getName())
-                    && state.getCurrentStep() instanceof com.fumbbl.ffb.server.step.bb2025.move.StepMoveDodge
-                    && ((com.fumbbl.ffb.server.step.bb2025.move.StepMoveDodge) state.getCurrentStep()).isPreDivingTackleReroll())
+                if (choice.getSkill() instanceof Dodge
+                    && state.getCurrentStep() instanceof StepMoveDodge dodge && dodge.isPreDivingTackleReroll())
                     nextDetail = "Diving Tackle can make this dodge fail. Reroll the dodge now?";
             }
         } else if (dialog instanceof DialogPileDriverParameter) {
@@ -68,14 +72,15 @@ final class ReactiveDecision {
             }
         } else if (dialog instanceof DialogReRollPropertiesParameter) {
             DialogReRollPropertiesParameter choice = (DialogReRollPropertiesParameter) dialog;
-            if (game.getTurnMode() == TurnMode.PASS_BLOCK || choice.getReRollSkill() != null && catalog.covered(choice.getReRollSkill().getName())
-                || catalog.covered(choice.getReRolledAction().getName(game.getRules().getSkillFactory()))) {
-                nextKey = choice.getReRolledAction().getName(game.getRules().getSkillFactory()) + ":" + choice.getPlayerId();
+            if (game.getTurnMode() == TurnMode.PASS_BLOCK || catalog.covered(choice.getReRollSkill())
+                || catalog.covered(choice.getReRolledAction())) {
+                var action = choice.getReRolledAction();
+                var skill = action.getSkill(game.getRules().getSkillFactory());
+                nextKey = (skill == null ? action.getName() : skill.checkpointName()) + ":" + choice.getPlayerId();
                 nextTitle = "Re-roll " + choice.getReRolledAction().getName(game.getRules().getSkillFactory()) + "?" + target(choice.getMinimumRoll());
                 player = game.getPlayerById(choice.getPlayerId());
                 nextDetail = String.join(" ", choice.getMessages());
-                if (nextDetail.isEmpty() && state.getCurrentStep() instanceof com.fumbbl.ffb.server.step.bb2025.move.StepMoveDodge
-                    && ((com.fumbbl.ffb.server.step.bb2025.move.StepMoveDodge) state.getCurrentStep()).isPreDivingTackleReroll())
+                if (nextDetail.isEmpty() && state.getCurrentStep() instanceof StepMoveDodge dodge && dodge.isPreDivingTackleReroll())
                     nextDetail = "Diving Tackle can make this dodge fail. Reroll the dodge now?";
             }
         }
@@ -103,7 +108,7 @@ final class ReactiveDecision {
             nextTitle = onTheBall ? "On the Ball" : dumpOff ? "Dump-Off" : trickster ? "Trickster" : "Safe Pair of Hands";
         }
         if (nextKey == null || actions.isEmpty() || game.getFinished() != null) { clear(state, now); return; }
-        String nextActor = PublicMatchDecision.read(state).actor();
+        String nextActor = new DecisionOwner().read(state).actor();
         if (onTheBall && interruptedMovement != null && nextActor.equals(interruptedMovement.getString("actor", null))) {
             JsonObject movement = interruptedMovement;
             long remaining = movementRemainingMs;
@@ -151,14 +156,14 @@ final class ReactiveDecision {
         }
     }
 
-    boolean due(long now) { return key != null && now >= expiresAt; }
-    boolean pending() { return key != null; }
-    String actor() { return actor; }
-    long expiresAt() { return expiresAt; }
-    String id() { return id; }
-    boolean normalHome() { return normalHome; }
+    public boolean due(long now) { return key != null && now >= expiresAt; }
+    public boolean pending() { return key != null; }
+    public String actor() { return actor; }
+    public long expiresAt() { return expiresAt; }
+    public String id() { return id; }
+    public boolean normalHome() { return normalHome; }
 
-    Action decline(GameState state, List<Action> actions) {
+    public Action decline(GameState state, List<Action> actions) {
         for (String candidate : new String[] {"reaction-decline", "pile-driver:decline", "skill:false", "reroll:none", "reaction-pickup:no", "reaction-stop"})
             for (Action action : actions) if (candidate.equals(action.id)) return action;
         // Mandatory selection from an older checkpoint is already committed; never choose an optional use as a fallback.
@@ -173,7 +178,7 @@ final class ReactiveDecision {
         throw new IllegalStateException("Reactive choice has no legal timeout continuation");
     }
 
-    JsonObject publicJson(long now) {
+    public JsonObject publicJson(long now) {
         if (!pending()) return null;
         JsonObject result = new JsonObject().add("id", id).add("actor", actor).add("title", title)
             .add("expiresAt", expiresAt).add("serverNow", now).add("allowanceMs", allowanceMs);
@@ -181,7 +186,7 @@ final class ReactiveDecision {
         return result;
     }
 
-    JsonObject checkpoint() {
+    public JsonObject checkpoint() {
         if (!pending()) return null;
         JsonObject saved = publicJson(0).add("key", key).add("paused", paused).add("normalHome", normalHome);
         if (optionalSkillPrompt) saved.add("optionalSkillPrompt", true);
@@ -189,7 +194,7 @@ final class ReactiveDecision {
         return saved;
     }
 
-    void restore(JsonObject saved) {
+    public void restore(JsonObject saved) {
         id = saved.get("id").asString(); key = saved.get("key").asString(); actor = saved.get("actor").asString();
         title = saved.get("title").asString(); detail = saved.getString("detail", ""); expiresAt = saved.get("expiresAt").asLong();
         allowanceMs = saved.getLong("allowanceMs", ALLOWANCE_MS);
@@ -203,7 +208,7 @@ final class ReactiveDecision {
             throw new IllegalArgumentException("Invalid reactive checkpoint");
     }
 
-    void restoreSnapshot(JsonObject saved, GameState state) {
+    public void restoreSnapshot(JsonObject saved, GameState state) {
         restore(saved);
         step = state.getCurrentStep();
     }

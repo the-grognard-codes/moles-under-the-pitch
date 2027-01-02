@@ -17,14 +17,16 @@ import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.bb2025.pass.StepHailMaryPass;
 import com.fumbbl.ffb.util.UtilBox;
 
+import java.util.List;
+import java.util.function.Predicate;
+
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.function.Predicate;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PassPromptRecoveryTest {
@@ -95,7 +97,39 @@ class PassPromptRecoveryTest {
 		}
 	}
 
+	@Test void interceptionBelongsToDefenceAndSurvivesRejectedRequestsAndRestore() throws Exception {
+		for (boolean decline : List.of(false, true)) {
+			try (var fixture = new BogrukEngineFixture("Human", "Orc", 43, false, BogrukEngineFixture.Mode.MEASURED)) {
+				pauseDuringPass(fixture, false, false, true);
+				var live = fixture.session;
+				var away = view(live, "away");
+				assertEquals("away", away.getString("actor", null));
+				assertEquals("interception", away.getString("decisionKind", null));
+				assertTrue(view(live, "home").get("actions").asArray().isEmpty());
+				assertTrue(view(live, "spectator").get("actions").asArray().isEmpty());
+				var before = checkpoint(live);
+				var choice = actionRequest(away, idEndingWith(":intercept:none"));
+				assertEquals("WRONG_ACTOR", assertThrows(MatchService.Failure.class,
+					() -> live.apply("home", choice)).code);
+				assertEquals("STALE_REVISION", assertThrows(MatchService.Failure.class,
+					() -> live.apply("away", new JsonObject(choice).set("expectedRevision", live.revision() - 1))).code);
+				assertEquals("INVALID_OPTION", assertThrows(MatchService.Failure.class,
+					() -> live.apply("away", new JsonObject(choice).set("actionId", live.revision() + ":intercept:missing"))).code);
+				assertEquals(before.get("dice"), checkpoint(live).get("dice"));
+				assertEquals(before.get("revision").asInt(), live.revision());
+				assertNull(live.engine().compactCapture());
+				var restored = restore(fixture);
+				compareAction(live, restored, "away", decline ? idEndingWith(":intercept:none")
+					: hasKind("interception").and(idEndingWith(":intercept:none").negate()));
+			}
+		}
+	}
+
 	private void pauseDuringPass(BogrukEngineFixture fixture, boolean onTheBall, boolean hailMary) throws Exception {
+		pauseDuringPass(fixture, onTheBall, hailMary, false);
+	}
+
+	private void pauseDuringPass(BogrukEngineFixture fixture, boolean onTheBall, boolean hailMary, boolean intercept) throws Exception {
 		advanceToHomeTurn(fixture);
 		GameState state = fixture.nativeState();
 		Game game = state.getGame();
@@ -105,7 +139,7 @@ class PassPromptRecoveryTest {
 		UtilBox.putAllPlayersIntoBox(game);
 		place(game, passer, 7, 7);
 		place(game, receiver, 11, 7);
-		place(game, defender, 15, 10);
+		place(game, defender, intercept ? 9 : 15, intercept ? 7 : 10);
 		if (onTheBall) ((RosterPlayer) defender).addSkill(game.getRules().getSkillFactory().forName("On The Ball"));
 		if (hailMary) ((RosterPlayer) passer).addSkill(game.getRules().getSkillFactory().forName("Hail Mary Pass"));
 		game.getFieldModel().setWeather(Weather.NICE);
@@ -118,7 +152,8 @@ class PassPromptRecoveryTest {
 		String declaration = hailMary ? "declareHailMaryPass" : "declarePass";
 		apply(fixture.session, "home", actionRequest(view(fixture.session, "home"), hasKind(declaration)
 			.and(action -> passer.getId().equals(action.getString("sourcePlayerId", null)))));
-		state.getDiceRoller().addTestRoll(onTheBall ? "6" : "1", game, game.getTeamHome());
+		state.getDiceRoller().addTestRoll(onTheBall || intercept ? "6" : "1", game, game.getTeamHome());
+		if (intercept) state.getDiceRoller().addTestRoll("6", game, game.getTeamHome());
 		apply(fixture.session, "home", actionRequest(view(fixture.session, "home"), hasKind("pass").and(action -> {
 			JsonObject square = action.get("target").asObject();
 			return square.getInt("x", -1) == 11 && square.getInt("y", -1) == 7;

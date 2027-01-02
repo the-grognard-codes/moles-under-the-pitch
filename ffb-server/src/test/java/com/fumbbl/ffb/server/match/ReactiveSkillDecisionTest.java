@@ -6,7 +6,9 @@ import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerChoiceMode;
 import com.fumbbl.ffb.PlayerState;
+import com.fumbbl.ffb.ReRolledActions;
 import com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter;
+import com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter;
 import com.fumbbl.ffb.dialog.DialogSkillUseParameter;
 import com.fumbbl.ffb.factory.SkillFactory;
 import com.fumbbl.ffb.model.Game;
@@ -15,42 +17,100 @@ import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice;
 import com.fumbbl.ffb.net.commands.ClientCommandUseSkill;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.DecisionRules;
+import com.fumbbl.ffb.server.engine.RulesSession;
+import com.fumbbl.ffb.server.engine.bb2025.Bb2025Decisions;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
+import com.fumbbl.ffb.server.engine.bb2025.ReactiveDecision;
+import com.fumbbl.ffb.server.engine.bb2025.ReactiveSkillActions;
 import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
-import com.fumbbl.ffb.server.step.bb2025.move.StepShadowing;
 import com.fumbbl.ffb.server.step.action.block.StepDumpOff;
 import com.fumbbl.ffb.server.step.bb2025.block.StepTrickster;
+import com.fumbbl.ffb.server.step.bb2025.move.StepShadowing;
 import com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall;
+import com.fumbbl.ffb.skill.bb2025.Dodge;
+import com.fumbbl.ffb.skill.bb2025.Sidestep;
 import com.fumbbl.ffb.util.UtilBox;
 
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
-
-import org.junit.jupiter.api.Test;
-
 import java.lang.reflect.Field;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
+
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
+import org.junit.jupiter.api.Test;
 
 import static com.fumbbl.ffb.server.match.ReactiveDecisionFixture.place;
 import static com.fumbbl.ffb.server.match.ReactiveDecisionFixture.state;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ReactiveSkillDecisionTest {
+    @Test void selectedSessionOwnsTheOpeningOfferAndSingleDispatchAfterRestore() {
+        var fixture = new MatchTurnFixture(1, true);
+        var resolver = spy(fixture.server.rulesResolver());
+        var selected = resolver.open(fixture.document);
+        var bindings = new ArrayList<DecisionRules>();
+        var dispatches = new ArrayList<DecisionRules.Dispatch>();
+        var alternate = new RulesSession(selected.selection(), selected.settings(), selected.factories(), state -> {
+            var nativeRules = selected.decisions().bind(state);
+            var decisions = mock(DecisionRules.class, delegatesTo(nativeRules));
+            doAnswer(call -> {
+                var prompt = nativeRules.prompt();
+                return prompt != null && "coin".equals(prompt.kind())
+                    ? new DecisionRules.Prompt("coin", List.of("sun", "moon")) : prompt;
+            }).when(decisions).prompt();
+            doAnswer(call -> {
+                var dispatch = nativeRules.choose("heads");
+                dispatches.add(dispatch);
+                return dispatch;
+            }).when(decisions).choose("sun");
+            bindings.add(decisions);
+            return decisions;
+        });
+        var definition = resolver.resolve(fixture.document);
+        doReturn(alternate).when(resolver).open(definition);
+        when(fixture.server.rulesResolver()).thenReturn(resolver);
+
+        var session = new CompactSessionFixture(fixture.server, fixture.document, -3, true, true);
+        var original = live(session, "away");
+        assertEquals("[\"sun\",\"moon\"]", original.get("prompt").asObject().get("options").toString());
+        var restored = session.restart();
+        var offer = live(restored, "away");
+        assertEquals(original.get("prompt"), offer.get("prompt"));
+        assertEquals(2, bindings.size());
+        var choice = fixture.request("choice", "choose-sun", offer)
+            .add("promptId", offer.get("prompt").asObject().get("id")).add("optionId", "sun");
+        assertEquals("WRONG_ACTOR", assertThrows(MatchService.Failure.class,
+            () -> restored.apply("home", choice)).code);
+        assertTrue(dispatches.isEmpty());
+        restored.apply("away", choice);
+        assertTrue(restored.apply("away", choice).getBoolean("duplicate", false));
+        verify(bindings.getLast()).choose("sun");
+        assertEquals(1, dispatches.size());
+        assertThrows(IllegalStateException.class, () -> dispatches.getFirst().execute(List::of));
+        assertEquals(1, restored.revision());
+    }
+
     @Test void concessionClearsAnOptionalReactionThroughRestore() throws Exception {
         MatchTurnFixture fixture = pushback("Stand Firm", false);
         long now = System.currentTimeMillis();
@@ -130,6 +190,58 @@ class ReactiveSkillDecisionTest {
         assertTrue(state(recovered).getGame().isHomePlaying());
     }
 
+    @Test void renamingDodgePreservesSkillAndRerollOwnershipDeadlineAndDecline() throws Exception {
+        var fixture = fixture();
+        var state = state(fixture.session);
+        var game = state.getGame();
+        game.setHomePlaying(true);
+        var player = game.getTeamAway().getPlayers()[0];
+        var rules = new Bb2025Decisions(state, new InjuryPresentation());
+        var dodge = new Dodge() {
+            @Override public String getName() { return "Different display label"; }
+        };
+        dodge.postConstruct();
+        game.setDialogParameter(new DialogSkillUseParameter(player.getId(), dodge, 4));
+        var actions = rules.actions(Collections.emptySet(), null, null, true);
+        var reaction = rules.reaction();
+        reaction.refresh(state, actions, 1, 1000);
+        assertEquals("away", rules.pending().actor());
+        assertEquals("away", reaction.actor());
+        assertEquals("skill:false", reaction.decline(state, actions).id);
+        assertTrue(reaction.publicJson(1000).getString("title", "").contains(dodge.getName()));
+        assertEquals("Dodge:" + player.getId(), reaction.checkpoint().getString("key", null));
+        game.setDialogParameter(new DialogReRollPropertiesParameter(player.getId(), ReRolledActions.DODGE,
+            4, List.of(), false, dodge, null, null, null, null));
+        actions = rules.actions(Collections.emptySet(), null, null, true);
+        reaction.refresh(state, actions, 2, 12_000);
+        assertEquals("away", rules.pending().actor());
+        assertEquals("reaction-1", reaction.id());
+        assertEquals(31_000, reaction.expiresAt());
+        assertEquals("reroll:none", reaction.decline(state, actions).id);
+        assertEquals(List.of("reroll:none", "reroll:skill"), actions.stream().map(action -> action.id).toList());
+    }
+
+    @Test void renamedSidestepRetainsOrderedDestinationsAndTimeout() throws Exception {
+        var fixture = pushback("Sidestep", false);
+        var state = state(fixture.session);
+        var game = state.getGame();
+        var dialog = (DialogSkillUseParameter) game.getDialogParameter();
+        var rules = new Bb2025Decisions(state, new InjuryPresentation());
+        var original = rules.actions(Collections.emptySet(), null, null, true);
+        var sidestep = new Sidestep() {
+            @Override public String getName() { return "Another label"; }
+        };
+        sidestep.postConstruct();
+        game.setDialogParameter(new DialogSkillUseParameter(dialog.getPlayerId(), sidestep, 0));
+        var renamed = rules.actions(Collections.emptySet(), null, null, true);
+        assertTrue(original.size() > 1);
+        assertEquals(original.stream().map(action -> action.id).toList(), renamed.stream().map(action -> action.id).toList());
+        assertEquals("reaction", rules.pending().kind());
+        rules.reaction().refresh(state, renamed, 1, 1000);
+        assertEquals("reaction-decline", rules.reaction().decline(state, renamed).id);
+        assertEquals("away", rules.reaction().actor());
+    }
+
     @Test void selectedPlayersOptionalRerollSharesTheActivationDeadline() throws Exception {
         MatchTurnFixture fixture = fixture(); GameState state = state(fixture.session); Game game = state.getGame();
         game.setHomePlaying(true); Player<?> player = game.getTeamAway().getPlayers()[0];
@@ -139,7 +251,7 @@ class ReactiveSkillDecisionTest {
         String id = decision.id();
         game.setDialogParameter(new com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter(player.getId(), com.fumbbl.ffb.ReRolledActions.SHADOWING,
             4, Collections.emptyList(), false, null, null, null, null, null));
-        List<Action> actions = new CorePromptActions(state).actions();
+        List<Action> actions = new CorePromptActions(state, new InjuryPresentation()).actions();
         decision.refresh(state, actions, 2, 12_000);
         assertEquals(id, decision.id()); assertEquals(31_000, decision.publicJson(12_000).getLong("expiresAt", -1));
         assertEquals("reroll:none", decision.decline(state, actions).id);
@@ -280,7 +392,7 @@ class ReactiveSkillDecisionTest {
             assertNotNull(skill, name);
             game.setDialogParameter(new DialogSkillUseParameter(player.getId(), skill, 4));
             List<Action> actions = new ReactiveSkillActions().actions(state, Collections.emptySet());
-            if (actions.isEmpty()) actions = new CorePromptActions(state).actions();
+            if (actions.isEmpty()) actions = new CorePromptActions(state, new InjuryPresentation()).actions();
             ReactiveDecision decision = new ReactiveDecision();
             decision.refresh(state, actions, 1, 1000);
             assertEquals(game.getTeamHome().hasPlayer(player) ? "home" : "away", decision.actor(), name);

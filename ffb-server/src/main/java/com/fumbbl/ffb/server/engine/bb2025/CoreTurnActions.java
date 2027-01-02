@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.FieldCoordinateBounds;
@@ -26,6 +26,8 @@ import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.option.UtilGameOption;
 import com.fumbbl.ffb.server.DiceInterpreter;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.JumpUpBlockDeclaration;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.util.UtilPlayer;
 import com.fumbbl.ffb.util.pathfinding.PathFinderWithMultiJump;
@@ -38,11 +40,11 @@ public final class CoreTurnActions {
     private final GameState state;
     private final boolean allowActivationSwitch;
     public CoreTurnActions(GameState state) { this(state, false); }
-    CoreTurnActions(GameState state, boolean allowActivationSwitch) {
+    public CoreTurnActions(GameState state, boolean allowActivationSwitch) {
         this.state = state;
         this.allowActivationSwitch = allowActivationSwitch;
     }
-    String legacyMovementLabel(FieldCoordinate target, boolean jumping) {
+    public String legacyMovementLabel(FieldCoordinate target, boolean jumping) {
         for (MoveSquare square : state.getGame().getFieldModel().getMoveSquares())
             if (square.getCoordinate().equals(target)) return movementLabel(square, jumping, false);
         return null;
@@ -146,7 +148,7 @@ public final class CoreTurnActions {
                     declaration.role, declaration.command, declaration.targetPlayerId, true));
         }
     }
-    boolean turnActionContext() {
+    public boolean turnActionContext() {
         Game game = state.getGame();
         boolean consumedKickoffChoice = game.getDialogParameter() instanceof DialogPlayerChoiceParameter choice
             && (choice.getPlayerChoiceMode() == PlayerChoiceMode.CHARGE || choice.getPlayerChoiceMode() == PlayerChoiceMode.SOLID_DEFENCE);
@@ -207,30 +209,4 @@ public final class CoreTurnActions {
         return (base == PlayerState.STANDING || base == PlayerState.MOVING || base == PlayerState.PRONE) && !status.isPinned();
     }
     private FieldCoordinate oriented(FieldCoordinate coordinate, String role) { return "home".equals(role) ? coordinate : coordinate.transform(); }
-    public static final class Action {
-        public final String id, kind, label, role;
-        public final ClientCommand command;
-        public final String targetPlayerId;
-        public final FieldCoordinate targetSquare;
-        public final boolean spent;
-        public Action(String id, String kind, String label, String role, ClientCommand command) {
-            this(id, kind, label, role, command, null, null);
-        }
-        public Action(String id, String kind, String label, String role, ClientCommand command, String playerId) {
-            this(id, kind, label, role, command, playerId, null);
-        }
-        public Action(String id, String kind, String label, String role, ClientCommand command, FieldCoordinate square) {
-            this(id, kind, label, role, command, null, square);
-        }
-        private Action(String id, String kind, String label, String role, ClientCommand command, String playerId, FieldCoordinate square) {
-            this(id, kind, label, role, command, playerId, square, false);
-        }
-        Action(String id, String kind, String label, String role, ClientCommand command, String playerId, boolean spent) {
-            this(id, kind, label, role, command, playerId, null, spent);
-        }
-        private Action(String id, String kind, String label, String role, ClientCommand command, String playerId, FieldCoordinate square, boolean spent) {
-            this.id = id; this.kind = kind; this.label = label; this.role = role; this.command = command;
-            this.targetPlayerId = playerId; this.targetSquare = square; this.spent = spent;
-        }
-    }
 }

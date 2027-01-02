@@ -1,28 +1,27 @@
 package com.fumbbl.ffb.test;
 
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CorePromptActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
-import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
+import com.fumbbl.ffb.server.engine.bb2025.CoreTurnActions;
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
-import com.fumbbl.ffb.server.match.SetupSession;
+import com.fumbbl.ffb.server.match.InjuryPresentation;
+import com.fumbbl.ffb.server.match.MatchService;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
 
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.UUID;
 
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -348,7 +347,7 @@ class CoreTurnActionsTest {
         return state;
     }
     private List<Action> actions(GameState state) {
-        List<Action> actions = new CorePromptActions(state).actions();
+        List<Action> actions = new CorePromptActions(state, new InjuryPresentation()).actions();
         return actions.isEmpty() ? new CoreTurnActions(state).actions() : actions;
     }
     private Action find(GameState state, String kind) {

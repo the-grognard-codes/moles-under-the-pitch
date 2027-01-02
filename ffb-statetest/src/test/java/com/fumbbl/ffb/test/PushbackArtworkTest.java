@@ -1,23 +1,19 @@
 package com.fumbbl.ffb.test;
 
-import com.fumbbl.ffb.server.match.CompactSessionFixture;
-
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CorePromptActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
+import com.fumbbl.ffb.server.engine.bb2025.CoreTurnActions;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
 import com.fumbbl.ffb.server.match.FrozenTeam;
+import com.fumbbl.ffb.server.match.InjuryPresentation;
 import com.fumbbl.ffb.server.match.MatchDocument;
 import com.fumbbl.ffb.server.team.bb2025.RosterCatalog;
 import com.fumbbl.ffb.server.team.bb2025.TeamDraft;
 import com.fumbbl.ffb.server.team.bb2025.TeamValidation;
-
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -29,6 +25,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -134,7 +133,7 @@ class PushbackArtworkTest {
 	}
 
 	private List<Action> actions(GameState state) {
-		List<Action> prompts = new CorePromptActions(state).actions();
+		List<Action> prompts = new CorePromptActions(state, new InjuryPresentation()).actions();
 		return prompts.isEmpty() ? new CoreTurnActions(state).actions() : prompts;
 	}
 

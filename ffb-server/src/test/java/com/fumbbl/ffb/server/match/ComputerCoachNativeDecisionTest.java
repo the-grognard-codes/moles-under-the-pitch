@@ -20,19 +20,19 @@ import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.Team;
 import com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
+import com.fumbbl.ffb.server.engine.bb2025.KickoffActions;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
 import com.fumbbl.ffb.server.step.IStep;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.StepParameter;
-import com.fumbbl.ffb.server.step.StepStack;
 import com.fumbbl.ffb.server.step.StepParameterKey;
+import com.fumbbl.ffb.server.step.StepStack;
 import com.fumbbl.ffb.server.step.bb2025.kickoff.StepApplyKickoffResult;
 import com.fumbbl.ffb.server.step.generator.Sequence;
 import com.fumbbl.ffb.server.step.generator.bb2025.Select;
 
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.lang.reflect.Field;
@@ -43,6 +43,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -108,7 +112,7 @@ class ComputerCoachNativeDecisionTest {
         JsonObject nativeStep = step.toJsonValue();
         Map<Player<?>, FieldCoordinate> base = new LinkedHashMap<>();
         for (Player<?> player : game.getTeamAway().getPlayers()) base.put(player, game.getFieldModel().getPlayerCoordinate(player));
-        List<CoreTurnActions.Action> uninterrupted = new KickoffActions(state).actions();
+        List<Action> uninterrupted = new KickoffActions(state).actions();
         GameState interrupted = mock(GameState.class);
         IStep interruption = mock(IStep.class);
         when(interrupted.getGame()).thenReturn(game);
@@ -118,10 +122,10 @@ class ComputerCoachNativeDecisionTest {
         StepStack stack = new StepStack(interrupted);
         stack.push(step);
         when(interrupted.getStepStack()).thenReturn(stack);
-        List<CoreTurnActions.Action> offers = new KickoffActions(interrupted).actions();
+        List<Action> offers = new KickoffActions(interrupted).actions();
         assertEquals(uninterrupted.size(), offers.size(), "An interruption retains all native selected-player placements and swaps");
         int moves = 0, swaps = 0;
-        for (CoreTurnActions.Action action : offers) {
+        for (Action action : offers) {
             if (!action.id.startsWith("solid-place:")) continue;
             ClientCommandSetupPlayer command = (ClientCommandSetupPlayer) action.command;
             Player<?> player = game.getPlayerById(command.getPlayerId());
@@ -384,10 +388,10 @@ class ComputerCoachNativeDecisionTest {
         when(state.getGame()).thenReturn(game);
         when(state.getCurrentStep()).thenReturn(step);
         when(step.getId()).thenReturn(StepId.BRIBES);
-        List<CoreTurnActions.Action> actions = new CorePromptActions(state).actions();
+        List<Action> actions = new CorePromptActions(state, new InjuryPresentation()).actions();
         assertTrue(actions.size() >= 2);
         JsonArray offered = new JsonArray();
-        for (CoreTurnActions.Action action : actions) offered.add(new JsonObject().add("id", "1:" + action.id)
+        for (Action action : actions) offered.add(new JsonObject().add("id", "1:" + action.id)
             .add("kind", action.kind).add("label", action.label).add("actor", action.role).add("target", JsonValue.NULL));
         JsonObject view = fixture.reply("away").get("state").asObject();
         return view.set("phase", "PLAY").set("actor", "away").set("prompt", JsonValue.NULL).set("actions", offered);

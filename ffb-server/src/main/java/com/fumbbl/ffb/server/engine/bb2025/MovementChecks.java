@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
@@ -21,12 +21,12 @@ import com.fumbbl.ffb.server.step.bb2025.shared.StepSteadyFooting;
 import com.fumbbl.ffb.util.UtilCards;
 import com.fumbbl.ffb.util.UtilPlayer;
 
+import java.util.HashSet;
+import java.util.Set;
+
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
-
-import java.util.HashSet;
-import java.util.Set;
 
 /** Public entry checks; conditional reactions describe eligibility, never hidden results. */
 final class MovementChecks {
@@ -47,6 +47,7 @@ final class MovementChecks {
     Forecast at(FieldCoordinate from, FieldCoordinate to, boolean dodging, int rush, MoveSquare jump, boolean ballHandled) {
         Forecast result = new Forecast();
         boolean jumping = jump != null;
+        result.jumping = jumping;
 		if ((dodging && UtilPlayer.findEligibleDivingTacklers(game, player, from, to,
             NamedProperties.canAttemptToTackleDodgingPlayer).length > 0)
             || (jumping && !UtilCards.hasSkillToCancelProperty(player, NamedProperties.canAttemptToTackleJumpingPlayer)
@@ -93,6 +94,7 @@ final class MovementChecks {
     static final class Forecast {
         final JsonArray checks = new JsonArray();
         final Set<String> reactions = new HashSet<>();
+        boolean jumping;
         boolean ballContact;
         int pickupTarget;
 

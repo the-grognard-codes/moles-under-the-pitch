@@ -4,6 +4,7 @@ import com.fumbbl.ffb.IDialogParameter;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerChoiceMode;
 import com.fumbbl.ffb.ReRollSource;
+import com.fumbbl.ffb.ReRollSources;
 import com.fumbbl.ffb.ReRolledAction;
 import com.fumbbl.ffb.ReRolledActions;
 import com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter;
@@ -11,6 +12,7 @@ import com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter;
 import com.fumbbl.ffb.dialog.DialogSkillUseParameter;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
+import com.fumbbl.ffb.model.property.NamedProperties;
 import com.fumbbl.ffb.model.skill.Skill;
 import com.fumbbl.ffb.net.commands.ClientCommand;
 import com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice;
@@ -23,10 +25,10 @@ import com.fumbbl.ffb.server.step.StepAction;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.util.UtilServerDialog;
 
+import java.util.List;
+
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
-
-import java.util.List;
 
 /** Browser-owned BB2025 policy. Native desktop games do not enable this service. */
 public final class OptionalSkillUse {
@@ -89,7 +91,7 @@ public final class OptionalSkillUse {
 			step.getOptionalSkillChoices().accept(key);
 			return true;
 		}
-		step.getOptionalSkillChoices().ask(key, player.getId(), skill.getName());
+		step.getOptionalSkillChoices().ask(key, player.getId(), skill.checkpointName());
 		UtilServerDialog.showDialog(state, new DialogSkillUseParameter(player.getId(), skill, 0),
 			!state.getGame().getActingTeam().hasPlayer(player));
 		step.getResult().setNextAction(StepAction.CONTINUE);
@@ -98,14 +100,11 @@ public final class OptionalSkillUse {
 
 	public UseCase rerollCase(ReRollSource source, ReRolledAction action) {
 		if (source == null) return null;
-		Skill skill = source.getSkill(state.getGame());
-		if (skill == null) return null;
-		String name = skill.getName();
-		if ("Dodge".equals(name) && action == ReRolledActions.DODGE) return UseCase.DODGE_MOVEMENT;
-		if ("Catch".equals(name) && action == ReRolledActions.CATCH) return UseCase.CATCH;
-		if ("Sure Hands".equals(name) && action == ReRolledActions.PICK_UP) return UseCase.SURE_HANDS;
-		if ("Sure Feet".equals(name) && action == ReRolledActions.RUSH) return UseCase.SURE_FEET;
-		if ("Pass".equals(name) && action == ReRolledActions.PASS) return passCase();
+		if (source == ReRollSources.DODGE && action == ReRolledActions.DODGE) return UseCase.DODGE_MOVEMENT;
+		if (source == ReRollSources.CATCH && action == ReRolledActions.CATCH) return UseCase.CATCH;
+		if (source == ReRollSources.SURE_HANDS && action == ReRolledActions.PICK_UP) return UseCase.SURE_HANDS;
+		if (source == ReRollSources.SURE_FEET && action == ReRolledActions.RUSH) return UseCase.SURE_FEET;
+		if (source == ReRollSources.PASS && action == ReRolledActions.PASS) return passCase();
 		return null;
 	}
 
@@ -147,19 +146,19 @@ public final class OptionalSkillUse {
 	}
 
 	private UseCase dialogCase(DialogSkillUseParameter dialog) {
-		String name = dialog.getSkill().getName();
+		Skill skill = dialog.getSkill();
 		StepId step = state.getCurrentStep().getId();
-		if ("Dodge".equals(name)) return step == StepId.BLOCK_DODGE ? UseCase.DODGE_BLOCK : UseCase.DODGE_MOVEMENT;
-		if ("Catch".equals(name)) return UseCase.CATCH;
-		if ("Pass".equals(name)) return passCase();
-		if ("Sure Hands".equals(name)) return UseCase.SURE_HANDS;
-		if ("Sure Feet".equals(name)) return UseCase.SURE_FEET;
-		if ("Stand Firm".equals(name)) return UseCase.STAND_FIRM;
-		if ("Fend".equals(name)) return UseCase.FEND;
-		if ("Taunt".equals(name)) return UseCase.TAUNT;
-		if ("Grab".equals(name)) return UseCase.GRAB;
-		if ("Steady Footing".equals(name)) return UseCase.STEADY_FOOTING;
-		if ("Wrestle".equals(name)) return state.getGame().getActingPlayer().getPlayerId().equals(dialog.getPlayerId())
+		if (skill.getRerollSource(ReRolledActions.DODGE) == ReRollSources.DODGE) return step == StepId.BLOCK_DODGE ? UseCase.DODGE_BLOCK : UseCase.DODGE_MOVEMENT;
+		if (skill.getRerollSource(ReRolledActions.CATCH) == ReRollSources.CATCH) return UseCase.CATCH;
+		if (skill.getRerollSource(ReRolledActions.PASS) == ReRollSources.PASS) return passCase();
+		if (skill.getRerollSource(ReRolledActions.PICK_UP) == ReRollSources.SURE_HANDS) return UseCase.SURE_HANDS;
+		if (skill.getRerollSource(ReRolledActions.RUSH) == ReRollSources.SURE_FEET) return UseCase.SURE_FEET;
+		if (skill.hasSkillProperty(NamedProperties.canRefuseToBePushed)) return UseCase.STAND_FIRM;
+		if (skill.hasSkillProperty(NamedProperties.preventOpponentFollowingUp)) return UseCase.FEND;
+		if (skill.hasSkillProperty(NamedProperties.forceOpponentToFollowUp)) return UseCase.TAUNT;
+		if (skill.hasSkillProperty(NamedProperties.canPushBackToAnySquare)) return UseCase.GRAB;
+		if (skill.hasSkillProperty(NamedProperties.canAvoidFallingDown)) return UseCase.STEADY_FOOTING;
+		if (skill.hasSkillProperty(NamedProperties.canTakeDownPlayersWithHimOnBothDown)) return state.getGame().getActingPlayer().getPlayerId().equals(dialog.getPlayerId())
 			? UseCase.WRESTLE_ATTACKER : UseCase.WRESTLE_DEFENDER;
 		return null;
 	}

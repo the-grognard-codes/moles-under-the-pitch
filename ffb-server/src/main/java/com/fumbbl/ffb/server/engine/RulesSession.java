@@ -14,7 +14,8 @@ import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
 import java.util.Objects;
 
 /** A match-local binding. Restoring a continuation never pushes a new sequence. */
-public record RulesSession(RulesSelection selection, PlaySettings settings, FactoryManager factories) {
+public record RulesSession(RulesSelection selection, PlaySettings settings, FactoryManager factories,
+                           DecisionRules.Factory decisions) {
     @FunctionalInterface
     public interface Factory {
         RulesSession open(RulesSelection selection, PlaySettings settings);
@@ -24,6 +25,7 @@ public record RulesSession(RulesSelection selection, PlaySettings settings, Fact
         Objects.requireNonNull(selection);
         Objects.requireNonNull(settings);
         Objects.requireNonNull(factories);
+        Objects.requireNonNull(decisions);
     }
 
     public void initialize(GameState state, DebugLog log) {

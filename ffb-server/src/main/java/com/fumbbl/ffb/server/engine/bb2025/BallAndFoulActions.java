@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.FieldCoordinateBounds;
@@ -18,7 +18,8 @@ import com.fumbbl.ffb.net.commands.ClientCommandFoul;
 import com.fumbbl.ffb.net.commands.ClientCommandHandOver;
 import com.fumbbl.ffb.net.commands.ClientCommandPass;
 import com.fumbbl.ffb.net.commands.ClientCommandThrowTeamMate;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.DeclaredAction;
 import com.fumbbl.ffb.util.UtilPlayer;
 
 import java.util.List;
@@ -29,7 +30,7 @@ public final class BallAndFoulActions {
         declarations(game, player, role, actions, false);
     }
 
-    void declarations(Game game, Player<?> player, String role, List<Action> actions, boolean menu) {
+    public void declarations(Game game, Player<?> player, String role, List<Action> actions, boolean menu) {
         TurnMode mode = game.getTurnMode() == TurnMode.SELECT_BLITZ_TARGET ? game.getLastTurnMode() : game.getTurnMode();
         if (mode != TurnMode.REGULAR) return;
         boolean passSpent = game.getTurnData().isPassUsed();
@@ -78,7 +79,7 @@ public final class BallAndFoulActions {
         ActingPlayer acting = game.getActingPlayer();
         Player<?> player = acting.getPlayer();
         if (player == null) return;
-        PlayerAction action = new HailMaryActions().action(game);
+        PlayerAction action = new DeclaredAction().action(game);
         FieldCoordinate from = game.getFieldModel().getPlayerCoordinate(player);
         if (!acting.hasPassed() && UtilPlayer.hasBall(game, player)) {
             if (action == PlayerAction.PASS_MOVE || action == PlayerAction.PASS || action == PlayerAction.HAIL_MARY_PASS) {

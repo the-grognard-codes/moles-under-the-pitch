@@ -9,27 +9,29 @@ import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.net.commands.ClientCommandUseProReRollForBlock;
 import com.fumbbl.ffb.net.commands.ClientCommandUseReRoll;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CorePromptActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
+import com.fumbbl.ffb.server.engine.bb2025.CoreTurnActions;
+import com.fumbbl.ffb.server.match.InjuryPresentation;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
 import com.fumbbl.ffb.server.step.AbstractStepWithReRoll;
 import com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll;
 import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
-
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
-import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.List;
 
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class ManualSkillRerollTest {
 	private final BrowserActionEvidence evidence = new BrowserActionEvidence(true);
 
@@ -219,7 +221,7 @@ class ManualSkillRerollTest {
 	}
 	private int[] roll(GameState state) { return ((DialogBlockRollPropertiesParameter) state.getGame().getDialogParameter()).getBlockRoll(); }
 	private int queuedGeneral(GameState state) { return state.getDiceRoller().getTestRolls().get("General").size(); }
-	private List<Action> actions(GameState state) { List<Action> actions = new CorePromptActions(state).actions(); return actions.isEmpty() ? new CoreTurnActions(state).actions() : actions; }
+	private List<Action> actions(GameState state) { List<Action> actions = new CorePromptActions(state, new InjuryPresentation()).actions(); return actions.isEmpty() ? new CoreTurnActions(state).actions() : actions; }
 	private void perform(GameState state, String kind) { evidence.perform(state, actions(state).stream().filter(action -> action.kind.equals(kind)).findFirst().orElseThrow(() -> new AssertionError("Missing " + kind))); }
 	private void performId(GameState state, String id) { evidence.perform(state, actions(state).stream().filter(action -> action.id.equals(id)).findFirst().orElseThrow(() -> new AssertionError("Missing " + id))); }
 }

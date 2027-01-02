@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.engine.bb2025.ReactiveDecision;
+
 import com.eclipsesource.json.JsonObject;
 import org.junit.jupiter.api.Test;
 

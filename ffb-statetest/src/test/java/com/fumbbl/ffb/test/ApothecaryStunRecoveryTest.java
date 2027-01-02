@@ -6,19 +6,21 @@ import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CorePromptActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
+import com.fumbbl.ffb.server.engine.bb2025.CoreTurnActions;
+import com.fumbbl.ffb.server.match.InjuryPresentation;
+
+import java.util.List;
 
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class ApothecaryStunRecoveryTest {
     private final BrowserActionEvidence evidence = new BrowserActionEvidence(true);
     @Test void activeTeamSavedKoMissesTheEntireNextOwnTurn() throws Exception {
@@ -112,7 +114,7 @@ class ApothecaryStunRecoveryTest {
     }
 
     private List<Action> actions(GameState state) {
-        List<Action> prompts = new CorePromptActions(state).actions();
+        List<Action> prompts = new CorePromptActions(state, new InjuryPresentation()).actions();
         return prompts.isEmpty() ? new CoreTurnActions(state).actions() : prompts;
     }
 

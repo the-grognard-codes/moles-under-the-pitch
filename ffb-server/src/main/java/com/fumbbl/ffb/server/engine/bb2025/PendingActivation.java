@@ -1,9 +1,10 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.net.commands.ClientCommandActingPlayer;
+import com.fumbbl.ffb.server.engine.JumpUpBlockDeclaration;
 
 import com.eclipsesource.json.JsonObject;
 

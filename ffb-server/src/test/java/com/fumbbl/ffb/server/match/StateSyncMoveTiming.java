@@ -1,13 +1,13 @@
 package com.fumbbl.ffb.server.match;
 
+import java.lang.management.ManagementFactory;
+
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.sun.management.ThreadMXBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.asm.Advice;
-
-import java.lang.management.ManagementFactory;
 
 import static net.bytebuddy.matcher.ElementMatchers.isConstructor;
 import static net.bytebuddy.matcher.ElementMatchers.named;
@@ -34,12 +34,12 @@ public final class StateSyncMoveTiming {
 			.type(named("com.fumbbl.ffb.server.match.BlockPreviewPresentation"))
 			.transform((builder, type, loader, module, domain) ->
 				builder.visit(blockCopy.on(named("copy").and(takesArguments(0)))))
-			.type(named("com.fumbbl.ffb.server.match.PlannedBallTransfer"))
+			.type(named("com.fumbbl.ffb.server.engine.bb2025.PlannedBallTransfer"))
 			.transform((builder, type, loader, module, domain) ->
 				builder.visit(transferScope.on(named("validate").and(takesArguments(7)))))
 			.type(named("com.fumbbl.ffb.server.GameState"))
 			.transform((builder, type, loader, module, domain) ->
-				builder.visit(transferCopyStart.on(isConstructor().and(takesArguments(1)))))
+				builder.visit(transferCopyStart.on(isConstructor().and(takesArguments(2)))))
 			.type(named("com.fumbbl.ffb.server.util.UtilSkillBehaviours"))
 			.transform((builder, type, loader, module, domain) ->
 				builder.visit(transferCopyEnd.on(named("registerBehaviours").and(takesArguments(2)))))

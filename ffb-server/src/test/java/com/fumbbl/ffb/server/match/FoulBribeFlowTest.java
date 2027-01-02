@@ -9,20 +9,20 @@ import com.fumbbl.ffb.inducement.Usage;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
 import com.fumbbl.ffb.util.UtilBox;
 
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
-
-import org.junit.jupiter.api.Test;
-
-import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -39,7 +39,7 @@ class FoulBribeFlowTest {
         DialogBribesParameter dialog = new DialogBribesParameter(game.getActingTeam().getId(), 1);
         dialog.addPlayerId(game.getActingTeam().getPlayers()[0].getId());
         game.setDialogParameter(dialog);
-        assertTrue(new CorePromptActions(nativeState(fixture.session)).actions().isEmpty(),
+        assertTrue(new CorePromptActions(nativeState(fixture.session), new InjuryPresentation()).actions().isEmpty(),
             "Foul support must not change legacy bribe projections at other native steps");
     }
 

@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.FieldCoordinateBounds;
@@ -16,7 +16,9 @@ import com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice;
 import com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer;
 import com.fumbbl.ffb.net.commands.ClientCommandTouchback;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.DecisionRejected;
+import com.fumbbl.ffb.server.engine.KickoffBudgetLookup;
 import com.fumbbl.ffb.server.step.KickoffAdjustmentBudget;
 import com.fumbbl.ffb.server.step.StepId;
 
@@ -37,11 +39,11 @@ public final class KickoffActions {
     }
     public List<Action> actions() { return actions(new KickoffBudgetLookup().find(state)); }
 
-    List<Action> actions(KickoffAdjustmentBudget budget) {
+    public List<Action> actions(KickoffAdjustmentBudget budget) {
         return actions(budget, budget != null && budget.kickoffAdjustmentsExhausted(), -1);
     }
 
-    List<Action> stagedActions(KickoffAdjustmentBudget budget, int sequence, int moved) {
+    public List<Action> stagedActions(KickoffAdjustmentBudget budget, int sequence, int moved) {
         return actions(budget, sequence >= KickoffAdjustmentBudget.KICKOFF_ADJUSTMENT_LIMIT, moved);
     }
 
@@ -121,24 +123,24 @@ public final class KickoffActions {
         return actions;
     }
 
-    ClientCommandPlayerChoice confirmSelection(String role, List<String> ids) {
+    public ClientCommandPlayerChoice confirmSelection(String role, List<String> ids) {
         Game game = state.getGame();
         if (state.getCurrentStep().getId() != StepId.APPLY_KICKOFF_RESULT
             || game.getTurnMode() == TurnMode.SOLID_DEFENCE
             || !(game.getDialogParameter() instanceof DialogPlayerChoiceParameter dialog))
-            throw new MatchService.Failure("INVALID_OPTION");
+            throw new DecisionRejected("INVALID_OPTION");
         PlayerChoiceMode mode = dialog.getPlayerChoiceMode();
         if (mode != PlayerChoiceMode.CHARGE && mode != PlayerChoiceMode.SOLID_DEFENCE && mode != PlayerChoiceMode.QUICK_SNAP)
-            throw new MatchService.Failure("INVALID_OPTION");
+            throw new DecisionRejected("INVALID_OPTION");
         String actor = game.getTeamHome().getId().equals(dialog.getTeamId()) ? "home" : "away";
-        if (!actor.equals(role)) throw new MatchService.Failure("WRONG_ACTOR");
+        if (!actor.equals(role)) throw new DecisionRejected("WRONG_ACTOR");
         List<Player<?>> eligible = eligible(game, dialog);
         if (ids.size() < dialog.getMinSelects() || ids.size() > dialog.getMaxSelects()
-            || ids.stream().distinct().count() != ids.size()) throw new MatchService.Failure("INVALID_OPTION");
+            || ids.stream().distinct().count() != ids.size()) throw new DecisionRejected("INVALID_OPTION");
         List<Player<?>> chosen = new ArrayList<>();
         for (String id : ids) {
             Player<?> player = game.getPlayerById(id);
-            if (!eligible.contains(player)) throw new MatchService.Failure("INVALID_OPTION");
+            if (!eligible.contains(player)) throw new DecisionRejected("INVALID_OPTION");
             chosen.add(player);
         }
         return new ClientCommandPlayerChoice(mode, chosen.toArray(new Player<?>[0]));
