@@ -49,11 +49,14 @@ ffb-server/.../server/match/
   CompactMatchWrite, CompactMatchStore        format-4 snapshot, record, receipt and keyframe writes
   MatchCatchupTail, CompactMatchHistory       recent live changes and paged durable history
   Jdbc*Repository                             persistence
-ffb-match-worker/                             application deadline, timing, preparation commands and history queries
+ffb-match-worker/.../server/match/            application deadline, timing, preparation commands and history queries
+  MatchRecordHistory                         public records, keyframes and turn stops
+  worker/MatchPhases, worker/MatchTurnIndex  record settled boundaries, resume the cursor and index turn starts
 ffb-server/.../server/
-  engine/RulesSession                         bind native factories and decision rules per match
+  engine/RulesSession                         bind native factories, decisions and phase rules per match
   engine/DecisionRules                        pending actor, legal options and single-use dispatch
   engine/bb2025/Bb2025Decisions, *Actions     native offers, reactions and ordered continuations
+  engine/PhaseRules, engine/bb2025/Bb2025Phases  map settled native observations to ADR 0007 phases
   GameState, StepExecutor                     native engine state and step stack
   step/ (+ step/bb2025/…)                     Step classes: one rules unit each
   step/generator/bb2025/                      SequenceGenerator builders that

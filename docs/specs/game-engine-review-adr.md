@@ -269,6 +269,9 @@ covers private retries, result and replay access, verified concession and failed
 [Stage 4 decision evidence (#833)](engine-rules-decisions-outcome.md)
 covers both coaches and the spectator, ordered block targets, reaction expiry and prior checkpoints.
 
+[Stage 4 phase evidence (#834)](engine-rules-phases-outcome.md)
+covers ordered markers, cold recovery, exact retries and replay seeks by numbered turn.
+
 ### Checks for each production slice
 
 1. The author identifies affected operations. Prove equivalent decisions,

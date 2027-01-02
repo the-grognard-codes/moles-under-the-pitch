@@ -93,6 +93,12 @@ if (process.env.FFB_REPLAY_INTEGRATION === '1') {
     ['reordered draws', 0, e => { e.draws.reverse(); }, /draw 0 expected .*weather.*got .*fanFactor/],
     ['offer', 0, e => { e.offers.away.prompt.options.reverse(); }, /output.offers.away.prompt.options\[0\]/, true],
     ['record', 1, e => { e.record.at++; }, /output.record.at expected 1700000000101, got 1700000000100/, true],
+    ['missing turnover', 86, e => { e.record.presentation.splice(2, 1); },
+      /output.record.presentation\[2\]/, true],
+    ['duplicate turn start', 5, e => { e.record.presentation.splice(4, 0, e.record.presentation[4]); },
+      /output.record.presentation\[5\]/, true],
+    ['reordered cleanup and turnover', 86, e => { const m = e.record.presentation; [m[1], m[2]] = [m[2], m[1]]; },
+      /output.record.presentation\[1\]/, true],
     ['keyframe', 0, e => { e.keyframe.view.homeScore++; }, /output.keyframe.view.homeScore/, true],
   ]) {
     test(`Java stops at the first changed ${name} and publishes no timings`, async t => {

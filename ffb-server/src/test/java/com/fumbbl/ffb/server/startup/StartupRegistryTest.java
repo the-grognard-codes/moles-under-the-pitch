@@ -12,6 +12,7 @@ import com.fumbbl.ffb.server.FantasyFootballServer;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.engine.RulesSession;
 import com.fumbbl.ffb.server.engine.bb2025.Bb2025Decisions;
+import com.fumbbl.ffb.server.engine.bb2025.Bb2025Phases;
 import com.fumbbl.ffb.server.match.InjuryPresentation;
 import com.fumbbl.ffb.server.match.MatchPresentation;
 import com.fumbbl.ffb.server.match.MatchRulesResolver.Definition;
@@ -62,7 +63,7 @@ class StartupRegistryTest {
         var entries = reversed ? inventory.entries().reversed() : inventory.entries();
         var bindings = new NativeBindings(inventory.contract(), entries);
         RulesSession.Factory factory = (id, settings) -> new RulesSession(id, settings, new FactoryManager(bindings),
-            state -> new Bb2025Decisions(state, new InjuryPresentation()));
+            state -> new Bb2025Decisions(state, new InjuryPresentation()), Bb2025Phases::new);
         var registry = new StartupRegistry(Set.of(definition), Set.of(current), List.of(new StartupRegistry.Supported(frozen, standard)));
         List<Runnable> registrations = List.of(() -> registry.define(definition), () -> registry.sessions(standard, factory),
             () -> registry.catalog(current, new RosterCatalog()), () -> registry.presenters(standard, providers));
@@ -124,7 +125,7 @@ class StartupRegistryTest {
         assertTrue(missingFactory.getMessage().contains("session factory"));
         assertTrue(missingFactory.getMessage().contains(standard.toString()));
         registry.sessions(standard, (key, settings) -> new RulesSession(key, settings, new StartupFixture().factories(),
-            state -> new Bb2025Decisions(state, new InjuryPresentation())));
+            state -> new Bb2025Decisions(state, new InjuryPresentation()), Bb2025Phases::new));
         var missing = assertThrows(IllegalArgumentException.class, () -> registry.seal(server, standard, current));
         assertTrue(missing.getMessage().contains("presenter"));
         assertTrue(missing.getMessage().contains("Missing [" + standard + "]"));
@@ -173,7 +174,7 @@ class StartupRegistryTest {
             registry.catalog(current, new RosterCatalog());
             var version = identity.equals(wrong) ? standard : new RulesSelection(standard.ruleset(), 2, standard.mode(), 1);
             registry.sessions(standard, (key, settings) -> new RulesSession(version, settings, new StartupFixture().factories(),
-            state -> new Bb2025Decisions(state, new InjuryPresentation())));
+            state -> new Bb2025Decisions(state, new InjuryPresentation()), Bb2025Phases::new));
             assertThrows(IllegalArgumentException.class, () -> registry.seal(server, standard, current));
         }
     }
@@ -190,11 +191,11 @@ class StartupRegistryTest {
         assertTrue(rejected.getMessage().contains(com.fumbbl.ffb.server.step.bb2025.pass.StepHandOver.class.getName()));
         var test = new RulesSession(new RulesSelection("BB2025", 1, "test", 1), definition.settings(),
             new FactoryManager(new NativeBindings(inventory.contract(), entries)),
-            state -> new Bb2025Decisions(state, new InjuryPresentation()));
+            state -> new Bb2025Decisions(state, new InjuryPresentation()), Bb2025Phases::new);
         var alternate = initialize(test);
         var production = startup.production(server);
         var next = initialize(new RulesSession(standard, definition.settings(), production.factories(),
-            state -> new Bb2025Decisions(state, new InjuryPresentation())));
+            state -> new Bb2025Decisions(state, new InjuryPresentation()), Bb2025Phases::new));
         assertEquals(com.fumbbl.ffb.server.step.bb2025.pass.StepHandOver.class,
             next.getStepFactory().forStepId(StepId.HAND_OVER).getClass());
         assertEquals(com.fumbbl.ffb.server.step.action.pass.StepHandOver.class,

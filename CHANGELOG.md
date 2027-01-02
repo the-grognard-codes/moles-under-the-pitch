@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Replay turn selection now jumps to the first playable moment of each numbered team turn. A kick-off choice or a reaction by the other coach no longer creates a turn stop.
+
 - Coaches can confirm an earlier action or read a verified result even when play cannot resume. Conceding now checks the recorded match history first. A failed recovery leaves the saved match intact.
 
 - Match invitations now keep the original play settings, budget and eligible rosters for both coaches through joining and recovery. Later edits to a saved team leave the match teams unchanged.

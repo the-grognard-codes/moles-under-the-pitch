@@ -42,7 +42,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -1637,19 +1636,29 @@ class CompactMatchStoreTest {
         var endpoint = new MatchResultJson();
         assertEquals("NOT_COMPLETED", endpoint.read(app, "home", request).code());
         JsonArray expected = new JsonArray();
-        Set<String> seen = new HashSet<>();
         for (int index = 0; index < 24; index++) {
             if (index == 12) app = worker();
             JsonObject view = app.handle("home", request("inspect-" + index, "load")).get("state").asObject();
             String role = view.getString("actor", null);
             if ("away".equals(role)) view = app.handle(role, request("inspect-away-" + index, "load")).get("state").asObject();
-            JsonObject decision = app.handle(role, fixture.recordedDecision(view, "turn-index-" + index, index));
+            JsonObject input = fixture.recordedDecision(view, "turn-index-" + index, index);
+            JsonObject decision = app.handle(role, input);
             assertEquals("ACCEPTED", decision.getString("code", null));
-            JsonObject next = decision.get("state").asObject();
-            int half = next.getInt("half", -1);
-            int turn = next.getInt("home".equals(role) ? "homeTurn" : "awayTurn", -1);
-            if ("PLAY".equals(next.getString("phase", null)) && seen.add(half + ":" + role + ":" + turn))
-                expected.add(new JsonObject().add("revision", next.getInt("revision", -1)).add("half", half).add("actor", role).add("number", turn));
+            int revision = decision.get("state").asObject().get("revision").asInt();
+            var record = app.matchRecordPage(id, revision, 1).get("records").asArray().get(0).asObject();
+            for (var value : record.get("presentation").asArray()) {
+                var marker = value.asObject();
+                if (!"turnStart".equals(marker.getString("kind", null))) continue;
+                var cursor = marker.get("cursor").asObject();
+                assertEquals("turnPlay", cursor.getString("phase", null));
+                expected.add(new JsonObject().add("revision", revision).add("half", cursor.get("half"))
+                    .add("actor", cursor.get("team")).add("number", cursor.get("turn")));
+                var committed = store.load(id, null, null);
+                assertEquals(cursor, committed.payload().get("recordedView").asObject().get("phaseCursor"));
+                app = worker();
+                assertTrue(app.handle(role, input).getBoolean("duplicate", false));
+                assertEquals(committed, store.load(id, null, null), "Cold retry must preserve cursor, index and digest");
+            }
         }
         assertFalse(expected.isEmpty());
         app = worker();
@@ -1668,6 +1677,25 @@ class CompactMatchStoreTest {
         assertEquals(4, result.metadata().asObject().getInt("formatVersion", -1));
         assertEquals(26, result.metadata().asObject().getInt("eventCount", -1));
         assertEquals(expected, result.history().asObject().get("turns"));
+        for (var value : expected) {
+            var stop = value.asObject();
+            int target = stop.get("revision").asInt();
+            var page = reader.seekMatchRecords(id, target, 8);
+            var view = page.get("keyframe").asObject().get("view").asObject();
+            while (view.get("revision").asInt() < target) {
+                for (var row : page.get("records").asArray()) {
+                    view = new RecordedViewReducer().apply(view, row.asObject());
+                    if (view.get("revision").asInt() == target) break;
+                }
+                if (view.get("revision").asInt() < target)
+                    page = reader.matchRecordPage(id, page.get("next").asInt(), 8);
+            }
+            var cursor = view.get("phaseCursor").asObject();
+            assertEquals("turnPlay", cursor.getString("phase", null));
+            assertEquals(stop.get("actor"), cursor.get("team"));
+            assertEquals(stop.get("half"), cursor.get("half"));
+            assertEquals(stop.get("number"), cursor.get("turn"));
+        }
         execute("UPDATE compact_state SET summary=JSON_REMOVE(summary, '$.turns')");
         assertEquals("RECOVERY_CORRUPT", endpoint.read(reader, "away", request).code());
         assertEquals("ACCEPTED", endpoint.read(reader, "away",

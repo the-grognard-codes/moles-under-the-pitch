@@ -26,6 +26,7 @@ import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.report.ReportList;
 import com.fumbbl.ffb.report.ReportSecretWeaponBan;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.match.worker.MatchTurnIndex;
 import com.fumbbl.ffb.server.model.SteadyFootingContext;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences;
 import com.fumbbl.ffb.server.startup.StartupFixture;
@@ -324,6 +325,9 @@ class CompactMatchSnapshotTest {
     private void fullMatch(String home, String away, long seed, boolean measure) throws Exception {
         try (BogrukEngineFixture fixture = fixture(home, away, seed)) {
             SetupSession baseline = fixture.session.engine();
+            var replay = JsonObject.readFrom(baseline.compactCapture().keyframe()).get("view").asObject();
+            var reducer = new RecordedViewReducer();
+            var stops = new JsonArray();
             String snapshot = commit(baseline, 0);
             JsonObject early = null, late = null;
             int captureCount = 0, passDependencyBoundaries = 0, reactions = 0;
@@ -389,6 +393,22 @@ class CompactMatchSnapshotTest {
                 } finally {
                     if (measure) StateSyncMoveTiming.clear();
                 }
+                var record = JsonObject.readFrom(capture.record());
+                replay = capture.keyframe() == null ? reducer.apply(replay, record)
+                    : JsonObject.readFrom(capture.keyframe()).get("view").asObject();
+                var cursor = replay.get("phaseCursor");
+                assertEquals(JsonObject.readFrom(snapshot).get("recordedView").asObject().get("phaseCursor"), cursor);
+                var markers = record.get("presentation").asArray().values();
+                assertEquals(cursor, markers.getLast().asObject().get("cursor"), "Cursor at r" + capture.revision());
+                for (var value : markers) {
+                    var marker = value.asObject();
+                    if (!"turnStart".equals(marker.getString("kind", null))) continue;
+                    var start = marker.get("cursor").asObject();
+                    assertEquals(start, cursor, "Turn seek at r" + capture.revision());
+                    stops.add(new JsonObject().add("revision", capture.revision()).add("half", start.get("half"))
+                        .add("actor", start.get("team")).add("number", start.get("turn")));
+                }
+                assertEquals(stops, baseline.compactTurnSummary(), "Recorded turn stops");
                 if (restored != null) {
                     JsonObject nextReply = restored.apply(role, request, now);
                     eraseReplyTime(response.get("state").asObject());
@@ -396,10 +416,13 @@ class CompactMatchSnapshotTest {
                     assertEquals(response, nextReply, "next reply at r" + revision);
                     assertSameCapture(capture, restored.compactCapture());
                     assertContinuation(snapshot, commit(restored, 0));
+                    assertEquals(stops, restored.compactTurnSummary(), "Restored turn stops");
                     assertViews(baseline, restored);
                 }
             }
             assertTrue(baseline.isComplete(), "The workload must play to full time");
+            assertEquals("matchEnd", replay.get("phaseCursor").asObject().getString("phase", null));
+            assertEquals(32, stops.size(), "Eight playable turns per side in both halves");
             assertTrue(captureCount > baseline.revision(), "Use real native commands with model syncs");
             assertTrue(passDependencyBoundaries > 0, "Exercise an unresolved Hail Mary Pass on each roster");
             assertTrue(reactions > 0, () -> "Missing a native reaction for seed " + seed);
@@ -968,7 +991,14 @@ class CompactMatchSnapshotTest {
             JsonObject decline = offeredActions(view(restored, role), "skill")
                 .filter(option -> option.getString("id", "").endsWith(":false")).findFirst().orElseThrow();
             JsonObject request = request(restored, "action", "decline-star-at-halftime").add("actionId", decline.get("id"));
-            restored.apply(role, request);
+            long now = System.currentTimeMillis();
+            session.apply(role, request, now);
+            restored.apply(role, request, now);
+            assertSameCapture(session.compactCapture(), restored.compactCapture());
+            assertEquals(session.compactTurnSummary(), restored.compactTurnSummary());
+            var continuation = JsonObject.readFrom(restored.compactCapture().record()).get("presentation").asArray();
+            assertEquals(List.of("turnCleanup", "driveEnd", "driveEnd", "halfEnd", "halfEnd", "driveStart", "driveStart"),
+                continuation.values().stream().map(m -> m.asObject().get("cursor").asObject().getString("phase", null)).toList());
             assertEquals(StepId.SETUP, nativeState(restored).getCurrentStep().getId());
             assertEquals(List.of("halfTime"), announcementKinds(restored.compactCapture()));
 
@@ -1403,6 +1433,10 @@ class CompactMatchSnapshotTest {
 
     private SetupSession restoreAndCompare(BogrukEngineFixture fixture, SetupSession baseline, String snapshot) throws Exception {
         SetupSession restored = SetupSession.restoreCompactSnapshot(fixture.server, snapshot);
+        var index = new MatchTurnIndex();
+        index.read(baseline.compactTurnSummary(), baseline.revision());
+        restored.restoreCompactTurns(index.entries());
+        assertEquals(baseline.compactTurnSummary(), restored.compactTurnSummary());
         assertEquals(0, nativeState(restored).getGameLog().size());
         assertNull(restored.compactCapture());
         assertEquals(snapshot, commit(restored, restored.compactHistory().chatCount()), "Restore is a pure deserialization");
@@ -1424,6 +1458,7 @@ class CompactMatchSnapshotTest {
     private void assertSameCapture(CompactMatchWrite.Capture expected, CompactMatchWrite.Capture actual) {
         assertEquals(expected.revision(), actual.revision());
         assertEquals(expected.lastCapturedCommand(), actual.lastCapturedCommand());
+        assertEquals(expected.turn(), actual.turn(), "Turn target after recovery");
         assertEquals(JsonObject.readFrom(expected.record()).get("presentation"),
             JsonObject.readFrom(actual.record()).get("presentation"), "Ordered phase markers after recovery");
         JsonArray a = JsonArray.readFrom(expected.nativeOutcomes()), b = JsonArray.readFrom(actual.nativeOutcomes());

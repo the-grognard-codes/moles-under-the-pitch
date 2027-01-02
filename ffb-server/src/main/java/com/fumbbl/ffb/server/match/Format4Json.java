@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.server.match;
 
+import com.fumbbl.ffb.server.match.worker.MatchPhases;
+
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
@@ -91,18 +93,57 @@ final class Format4Json {
             checkOutcomeTeams(outcome.asObject(), record.get("matchId").asString());
         }
         int ordinal = 0;
-        for (JsonValue value : record.get("presentation").asArray()) {
+        int previousCommand = 0;
+        JsonArray markers = record.get("presentation").asArray();
+        for (JsonValue value : markers) {
             JsonObject marker = value.asObject();
             JsonValue command = marker.get("commandNr");
-            if (marker.get("ordinal").asInt() != ordinal++ || !command.isNull() && !commands.contains(command.asInt()))
+            if (marker.get("ordinal").asInt() != ordinal++ || !command.isNull()
+                && (command.asInt() < previousCommand || !commands.contains(command.asInt())))
                 throw invalid("record.presentation order");
+            if (!command.isNull()) previousCommand = command.asInt();
             if ("gate".equals(marker.getString("kind", null))) {
-                if (ordinal != record.get("presentation").asArray().size() || !command.isNull()
+                if (ordinal != markers.size() || !command.isNull()
                     || !MatchPhases.gateRef(record.getString("matchId", null), revision).equals(marker.getString("gateRef", null)))
                     throw invalid("record.presentation gate");
             } else if (marker.get("gateRef") != null) throw invalid("record.presentation gate");
         }
+        // Early format-4 records without a phase cursor can have partial or empty marker lists.
+        if (patch.get("sections").asObject().get("phaseCursor") instanceof JsonObject cursor)
+            checkTransitions(markers, start, cursor);
         return record;
+    }
+
+    private void checkTransitions(JsonArray markers, boolean start, JsonObject saved) {
+        JsonObject active = null;
+        boolean entering = start;
+        boolean justEntered = false;
+        boolean needsTurnStart = false;
+        for (var value : markers) {
+            var marker = value.asObject();
+            String kind = marker.get("kind").asString();
+            var cursor = marker.get("cursor").asObject();
+            String phase = cursor.get("phase").asString();
+            if (entering != "enter".equals(kind) || needsTurnStart != "turnStart".equals(kind))
+                throw invalid("record.presentation boundary " + marker.get("ordinal"));
+            if (entering) {
+                active = cursor;
+            } else {
+                if (active != null && !sameCursor(active, cursor)) throw invalid("record.presentation cursor");
+                if (("turnover".equals(kind) || "touchdown".equals(kind)) && !(justEntered && "turnCleanup".equals(phase)))
+                    throw invalid("record.presentation cleanup boundary");
+            }
+            justEntered = entering;
+            needsTurnStart = entering && "turnPlay".equals(phase);
+            entering = "exit".equals(kind);
+        }
+        if (entering || needsTurnStart || active == null || !sameCursor(active, saved))
+            throw invalid("record.presentation final phase");
+    }
+
+    private boolean sameCursor(JsonObject left, JsonObject right) {
+        return left.get("half").equals(right.get("half")) && left.get("phase").equals(right.get("phase"))
+            && left.get("team").equals(right.get("team")) && left.get("turn").equals(right.get("turn"));
     }
 
     /** @throws IllegalArgumentException if the keyframe or its recorded view is invalid */

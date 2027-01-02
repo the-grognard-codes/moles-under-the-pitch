@@ -54,19 +54,9 @@ export function HostedResult({ matchId, result, event, index, pending, connected
     if (history) {
       for (const turn of history.turns) stops.push({ index: turn.revision,
         label: `Half ${turn.half} · ${matchTeamName({ homeTeamName: history.homeName, awayTeamName: history.awayName }, turn.actor)} turn ${turn.number}` });
-      return stops;
-    }
-    const seen = new Set<string>();
-    for (const record of logRecords) {
-      if (record.index === 0 || record.actor === 'system' || record.state.phase !== 'PLAY') continue;
-      const turn = record.actor === 'home' ? record.state.homeTurn : record.state.awayTurn;
-      const key = `${record.state.half}:${record.actor}:${turn}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      stops.push({ index: record.index, label: `Half ${record.state.half} · ${matchTeamName(record.state, record.actor)} turn ${turn}` });
     }
     return stops;
-  }, [history, logRecords]);
+  }, [history]);
   const shown = !skipAnimations && presented?.matchId === event?.state.matchId ? presented : event?.state;
   const shownRevision = shown?.revision ?? -1;
   const names = event?.state ?? logRecords[0]?.state ?? { homeTeamName: history?.homeName, awayTeamName: history?.awayName };

@@ -62,7 +62,7 @@ is currently deferred while game polish, graphics, UI, and additional teams take
 | Directory | Purpose |
 | --- | --- |
 | `ffb-common/` | Shared rules, models and native engine commands used by browser adapters and recovery. |
-| `ffb-match-worker/` | Shared deadline and timing contracts for work on the single engine worker. |
+| `ffb-match-worker/` | Deadlines, timing, phase recording and the replay turn index for the single engine worker. |
 | `ffb-teams/` | Versioned catalog lookup, saved teams, validation flow and storage contracts. |
 | `ffb-teams-bb2025/` | BB2025 rosters, prices, team validator and draft and frozen catalog formats. |
 | `ffb-server/` | Browser endpoints and authoritative game engine. Game sequences use `Step` and `SequenceGenerator` classes. |

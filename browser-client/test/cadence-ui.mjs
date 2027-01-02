@@ -379,6 +379,9 @@ try {
   const replayRecords = [record(state(0)), record(state(1, 10), [sync([move(8), move(9), move(10)])]),
     record(state(2, 13), [sync([move(11), move(12), move(13)])]), record(state(3, 15), [sync([move(14), move(15)])])];
   await hosted.evaluate(input => window.publishCadenceHosted(input), { view: state(0), records: replayRecords, replay: true });
+  await hosted.getByRole('combobox', { name: /^Turn/ }).waitFor();
+  assert.deepEqual(await hosted.getByRole('combobox', { name: /^Turn/ }).locator('option').allTextContents(), ['Match start'],
+    'Without the worker index, a PLAY log record cannot establish a turn boundary');
   await hosted.getByLabel('Skip animations').uncheck();
   const replayMarker = hosted.locator(`.replay-board .live-marker[data-player-id="${initial.players[0].id}"]`);
   const replayAt = x => hosted.waitForFunction(({ id, x }) => document.querySelector(`.replay-board [data-player-id="${id}"]`)
