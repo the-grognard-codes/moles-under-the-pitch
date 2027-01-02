@@ -51,7 +51,7 @@ class SetupApplicationSkillUsePreferencesTest {
 		actionOrder.verify(preferences).loadForMatch(MATCH, "home");
 		actionOrder.verify(preferences).loadForMatch(MATCH, "away");
 		actionOrder.verify(fixture.session).configureSkillUsePreferences(home, away);
-		actionOrder.verify(fixture.session).apply("home", action, NOW);
+		actionOrder.verify(fixture.session).apply(eq("home"), eq(action), eq(NOW), any(Runnable.class));
 		clearInvocations(preferences, fixture.session);
 		when(fixture.session.reactiveDecisionDue(NOW)).thenReturn(true);
 		when(fixture.session.expireReactiveDecision(NOW)).thenReturn(true);
@@ -73,7 +73,7 @@ class SetupApplicationSkillUsePreferencesTest {
 			assertEquals("PERSISTENCE_FAILED", outcome.response().getString("code", null)); assertFalse(outcome.publish());
 			verify(fixture.session, never()).configureSkillUsePreferences(any(SkillUsePreferences.class), any(SkillUsePreferences.class));
 			verify(fixture.session, never()).expireReactiveDecision(anyLong());
-			verify(fixture.session, never()).apply(any(String.class), any(JsonObject.class), anyLong());
+			verify(fixture.session, never()).apply(any(String.class), any(JsonObject.class), anyLong(), any(Runnable.class));
 		}
 	}
 
@@ -92,11 +92,12 @@ class SetupApplicationSkillUsePreferencesTest {
 		when(memberships.accountForRole(MATCH, "home")).thenReturn("coach-account");
 		SkillUsePreferenceService preferences = new SkillUsePreferenceService(repository, memberships);
 		fixture.application.configureSkillUsePreferences(preferences);
-		fixture.application.handle("home", fixture.action());
+		assertEquals("ACCEPTED", fixture.application.handle("home", fixture.action()).getString("code", null));
 		clearInvocations(fixture.session);
 		preferences.update("coach-account", SkillUsePreferences.UseCase.FEND, SkillUsePreferences.Mode.ALWAYS_USE);
 		verifyNoInteractions(fixture.session);
-		fixture.application.handle("home", fixture.action().set("requestId", "next-action"));
+		JsonObject next = fixture.action().set("requestId", "next-action");
+		assertEquals("ACCEPTED", fixture.application.handle("home", next).getString("code", null));
 		ArgumentCaptor<SkillUsePreferences> home = ArgumentCaptor.forClass(SkillUsePreferences.class);
 		verify(fixture.session).configureSkillUsePreferences(home.capture(), any(SkillUsePreferences.class));
 		assertEquals(SkillUsePreferences.Mode.ALWAYS_USE, home.getValue().mode(SkillUsePreferences.UseCase.FEND));
@@ -117,7 +118,11 @@ class SetupApplicationSkillUsePreferencesTest {
 			when(store.chat()).thenReturn(mock(CompactMatchChat.class));
 			when(session.format4Status(anyLong(), anyLong())).thenReturn("{}");
 			when(session.compactHistory()).thenReturn(new CompactMatchWrite.History(1, 0, CompactRecordDigest.SEED));
-			when(session.apply(eq("home"), any(JsonObject.class), eq(NOW))).thenReturn(reply());
+			when(session.apply(eq("home"), any(JsonObject.class), eq(NOW), any(Runnable.class))).thenAnswer(call -> {
+				Runnable admitWrite = call.getArgument(3);
+				admitWrite.run();
+				return new SetupSession.Applied(reply(), false);
+			});
 			when(session.reply("deadline", "ACCEPTED", false, "home")).thenReturn(reply());
 			when(session.decorateSaveResume(any(JsonObject.class))).thenAnswer(call -> call.getArgument(0));
 			Field resident = SetupApplication.class.getDeclaredField("sessions"); resident.setAccessible(true);
