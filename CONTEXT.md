@@ -49,7 +49,7 @@ A coach's view of the pitch from their own end toward the opposing half. Opposin
 A view of the pitch directly from above, used to inspect crowded positions while retaining the same square and player identities.
 
 **Staged placement**:
-A player position change during setup or a kick-off event that every viewer sees live, but that is not recorded until the coach confirms the stage. Recovery and replay ignore it.
+A player position change during setup or a kick-off event that every viewer sees live. The match records the resulting positions at confirmation or when a player enters a trap door during Quick Snap.
 _Avoid_: Provisional move (which names client-side movement forecasts)
 
 **Match checkpoint**:
