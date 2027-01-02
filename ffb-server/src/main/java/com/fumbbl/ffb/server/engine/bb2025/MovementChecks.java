@@ -44,6 +44,11 @@ final class MovementChecks {
         this.player = player;
     }
 
+    FieldCoordinate looseBall() {
+        var field = game.getFieldModel();
+        return field.isBallInPlay() && field.isBallMoving() ? field.getBallCoordinate() : null;
+    }
+
     Forecast at(FieldCoordinate from, FieldCoordinate to, boolean dodging, int rush, MoveSquare jump, boolean ballHandled) {
         Forecast result = new Forecast();
         boolean jumping = jump != null;
@@ -65,8 +70,7 @@ final class MovementChecks {
             }
         }
         if (jumping) result.add("Jump", required(jump.getMinimumRollDodge()), "entry");
-        if (!ballHandled && game.getFieldModel().isBallInPlay() && game.getFieldModel().isBallMoving()
-            && to.equals(game.getFieldModel().getBallCoordinate())) {
+        if (!ballHandled && to.equals(looseBall())) {
             result.ballContact = true;
             if (player.hasSkillProperty(NamedProperties.preventHoldBall) || player.hasSkillProperty(NamedProperties.preventPickup)
                 || !game.getFieldModel().getPlayerState(player).hasTacklezones()) result.add("Ball scatter", null, "entry");

@@ -214,6 +214,12 @@ public final class RoutePlanner {
 		return used;
 	}
 
+	private boolean landedOnBall(JsonArray steps) {
+		FieldCoordinate ball = movementChecks.looseBall();
+		return ball != null && steps.values().stream().anyMatch(step ->
+			step.asObject().getInt("x", -1) == ball.getX() && step.asObject().getInt("y", -1) == ball.getY());
+	}
+
 	/** Legal native jump forecasts at the planned endpoint, without changing the acting player. */
 	public JsonArray jumpOptions(JsonObject preview) {
 		JsonArray options = new JsonArray();
@@ -223,13 +229,12 @@ public final class RoutePlanner {
 		FieldCoordinate from = new FieldCoordinate(endpoint.getInt("x", -1), endpoint.getInt("y", -1));
 		int used = cost(preview);
 		if (currentMove + used + 2 > allowance || !((JumpMechanic) game.getMechanic(Mechanic.Type.JUMP)).canJump(game, player, from)) return options;
+		boolean ballHandled = landedOnBall(path);
 		for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
 			FieldCoordinate to = from.add(x, y);
 			if (inMovementBounds(to) && !occupied(to)
 				&& ((JumpMechanic) game.getMechanic(Mechanic.Type.JUMP)).isValidJump(game, player, from, to))
-				options.add(jumpStep(from, to, used, path.values().stream().anyMatch(value -> value.asObject().get("checks")
-					.asArray().values().stream().anyMatch(check -> "Pickup".equals(check.asObject().getString("name", null))
-						|| "Ball scatter".equals(check.asObject().getString("name", null))))).json());
+				options.add(jumpStep(from, to, used, ballHandled).json());
 		}
 		return options;
 	}
@@ -289,9 +294,7 @@ public final class RoutePlanner {
 		JsonArray prefix = route.get("steps").asArray();
 		int used = cost(route);
 		if (origin.isAdjacent(target)) return origin;
-		boolean ballHandled = prefix.values().stream().anyMatch(value -> value.asObject().get("checks").asArray().values()
-			.stream().anyMatch(check -> "Pickup".equals(check.asObject().getString("name", null))
-				|| "Ball scatter".equals(check.asObject().getString("name", null))));
+		boolean ballHandled = landedOnBall(prefix);
 		Node result = preferredPath(origin, target, used, ballHandled, blitz ? blitzApproachSteps() : allowance - currentMove, true);
 		if (result != null) return result.at;
 		throw new DecisionRejected("NO_ROUTE");

@@ -262,6 +262,7 @@ final class Bb2025Movement implements DecisionRules.Movement {
 		return value == null || value.isNull() ? null : value.asString();
 	}
 
+	/** Remaining canonical squares after a route commit, retained through native prompts and recovery. */
 	private static final class PendingRoute {
 		final String actor, playerId, kind, targetPlayerId;
 		final FieldCoordinate targetSquare;

@@ -195,6 +195,18 @@ class RoutePlannerTest {
 		assertEquals("Pickup", steps.get(1).asObject().get("checks").asArray().get(0).asObject().getString("name", null));
 	}
 
+	@Test void blitzAndFoulApproachesOnlyAvoidTheBallBeforeFirstContact() {
+		RoutePlanner planner = planner();
+		groundedBall(7, 5);
+		FieldCoordinate ball = new FieldCoordinate(7, 5);
+		FieldCoordinate origin = new FieldCoordinate(7, 4);
+		FieldCoordinate target = new FieldCoordinate(7, 6);
+		for (boolean blitz : List.of(false, true)) {
+			assertEquals(new FieldCoordinate(6, 5), planner.approach(target, blitz, List.of(origin)));
+			assertEquals(ball, planner.approach(target, blitz, List.of(ball, origin)));
+		}
+	}
+
 	@Test void ballAvoidanceDoesNotAddADodgeInAnEqualLengthCorridor() {
 		RoutePlanner planner = planner();
 		groundedBall(7, 5);

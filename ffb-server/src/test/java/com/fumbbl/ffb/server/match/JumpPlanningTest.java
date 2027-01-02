@@ -10,9 +10,11 @@ import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.server.DiceRoller;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.engine.MovementWaypoint;
+import com.fumbbl.ffb.server.engine.bb2025.RoutePlanner;
 import com.fumbbl.ffb.util.UtilBox;
 
 import java.lang.reflect.Field;
+import java.util.List;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -29,6 +31,36 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 class JumpPlanningTest {
+
+	@Test void jumpingBackOntoTheBallDoesNotRepeatContactAfterCheckNamesChange() throws Exception {
+		for (boolean scatter : List.of(false, true)) {
+			Fixture fixture = new Fixture();
+			fixture.skill(fixture.player, "Pogo");
+			if (scatter) fixture.skill(fixture.player, "No Ball");
+			FieldCoordinate ball = new FieldCoordinate(8, 7);
+			fixture.game.getFieldModel().setBallCoordinate(ball);
+			fixture.game.getFieldModel().setBallInPlay(true);
+			RoutePlanner planner = new RoutePlanner(fixture.state(), fixture.player, false);
+			FieldCoordinate endpoint = new FieldCoordinate(10, 7);
+			JsonObject route = planner.preview(List.of(ball, endpoint));
+			JsonObject check = route.get("steps").asArray().get(0).asObject().get("checks").asArray().get(0).asObject();
+			assertEquals(scatter ? "Ball scatter" : "Pickup", check.getString("name", null));
+			JsonArray options = planner.jumpOptions(route);
+			assertEquals(List.of("Jump"), checksAt(options, ball));
+			check.set("name", "Renamed contact");
+			assertEquals(options, planner.jumpOptions(route));
+
+			JsonObject detour = planner.preview(List.of(new FieldCoordinate(8, 6), endpoint));
+			assertEquals(List.of("Jump", scatter ? "Ball scatter" : "Pickup"), checksAt(planner.jumpOptions(detour), ball));
+		}
+	}
+
+	private List<String> checksAt(JsonArray options, FieldCoordinate square) {
+		return options.values().stream().map(JsonValue::asObject)
+			.filter(option -> option.getInt("x", -1) == square.getX() && option.getInt("y", -1) == square.getY())
+			.findFirst().orElseThrow().get("checks").asArray().values().stream()
+			.map(check -> check.asObject().getString("name", null)).toList();
+	}
 
 	@Test void firstSquareAndMixedJumpPlansAreReadOnlyAndChargeTwoMovement() throws Exception {
 		Fixture fixture = new Fixture();

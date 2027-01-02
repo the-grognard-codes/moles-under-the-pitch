@@ -1576,7 +1576,7 @@ public final class SetupSession {
 		});
 		return result.toString();
 	}
-	/** Remaining canonical squares after a route commit, retained through native prompts and recovery. */
+
 	/** Private checkpoint state for a consent protocol; public projection is deliberately smaller. */
 	static final class SaveResumeState {
 		static final long PROPOSAL_MILLIS = 5 * 60 * 1000L;

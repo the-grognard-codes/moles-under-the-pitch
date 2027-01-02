@@ -121,6 +121,21 @@ reports p90. They cannot establish the per-half desktop p99 results.
   at `continuation`, `gameLog` and `ballAndChainRush` in steps 18 and 19.
   The compact replay check above resumed this same checkpoint.
 
+### Route planning after review
+
+Against `09770d824`, renaming the first pickup check in a preview made a
+return jump show a second pickup. Jump and approach planning now check
+whether an earlier step landed on the loose ball. The
+[jump test](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/JumpPlanningTest.java)
+checks that renaming either pickup or scatter leaves the options unchanged
+and that a detour still allows first contact. The
+[approach test](../../ffb-server/src/test/java/com/fumbbl/ffb/server/match/RoutePlannerTest.java)
+pins the Blitz and Foul approach squares before and after contact.
+
+The revised build matched the decision probe from `09770d824`, including
+both mutation controls. It also resumed that build's event 466 checkpoint
+and matched uninterrupted play through full time on the same corpus.
+
 ## Desktop evidence required before merge
 
 The [reference desktop](engine-ubuntu-baseline-outcome.md) is unavailable
