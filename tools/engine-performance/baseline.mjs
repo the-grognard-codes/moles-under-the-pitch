@@ -58,7 +58,7 @@ export const limits = {
     lateOrdinaryWorkerP99: 38.5,
     earlyOrdinaryDeliveryP99: 3.5,
     lateOrdinaryDeliveryP99: 1.759,
-    earlyFullTimeWorkerP99: 15.8,
+    earlyFullTimeWorkerP99: 22.2,
     lateFullTimeWorkerP99: 21.6,
     otherMatchWorkerP99: 9.3,
   },

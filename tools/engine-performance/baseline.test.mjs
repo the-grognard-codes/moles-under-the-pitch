@@ -30,6 +30,19 @@ test('all native limits, units and directions match the reviewed data', () => {
     .map(([key, m]) => [key, [m.workload, m.limit, m.unit, m.direction]])));
 });
 
+test('the early concession warning uses the worst plus range of six PR #909 runs', () => {
+  const runs = Object.values(baseline.earlyConcessionCalibration).flat().sort((a, b) => a - b);
+  const record = baseline.limits.earlyFullTimeWorkerP99;
+  assert.equal(runs.length, 6);
+  assert.equal(record.runs, runs.length);
+  assert.equal(record.warningOnly, true);
+  const median = (runs[2] + runs[3]) / 2;
+  assert.equal(record.median, Math.round(median * 1_000_000) / 1_000_000);
+  const worst = runs.at(-1);
+  assert.equal(record.worst, worst);
+  assert.equal(Math.ceil((worst + (worst - runs[0])) * 10) / 10, limits.storage.earlyFullTimeWorkerP99);
+});
+
 test('all seven team limits use the worst plus range of the 30 recalculated runs', () => {
   assert.equal(Object.keys(teamMetrics).length, 7);
   for (const key of Object.keys(teamMetrics)) {

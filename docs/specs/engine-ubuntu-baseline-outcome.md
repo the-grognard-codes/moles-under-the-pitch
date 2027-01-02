@@ -50,7 +50,8 @@ for the [WSL2 limits](engine-performance-runner-outcome.md#archived-wsl2-limits-
 with two adjustments:
 
 - **More runs.** WSL2 used three. These use every base-version run from the three
-  sessions, and both sides of session 1: 40 for replay and storage, 38 for cold
+  sessions, and both sides of session 1: 40 for replay and storage (except
+  [early concession](#early-concession)), 38 for cold
   restore and 30 for team operations and training. Limits from only the first
   three runs would have flagged many clean results.
 - **Finer rounding.** Team operations and timings under 1 ms round to 0.001 ms.
@@ -107,9 +108,25 @@ original 0.028 ms catalog limit.
 | lateOrdinaryWorkerP99 | ms | 28.96 | 32.27 | **38.5** | 60.9 |
 | earlyOrdinaryDeliveryP99 | ms | 1.53 | 2.375 | **3.5** | 4.7 |
 | lateOrdinaryDeliveryP99 | ms | 0.7942 | 1.211 | **1.759** | 1.5 |
-| earlyFullTimeWorkerP99 † | ms | 13.25 | 14 | **15.8** | 37.5 |
+| earlyFullTimeWorkerP99 † | ms | 18.96 | 20.26 | **22.2** | 37.5 |
 | lateFullTimeWorkerP99 † | ms | 16.5 | 18.41 | **21.6** | 44.9 |
 | otherMatchWorkerP99 | ms | 4.622 | 6.659 | **9.3** | 10.8 |
+
+#### Early concession
+
+In all six pairs from the [first comparison](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/909#issuecomment-8298132606)
+and the [repeat](https://github.com/the-grognard-codes/moles-under-the-pitch/pull/909#issuecomment-8299727940)
+of PR #909, early concession worker time rose from about 13 ms to about 19 ms.
+Checking stored match history before concession likely explains the increase,
+though it has yet to be profiled. The maintainer accepted the increase on
+2027-01-02. Merging the PR for #914 approves the new warning-only limit.
+
+The original 40 runs gave a median of 13.254775 ms, a worst time of 13.998612 ms
+and a limit of 15.8 ms. The new limit uses just six PR runs recorded under
+`earlyConcessionCalibration`. Rounding up to 0.1 ms gives
+`20.257523 + (20.257523 − 18.354796) = 22.160250` → **22.2 ms**.
+The new limit would still flag the fastest historical run with the injected
+10 ms delay (23.56 ms).
 
 ### Cold restore
 
