@@ -7,16 +7,17 @@ import com.fumbbl.ffb.model.ActingPlayer;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.Team;
+import com.fumbbl.ffb.model.property.NamedProperties;
 import com.fumbbl.ffb.model.skill.Skill;
 import com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
 
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ActionSourceTest {
@@ -79,7 +80,8 @@ class ActionSourceTest {
         when(acting.getPlayerId()).thenReturn("home-player");
         DialogSkillUseParameter dialog = mock(DialogSkillUseParameter.class);
         Skill skill = mock(Skill.class);
-        when(skill.getName()).thenReturn("Sidestep");
+        when(skill.getName()).thenReturn("Renamed square choice");
+        when(skill.hasSkillProperty(NamedProperties.canChooseOwnPushedBackSquare)).thenReturn(true);
         when(dialog.getSkill()).thenReturn(skill);
         when(dialog.getPlayerId()).thenReturn("away-player");
         when(game.getDialogParameter()).thenReturn(dialog);

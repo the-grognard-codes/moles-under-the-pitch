@@ -2,11 +2,11 @@ package com.fumbbl.ffb.server.skilluse;
 
 import com.fumbbl.ffb.net.commands.ClientCommandUseSkill;
 
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
-
 import java.util.LinkedHashMap;
 import java.util.Map;
+
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
 
 /** Answers belong to a native step, so recovery does not consult a changed preference. */
 public final class OptionalSkillChoices {
@@ -23,7 +23,7 @@ public final class OptionalSkillChoices {
 
 	public boolean handle(ClientCommandUseSkill command) {
 		if (!pending() || !playerId.equals(command.getPlayerId()) || command.getSkill() == null
-			|| !skillName.equals(command.getSkill().getName())) return false;
+			|| !skillName.equals(command.getSkill().checkpointName())) return false;
 		answers.put(pendingKey, command.isSkillUsed());
 		pendingKey = null; playerId = null; skillName = null;
 		return true;

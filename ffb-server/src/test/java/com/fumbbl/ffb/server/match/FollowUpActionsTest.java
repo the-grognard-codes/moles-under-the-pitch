@@ -9,13 +9,13 @@ import com.fumbbl.ffb.model.Team;
 import com.fumbbl.ffb.net.commands.ClientCommandFollowupChoice;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.IServerJsonOption;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
 import com.fumbbl.ffb.server.step.IStep;
-
-import com.eclipsesource.json.JsonObject;
 
 import java.util.List;
 
+import com.eclipsesource.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -46,7 +46,7 @@ class FollowUpActionsTest {
             JsonObject nativeStep = new JsonObject();
             IServerJsonOption.DEFENDER_POSITION.addTo(nativeStep, destination);
             when(step.toJsonValue()).thenReturn(nativeStep);
-            List<Action> actions = new CorePromptActions(state).actions();
+            List<Action> actions = new CorePromptActions(state, new InjuryPresentation()).actions();
             assertEquals(2, actions.size());
             assertEquals(destination, actions.get(0).targetSquare);
             assertNull(actions.get(1).targetSquare);
@@ -56,7 +56,7 @@ class FollowUpActionsTest {
             }
             // Missing presentation data preserves the native Yes/No choice.
             when(state.getCurrentStep()).thenReturn(null);
-            assertNull(new CorePromptActions(state).actions().get(0).targetSquare);
+            assertNull(new CorePromptActions(state, new InjuryPresentation()).actions().get(0).targetSquare);
         }
     }
 }

@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.FieldCoordinateBounds;
@@ -20,18 +20,19 @@ import com.fumbbl.ffb.net.commands.ClientCommandPass;
 import com.fumbbl.ffb.net.commands.ClientCommandPuntToCrowd;
 import com.fumbbl.ffb.net.commands.ClientCommandTargetSelected;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.JumpUpBlockDeclaration;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
 import com.fumbbl.ffb.server.util.UtilServerDialog;
 import com.fumbbl.ffb.server.util.UtilServerGame;
 
 /** Commits browser declarations while leaving selection and route previews read-only. */
-final class PlayerActivation {
+public final class PlayerActivation {
     private final GameState state;
 
-    PlayerActivation(GameState state) { this.state = state; }
+    public PlayerActivation(GameState state) { this.state = state; }
 
     /** Returns false only when the new declaration must wait for the old activation's decision. */
-    boolean handle(ClientCommand command, String role) {
+    public boolean handle(ClientCommand command, String role) {
         Game game = state.getGame();
         boolean home = "home".equals(role);
         if (command instanceof PuntDirectionCommand) {
@@ -158,7 +159,7 @@ final class PlayerActivation {
         }
     }
 
-    boolean reserves(PlayerAction action) {
+    public boolean reserves(PlayerAction action) {
         PlayerAction reserved = limitedAction(state.getGame().getActingPlayer().getPlayerAction());
         return reserved != null && reserved == limitedAction(action);
     }

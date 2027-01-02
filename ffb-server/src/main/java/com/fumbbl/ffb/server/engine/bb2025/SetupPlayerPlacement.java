@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.FieldCoordinateBounds;
@@ -8,6 +8,7 @@ import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.Team;
 import com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.DecisionRejected;
 import com.fumbbl.ffb.server.util.UtilServerSetup;
 
 import java.util.function.Consumer;
@@ -31,8 +32,8 @@ final class SetupPlayerPlacement {
 		Team team = home ? game.getTeamHome() : game.getTeamAway();
 		FieldModel field = game.getFieldModel();
 		player = game.getPlayerById(request.getString("playerId", null));
-		if (player == null || !team.hasPlayer(player)) throw new MatchService.Failure("WRONG_PLAYER");
-		if (!field.getPlayerState(player).canBeMovedDuringSetup()) throw new MatchService.Failure("ILLEGAL_PLACEMENT");
+		if (player == null || !team.hasPlayer(player)) throw new DecisionRejected("WRONG_PLAYER");
+		if (!field.getPlayerState(player).canBeMovedDuringSetup()) throw new DecisionRejected("ILLEGAL_PLACEMENT");
 		origin = field.getPlayerCoordinate(player);
 		JsonValue target = request.get("to");
 		if (target.isNull()) {
@@ -42,10 +43,10 @@ final class SetupPlayerPlacement {
 		} else {
 			JsonObject square = target.asObject();
 			destination = new FieldCoordinate(square.get("x").asInt(), square.get("y").asInt());
-			if (!half.isInBounds(destination) || destination.equals(origin)) throw new MatchService.Failure("ILLEGAL_PLACEMENT");
+			if (!half.isInBounds(destination) || destination.equals(origin)) throw new DecisionRejected("ILLEGAL_PLACEMENT");
 			occupant = field.getPlayer(destination);
 			if (occupant != null && (!team.hasPlayer(occupant) || !half.isInBounds(origin)
-				|| !field.getPlayerState(occupant).canBeMovedDuringSetup())) throw new MatchService.Failure("ILLEGAL_PLACEMENT");
+				|| !field.getPlayerState(occupant).canBeMovedDuringSetup())) throw new DecisionRejected("ILLEGAL_PLACEMENT");
 			swapBuffer = occupant == null ? null : reserveSquare(field);
 		}
 	}
@@ -62,7 +63,7 @@ final class SetupPlayerPlacement {
 
 	void applyStaged(GameState state) {
 		// The staged API only sends an on-pitch player to reserves.
-		if (!half.isInBounds(destination) && !half.isInBounds(origin)) throw new MatchService.Failure("ILLEGAL_PLACEMENT");
+		if (!half.isInBounds(destination) && !half.isInBounds(origin)) throw new DecisionRejected("ILLEGAL_PLACEMENT");
 		Consumer<ClientCommandSetupPlayer> place = move -> UtilServerSetup.setupPlayer(state, move.getPlayerId(), move.getCoordinate());
 		prepareSwap(place);
 		place.accept(command());

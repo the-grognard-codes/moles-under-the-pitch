@@ -27,13 +27,14 @@ import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
 import com.fumbbl.ffb.server.step.StepParameterSet;
 import com.fumbbl.ffb.server.util.UtilServerDialog;
+import com.fumbbl.ffb.skill.common.Tackle;
 import com.fumbbl.ffb.util.StringTool;
 import com.fumbbl.ffb.util.UtilCards;
 
+import java.util.Optional;
+
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
-
-import java.util.Optional;
 
 /**
  * Step in block sequence to handle the block choice.
@@ -185,12 +186,12 @@ public class StepBlockChoice extends AbstractStep {
 				if (defenderDodgeSkill != null) {
 					Skill attackerCanCancelDodgeSkill = UtilCards.getSkillCancelling(actingPlayer.getPlayer(), defenderDodgeSkill);
 					if (getGameState().getOptionalSkillUse().enabled() && !usesWatchOut && attackerCanCancelDodgeSkill != null
-						&& "Tackle".equals(attackerCanCancelDodgeSkill.getName()) && !defenderState.hasTacklezones()) {
+						&& attackerCanCancelDodgeSkill instanceof Tackle && !defenderState.hasTacklezones()) {
 						attackerCanCancelDodgeSkill = null;
 					}
 					Skill ignoreTackleSkill = game.getDefender().getSkillWithProperty(NamedProperties.ignoreTackleWhenBlocked);
 					boolean tackleMatters = attackerCanCancelDodgeSkill != null
-						&& "Tackle".equals(attackerCanCancelDodgeSkill.getName()) && !usesWatchOut
+						&& attackerCanCancelDodgeSkill instanceof Tackle && !usesWatchOut
 						&& defenderState.hasTacklezones()
 						&& (!actingPlayer.getPlayer().hasSkillProperty(NamedProperties.canBlockSameTeamPlayer) || blockedByOpponent)
 						&& !(UtilGameOption.isOptionEnabled(game, GameOptionId.RIGHT_STUFF_CANCELS_TACKLE) && ignoreTackleSkill != null);

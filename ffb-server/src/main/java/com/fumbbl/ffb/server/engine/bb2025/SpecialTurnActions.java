@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.CardEffect;
 import com.fumbbl.ffb.FieldCoordinate;
@@ -23,18 +23,19 @@ import com.fumbbl.ffb.net.commands.ClientCommandPass;
 import com.fumbbl.ffb.net.commands.ClientCommandThrowTeamMate;
 import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.option.UtilGameOption;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.DeclaredAction;
 import com.fumbbl.ffb.util.UtilPlayer;
 
 import java.util.List;
 
 /** Native BB2025 special declarations and their server-validated target commands. */
-final class SpecialTurnActions {
-    void declarations(Game game, Player<?> player, PlayerState status, String role, List<Action> actions) {
+public final class SpecialTurnActions {
+    public void declarations(Game game, Player<?> player, PlayerState status, String role, List<Action> actions) {
         declarations(game, player, status, role, actions, false);
     }
 
-    void declarations(Game game, Player<?> player, PlayerState status, String role, List<Action> actions, boolean menu) {
+    public void declarations(Game game, Player<?> player, PlayerState status, String role, List<Action> actions, boolean menu) {
         TurnMode mode = game.getTurnMode() == TurnMode.SELECT_BLITZ_TARGET ? game.getLastTurnMode() : game.getTurnMode();
         if (mode != TurnMode.REGULAR) return;
         GameMechanic rules = game.getMechanic(Mechanic.Type.GAME);
@@ -73,11 +74,11 @@ final class SpecialTurnActions {
             declare(actions, player, role, "declareRecover", "Recover", PlayerAction.REMOVE_CONFUSION);
     }
 
-    void targets(Game game, String role, List<Action> actions) {
+    public void targets(Game game, String role, List<Action> actions) {
         ActingPlayer acting = game.getActingPlayer();
         Player<?> player = acting.getPlayer();
         if (player == null) return;
-        PlayerAction action = new HailMaryActions().action(game);
+        PlayerAction action = new DeclaredAction().action(game);
         FieldCoordinate from = game.getFieldModel().getPlayerCoordinate(player);
         if (action == PlayerAction.GAZE_MOVE || action == PlayerAction.GAZE) {
             if (UtilPlayer.canGaze(game, player)) for (Player<?> victim : game.getOtherTeam(player.getTeam()).getPlayers()) {

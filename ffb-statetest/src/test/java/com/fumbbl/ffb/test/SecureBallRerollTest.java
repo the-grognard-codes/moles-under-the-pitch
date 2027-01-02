@@ -7,20 +7,22 @@ import com.fumbbl.ffb.json.IJsonOption;
 import com.fumbbl.ffb.model.skill.Skill;
 import com.fumbbl.ffb.net.commands.ClientCommandUseSkill;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CorePromptActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
+import com.fumbbl.ffb.server.engine.bb2025.CoreTurnActions;
+import com.fumbbl.ffb.server.match.InjuryPresentation;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
 import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
+
+import java.util.List;
 
 import com.eclipsesource.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class SecureBallRerollTest {
 
 	@Test void secureBallExcludesSureHandsAndRetainsTeamRerollsAcrossRecovery() throws Exception {
@@ -100,7 +102,7 @@ class SecureBallRerollTest {
 	}
 
 	private List<Action> actions(GameState state) {
-		List<Action> actions = new CorePromptActions(state).actions();
+		List<Action> actions = new CorePromptActions(state, new InjuryPresentation()).actions();
 		return actions.isEmpty() ? new CoreTurnActions(state).actions() : actions;
 	}
 

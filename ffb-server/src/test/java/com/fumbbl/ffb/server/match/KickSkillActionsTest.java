@@ -12,13 +12,13 @@ import com.fumbbl.ffb.model.skill.Skill;
 import com.fumbbl.ffb.net.commands.ClientCommandUseSkill;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.IServerJsonOption;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
 import com.fumbbl.ffb.server.step.IStep;
-
-import com.eclipsesource.json.JsonObject;
 
 import java.util.List;
 
+import com.eclipsesource.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,7 +65,7 @@ class KickSkillActionsTest {
             when(player.getSkillWithProperty(NamedProperties.canReduceKickDistance)).thenReturn(skill);
             DialogKickSkillParameter dialog = new DialogKickSkillParameter("kicker", new FieldCoordinate(28, 4), new FieldCoordinate(25, 4));
             when(game.getDialogParameter()).thenReturn(dialog);
-            List<Action> actions = new CorePromptActions(state).actions();
+            List<Action> actions = new CorePromptActions(state, new InjuryPresentation()).actions();
             assertEquals(2, actions.size());
             for (int index = 0; index < actions.size(); index++) {
                 Action action = actions.get(index);
@@ -79,7 +79,7 @@ class KickSkillActionsTest {
             assertSame(dialog, game.getDialogParameter());
             when(skill.hasSkillProperty(NamedProperties.canReduceKickDistance)).thenReturn(true);
             when(game.getDialogParameter()).thenReturn(new DialogSkillUseParameter("kicker", skill, 0));
-            List<Action> beforeRoll = new CorePromptActions(state).actions();
+            List<Action> beforeRoll = new CorePromptActions(state, new InjuryPresentation()).actions();
             assertEquals(2, beforeRoll.size());
             assertEquals("kickSkill", beforeRoll.get(0).kind);
             assertEquals("No", beforeRoll.get(0).label);

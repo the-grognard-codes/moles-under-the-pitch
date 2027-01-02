@@ -3,6 +3,8 @@ package com.fumbbl.ffb.server.match;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerState;
+import com.fumbbl.ffb.mechanics.Mechanic;
+import com.fumbbl.ffb.mechanics.TtmMechanic;
 import com.fumbbl.ffb.model.ActingPlayer;
 import com.fumbbl.ffb.model.FieldModel;
 import com.fumbbl.ffb.model.Game;
@@ -11,21 +13,20 @@ import com.fumbbl.ffb.model.Position;
 import com.fumbbl.ffb.model.Team;
 import com.fumbbl.ffb.model.TurnData;
 import com.fumbbl.ffb.model.property.NamedProperties;
-import com.fumbbl.ffb.mechanics.Mechanic;
-import com.fumbbl.ffb.mechanics.TtmMechanic;
 import com.fumbbl.ffb.net.commands.ClientCommandFoul;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
-
-import org.junit.jupiter.api.Test;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.BallAndFoulActions;
 
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class BallAndFoulActionsTest {

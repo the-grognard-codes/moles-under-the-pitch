@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.ReRollSource;
@@ -19,14 +19,14 @@ import com.fumbbl.ffb.net.commands.ClientCommandUseMultiBlockDiceReRoll;
 import com.fumbbl.ffb.net.commands.ClientCommandUseProReRollForBlock;
 import com.fumbbl.ffb.net.commands.ClientCommandUseReRoll;
 import com.fumbbl.ffb.net.commands.ClientCommandUseSingleBlockDieReRoll;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /** Adapts existing native per-target prompt properties; never computes availability. */
-final class MultipleBlockPromptActions {
-    List<Action> project(Game game, List<BlockRollProperties> rolls, String role, boolean opponent) {
+public final class MultipleBlockPromptActions {
+    public List<Action> project(Game game, List<BlockRollProperties> rolls, String role, boolean opponent) {
         List<Action> result = new ArrayList<>();
         for (BlockRollProperties roll : rolls) {
             if (!roll.needsSelection()) continue;

@@ -6,7 +6,7 @@ import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.property.NamedProperties;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.match.CompactSessionFixture;
-import com.fumbbl.ffb.server.match.SetupSession;
+import com.fumbbl.ffb.server.match.SyntheticBoard;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
 
@@ -15,13 +15,12 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class HailMaryBombAllowanceTest {
 
 	private final MatchLogPresentationTest log = new MatchLogPresentationTest();
@@ -56,9 +55,7 @@ class HailMaryBombAllowanceTest {
 				restored.initFrom(state.getGame().getRules(), state.toJsonValue());
 				restored.initCommandNrGenerator(state.getLastCommandNr());
 				UtilSkillBehaviours.registerBehaviours(restored.getGame(), restored.getServer().getDebugLog());
-				Field engine = SetupSession.class.getDeclaredField("state");
-				engine.setAccessible(true);
-				engine.set(session.engine(), restored);
+				new SyntheticBoard(session).attach(restored);
 				state = restored;
 				assertEquals(checkpoint, view(session, role));
 				assertNotNull(view(session, role).get("passing"));

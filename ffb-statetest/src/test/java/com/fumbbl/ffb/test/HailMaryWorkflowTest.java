@@ -1,33 +1,31 @@
 package com.fumbbl.ffb.test;
 
-import com.fumbbl.ffb.server.match.CompactSessionFixture;
-import com.fumbbl.ffb.server.match.SetupSession;
-
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.MatchDocument;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
 import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.server.match.SyntheticBoard;
 import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.UUID;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
-import java.util.UUID;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class HailMaryWorkflowTest {
     private final MatchLogPresentationTest log = new MatchLogPresentationTest();
 
@@ -62,7 +60,7 @@ class HailMaryWorkflowTest {
                 restored.initFrom(state.getGame().getRules(), state.toJsonValue());
                 restored.initCommandNrGenerator(state.getLastCommandNr());
                 UtilSkillBehaviours.registerBehaviours(restored.getGame(), restored.getServer().getDebugLog());
-                Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session.engine(), restored);
+                new SyntheticBoard(session).attach(restored);
                 state = restored;
                 assertEquals(beforeRecovery, view(session, role), "Recovered mode and targets must match the live state");
                 assertEquals(view(session, role).get("passing"), session.spectatorView().get("passing"));

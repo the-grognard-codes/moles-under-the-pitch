@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.CardEffect;
 import com.fumbbl.ffb.FieldCoordinate;
@@ -12,7 +12,7 @@ import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.property.NamedProperties;
 import com.fumbbl.ffb.net.commands.ClientCommandActingPlayer;
 import com.fumbbl.ffb.net.commands.ClientCommandSynchronousMultiBlock;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
 import com.fumbbl.ffb.util.UtilCards;
 import com.fumbbl.ffb.util.UtilPlayer;
 
@@ -20,12 +20,12 @@ import java.util.Arrays;
 import java.util.List;
 
 /** Server-issued BB2025 Multiple Block declaration and legal defender pairs. */
-final class MultipleBlockActions {
-    void declaration(Game game, Player<?> player, PlayerState status, String role, List<Action> actions) {
+public final class MultipleBlockActions {
+    public void declaration(Game game, Player<?> player, PlayerState status, String role, List<Action> actions) {
         declaration(game, player, status, role, actions, false);
     }
 
-    void declaration(Game game, Player<?> player, PlayerState status, String role, List<Action> actions, boolean menu) {
+    public void declaration(Game game, Player<?> player, PlayerState status, String role, List<Action> actions, boolean menu) {
         if (game.getTurnMode() != TurnMode.REGULAR || !menu && !status.isActive()
             || game.getFieldModel().hasCardEffect(player, CardEffect.ILLEGALLY_SUBSTITUTED)
             || player.hasSkillProperty(NamedProperties.preventRegularBlockAction)
@@ -35,7 +35,7 @@ final class MultipleBlockActions {
             new ClientCommandActingPlayer(player.getId(), PlayerAction.MULTIPLE_BLOCK, false), player.getId()));
     }
 
-    void targets(Game game, Player<?> player, String role, List<Action> actions) {
+    public void targets(Game game, Player<?> player, String role, List<Action> actions) {
         if (!hasMultipleBlockSkill(player)) return;
         Player<?>[] defenders = defenders(game, player);
         Arrays.sort(defenders, (left, right) -> left.getId().compareTo(right.getId()));

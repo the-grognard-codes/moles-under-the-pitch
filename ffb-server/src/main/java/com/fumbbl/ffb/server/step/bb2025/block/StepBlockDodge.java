@@ -27,6 +27,7 @@ import com.fumbbl.ffb.server.step.StepParameter;
 import com.fumbbl.ffb.server.step.StepParameterKey;
 import com.fumbbl.ffb.server.util.UtilServerDialog;
 import com.fumbbl.ffb.server.util.UtilServerPushback;
+import com.fumbbl.ffb.skill.bb2025.Dodge;
 import com.fumbbl.ffb.util.ArrayTool;
 
 import com.eclipsesource.json.JsonObject;
@@ -85,7 +86,7 @@ public class StepBlockDodge extends AbstractStep {
 		if (useStripBall == null) return;
 		if (getGameState().getOptionalSkillUse().enabled() && state.usingDodge != null && defender != null) {
 			for (Skill defenderSkill : defender.getSkills()) {
-				if ("Dodge".equals(defenderSkill.getName())) {
+				if (defenderSkill instanceof Dodge) {
 					getResult().addReport(new ReportSkillUse(game.getDefenderId(), defenderSkill, usesDodge,
 						state.oldDefenderState.hasTacklezones()
 							? com.fumbbl.ffb.SkillUse.AVOID_FALLING : com.fumbbl.ffb.SkillUse.NO_TACKLEZONE));

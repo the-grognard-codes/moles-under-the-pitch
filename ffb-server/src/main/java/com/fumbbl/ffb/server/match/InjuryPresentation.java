@@ -3,10 +3,11 @@ package com.fumbbl.ffb.server.match;
 import com.fumbbl.ffb.ApothecaryType;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.SeriousInjury;
+import com.fumbbl.ffb.server.engine.DecisionRules;
 
 /** Injury and treatment names shown in browser apothecary decisions. */
-final class InjuryPresentation {
-	String injury(PlayerState state, SeriousInjury seriousInjury) {
+public final class InjuryPresentation implements DecisionRules.InjuryLabels {
+	public String injury(PlayerState state, SeriousInjury seriousInjury) {
 		switch (state.getBase()) {
 			case PlayerState.KNOCKED_OUT:
 				return "Knocked Out";
@@ -21,7 +22,7 @@ final class InjuryPresentation {
 		}
 	}
 
-	String treatment(ApothecaryType type) {
+	public String treatment(ApothecaryType type) {
 		return type == ApothecaryType.TEAM ? "Use Apothecary" : "Use " + type.getName();
 	}
 

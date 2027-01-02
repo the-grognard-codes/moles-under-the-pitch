@@ -266,6 +266,9 @@ covers invitation terms, eligibility, private preparation versions and cold rest
 [Stage 3 recovery evidence (#832)](engine-match-recovery-outcome.md)
 covers private retries, result and replay access, verified concession and failed restores.
 
+[Stage 4 decision evidence (#833)](engine-rules-decisions-outcome.md)
+covers both coaches and the spectator, ordered block targets, reaction expiry and prior checkpoints.
+
 ### Checks for each production slice
 
 1. The author identifies affected operations. Prove equivalent decisions,

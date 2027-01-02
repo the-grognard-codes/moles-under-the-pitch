@@ -1,22 +1,20 @@
 package com.fumbbl.ffb.test;
 
-import com.fumbbl.ffb.server.match.CompactSessionFixture;
-import com.fumbbl.ffb.server.match.SetupSession;
-
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
 import com.fumbbl.ffb.server.match.MatchService;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.match.SyntheticBoard;
 
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
-
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.UUID;
+
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -36,8 +34,7 @@ final class BrowserActionEvidence {
             CompactSessionFixture session = sessions.get(state);
             if (session == null) {
                 session = new SetupSessionTest().session(11, transcript);
-                Field field = SetupSession.class.getDeclaredField("state");
-                field.setAccessible(true); field.set(session.engine(), state);
+                new SyntheticBoard(session).attach(state);
                 sessions.put(state, session);
             }
             final CompactSessionFixture current = session;

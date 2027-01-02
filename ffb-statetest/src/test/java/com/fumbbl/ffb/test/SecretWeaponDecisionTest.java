@@ -18,10 +18,11 @@ import com.fumbbl.ffb.option.GameOptionBoolean;
 import com.fumbbl.ffb.option.GameOptionId;
 import com.fumbbl.ffb.server.GameState;
 import com.fumbbl.ffb.server.IServerJsonOption;
-import com.fumbbl.ffb.server.match.CorePromptActions;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
+import com.fumbbl.ffb.server.match.InjuryPresentation;
 import com.fumbbl.ffb.server.step.bb2025.StepEndTurn;
-import com.eclipsesource.json.JsonObject;
 
+import com.eclipsesource.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -40,7 +41,7 @@ class SecretWeaponDecisionTest {
             StepEngine.respond(state, choose(game, "one"), true);
             TestRolls.on(state).general(1, 6);
             StepEngine.respond(state, new ClientCommandArgueTheCall("one"), true);
-            java.util.List<com.fumbbl.ffb.server.match.CoreTurnActions.Action> actions = new CorePromptActions(state).actions();
+            java.util.List<com.fumbbl.ffb.server.engine.Action> actions = new CorePromptActions(state, new InjuryPresentation()).actions();
             assertEquals(2, actions.size());
             assertTrue(actions.stream().allMatch(action -> action.kind.equals("reroll")));
             StepEngine.respond(state, actions.stream().filter(action -> action.id.equals(use ? "argue-reroll:use" : "argue-reroll:none")).findFirst().orElseThrow().command, true);
@@ -57,7 +58,7 @@ class SecretWeaponDecisionTest {
         assertEquals(saved, legacy.toJsonValue(), "Old native step snapshots must round-trip without adding fields");
         DialogBribesParameter dialog = new DialogBribesParameter(game.getTeamHome().getId(), 2);
         dialog.addPlayerIds(new String[]{"one", "two"}); game.setDialogParameter(dialog);
-        assertEquals(3, new CorePromptActions(state).actions().size());
+        assertEquals(3, new CorePromptActions(state, new InjuryPresentation()).actions().size());
     }
 
     @Test void resolvesSelectedPlayerBeforeNextAndPreservesBribesAfterCoachEjection() throws Exception {
@@ -65,7 +66,7 @@ class SecretWeaponDecisionTest {
             GameState state = state(home);
             Game game = state.getGame();
             assertTrue(game.getDialogParameter() instanceof DialogPlayerChoiceParameter);
-            assertEquals(2, new CorePromptActions(state).actions().size());
+            assertEquals(2, new CorePromptActions(state, new InjuryPresentation()).actions().size());
             StepEngine.respond(state, choose(game, "two"), !home);
             assertTrue(game.getDialogParameter() instanceof DialogPlayerChoiceParameter);
             StepEngine.respond(state, choose(game, "two"), home);
@@ -74,7 +75,7 @@ class SecretWeaponDecisionTest {
             StepEngine.respond(state, new ClientCommandArgueTheCall("two"), home);
             assertTrue((home ? game.getTurnDataHome() : game.getTurnDataAway()).isCoachBanned());
             assertEquals("two", ((DialogBribesParameter) game.getDialogParameter()).getPlayerIds()[0]);
-            assertTrue(new CorePromptActions(state).actions().stream().anyMatch(action -> action.id.equals("bribe:two")));
+            assertTrue(new CorePromptActions(state, new InjuryPresentation()).actions().stream().anyMatch(action -> action.id.equals("bribe:two")));
             // Persist and restore the actual pending native step; no reroll or resource reapplication.
             StepEndTurn restored = new StepEndTurn(state).initFrom(game.getRules(), state.getCurrentStep().toJsonValue());
             state.getStepStack().push(restored); StepEngine.start(state);
@@ -82,7 +83,7 @@ class SecretWeaponDecisionTest {
             StepEngine.respond(state, new ClientCommandUseInducement(factory.forName("bribes"), "two"), home);
             assertFalse(game.getGameResult().getPlayerResult(game.getPlayerById("two")).hasUsedSecretWeapon());
             assertEquals("one", ((DialogBribesParameter) game.getDialogParameter()).getPlayerIds()[0]);
-            assertFalse(new CorePromptActions(state).actions().stream().anyMatch(action -> action.kind.equals("argueTheCall")));
+            assertFalse(new CorePromptActions(state, new InjuryPresentation()).actions().stream().anyMatch(action -> action.kind.equals("argueTheCall")));
         }
     }
 

@@ -1,24 +1,24 @@
 package com.fumbbl.ffb.test;
 
-import com.fumbbl.ffb.server.match.CompactSessionFixture;
-import com.fumbbl.ffb.server.match.SetupSession;
-
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CoreTurnActions;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CoreTurnActions;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SyntheticBoard;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class BallPresentationTest {
 
 	@Test void occupancyDoesNotInventPossessionAndNativeMovingFlagsDetermineTheCarrier() throws Exception {
@@ -99,7 +99,7 @@ class BallPresentationTest {
 		return new JsonObject().add("state", view(session, home)).add("records", session.transcriptPage(0, 8).get("records"));
 	}
 
-	private CoreTurnActions.Action action(GameState state, String id) {
+	private Action action(GameState state, String id) {
 		return new CoreTurnActions(state).actions().stream().filter(action -> action.id.equals(id))
 			.findFirst().orElseThrow(() -> new AssertionError("Missing " + id));
 	}
@@ -110,7 +110,7 @@ class BallPresentationTest {
 		// just as durable recovery does, so its first movement is captured.
 		int cursor = JsonObject.readFrom(session.snapshot()).getInt("lastCapturedCommand", 0);
 		state.initCommandNrGenerator(cursor);
-		Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session.engine(), state); return session;
+		new SyntheticBoard(session).attach(state); return session;
 	}
 	private GameState fixture(boolean home) throws Exception {
 		GameState state = new GameState(new TestServer().getServer());

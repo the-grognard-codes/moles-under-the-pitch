@@ -15,6 +15,7 @@ import com.fumbbl.ffb.model.ActingPlayer;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.modifiers.PassContext;
 import com.fumbbl.ffb.modifiers.PassModifier;
+import com.fumbbl.ffb.server.engine.DeclaredAction;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
@@ -25,7 +26,7 @@ public final class PassingProjection {
 
 	public JsonObject project(Game game) {
 		ActingPlayer acting = game.getActingPlayer();
-        PlayerAction action = new HailMaryActions().action(game);
+        PlayerAction action = new DeclaredAction().action(game);
         boolean hailMary = action == PlayerAction.HAIL_MARY_PASS || action == PlayerAction.HAIL_MARY_BOMB;
         boolean bomb = action == PlayerAction.THROW_BOMB || action == PlayerAction.HAIL_MARY_BOMB;
 		boolean thrown = action == PlayerAction.THROW_TEAM_MATE || action == PlayerAction.THROW_TEAM_MATE_MOVE;

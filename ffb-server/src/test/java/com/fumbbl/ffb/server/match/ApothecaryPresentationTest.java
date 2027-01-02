@@ -5,16 +5,17 @@ import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.SeriousInjury;
 import com.fumbbl.ffb.bb2025.InjuryDescription;
 import com.fumbbl.ffb.dialog.DialogApothecaryChoiceParameter;
-import com.fumbbl.ffb.dialog.DialogUseApothecaryParameter;
 import com.fumbbl.ffb.dialog.DialogUseApothecariesParameter;
+import com.fumbbl.ffb.dialog.DialogUseApothecaryParameter;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.Team;
 import com.fumbbl.ffb.net.commands.ClientCommandApothecaryChoice;
-import com.fumbbl.ffb.net.commands.ClientCommandUseApothecary;
 import com.fumbbl.ffb.net.commands.ClientCommandUseApothecaries;
+import com.fumbbl.ffb.net.commands.ClientCommandUseApothecary;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
 
 import java.util.Arrays;
 import java.util.List;
@@ -52,7 +53,7 @@ class ApothecaryPresentationTest {
 			com.fumbbl.ffb.bb2025.SeriousInjury.HEAD_INJURY,
 			Arrays.asList(ApothecaryType.TEAM, ApothecaryType.WANDERING, ApothecaryType.PLAGUE)));
 
-		List<Action> actions = new CorePromptActions(state).actions();
+		List<Action> actions = new CorePromptActions(state, new InjuryPresentation()).actions();
 		assertEquals(4, actions.size());
 		assertEquals("Accept Head Injury (-1AV, MNG)", actions.get(0).label);
 		assertEquals("Use Apothecary", actions.get(1).label);
@@ -83,7 +84,7 @@ class ApothecaryPresentationTest {
 			newState, null);
 		when(game.getDialogParameter()).thenReturn(dialog);
 
-		List<Action> actions = new CorePromptActions(state).actions();
+		List<Action> actions = new CorePromptActions(state, new InjuryPresentation()).actions();
 		assertEquals(2, actions.size());
 		assertEquals("injury:old", actions.get(0).id);
 		assertEquals("Keep Serious Injury (Niggling Injury, MNG)", actions.get(0).label);
@@ -113,7 +114,7 @@ class ApothecaryPresentationTest {
 			new InjuryDescription("first", firstState, null, Arrays.asList(ApothecaryType.TEAM, ApothecaryType.WANDERING)),
 			new InjuryDescription("second", secondState, secondInjury, Arrays.asList(ApothecaryType.PLAGUE)))));
 
-		List<Action> actions = new CorePromptActions(state).actions();
+		List<Action> actions = new CorePromptActions(state, new InjuryPresentation()).actions();
 		assertEquals(4, actions.size());
 		assertEquals("apothecaries:no", actions.get(0).id);
 		assertEquals("Accept all injuries", actions.get(0).label);

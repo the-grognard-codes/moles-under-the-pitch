@@ -1,8 +1,5 @@
 package com.fumbbl.ffb.test;
 
-import com.fumbbl.ffb.server.match.CompactSessionFixture;
-import com.fumbbl.ffb.server.match.SetupSession;
-
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.LeaderState;
@@ -17,12 +14,20 @@ import com.fumbbl.ffb.inducement.Usage;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.TurnData;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
 import com.fumbbl.ffb.server.match.MatchService;
+import com.fumbbl.ffb.server.match.SyntheticBoard;
 import com.fumbbl.ffb.server.mechanic.bb2025.RollMechanic;
 import com.fumbbl.ffb.server.mechanic.bb2025.StateMechanic;
 import com.fumbbl.ffb.server.step.bb2025.StepEndTurn;
 import com.fumbbl.ffb.server.step.bb2025.move.StepPickUp;
 import com.fumbbl.ffb.util.UtilBox;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.UUID;
 
 import com.eclipsesource.json.Json;
 import com.eclipsesource.json.JsonArray;
@@ -30,17 +35,11 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
-import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
-import java.util.UUID;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class RerollAccountingTest {
 	@Test void nativePriorityCountsReportsAndRetriesAgreeForBothCoaches() throws Exception {
 		JsonArray journeys = new JsonArray();
@@ -71,7 +70,7 @@ class RerollAccountingTest {
 			}
 			TestRolls.on(state).general(1, mode.equals("mascot-fallback") || mode.equals("mascot-failure-only") ? 1 : 6, 6, 6, 6, 6);
 			CompactSessionFixture session = new SetupSessionTest().session(11, true);
-			Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session.engine(), state);
+			new SyntheticBoard(session).attach(state);
 			String role = home ? "home" : "away", other = home ? "away" : "home";
 			submit(session, role, "declarePass"); submit(session, role, "move-9-7");
 			JsonObject offered = view(session, role);

@@ -8,19 +8,24 @@ import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.RosterPlayer;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.DecisionRejected;
+import com.fumbbl.ffb.server.engine.MovementWaypoint;
+import com.fumbbl.ffb.server.engine.bb2025.CoreTurnActions;
+import com.fumbbl.ffb.server.engine.bb2025.MultipleBlockActions;
+import com.fumbbl.ffb.server.engine.bb2025.PlannedBallTransfer;
+import com.fumbbl.ffb.server.engine.bb2025.RoutePlanner;
 import com.fumbbl.ffb.server.util.ServerUtilBlock;
 import com.fumbbl.ffb.util.UtilBox;
-
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
-import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
+
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -89,10 +94,10 @@ class PreviewCopyTest {
             assertDoesNotThrow(() -> transfer.validate(source, pitch.carrier().getId(), passTarget.getId(), "pass", pitch.role(), route));
             assertDoesNotThrow(() -> transfer.validate(source, pitch.carrier().getId(), handOffTarget.getId(), "handOff", pitch.role(), route));
             // Possession is valid. The native copy must reject the non-adjacent recipient.
-            assertEquals("INVALID_TARGET", assertThrows(MatchService.Failure.class,
+            assertEquals("INVALID_TARGET", assertThrows(DecisionRejected.class,
                 () -> transfer.validate(source, pitch.carrier().getId(), passTarget.getId(), "handOff", pitch.role(), route)).code);
             // A square target is checked against the native pass actions from the planned endpoint.
-            assertEquals("INVALID_TARGET", assertThrows(MatchService.Failure.class,
+            assertEquals("INVALID_TARGET", assertThrows(DecisionRejected.class,
                 () -> transfer.validate(source, pitch.carrier().getId(), null, "pass", pitch.role(), route,
                     new FieldCoordinate(25, 14))).code);
         }

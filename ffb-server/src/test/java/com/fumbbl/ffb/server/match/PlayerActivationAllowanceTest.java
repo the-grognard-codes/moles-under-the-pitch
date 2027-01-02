@@ -8,6 +8,7 @@ import com.fumbbl.ffb.model.TurnData;
 import com.fumbbl.ffb.net.commands.ClientCommandActingPlayer;
 import com.fumbbl.ffb.net.commands.ClientCommandBloodlustAction;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.bb2025.PlayerActivation;
 
 import org.junit.jupiter.api.Test;
 

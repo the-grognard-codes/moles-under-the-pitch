@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.IDialogParameter;
 import com.fumbbl.ffb.PlayerChoiceMode;
@@ -27,37 +27,29 @@ import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.model.Team;
 import com.fumbbl.ffb.model.property.NamedProperties;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.DecisionRules.Pending;
 import com.fumbbl.ffb.server.step.StepId;
 import com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll;
 
-import java.util.Set;
-
-/** Describes a pending native input without enumerating the commands it can accept. */
-record PublicMatchDecision(String actor, String kind) {
-    private static final Set<String> KINDS = Set.of("coin", "receive", "setup", "kickoff", "touchback",
-        "kickoffEvent", "turn", "blockDie", "rerollDie", "reroll", "push", "followUp", "skill", "kickSkill", "apothecary",
-        "interception", "argueTheCall", "bribe", "endAction", "secretWeapon", "pileDriver", "hitAndRun", "reaction",
-        "reactionMovement", "engine", "none");
-
-    static boolean isKind(String kind) { return KINDS.contains(kind); }
-
-    static PublicMatchDecision read(GameState state) {
+/** Reads the current actor without constructing private options. */
+final class DecisionOwner {
+    Pending read(GameState state) {
         Game game = state.getGame();
         String active = game.isHomePlaying() ? "home" : "away";
-        if (game.getFinished() != null) return new PublicMatchDecision(active, "none");
-        if (state.getCurrentStep() == null) return new PublicMatchDecision(active, "engine");
+        if (game.getFinished() != null) return new Pending(active, "none");
+        if (state.getCurrentStep() == null) return new Pending(active, "engine");
 
         StepId step = state.getCurrentStep().getId();
         IDialogParameter dialog = game.getDialogParameter();
         TurnMode mode = game.getTurnMode();
-        if (step == StepId.COIN_CHOICE) return new PublicMatchDecision(active, "coin");
+        if (step == StepId.COIN_CHOICE) return new Pending(active, "coin");
         if (step == StepId.RECEIVE_CHOICE && dialog instanceof DialogReceiveChoiceParameter choice)
             return team(game, choice.getChoosingTeamId(), "receive");
-        if (step == StepId.SETUP) return new PublicMatchDecision(active, "setup");
-        if (step == StepId.KICKOFF) return new PublicMatchDecision(active, "kickoff");
+        if (step == StepId.SETUP) return new Pending(active, "setup");
+        if (step == StepId.KICKOFF) return new Pending(active, "kickoff");
         if (mode == TurnMode.TOUCHBACK) return team(game, game.getOtherTeam(game.getActingTeam()).getId(), "touchback");
 
-        PublicMatchDecision prompt = switch (dialog) {
+        Pending prompt = switch (dialog) {
             case DialogBlockRollPropertiesParameter choice -> team(game, choice.getChoosingTeamId(),
                 state.getCurrentStep() instanceof StepBlockRoll roll && !roll.getRerollDieIndexes().isEmpty()
                     ? "rerollDie" : "blockDie");
@@ -88,25 +80,25 @@ record PublicMatchDecision(String actor, String kind) {
         if (prompt != null) return prompt;
 
         if (mode == TurnMode.PASS_BLOCK || mode == TurnMode.KICKOFF_RETURN)
-            return new PublicMatchDecision(active, "reactionMovement");
+            return new Pending(active, "reactionMovement");
         if (mode == TurnMode.DUMP_OFF && dialog instanceof DialogDefenderActionParameter && game.getThrower() != null)
             return player(game, game.getThrower().getId(), "reaction");
         if (mode == TurnMode.TRICKSTER || mode == TurnMode.SAFE_PAIR_OF_HANDS)
-            return new PublicMatchDecision(active, "reaction");
+            return new Pending(active, "reaction");
         if (mode == TurnMode.HIT_AND_RUN && step == StepId.HIT_AND_RUN)
-            return new PublicMatchDecision(active, "hitAndRun");
+            return new Pending(active, "hitAndRun");
         if (dialog == null) for (var square : game.getFieldModel().getPushbackSquares()) {
-            if (!square.isLocked()) return new PublicMatchDecision(square.isHomeChoice() ? "home" : "away", "push");
+            if (!square.isLocked()) return new Pending(square.isHomeChoice() ? "home" : "away", "push");
         }
         if (mode == TurnMode.HIGH_KICK || mode == TurnMode.QUICK_SNAP || mode == TurnMode.SOLID_DEFENCE)
-            return new PublicMatchDecision(active, "kickoffEvent");
+            return new Pending(active, "kickoffEvent");
         if (mode == TurnMode.SELECT_BLITZ_TARGET && game.getActingPlayer().getPlayer() != null
             || new CoreTurnActions(state).turnActionContext())
-            return new PublicMatchDecision(active, "turn");
-        return new PublicMatchDecision(active, "engine");
+            return new Pending(active, "turn");
+        return new Pending(active, "engine");
     }
 
-    private static PublicMatchDecision playerChoice(Game game, StepId step, TurnMode mode, DialogPlayerChoiceParameter choice) {
+    private static Pending playerChoice(Game game, StepId step, TurnMode mode, DialogPlayerChoiceParameter choice) {
         PlayerChoiceMode choiceMode = choice.getPlayerChoiceMode();
         if (new ReactiveSkillActions().covered(choiceMode)) return team(game, choice.getTeamId(), "reaction");
         if (choiceMode == PlayerChoiceMode.SECRET_WEAPON) return team(game, choice.getTeamId(), "secretWeapon");
@@ -116,16 +108,16 @@ record PublicMatchDecision(String actor, String kind) {
         return null;
     }
 
-    private static PublicMatchDecision player(Game game, String id, String kind) {
+    private static Pending player(Game game, String id, String kind) {
         Player<?> player = id == null ? null : game.getPlayerById(id);
-        return player == null ? new PublicMatchDecision(game.isHomePlaying() ? "home" : "away", "engine")
+        return player == null ? new Pending(game.isHomePlaying() ? "home" : "away", "engine")
             : team(game, player.getTeam().getId(), kind);
     }
 
-    private static PublicMatchDecision team(Game game, String id, String kind) {
+    private static Pending team(Game game, String id, String kind) {
         Team home = game.getTeamHome();
-        if (home.getId().equals(id)) return new PublicMatchDecision("home", kind);
-        if (game.getTeamAway().getId().equals(id)) return new PublicMatchDecision("away", kind);
-        return new PublicMatchDecision(game.isHomePlaying() ? "home" : "away", "engine");
+        if (home.getId().equals(id)) return new Pending("home", kind);
+        if (game.getTeamAway().getId().equals(id)) return new Pending("away", kind);
+        return new Pending(game.isHomePlaying() ? "home" : "away", "engine");
     }
 }

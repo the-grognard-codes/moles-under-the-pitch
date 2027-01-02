@@ -1,30 +1,29 @@
 package com.fumbbl.ffb.test;
 
-import com.fumbbl.ffb.server.match.CompactSessionFixture;
-import com.fumbbl.ffb.server.match.SetupSession;
-
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.Weather;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.match.CompactSessionFixture;
+import com.fumbbl.ffb.server.match.SyntheticBoard;
 import com.fumbbl.ffb.server.util.UtilServerPlayerMove;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class MovementChecksTest {
 
     @Test void pickupUsesTheEnteredSquaresNativeModifiersAndDoesNotChangeTheGame() throws Exception {
@@ -180,7 +179,7 @@ class MovementChecksTest {
     private CompactSessionFixture session(GameState state) throws Exception {
         CompactSessionFixture session = new SetupSessionTest().session(11, true);
         state.initCommandNrGenerator(JsonObject.readFrom(session.snapshot()).getInt("lastCapturedCommand", 0));
-        Field engine = SetupSession.class.getDeclaredField("state"); engine.setAccessible(true); engine.set(session.engine(), state);
+        new SyntheticBoard(session).attach(state);
         submit(session, action(session, "select"), "select");
         return session;
     }

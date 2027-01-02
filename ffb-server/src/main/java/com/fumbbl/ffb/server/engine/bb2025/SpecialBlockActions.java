@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerState;
@@ -7,13 +7,13 @@ import com.fumbbl.ffb.model.property.ISkillProperty;
 import com.fumbbl.ffb.model.property.NamedProperties;
 import com.fumbbl.ffb.net.commands.ClientCommandActingPlayer;
 import com.fumbbl.ffb.net.commands.ClientCommandBlock;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
 
 import java.util.List;
 
 /** Native BB2025 special block declarations and exact target command variants. */
-final class SpecialBlockActions {
-    void declarations(Player<?> player, PlayerState status, boolean canBlock, String role, List<Action> actions) {
+public final class SpecialBlockActions {
+    public void declarations(Player<?> player, PlayerState status, boolean canBlock, String role, List<Action> actions) {
         if (!canBlock) return;
         declare(player, status, role, actions, "Stab", "declareStab", PlayerAction.STAB,
             NamedProperties.providesStabBlockAlternative);
@@ -25,7 +25,7 @@ final class SpecialBlockActions {
             NamedProperties.canPerformArmourRollInsteadOfBlockThatMightFailWithTurnover);
     }
 
-    void targets(Player<?> attacker, PlayerAction action, Player<?> target, String role, List<Action> actions) {
+    public void targets(Player<?> attacker, PlayerAction action, Player<?> target, String role, List<Action> actions) {
         boolean canChoose = action == PlayerAction.BLOCK || action.isBlitzing();
         String prefix = action.isBlitzing() ? "Blitz - " : action == PlayerAction.BLOCK ? "Block - " : "";
         if ((canChoose || action == PlayerAction.STAB)

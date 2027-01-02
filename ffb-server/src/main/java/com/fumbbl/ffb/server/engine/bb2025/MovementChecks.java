@@ -1,4 +1,4 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine.bb2025;
 
 import com.fumbbl.ffb.FactoryType;
 import com.fumbbl.ffb.FieldCoordinate;
@@ -21,12 +21,12 @@ import com.fumbbl.ffb.server.step.bb2025.shared.StepSteadyFooting;
 import com.fumbbl.ffb.util.UtilCards;
 import com.fumbbl.ffb.util.UtilPlayer;
 
+import java.util.HashSet;
+import java.util.Set;
+
 import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
-
-import java.util.HashSet;
-import java.util.Set;
 
 /** Public entry checks; conditional reactions describe eligibility, never hidden results. */
 final class MovementChecks {
@@ -44,9 +44,15 @@ final class MovementChecks {
         this.player = player;
     }
 
+    FieldCoordinate looseBall() {
+        var field = game.getFieldModel();
+        return field.isBallInPlay() && field.isBallMoving() ? field.getBallCoordinate() : null;
+    }
+
     Forecast at(FieldCoordinate from, FieldCoordinate to, boolean dodging, int rush, MoveSquare jump, boolean ballHandled) {
         Forecast result = new Forecast();
         boolean jumping = jump != null;
+        result.jumping = jumping;
 		if ((dodging && UtilPlayer.findEligibleDivingTacklers(game, player, from, to,
             NamedProperties.canAttemptToTackleDodgingPlayer).length > 0)
             || (jumping && !UtilCards.hasSkillToCancelProperty(player, NamedProperties.canAttemptToTackleJumpingPlayer)
@@ -64,8 +70,7 @@ final class MovementChecks {
             }
         }
         if (jumping) result.add("Jump", required(jump.getMinimumRollDodge()), "entry");
-        if (!ballHandled && game.getFieldModel().isBallInPlay() && game.getFieldModel().isBallMoving()
-            && to.equals(game.getFieldModel().getBallCoordinate())) {
+        if (!ballHandled && to.equals(looseBall())) {
             result.ballContact = true;
             if (player.hasSkillProperty(NamedProperties.preventHoldBall) || player.hasSkillProperty(NamedProperties.preventPickup)
                 || !game.getFieldModel().getPlayerState(player).hasTacklezones()) result.add("Ball scatter", null, "entry");
@@ -93,6 +98,7 @@ final class MovementChecks {
     static final class Forecast {
         final JsonArray checks = new JsonArray();
         final Set<String> reactions = new HashSet<>();
+        boolean jumping;
         boolean ballContact;
         int pickupTarget;
 

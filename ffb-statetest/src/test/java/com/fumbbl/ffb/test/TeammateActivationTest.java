@@ -11,23 +11,25 @@ import com.fumbbl.ffb.mechanics.PassMechanic;
 import com.fumbbl.ffb.mechanics.TtmMechanic;
 import com.fumbbl.ffb.modifiers.PassContext;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.match.CorePromptActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions;
-import com.fumbbl.ffb.server.match.CoreTurnActions.Action;
+import com.fumbbl.ffb.server.engine.Action;
+import com.fumbbl.ffb.server.engine.bb2025.CorePromptActions;
+import com.fumbbl.ffb.server.engine.bb2025.CoreTurnActions;
+import com.fumbbl.ffb.server.match.InjuryPresentation;
 import com.fumbbl.ffb.server.match.PassingProjection;
 import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
+
+import java.util.List;
 
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.junit.jupiter.api.Test;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class TeammateActivationTest {
 
 	private final BrowserActionEvidence evidence = new BrowserActionEvidence();
@@ -199,7 +201,7 @@ class TeammateActivationTest {
 	private String landing(boolean kicked) { return kicked ? "kickMateTo" : "throwTeamMate"; }
 	private int queuedDice(GameState state) { return state.getDiceRoller().getTestRolls().values().stream().mapToInt(List::size).sum(); }
 	private List<Action> actions(GameState state) {
-		List<Action> choices = new CorePromptActions(state).actions();
+		List<Action> choices = new CorePromptActions(state, new InjuryPresentation()).actions();
 		return choices.isEmpty() ? new CoreTurnActions(state).actions() : choices;
 	}
 	private void perform(GameState state, String kind) {

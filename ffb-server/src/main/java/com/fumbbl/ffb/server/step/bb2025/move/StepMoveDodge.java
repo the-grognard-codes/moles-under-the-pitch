@@ -38,11 +38,11 @@ import com.fumbbl.ffb.report.bb2025.ReportModifiedDodgeResultSuccessful;
 import com.fumbbl.ffb.server.ActionStatus;
 import com.fumbbl.ffb.server.DiceInterpreter;
 import com.fumbbl.ffb.server.GameState;
-import com.fumbbl.ffb.server.mechanic.RollMechanic;
 import com.fumbbl.ffb.server.IServerJsonOption;
 import com.fumbbl.ffb.server.injury.injuryType.InjuryTypeDropDodge;
 import com.fumbbl.ffb.server.injury.injuryType.InjuryTypeDropDodgeForSpp;
 import com.fumbbl.ffb.server.injury.injuryType.InjuryTypeServer;
+import com.fumbbl.ffb.server.mechanic.RollMechanic;
 import com.fumbbl.ffb.server.model.SteadyFootingContext;
 import com.fumbbl.ffb.server.net.ReceivedCommand;
 import com.fumbbl.ffb.server.skilluse.SkillUsePreferences.UseCase;
@@ -56,20 +56,21 @@ import com.fumbbl.ffb.server.step.StepParameterKey;
 import com.fumbbl.ffb.server.step.StepParameterSet;
 import com.fumbbl.ffb.server.util.UtilServerDialog;
 import com.fumbbl.ffb.server.util.UtilServerReRoll;
+import com.fumbbl.ffb.skill.common.Tackle;
 import com.fumbbl.ffb.util.ArrayTool;
 import com.fumbbl.ffb.util.StringTool;
 import com.fumbbl.ffb.util.UtilCards;
 import com.fumbbl.ffb.util.UtilPlayer;
-
-import com.eclipsesource.json.JsonArray;
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonValue;
 
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
 
 /**
  * Step in move sequence to handle skill DODGE.
@@ -632,7 +633,7 @@ public class StepMoveDodge extends AbstractStepWithReRoll {
 			Team otherTeam = UtilPlayer.findOtherTeam(game, game.getActingPlayer().getPlayer());
 			for (Player<?> opponent : UtilPlayer.findAdjacentPlayersWithTacklezones(game, otherTeam, fCoordinateFrom, false)) {
 				Skill cancelling = UtilCards.getSkillCancelling(opponent, source.getSkill(game));
-				if (cancelling == null || !"Tackle".equals(cancelling.getName())) continue;
+				if (!(cancelling instanceof Tackle)) continue;
 				Boolean use = getGameState().getOptionalSkillUse().choice(this,
 					UseCase.TACKLE_MOVEMENT, opponent, cancelling);
 				if (use == null) { optionalTacklePendingRoll = true; return true; }

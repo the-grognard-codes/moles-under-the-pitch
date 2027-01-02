@@ -98,6 +98,11 @@ public abstract class Skill implements INamedObject, Comparable<Skill> {
 		return name;
 	}
 
+	/** Original native key used by pending choices in existing checkpoints, independent of display text. */
+	public final String checkpointName() {
+		return name;
+	}
+
 	public SkillCategory getCategory() {
 		return category;
 	}

@@ -7,11 +7,13 @@ import com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter;
 import com.fumbbl.ffb.model.Game;
 import com.fumbbl.ffb.model.Player;
 import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.engine.KickoffBudgetLookup;
 import com.fumbbl.ffb.server.step.KickoffAdjustmentBudget;
 
-import com.eclipsesource.json.JsonObject;
-import com.eclipsesource.json.JsonArray;
 import java.util.Set;
+
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
 
 /** Read-only public progress from the native kickoff step, including interruptions on its stack. */
 final class KickoffPresentation {

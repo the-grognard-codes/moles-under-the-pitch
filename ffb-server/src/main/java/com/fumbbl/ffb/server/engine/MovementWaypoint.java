@@ -1,6 +1,7 @@
-package com.fumbbl.ffb.server.match;
+package com.fumbbl.ffb.server.engine;
 
 import com.fumbbl.ffb.FieldCoordinate;
+
 import com.eclipsesource.json.JsonObject;
 
 /** A jump is an explicit coach instruction, never an inferred two-square walk. */
@@ -9,7 +10,7 @@ public final class MovementWaypoint {
 	private final boolean jump;
 	private final FieldCoordinate coordinate;
 
-	MovementWaypoint(FieldCoordinate coordinate, boolean jump) {
+	public MovementWaypoint(FieldCoordinate coordinate, boolean jump) {
 		this.coordinate = coordinate;
 		this.jump = jump;
 	}
@@ -22,7 +23,7 @@ public final class MovementWaypoint {
 	}
 
 	public boolean isJump() { return jump; }
-	FieldCoordinate coordinate() { return coordinate; }
+	public FieldCoordinate coordinate() { return coordinate; }
 
 	public JsonObject json() {
 		JsonObject point = new JsonObject().add("x", coordinate.getX()).add("y", coordinate.getY());
